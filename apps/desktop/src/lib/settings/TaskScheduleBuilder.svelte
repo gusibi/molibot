@@ -4,6 +4,7 @@
   import NativeTimeInput from "../components/ui/NativeTimeInput.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import { isTaskScheduleValid, parseTaskSchedule, taskScheduleToCron, type TaskScheduleMode } from "./taskSchedule";
+  import SettingsField from "../components/ui/SettingsField.svelte";
 
   let { schedule = $bindable() }: { schedule: string } = $props();
   let draft = $state(parseTaskSchedule(schedule));
@@ -61,25 +62,22 @@
         {#if draft.weekdays.length === 0}<small class="task-schedule-error">{session.text.tasksWeekdaysRequired}</small>{/if}
       </div>
     {:else if draft.mode === "monthly"}
-      <label class="settings-field">
-        <span>{session.text.tasksMonthDay}</span>
+      <SettingsField label={session.text.tasksMonthDay}>
         <SelectControl value={String(draft.monthDay)} ariaLabel={session.text.tasksMonthDay} options={Array.from({ length: 31 }, (_, index) => ({ value: String(index + 1), label: session.text.tasksMonthDayOption.replace("{day}", String(index + 1)) }))} onChange={(value) => { draft.monthDay = Number(value); commit(); }} />
         {#if draft.monthDay > 28}<small>{session.text.tasksMonthDayHint}</small>{/if}
-      </label>
+      </SettingsField>
     {/if}
 
     {#if draft.mode === "custom"}
-      <label class="settings-field settings-field-wide">
-        <span>{session.text.tasksCustomCron}</span>
+      <SettingsField label={session.text.tasksCustomCron} wide>
         <input bind:value={draft.customCron} autocomplete="off" oninput={commit} placeholder="0 9 * * *" spellcheck="false" />
         <small>{session.text.tasksCustomCronHint}</small>
         {#if !isTaskScheduleValid(draft)}<small class="task-schedule-error">{session.text.tasksCustomCronError}</small>{/if}
-      </label>
+      </SettingsField>
     {:else}
-      <label class="settings-field">
-        <span>{session.text.tasksRunTime}</span>
+      <SettingsField label={session.text.tasksRunTime}>
         <NativeTimeInput bind:value={draft.time} ariaLabel={session.text.tasksRunTime} onchange={commit} />
-      </label>
+      </SettingsField>
     {/if}
   </div>
 

@@ -12,6 +12,7 @@
 
   let {
     variant = "secondary",
+    size = "default",
     danger = false,
     type = "button",
     disabled = false,
@@ -23,7 +24,8 @@
     onclick = () => {},
     children
   }: {
-    variant?: "primary" | "secondary" | "icon" | "text";
+    variant?: "primary" | "secondary" | "tertiary" | "icon" | "text";
+    size?: "default" | "compact";
     danger?: boolean;
     type?: "button" | "submit";
     disabled?: boolean;
@@ -35,8 +37,20 @@
     onclick?: (event: MouseEvent) => void;
     children: Snippet;
   } = $props();
+
+  const variantClass = $derived(
+    variant === "icon"
+      ? "icon-button"
+      : variant === "primary"
+        ? "primary-button"
+        : variant === "tertiary"
+          ? "tertiary-button"
+          : variant === "text"
+            ? "text-button"
+            : "secondary-button"
+  );
 </script>
 
-<button {type} {disabled} {title} aria-label={ariaLabel ?? title} aria-pressed={ariaPressed} aria-expanded={ariaExpanded} class={`${variant === "icon" ? "icon-button" : variant === "primary" ? "primary-button" : variant === "text" ? "text-button" : "secondary-button"}${danger ? " danger-action" : ""}${className ? ` ${className}` : ""}`} {onclick}>
+<button {type} {disabled} {title} aria-label={ariaLabel ?? title} aria-pressed={ariaPressed} aria-expanded={ariaExpanded} class={`${variantClass}${size === "compact" ? " compact-button" : ""}${danger ? " danger-action" : ""}${className ? ` ${className}` : ""}`} {onclick}>
   {@render children()}
 </button>

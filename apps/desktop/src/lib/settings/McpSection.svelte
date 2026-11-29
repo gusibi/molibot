@@ -25,6 +25,10 @@
     toggleMcpServer,
     updateMcpEdit
   } from "../stores/mcp.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
+  import StatusBadge from "../components/ui/StatusBadge.svelte";
+  import SettingsLoading from "../components/ui/SettingsLoading.svelte";
 
   let actionMessage = $derived(mcpStore.actionMessageKey ? session.text[mcpStore.actionMessageKey] : "");
   let deletingMcpServer = $state<NonNullable<typeof mcpStore.mcp>["items"][number] | null>(null);
@@ -37,7 +41,7 @@
     return session.text.mcpDisconnected;
   }
 
-  function statusTone(state: string): string {
+  function statusTone(state: string): "ready" | "error" | "warning" | "disconnected" {
     if (state === "connected") return "ready";
     if (state === "error") return "error";
     if (state === "connecting") return "warning";
@@ -88,7 +92,7 @@
 {#if !session.serviceReady}
   <SettingGroup><EmptyState title={session.text.mcpUnavailable} icon="plugs-connected" /></SettingGroup>
 {:else if mcpStore.loading || !mcpStore.mcp}
-  <SettingGroup><div class="settings-row"><p>{session.text.loading}</p></div></SettingGroup>
+  <SettingsLoading />
 {:else}
   <SettingGroup title={session.text.mcp} description={`${session.text.mcpTotal}: ${mcpStore.mcp.counts.total} · ${session.text.agentsEnabledCount}: ${mcpStore.mcp.counts.enabled} · ${session.text.mcpStdio}: ${mcpStore.mcp.counts.stdio} · ${session.text.mcpHttp}: ${mcpStore.mcp.counts.http}`}>
     <svelte:fragment slot="action">
@@ -113,18 +117,18 @@
             {#if server.authMode === "oauth" && server.authError}<p class="settings-error-copy">{server.authError}</p>{/if}
           </div>
           <div class="settings-row-actions">
-            {#if server.managed}<span class="status-badge" data-state="disconnected">{session.text.mcpManaged}</span>{/if}
-            <span class="status-badge" data-state={statusTone(server.connectionState)}>{statusLabel(server.connectionState)}</span>
+            {#if server.managed}<StatusBadge state="disconnected" label={session.text.mcpManaged} />{/if}
+            <StatusBadge state={statusTone(server.connectionState)} label={statusLabel(server.connectionState)} />
             {#if !server.managed}<IosSwitch checked={server.enabled} ariaLabel={`${session.text.mcpEnabled}: ${server.name}`} disabled={Boolean(mcpStore.busyId)} onCheckedChange={(enabled) => void toggleMcpServer(server.id, enabled)} />{/if}
-            {#if server.enabled && server.connectionState !== "connected"}<button class="secondary-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void reconnectMcp(server.id)}>{mcpStore.busyId === server.id ? session.text.mcpConnecting : session.text.mcpReconnect}</button>{/if}
+            {#if server.enabled && server.connectionState !== "connected"}<button class="secondary-button compact-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void reconnectMcp(server.id)}>{mcpStore.busyId === server.id ? session.text.mcpConnecting : session.text.mcpReconnect}</button>{/if}
             {#if server.authMode === "oauth"}
-              {#if server.authState !== "authorized"}<button class="secondary-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void handleOauthLogin(server.id, false)}>{session.text.mcpAuthSignIn}</button>{/if}
-              {#if server.authState === "authorized"}<button class="secondary-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void handleOauthLogin(server.id, true)}>{session.text.mcpAuthReauthorize}</button>{/if}
-              {#if server.authState === "authorized" || server.authState === "expired"}<button class="secondary-button danger-action" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void oauthMcpLogout(server.id)}>{session.text.mcpAuthSignOut}</button>{/if}
+              {#if server.authState !== "authorized"}<button class="secondary-button compact-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void handleOauthLogin(server.id, false)}>{session.text.mcpAuthSignIn}</button>{/if}
+              {#if server.authState === "authorized"}<button class="secondary-button compact-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void handleOauthLogin(server.id, true)}>{session.text.mcpAuthReauthorize}</button>{/if}
+              {#if server.authState === "authorized" || server.authState === "expired"}<button class="secondary-button compact-button danger-action" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void oauthMcpLogout(server.id)}>{session.text.mcpAuthSignOut}</button>{/if}
             {/if}
             {#if !server.managed}
-              <button class="secondary-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => beginMcpEdit(server)}>{session.text.edit}</button>
-              <button class="secondary-button danger-action" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => (deletingMcpServer = server)}>{session.text.delete}</button>
+              <button class="secondary-button compact-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => beginMcpEdit(server)}>{session.text.edit}</button>
+              <button class="secondary-button compact-button danger-action" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => (deletingMcpServer = server)}>{session.text.delete}</button>
             {/if}
           </div>
         </div>
@@ -138,29 +142,29 @@
       <header class="entity-editor-head"><strong id="mcp-editor-title">{session.text.mcp}</strong><button class="modal-close" type="button" aria-label={session.text.dialogClose} disabled={mcpStore.saving} onclick={() => (mcpStore.mcpEdit = null)}><X size={16} aria-hidden="true" /></button></header>
       <div class="entity-editor-body">
       <div class="settings-form">
-        <label class="settings-field"><span>{session.text.mcpId}</span><input value={mcpStore.mcpEdit.id} disabled={!mcpStore.mcpEdit.isNew} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, id: event.currentTarget.value }))} /></label>
-        <label class="settings-field"><span>{session.text.mcpName}</span><input value={mcpStore.mcpEdit.name} autocomplete="off" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, name: event.currentTarget.value }))} /></label>
-        <label class="settings-field"><span>{session.text.mcpTransport}</span><SelectControl value={mcpStore.mcpEdit.transport} ariaLabel={session.text.mcpTransport} options={[{ value: "stdio", label: "stdio" }, { value: "http", label: "http" }]} onChange={(value) => updateMcpEdit((draft) => ({ ...draft, transport: value as "stdio" | "http" }))} /></label>
-        <label class="settings-field"><span>{session.text.mcpTimeout}</span><input type="number" min="1" max="3600" step="1" required value={(mcpStore.mcpEdit.timeoutMs ?? 120_000) / 1000} oninput={(event) => updateMcpEdit((draft) => ({ ...draft, timeoutMs: Number(event.currentTarget.value) * 1000 }))} /></label>
-        <label class="settings-field"><span>{session.text.mcpPrefix}</span><input value={mcpStore.mcpEdit.toolNamePrefix} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, toolNamePrefix: event.currentTarget.value }))} /></label>
+        <SettingsField label={session.text.mcpId}><input value={mcpStore.mcpEdit.id} disabled={!mcpStore.mcpEdit.isNew} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, id: event.currentTarget.value }))} /></SettingsField>
+        <SettingsField label={session.text.mcpName}><input value={mcpStore.mcpEdit.name} autocomplete="off" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, name: event.currentTarget.value }))} /></SettingsField>
+        <SettingsField label={session.text.mcpTransport}><SelectControl value={mcpStore.mcpEdit.transport} ariaLabel={session.text.mcpTransport} options={[{ value: "stdio", label: "stdio" }, { value: "http", label: "http" }]} onChange={(value) => updateMcpEdit((draft) => ({ ...draft, transport: value as "stdio" | "http" }))} /></SettingsField>
+        <SettingsField label={session.text.mcpTimeout}><input type="number" min="1" max="3600" step="1" required value={(mcpStore.mcpEdit.timeoutMs ?? 120_000) / 1000} oninput={(event) => updateMcpEdit((draft) => ({ ...draft, timeoutMs: Number(event.currentTarget.value) * 1000 }))} /></SettingsField>
+        <SettingsField label={session.text.mcpPrefix}><input value={mcpStore.mcpEdit.toolNamePrefix} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, toolNamePrefix: event.currentTarget.value }))} /></SettingsField>
       </div>
       <div class="provider-inline-options"><div class="inline-switch-row"><span>{session.text.mcpEnabled}</span><IosSwitch checked={mcpStore.mcpEdit.enabled} ariaLabel={session.text.mcpEnabled} onCheckedChange={(enabled) => updateMcpEdit((draft) => ({ ...draft, enabled }))} /></div></div>
       {#if mcpStore.mcpEdit.transport === "stdio"}
         <div class="settings-form">
-          <label class="settings-field settings-field-wide"><span>{session.text.mcpCommand}</span><input value={mcpStore.mcpEdit.command} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, command: event.currentTarget.value }))} /></label>
-          <label class="settings-field settings-field-wide"><span>{session.text.mcpArgsReplace}</span><textarea rows="4" value={mcpStore.mcpEdit.argsDraft} placeholder={savedMcp?.argCount ? session.text.mcpPreserveConfigured.replace("{count}", String(savedMcp.argCount)) : session.text.mcpOnePerLine} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, argsDraft: event.currentTarget.value }))}></textarea>{#if savedMcp?.argCount}<label class="inline-check"><input type="checkbox" checked={Boolean(mcpStore.mcpEdit.clearArgs)} onchange={(event) => updateMcpEdit((draft) => ({ ...draft, clearArgs: event.currentTarget.checked }))} /> {session.text.mcpClearConfigured}</label>{/if}</label>
-          <label class="settings-field settings-field-wide"><span>{session.text.mcpCwdReplace}</span><input type="password" value={mcpStore.mcpEdit.cwdValue ?? ""} placeholder={savedMcp?.cwdConfigured ? session.text.channelSecretConfigured : ""} autocomplete="new-password" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, cwdValue: event.currentTarget.value }))} />{#if savedMcp?.cwdConfigured}<label class="inline-check"><input type="checkbox" checked={Boolean(mcpStore.mcpEdit.clearCwd)} onchange={(event) => updateMcpEdit((draft) => ({ ...draft, clearCwd: event.currentTarget.checked }))} /> {session.text.mcpClearConfigured}</label>{/if}</label>
-          <label class="settings-field settings-field-wide"><span>{session.text.mcpEnvReplace}</span><textarea rows="4" value={mcpStore.mcpEdit.envDraft} placeholder={session.text.mcpMapPlaceholder} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, envDraft: event.currentTarget.value }))}></textarea>{#each savedMcp?.envKeys ?? [] as key (key)}<label class="inline-check"><input type="checkbox" checked={mcpStore.mcpEdit.clearEnvKeys?.includes(key)} onchange={() => updateMcpEdit((draft) => ({ ...draft, clearEnvKeys: draft.clearEnvKeys?.includes(key) ? draft.clearEnvKeys.filter((item) => item !== key) : [...(draft.clearEnvKeys ?? []), key] }))} /> {session.text.mcpClearKey}: {key}</label>{/each}</label>
+          <SettingsField label={session.text.mcpCommand} wide><input value={mcpStore.mcpEdit.command} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, command: event.currentTarget.value }))} /></SettingsField>
+          <SettingsField label={session.text.mcpArgsReplace} wide><textarea rows="4" value={mcpStore.mcpEdit.argsDraft} placeholder={savedMcp?.argCount ? session.text.mcpPreserveConfigured.replace("{count}", String(savedMcp.argCount)) : session.text.mcpOnePerLine} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, argsDraft: event.currentTarget.value }))}></textarea>{#if savedMcp?.argCount}<label class="inline-check"><input type="checkbox" checked={Boolean(mcpStore.mcpEdit.clearArgs)} onchange={(event) => updateMcpEdit((draft) => ({ ...draft, clearArgs: event.currentTarget.checked }))} /> {session.text.mcpClearConfigured}</label>{/if}</SettingsField>
+          <SettingsField label={session.text.mcpCwdReplace} wide><input type="password" value={mcpStore.mcpEdit.cwdValue ?? ""} placeholder={savedMcp?.cwdConfigured ? session.text.channelSecretConfigured : ""} autocomplete="new-password" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, cwdValue: event.currentTarget.value }))} />{#if savedMcp?.cwdConfigured}<label class="inline-check"><input type="checkbox" checked={Boolean(mcpStore.mcpEdit.clearCwd)} onchange={(event) => updateMcpEdit((draft) => ({ ...draft, clearCwd: event.currentTarget.checked }))} /> {session.text.mcpClearConfigured}</label>{/if}</SettingsField>
+          <SettingsField label={session.text.mcpEnvReplace} wide><textarea rows="4" value={mcpStore.mcpEdit.envDraft} placeholder={session.text.mcpMapPlaceholder} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, envDraft: event.currentTarget.value }))}></textarea>{#each savedMcp?.envKeys ?? [] as key (key)}<label class="inline-check"><input type="checkbox" checked={mcpStore.mcpEdit.clearEnvKeys?.includes(key)} onchange={() => updateMcpEdit((draft) => ({ ...draft, clearEnvKeys: draft.clearEnvKeys?.includes(key) ? draft.clearEnvKeys.filter((item) => item !== key) : [...(draft.clearEnvKeys ?? []), key] }))} /> {session.text.mcpClearKey}: {key}</label>{/each}</SettingsField>
         </div>
       {:else}
         <div class="settings-form">
-          <label class="settings-field settings-field-wide"><span>{session.text.mcpUrl}</span><input value={mcpStore.mcpEdit.url} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, url: event.currentTarget.value }))} /></label>
-          <label class="settings-field"><span>{session.text.mcpAuthMode}</span><SelectControl value={mcpStore.mcpEdit.authMode ?? "headers"} ariaLabel={session.text.mcpAuthMode} options={[{ value: "headers", label: session.text.mcpAuthModeHeaders }, { value: "oauth", label: session.text.mcpAuthModeOauth }]} onChange={(value) => updateMcpEdit((draft) => ({ ...draft, authMode: value as "headers" | "oauth" }))} /></label>
+          <SettingsField label={session.text.mcpUrl} wide><input value={mcpStore.mcpEdit.url} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, url: event.currentTarget.value }))} /></SettingsField>
+          <SettingsField label={session.text.mcpAuthMode}><SelectControl value={mcpStore.mcpEdit.authMode ?? "headers"} ariaLabel={session.text.mcpAuthMode} options={[{ value: "headers", label: session.text.mcpAuthModeHeaders }, { value: "oauth", label: session.text.mcpAuthModeOauth }]} onChange={(value) => updateMcpEdit((draft) => ({ ...draft, authMode: value as "headers" | "oauth" }))} /></SettingsField>
           {#if (mcpStore.mcpEdit.authMode ?? "headers") === "oauth"}
-            <label class="settings-field settings-field-wide"><span>{session.text.mcpAuthServerMetadataUrl}</span><input value={mcpStore.mcpEdit.authServerMetadataUrl ?? ""} placeholder={session.text.mcpAuthMetadataHint} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, authServerMetadataUrl: event.currentTarget.value }))} /></label>
-            <label class="settings-field settings-field-wide"><span>{session.text.mcpClientName}</span><input value={mcpStore.mcpEdit.clientName ?? ""} placeholder="Molibot" autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, clientName: event.currentTarget.value }))} /></label>
+            <SettingsField label={session.text.mcpAuthServerMetadataUrl} wide><input value={mcpStore.mcpEdit.authServerMetadataUrl ?? ""} placeholder={session.text.mcpAuthMetadataHint} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, authServerMetadataUrl: event.currentTarget.value }))} /></SettingsField>
+            <SettingsField label={session.text.mcpClientName} wide><input value={mcpStore.mcpEdit.clientName ?? ""} placeholder="Molibot" autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, clientName: event.currentTarget.value }))} /></SettingsField>
           {:else}
-            <label class="settings-field settings-field-wide"><span>{session.text.mcpHeadersReplace}</span><textarea rows="4" value={mcpStore.mcpEdit.headerDraft} placeholder={session.text.mcpMapPlaceholder} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, headerDraft: event.currentTarget.value }))}></textarea>{#each savedMcp?.headerKeys ?? [] as key (key)}<label class="inline-check"><input type="checkbox" checked={mcpStore.mcpEdit.clearHeaderKeys?.includes(key)} onchange={() => updateMcpEdit((draft) => ({ ...draft, clearHeaderKeys: draft.clearHeaderKeys?.includes(key) ? draft.clearHeaderKeys.filter((item) => item !== key) : [...(draft.clearHeaderKeys ?? []), key] }))} /> {session.text.mcpClearKey}: {key}</label>{/each}</label>
+            <SettingsField label={session.text.mcpHeadersReplace} wide><textarea rows="4" value={mcpStore.mcpEdit.headerDraft} placeholder={session.text.mcpMapPlaceholder} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, headerDraft: event.currentTarget.value }))}></textarea>{#each savedMcp?.headerKeys ?? [] as key (key)}<label class="inline-check"><input type="checkbox" checked={mcpStore.mcpEdit.clearHeaderKeys?.includes(key)} onchange={() => updateMcpEdit((draft) => ({ ...draft, clearHeaderKeys: draft.clearHeaderKeys?.includes(key) ? draft.clearHeaderKeys.filter((item) => item !== key) : [...(draft.clearHeaderKeys ?? []), key] }))} /> {session.text.mcpClearKey}: {key}</label>{/each}</SettingsField>
           {/if}
         </div>
       {/if}
@@ -187,5 +191,5 @@
     </AlertDialog>
   {/if}
 
-  {#if actionMessage}<p class="settings-action-message" aria-live="polite">{actionMessage}</p>{/if}
+  {#if actionMessage}<SettingsActionMessage message={actionMessage} tone="success" />{/if}
 {/if}

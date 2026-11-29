@@ -21,6 +21,7 @@
   import { AGENT_TOOL_GROUPS } from "@molibot/shared/agentCapabilities";
   import { modelOptionCopy } from "../presentation";
   import avatarPresets from "virtual:agent-avatars";
+  import SettingsField from "../components/ui/SettingsField.svelte";
   let { onClose = cancelAgentEdit, backLabel }: { onClose?: () => void; backLabel?: string } = $props();
   const zh = $derived(session.locale === "zh-CN");
   let section = $state("basic");
@@ -164,20 +165,20 @@
         {/each}
       </div></fieldset>
       {/if}
-      <label class="settings-field"><span>{session.text.agentName}</span><input value={draft.name} oninput={event => updateAgentEdit(d => ({ ...d, name: event.currentTarget.value }))} /></label>
+      <SettingsField label={session.text.agentName}><input value={draft.name} oninput={event => updateAgentEdit(d => ({ ...d, name: event.currentTarget.value }))} /></SettingsField>
       <p class="agent-settings-hint">{zh ? "名称与简介用于界面展示；行为设定请在“角色与规则”中编辑。" : "Name and description appear in the interface. Configure behavior under Role and rules."}</p>
-      <label class="settings-field"><span>{session.text.agentDescription}</span><textarea rows="3" value={draft.description} oninput={event => updateAgentEdit(d => ({ ...d, description: event.currentTarget.value }))}></textarea></label>
+      <SettingsField label={session.text.agentDescription}><textarea rows="3" value={draft.description} oninput={event => updateAgentEdit(d => ({ ...d, description: event.currentTarget.value }))}></textarea></SettingsField>
     {:else if section === "role"}
       <h2>{zh ? "角色与规则" : "Role and rules"}</h2>
       {#if draft.id === "default"}<p class="agent-settings-hint">{zh ? "Momo 的 AGENTS.md 同时是所有 Agent 的共享规则；其它角色文件作为未单独配置时的默认值。技能、记忆和模型选择仍按当前 Agent 保存。" : "Momo’s AGENTS.md supplies shared rules for every Agent. Other role files provide defaults where no specific file is configured. Skills, memories and model selections remain scoped to this Agent."}</p>{/if}
       <p class="agent-settings-hint">{zh ? "这些 Markdown 文件参与当前 Agent 的系统提示词。切换文件保留草稿，点击保存后生效。" : "These Markdown files contribute to this Agent’s system prompt. Switching files keeps drafts; save to apply changes."}</p>
-      <label class="settings-field"><span>{zh ? "配置文件" : "Configuration file"}</span><SelectControl value={profileFile} options={profileOptions} ariaLabel={zh ? "配置文件" : "Configuration file"} onChange={value => profileFile = value} /></label>
+      <SettingsField label={zh ? "配置文件" : "Configuration file"}><SelectControl value={profileFile} options={profileOptions} ariaLabel={zh ? "配置文件" : "Configuration file"} onChange={value => profileFile = value} /></SettingsField>
       <p class="agent-settings-hint">{profileHint}</p>
-      <label class="settings-field"><span>{profileFile}</span><textarea rows="16" spellcheck="false" value={draft.files[profileFile] ?? ""} oninput={event => setFile(profileFile, event.currentTarget.value)}></textarea></label>
+      <SettingsField label={profileFile}><textarea rows="16" spellcheck="false" value={draft.files[profileFile] ?? ""} oninput={event => setFile(profileFile, event.currentTarget.value)}></textarea></SettingsField>
     {:else if section === "models"}
       <h2>{sections[2].label}</h2><p class="agent-settings-hint">{zh ? "未单独选择时使用通用模型配置。Provider 和模型资源在通用设置中管理。" : "Follow shared model settings unless overridden. Manage providers and model resources in general settings."}</p>
       {#each [{ key: "textModelKey", route: "text", label: session.text.agentTextModel }, { key: "sttModelKey", route: "stt", label: session.text.agentSttModel }] as field}
-        <label class="settings-field"><span>{field.label}</span><SelectControl value={draft.modelRouting[field.key as "textModelKey" | "sttModelKey"]} ariaLabel={field.label} options={[{ value: "", label: session.text.agentFollowGlobal }, ...(modelsStore.modelStates[field.route as "text" | "stt"]?.options ?? []).map(option => ({ value: option.key, label: modelOptionCopy(option).name }))]} onChange={value => updateAgentEdit(d => ({ ...d, modelRouting: { ...d.modelRouting, [field.key]: value } }))} /></label>
+        <SettingsField label={field.label}><SelectControl value={draft.modelRouting[field.key as "textModelKey" | "sttModelKey"]} ariaLabel={field.label} options={[{ value: "", label: session.text.agentFollowGlobal }, ...(modelsStore.modelStates[field.route as "text" | "stt"]?.options ?? []).map(option => ({ value: option.key, label: modelOptionCopy(option).name }))]} onChange={value => updateAgentEdit(d => ({ ...d, modelRouting: { ...d.modelRouting, [field.key]: value } }))} /></SettingsField>
       {/each}
     {:else if section === "tools"}
       <h2>{zh ? "工具能力" : "Tool capabilities"}</h2><p class="agent-settings-hint">{zh ? "开关控制这个 Agent 的直接工具调用。命令执行仍可访问网络和文件；隔离限制由通用执行权限管理。" : "Switches control this Agent’s direct tool calls. Commands can still access files and networks; isolation is managed by shared execution permissions."}</p>
@@ -204,8 +205,8 @@
       {/if}
     {:else}
       <h2>{sections[6].label}</h2>
-      <label class="settings-field"><span>{session.text.agentId}</span><input value={draft.id} disabled={!draft.isNew} pattern="[a-zA-Z0-9._-]+" required oninput={event => updateAgentEdit(d => ({ ...d, id: event.currentTarget.value }))} /></label>
-      <label class="settings-field"><span>{session.text.agentPermissionMode}</span><SelectControl value={draft.permissionMode ?? "inherit"} ariaLabel={session.text.agentPermissionMode} options={[{ value: "inherit", label: session.text.agentPermissionModeInherit }, { value: "plan", label: session.text.permissionModePlan }, { value: "manual", label: session.text.permissionModeManual }, { value: "accept_edits", label: session.text.permissionModeAcceptEdits }, { value: "auto", label: session.text.permissionModeAuto }]} onChange={value => updateAgentEdit(d => ({ ...d, permissionMode: value === "inherit" ? null : value as "plan" | "manual" | "accept_edits" | "auto" }))} /></label>
+      <SettingsField label={session.text.agentId}><input value={draft.id} disabled={!draft.isNew} pattern="[a-zA-Z0-9._-]+" required oninput={event => updateAgentEdit(d => ({ ...d, id: event.currentTarget.value }))} /></SettingsField>
+      <SettingsField label={session.text.agentPermissionMode}><SelectControl value={draft.permissionMode ?? "inherit"} ariaLabel={session.text.agentPermissionMode} options={[{ value: "inherit", label: session.text.agentPermissionModeInherit }, { value: "plan", label: session.text.permissionModePlan }, { value: "manual", label: session.text.permissionModeManual }, { value: "accept_edits", label: session.text.permissionModeAcceptEdits }, { value: "auto", label: session.text.permissionModeAuto }]} onChange={value => updateAgentEdit(d => ({ ...d, permissionMode: value === "inherit" ? null : value as "plan" | "manual" | "accept_edits" | "auto" }))} /></SettingsField>
       <SettingRow title={session.text.agentEnabled}><IosSwitch checked={draft.enabled} ariaLabel={session.text.agentEnabled} onCheckedChange={enabled => updateAgentEdit(d => ({ ...d, enabled }))} /></SettingRow>
       <SettingRow title={zh ? "在对话侧栏显示" : "Show in chat sidebar"}><IosSwitch checked={draft.id === agentsStore.agents?.defaultAgentId || draft.visible !== false} disabled={draft.id === agentsStore.agents?.defaultAgentId} ariaLabel={zh ? "在对话侧栏显示" : "Show in chat sidebar"} onCheckedChange={visible => updateAgentEdit(d => ({ ...d, visible }))} /></SettingRow>
     {/if}

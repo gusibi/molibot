@@ -3,6 +3,7 @@
   import Button from "../components/ui/Button.svelte";
   import { session } from "../stores/session.svelte";
   import { loadDesktopMemory, runDesktopMemoryAction } from "../api";
+  import SettingsField from "../components/ui/SettingsField.svelte";
   let { agentId, isNew }: { agentId: string; isNew: boolean } = $props();
   let sharedVisible = $state(false);
   let query = $state("");
@@ -43,7 +44,7 @@
 {:else if !session.serviceReady}
   <p>{session.text.memoryUnavailable}</p>
 {:else}
-  <label class="settings-field"><span>{zh ? "搜索记忆" : "Search memories"}</span><input type="search" bind:value={query} onkeydown={event => { if (event.key === "Enter") { event.preventDefault(); search = query.trim(); refresh++; } }} /></label>
+  <SettingsField label={zh ? "搜索记忆" : "Search memories"}><input type="search" bind:value={query} onkeydown={event => { if (event.key === "Enter") { event.preventDefault(); search = query.trim(); refresh++; } }} /></SettingsField>
   <Button disabled={loading} onclick={() => { search = query.trim(); refresh++; }}>{zh ? "搜索 / 刷新" : "Search / refresh"}</Button>
   {#if error}<p class="agent-settings-error" role="alert">{error}</p>
   {:else if loading}<p>{session.text.loading}</p>

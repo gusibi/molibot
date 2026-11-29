@@ -1,5 +1,6 @@
 import { test, expect } from './support/fixtures';
-import { composer, openChat, openSettings } from './support/actions';
+import { PhotonImage } from '@silvia-odwyer/photon-node';
+import { composer, expectReply, openChat, openSettings, replyTo, sendText, uniqueToken } from './support/actions';
 
 /**
  * Field-level settings round-trip through the real UI: save, leave and return,
@@ -221,4 +222,106 @@ test('a Web instance edits through the channel editor with the reduced form and 
   await openSettings(page);
   await page.getByRole('button', { name: 'Channels', exact: true }).click();
   await expect(webGroup.locator('.settings-row', { hasText: 'QA Web Space' })).toBeVisible();
+});
+
+test('the model image limit survives restart and preserves the original attachment @settings', async ({ page, instance }) => {
+  const openImageSettings = async () => {
+    await openSettings(page);
+    await page.getByRole('button', { name: 'Search & Media', exact: true }).click();
+    await page.getByRole('tab', { name: 'Image', exact: true }).click();
+    await page.getByRole('tab', { name: 'Vision', exact: true }).click();
+  };
+  const limit = page.getByRole('spinbutton', { name: 'Max size per model image (KiB)' });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+
+  await openChat(page);
+  await openImageSettings();
+  await expect(limit).toHaveValue('2560');
+  await limit.fill('4096');
+  await expect(save).toBeDisabled();
+  await limit.fill('768');
+  await save.click();
+  await expect(save).toHaveCount(0);
+  await expect(limit).toHaveValue('768');
+
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(composer(page)).toBeEnabled();
+  await page.goto('about:blank');
+  await instance.restartService();
+  await openChat(page);
+  await openImageSettings();
+  await expect(limit).toHaveValue('768');
+
+  const providerEndpoint = `${instance.endpoint}/api/desktop/providers`;
+  const setFixtureVision = async (enabled: boolean) => {
+    const updated = await page.request.patch(providerEndpoint, {
+      data: {
+        id: 'ui-test', name: 'UI Test', enabled: true, protocol: 'openai-compatible',
+        baseUrl: instance.model.url, path: '/chat/completions', defaultModel: 'fixture',
+        thinkingFormat: null,
+        models: [{
+          id: 'fixture', alias: 'UI Fixture', enabled: true,
+          tags: enabled ? ['text', 'tool', 'vision'] : ['text', 'tool'],
+          verification: enabled ? { vision: 'passed' } : {},
+          supportedRoles: ['system', 'user', 'assistant', 'tool'], contextWindow: 128000
+        }]
+      }
+    });
+    expect(updated.ok()).toBe(true);
+  };
+
+  await setFixtureVision(true);
+  try {
+    await openChat(page);
+    const width = 512;
+    const pixels = new Uint8Array(width * width * 4);
+    let seed = 1;
+    for (let index = 0; index < pixels.length; index += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      pixels[index] = seed >>> 24;
+      pixels[index + 1] = seed >>> 16;
+      pixels[index + 2] = seed >>> 8;
+      pixels[index + 3] = 255;
+    }
+    const image = new PhotonImage(pixels, width, width);
+    let original: Buffer;
+    try {
+      original = Buffer.from(image.get_bytes());
+    } finally {
+      image.free();
+    }
+    expect(original.length).toBeGreaterThan(768 * 1024);
+    await page.locator('input[type=file]').filter({ visible: false }).first().setInputFiles({
+      name: 'dense.png', mimeType: 'image/png', buffer: original
+    });
+    const prompt = `Read image ${uniqueToken()}`;
+    const answer = 'Image accepted by the model';
+    const script = replyTo(instance.model, prompt, { type: 'text', text: answer });
+    await sendText(page, prompt);
+    await expectReply(page, answer);
+
+    const message = instance.model.matched(script.name)[0].messages.findLast(message => message.role === 'user');
+    const parts = message?.content as Array<{ type: string; image_url?: { url: string } }>;
+    const url = parts.find(part => part.type === 'image_url')?.image_url?.url;
+    expect(url).toMatch(/^data:image\/(jpeg|webp);base64,/);
+    const sent = Buffer.from(url!.split(',')[1], 'base64');
+    expect(sent.length).toBeLessThanOrEqual(768 * 1024);
+    const decoded = PhotonImage.new_from_byteslice(sent);
+    try {
+      expect([decoded.get_width(), decoded.get_height()]).toEqual([width, width]);
+    } finally {
+      decoded.free();
+    }
+    const preview = page.getByRole('img', { name: 'dense.png', exact: true });
+    await expect(preview).toHaveAttribute('src', /^https?:/);
+    const stored = await page.request.get((await preview.getAttribute('src'))!);
+    expect(await stored.body()).toEqual(original);
+  } finally {
+    await setFixtureVision(false);
+  }
+
+  await openImageSettings();
+  await limit.fill('2560');
+  await save.click();
+  await expect(save).toHaveCount(0);
 });

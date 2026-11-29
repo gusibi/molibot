@@ -27,6 +27,11 @@ export interface SqlMemoryRow {
   lifecycle_state: string;
   archived_at: string | null;
   embedding?: number[] | string | null;
+  node_kind?: string | null;
+  verification_status?: string | null;
+  evidence_summary?: string | null;
+  links_json?: string | null;
+  last_dreamed_at?: string | null;
 }
 
 export const SQLITE_SCHEMA_SQL = `
@@ -54,7 +59,12 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
   conflict_flag INTEGER NOT NULL DEFAULT 0,
   lifecycle_state TEXT NOT NULL DEFAULT 'active',
   archived_at TEXT,
-  embedding TEXT
+  embedding TEXT,
+  node_kind TEXT NOT NULL DEFAULT 'atomic',
+  verification_status TEXT NOT NULL DEFAULT 'unverified',
+  evidence_summary TEXT,
+  links_json TEXT,
+  last_dreamed_at TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_nodes_user_path_version
@@ -106,12 +116,22 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
   conflict_flag BOOLEAN NOT NULL DEFAULT FALSE,
   lifecycle_state TEXT NOT NULL DEFAULT 'active',
   archived_at TIMESTAMPTZ,
-  embedding VECTOR(${embeddingDim})
+  embedding VECTOR(${embeddingDim}),
+  node_kind TEXT NOT NULL DEFAULT 'atomic',
+  verification_status TEXT NOT NULL DEFAULT 'unverified',
+  evidence_summary TEXT,
+  links_json TEXT,
+  last_dreamed_at TIMESTAMPTZ
 );
 
 ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS lifecycle_state TEXT NOT NULL DEFAULT 'active';
 ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS injection_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS last_injected_at TIMESTAMPTZ;
+ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS node_kind TEXT NOT NULL DEFAULT 'atomic';
+ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'unverified';
+ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS evidence_summary TEXT;
+ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS links_json TEXT;
+ALTER TABLE memory_nodes ADD COLUMN IF NOT EXISTS last_dreamed_at TIMESTAMPTZ;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_nodes_user_path_version
   ON memory_nodes(user_id, path, version);
@@ -147,9 +167,10 @@ export const SQLITE_UPSERT_SQL = `
 INSERT INTO memory_nodes (
   id, user_id, path, domain, memory_type, subject, l0_title, l1_summary, l2_detail,
   confidence, importance, utility, access_count, injection_count, created_at, updated_at,
-  last_accessed_at, last_injected_at, version, supersedes, conflict_flag, lifecycle_state, archived_at, embedding
+  last_accessed_at, last_injected_at, version, supersedes, conflict_flag, lifecycle_state, archived_at, embedding,
+  node_kind, verification_status, evidence_summary, links_json, last_dreamed_at
 ) VALUES (
-  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 ON CONFLICT(id) DO UPDATE SET
   user_id = excluded.user_id,
@@ -173,18 +194,25 @@ ON CONFLICT(id) DO UPDATE SET
   conflict_flag = excluded.conflict_flag,
   lifecycle_state = excluded.lifecycle_state,
   archived_at = excluded.archived_at,
-  embedding = excluded.embedding;
+  embedding = excluded.embedding,
+  node_kind = excluded.node_kind,
+  verification_status = excluded.verification_status,
+  evidence_summary = excluded.evidence_summary,
+  links_json = excluded.links_json,
+  last_dreamed_at = excluded.last_dreamed_at;
 `.trim();
 
 export const PGVECTOR_UPSERT_SQL = `
 INSERT INTO memory_nodes (
   id, user_id, path, domain, memory_type, subject, l0_title, l1_summary, l2_detail,
   confidence, importance, utility, access_count, injection_count, created_at, updated_at,
-  last_accessed_at, last_injected_at, version, supersedes, conflict_flag, lifecycle_state, archived_at, embedding
+  last_accessed_at, last_injected_at, version, supersedes, conflict_flag, lifecycle_state, archived_at, embedding,
+  node_kind, verification_status, evidence_summary, links_json, last_dreamed_at
 ) VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8, $9,
   $10, $11, $12, $13, $14, $15, $16,
-  $17, $18, $19, $20, $21, $22, $23, $24
+  $17, $18, $19, $20, $21, $22, $23, $24,
+  $25, $26, $27, $28, $29
 )
 ON CONFLICT(id) DO UPDATE SET
   user_id = excluded.user_id,
@@ -208,13 +236,19 @@ ON CONFLICT(id) DO UPDATE SET
   conflict_flag = excluded.conflict_flag,
   lifecycle_state = excluded.lifecycle_state,
   archived_at = excluded.archived_at,
-  embedding = excluded.embedding;
+  embedding = excluded.embedding,
+  node_kind = excluded.node_kind,
+  verification_status = excluded.verification_status,
+  evidence_summary = excluded.evidence_summary,
+  links_json = excluded.links_json,
+  last_dreamed_at = excluded.last_dreamed_at;
 `.trim();
 
 export const PGVECTOR_SEARCH_SQL = `
 SELECT id, user_id, path, domain, memory_type, subject, l0_title, l1_summary, l2_detail,
        confidence, importance, utility, access_count, injection_count, created_at, updated_at, last_accessed_at, last_injected_at,
        version, supersedes, conflict_flag, lifecycle_state, archived_at,
+       node_kind, verification_status, evidence_summary, links_json, last_dreamed_at,
        1 - (embedding <=> $2::vector) AS similarity
 FROM memory_nodes
 WHERE user_id = $1
@@ -255,6 +289,11 @@ export interface SqlNodeLike {
   lifecycleState: "active" | "disputed" | "dormant" | "archived";
   archivedAt?: string;
   embedding?: number[];
+  nodeKind?: "atomic" | "topic";
+  verificationStatus?: "unverified" | "confirmed" | "disputed";
+  evidenceSummary?: string;
+  links?: string[];
+  lastDreamedAt?: string;
 }
 
 export function toSqliteUpsertParams(node: SqlNodeLike): unknown[] {
@@ -283,6 +322,11 @@ export function toSqliteUpsertParams(node: SqlNodeLike): unknown[] {
     node.archivedAt ? "archived" : (node.lifecycleState ?? "active"),
     node.archivedAt ?? null,
     node.embedding ? JSON.stringify(node.embedding) : null,
+    node.nodeKind ?? (node.memoryType === "topic" ? "topic" : "atomic"),
+    node.verificationStatus ?? "unverified",
+    node.evidenceSummary ?? null,
+    node.links && node.links.length > 0 ? JSON.stringify(node.links) : null,
+    node.lastDreamedAt ?? null,
   ];
 }
 
@@ -312,5 +356,10 @@ export function toPgvectorUpsertParams(node: SqlNodeLike): unknown[] {
     node.archivedAt ? "archived" : (node.lifecycleState ?? "active"),
     node.archivedAt ?? null,
     node.embedding ?? null,
+    node.nodeKind ?? (node.memoryType === "topic" ? "topic" : "atomic"),
+    node.verificationStatus ?? "unverified",
+    node.evidenceSummary ?? null,
+    node.links && node.links.length > 0 ? JSON.stringify(node.links) : null,
+    node.lastDreamedAt ?? null,
   ];
 }

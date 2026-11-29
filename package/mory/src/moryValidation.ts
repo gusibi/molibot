@@ -119,6 +119,17 @@ export function validateCanonicalMemory(
     return { ok: false, issues };
   }
 
+  const detailRaw = toStringSafe(raw.detail);
+  const nodeKindRaw = toStringSafe(raw.nodeKind);
+  const verificationRaw = toStringSafe(raw.verificationStatus);
+  const evidenceRaw = toStringSafe(raw.evidenceSummary);
+  const linksRaw = Array.isArray(raw.links)
+    ? raw.links
+        .map((item) => toStringSafe(item))
+        .filter(Boolean)
+        .map((item) => normalizeMoryPath(item))
+    : undefined;
+
   const memory: CanonicalMemory = {
     path,
     domain: domainRaw || undefined,
@@ -130,6 +141,14 @@ export function validateCanonicalMemory(
     source: options.source,
     observedAt: options.observedAt,
     title: toStringSafe(raw.title) || undefined,
+    detail: detailRaw || undefined,
+    nodeKind: nodeKindRaw === "topic" || type === "topic" ? "topic" : "atomic",
+    verificationStatus:
+      verificationRaw === "confirmed" || verificationRaw === "disputed"
+        ? verificationRaw
+        : "unverified",
+    evidenceSummary: evidenceRaw || undefined,
+    links: linksRaw && linksRaw.length > 0 ? [...new Set(linksRaw)] : undefined,
     importance:
       typeof raw.importance === "number" ? clamp01(raw.importance as number) : undefined,
     utility: typeof raw.utility === "number" ? clamp01(raw.utility as number) : undefined,

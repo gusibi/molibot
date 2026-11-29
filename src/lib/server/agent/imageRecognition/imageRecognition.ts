@@ -1,3 +1,4 @@
+import { prepareImageForModel } from "./modelImageInput.js";
 import type { AssistantMessage, ImageContent, Usage } from "@earendil-works/pi-ai";
 import type {
   ImageRecognitionEngineSettings,
@@ -188,6 +189,7 @@ export async function recognizeImage(options: {
   const prompt = String(options.prompt ?? "").trim() || DEFAULT_PROMPT;
   const label = String(options.label ?? "image").trim() || "image";
   const runEngine = options.runEngine ?? createModelImageRecognitionEngine();
+  const image = prepareImageForModel(options.image, config.maxImageSizeKiB * 1024);
   const attempts: ImageRecognitionAttempt[] = [];
 
   for (const engineId of engineIds) {
@@ -201,7 +203,7 @@ export async function recognizeImage(options: {
         settings: options.settings,
         engineId,
         engine,
-        image: options.image,
+        image,
         prompt,
         label,
         signal: options.signal

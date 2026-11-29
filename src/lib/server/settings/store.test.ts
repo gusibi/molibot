@@ -461,6 +461,7 @@ test("image recognition settings survive save to a fresh store load", () => {
   try {
     const imageRecognition = {
       enabled: true,
+      maxImageSizeKiB: 2048,
       defaultEngine: "vision-b",
       engineOrder: ["vision-b", "vision-a"],
       engines: {

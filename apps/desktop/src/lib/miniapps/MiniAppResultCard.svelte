@@ -18,11 +18,11 @@
   let {
     card,
     openLabel,
-    onOpenLink
+    onOpenLink = null
   }: {
     card: DesktopMiniAppResultCard;
     openLabel: string;
-    onOpenLink: (link: string) => void;
+    onOpenLink?: ((link: string) => void) | null;
   } = $props();
 </script>
 
@@ -51,7 +51,7 @@
     </dl>
   {/if}
 
-  {#if card.link}
+  {#if card.link && onOpenLink}
     {@const link = card.link}
     <button type="button" class="miniapp-card-link" onclick={() => onOpenLink(link)}>
       <span>{openLabel}</span>

@@ -54,7 +54,9 @@ const LOCAL_READ_TOOLS = new Set([
   "conversationSearch",
   "toolSearch",
   "skillSearch",
-  "recall_memory"
+  "recall_memory",
+  "read_memory",
+  "list_memory_index"
 ]);
 
 export const READ_ONLY_TOOL_NAMES = new Set([...LOCAL_READ_TOOLS].filter(name => name !== "toolSearch"));

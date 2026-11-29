@@ -51,6 +51,6 @@ test("legacy deep links resolve to merged settings tabs or promoted workspaces",
   assert.deepEqual(resolveSettingsTarget("logs"), { kind: "settings", section: "observability", tab: "logs" });
   assert.deepEqual(resolveSettingsTarget("diagnostics"), { kind: "settings", section: "system", tab: "diagnostics" });
   assert.deepEqual(resolveSettingsTarget("runtimeEnv"), { kind: "settings", section: "system", tab: "service" });
-  assert.deepEqual(resolveSettingsTarget("memory"), { kind: "workspace", pane: "memory" });
+  assert.deepEqual(resolveSettingsTarget("memory"), { kind: "settings", section: "memory" });
   assert.deepEqual(resolveSettingsTarget("skills"), { kind: "workspace", pane: "skills", openSettings: true });
 });

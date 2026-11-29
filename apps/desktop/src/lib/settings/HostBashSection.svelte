@@ -6,7 +6,6 @@
   import Hashtag from "reicon-svelte/icons/Hashtag";
   import History from "reicon-svelte/icons/History";
   import Hourglass from "reicon-svelte/icons/Hourglass";
-  import Refresh from "reicon-svelte/icons/Refresh";
   import ShieldCheck from "reicon-svelte/icons/ShieldCheck";
   import Trash from "reicon-svelte/icons/Trash";
   import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
@@ -14,6 +13,7 @@
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SearchField from "../components/ui/SearchField.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
@@ -258,24 +258,15 @@
       {#if hostBashStore.activeTab !== "all"}
         <button
           type="button"
-          class="secondary-button host-bash-clear-tab-btn"
+          class="tertiary-button compact-button"
           title={session.text.hostBashTabAll}
           onclick={() => (hostBashStore.activeTab = "all")}
         >
-          <X size={14} aria-hidden="true" />
-          <span>{session.text.hostBashTabAll}</span>
+          {session.text.hostBashTabAll}
         </button>
       {/if}
 
-      <button
-        type="button"
-        class="secondary-button host-bash-refresh-btn"
-        title={session.text.hostBashRefresh}
-        aria-label={session.text.hostBashRefresh}
-        onclick={() => void refreshHostBash()}
-      >
-        <Refresh size={16} aria-hidden="true" />
-      </button>
+      <RefreshButton label={session.text.hostBashRefresh} loading={hostBashStore.loading} onclick={() => void refreshHostBash()} />
     </div>
 
     <!-- Resolution feedback: the row disappears on success, so say what happened. -->
@@ -283,8 +274,8 @@
       <div class="settings-card host-bash-resolved-card" role="status">
         <CheckCircle size={16} aria-hidden="true" />
         <p>{session.text.hostBashResolved}</p>
-        <button type="button" class="host-bash-action-btn" aria-label={session.text.dialogClose} onclick={() => (resolvedNotice = "")}>
-          <X size={14} aria-hidden="true" />
+        <button type="button" class="icon-button compact-button" aria-label={session.text.dialogClose} title={session.text.dialogClose} onclick={() => (resolvedNotice = "")}>
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
     {/if}
@@ -340,30 +331,27 @@
                 <div class="host-bash-row-actions">
                   <button
                     type="button"
-                    class="primary-button host-bash-resolve-btn"
+                    class="primary-button compact-button"
                     disabled={hostBashStore.resolvingId === item.id}
                     onclick={() => void handleResolve(item, "approve_once")}
                   >
-                    <CheckCircle size={14} aria-hidden="true" />
-                    <span>{session.text.hostBashApproveOnceAction}</span>
+                    {session.text.hostBashApproveOnceAction}
                   </button>
                   <button
                     type="button"
-                    class="secondary-button host-bash-resolve-btn"
+                    class="secondary-button compact-button"
                     disabled={hostBashStore.resolvingId === item.id}
                     onclick={() => void handleResolve(item, "approve_persistent")}
                   >
-                    <ShieldCheck size={14} aria-hidden="true" />
-                    <span>{session.text.hostBashApprovePersistentAction}</span>
+                    {session.text.hostBashApprovePersistentAction}
                   </button>
                   <button
                     type="button"
-                    class="secondary-button danger-action host-bash-resolve-btn"
+                    class="secondary-button compact-button danger-action"
                     disabled={hostBashStore.resolvingId === item.id}
                     onclick={() => void handleResolve(item, "reject")}
                   >
-                    <X size={14} aria-hidden="true" />
-                    <span>{session.text.hostBashRejectAction}</span>
+                    {session.text.hostBashRejectAction}
                   </button>
                 </div>
               </div>
@@ -434,13 +422,13 @@
                   />
                   <button
                     type="button"
-                    class="host-bash-action-btn danger"
+                    class="icon-button compact-button danger-action"
                     title={session.text.hostBashDeleteWhitelist}
                     aria-label={session.text.hostBashDeleteWhitelist}
                     disabled={hostBashStore.deletingId === item.id}
                     onclick={() => (deletingWhitelistItem = item)}
                   >
-                    <Trash size={14} aria-hidden="true" />
+                    <Trash size={16} aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -503,13 +491,13 @@
                 <div class="host-bash-row-actions">
                   <button
                     type="button"
-                    class="host-bash-action-btn danger"
+                    class="icon-button compact-button danger-action"
                     title={session.text.hostBashDeleteHistory}
                     aria-label={session.text.hostBashDeleteHistory}
                     disabled={hostBashStore.deletingId === item.id}
                     onclick={() => (deletingHistoryItem = item)}
                   >
-                    <Trash size={14} aria-hidden="true" />
+                    <Trash size={16} aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -685,27 +673,6 @@
     padding: 0 8px 0 10px;
   }
 
-  .host-bash-clear-tab-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 32px;
-    padding: 0 10px;
-    border-radius: var(--radius-small);
-    font-size: var(--fs-meta);
-    color: var(--label-secondary);
-  }
-
-  .host-bash-refresh-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    border-radius: var(--radius-small);
-  }
-
   .host-bash-group {
     display: flex;
     flex-direction: column;
@@ -757,13 +724,6 @@
     justify-content: space-between;
     gap: 12px;
     padding: 12px 16px;
-  }
-
-  .host-bash-resolve-btn {
-    height: 28px;
-    padding: 0 10px;
-    font-size: var(--fs-meta);
-    gap: 4px;
   }
 
   .host-bash-resolved-card {
@@ -913,33 +873,8 @@
   .host-bash-row-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-shrink: 0;
     padding-top: 2px;
-  }
-
-  .host-bash-action-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-small);
-    background: transparent;
-    color: var(--label-tertiary);
-    cursor: pointer;
-    transition: color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
-  }
-
-  .host-bash-action-btn.danger:hover:not(:disabled) {
-    color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-  }
-
-  .host-bash-action-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
   }
 </style>

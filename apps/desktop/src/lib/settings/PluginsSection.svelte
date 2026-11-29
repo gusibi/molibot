@@ -27,6 +27,7 @@
     type DesktopCorePluginId,
     type DesktopCorePluginItem
   } from "../api";
+  import SettingsField from "../components/ui/SettingsField.svelte";
 
   type ManagedPlugin = {
     id: string;
@@ -535,16 +536,16 @@
               {@const labelText = field.label[localeKey] || field.label.zh}
               {@const descText = field.description ? (field.description[localeKey] || field.description.zh) : ""}
               {@const isConfigured = Boolean(contractDetail.secretsPresence?.[field.key]?.present)}
-              <label class="settings-field settings-field-wide"><span>{labelText}</span>{#if descText}<small>{descText}</small>{/if}
+              <SettingsField label={labelText} wide>{#if descText}<small>{descText}</small>{/if}
                 {#if field.secret}
                   <span class="plugin-secret-control"><input type="password" autocomplete="new-password" spellcheck="false" placeholder={isConfigured ? copy.configuredSecret : (field.placeholder || "")} value={secretReplacements[field.key] ?? ""} oninput={(event) => { const value = event.currentTarget.value; secretReplacements = { ...secretReplacements, [field.key]: value }; if (value) { const next = new Set(secretClears); next.delete(field.key); secretClears = next; } }} />{#if isConfigured}<button class="secondary-button danger-action" type="button" onclick={() => { const next = new Set(secretClears); next.add(field.key); secretClears = next; secretReplacements = { ...secretReplacements, [field.key]: "" }; }}>{copy.clearSecret}</button>{/if}</span>
                 {:else}<input autocomplete="off" aria-label={labelText} placeholder={field.placeholder || ""} value={String(formValues[field.key] ?? "")} oninput={(event) => formValues = { ...formValues, [field.key]: event.currentTarget.value }} />{/if}
-              </label>
+              </SettingsField>
             {/each}
           {:else if contractDetail.schema?.properties}
             {#each Object.entries(contractDetail.schema.properties as Record<string, any>) as [propKey, propDef] (propKey)}
               {#if propDef.type === "boolean"}<SettingRow title={propDef.title || propKey} description={propDef.description || ""}><IosSwitch checked={Boolean(formValues[propKey])} ariaLabel={propDef.title || propKey} onCheckedChange={(value) => formValues = { ...formValues, [propKey]: value }} /></SettingRow>
-              {:else}<label class="settings-field settings-field-wide"><span>{propDef.title || propKey}</span>{#if propDef.description}<small>{propDef.description}</small>{/if}<input type={propDef.type === "number" ? "number" : "text"} autocomplete="off" value={String(formValues[propKey] ?? "")} oninput={(event) => formValues = { ...formValues, [propKey]: propDef.type === "number" ? Number(event.currentTarget.value) : event.currentTarget.value }} /></label>{/if}
+              {:else}<SettingsField label={propDef.title || propKey} wide>{#if propDef.description}<small>{propDef.description}</small>{/if}<input type={propDef.type === "number" ? "number" : "text"} autocomplete="off" value={String(formValues[propKey] ?? "")} oninput={(event) => formValues = { ...formValues, [propKey]: propDef.type === "number" ? Number(event.currentTarget.value) : event.currentTarget.value }} /></SettingsField>{/if}
             {/each}
           {/if}
         </SettingGroup>

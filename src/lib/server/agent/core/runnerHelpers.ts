@@ -14,6 +14,8 @@ import {
   getCustomModelRoles
 } from "$lib/server/agent/routing/modelRouting.js";
 import { hasPiProviderAuth } from "$lib/server/providers/piRuntime.js";
+import { imagePayloadLimitError, prepareImageForModel } from "$lib/server/agent/imageRecognition/modelImageInput.js";
+import { sanitizeMiniAppResultCard, type MiniAppResultCard } from "$lib/shared/miniappCard.js";
 
 export function envVarForProvider(provider: string): string | null {
   switch (provider) {
@@ -372,6 +374,51 @@ function replaceImagesWithPlaceholder(message: unknown, placeholder: string): un
   return replaced ? { ...row, content: nextContent } : message;
 }
 
+type ModelImagePart = Parameters<typeof prepareImageForModel>[0];
+
+function currentInputIndex(messages: AgentMessage[]): number {
+  return messages.findLastIndex((message) =>
+    message?.role === "user" && stripTransientRuntimeNoticesFromMessages([message]).length > 0);
+}
+
+export function prepareCurrentInputImages<T extends { messages: AgentMessage[] }>(
+  context: T,
+  estimatedBytes: number,
+  maxImageBytes: number,
+  maxRequestBytes = DEFAULT_MAX_REQUEST_PAYLOAD_BYTES
+): T {
+  const currentTurn = currentInputIndex(context.messages);
+  const message = context.messages[currentTurn];
+  if (message?.role !== "user" || !Array.isArray(message.content)) return context;
+
+  const images = message.content.filter((part): part is ModelImagePart => part.type === "image");
+  if (!images.length) return context;
+  const encodedImageBytes = images.reduce((total, image) => total + image.data.length, 0);
+  // Reserve space for provider-specific JSON fields, tool wrappers, and escaping.
+  const remainingEncodedBytes = Math.max(0, maxRequestBytes - 128 * 1024 - (estimatedBytes - encodedImageBytes));
+  const largestFirst = images.toSorted((a, b) => b.data.length - a.data.length);
+  const prepared = new Map<ModelImagePart, ModelImagePart>();
+  let bytesToRecover = Math.max(0, encodedImageBytes - remainingEncodedBytes);
+
+  for (const image of largestFirst) {
+    const preferredBytes = bytesToRecover
+      ? Math.min(maxImageBytes, Math.floor(Math.max(0, image.data.length - bytesToRecover) / 4) * 3)
+      : maxImageBytes;
+    const next = prepareImageForModel(image, maxImageBytes, preferredBytes);
+    if (next !== image) prepared.set(image, next);
+    bytesToRecover = Math.max(0, bytesToRecover - (image.data.length - next.data.length));
+  }
+  if (bytesToRecover > 0) throw imagePayloadLimitError();
+  if (!prepared.size) return context;
+
+  const messages = [...context.messages];
+  messages[currentTurn] = {
+    ...message,
+    content: message.content.map((part) => part.type === "image" ? prepared.get(part) ?? part : part)
+  };
+  return { ...context, messages };
+}
+
 /** Trim historical images in the provider copy and retain the current turn's input. */
 export function enforceContextPayloadByteBudget(
   context: any,
@@ -384,8 +431,7 @@ export function enforceContextPayloadByteBudget(
   let estimatedBytes = Buffer.byteLength(JSON.stringify(context), "utf8");
   if (estimatedBytes <= maxBytes) return { context, strippedImageMessages: 0, estimatedBytes };
 
-  const currentTurn = context.messages.findLastIndex((message: AgentMessage | null) =>
-    message?.role === "user" && stripTransientRuntimeNoticesFromMessages([message]).length > 0);
+  const currentTurn = currentInputIndex(context.messages);
   const nextMessages = [...context.messages];
   let strippedImageMessages = 0;
   for (let index = 0; index < currentTurn && estimatedBytes > maxBytes; index += 1) {
@@ -551,6 +597,28 @@ export function extractHostBashApprovalPrompt(result: unknown): HostBashApproval
   const prompt = (details as { hostBashApproval?: unknown }).hostBashApproval;
   if (!prompt || typeof prompt !== "object") return undefined;
   return prompt as HostBashApprovalPrompt;
+}
+
+/**
+ * Extracts a sanitized Mini App shortcut card from a successful Mini App tool
+ * result, accepting both direct `details` and persisted `molibotExecution.details`.
+ */
+export function extractMiniAppResultCard(isError: boolean, result: unknown): MiniAppResultCard | undefined {
+  if (isError || !result || typeof result !== "object") return undefined;
+  const outer = (result as { details?: unknown }).details;
+  if (!outer || typeof outer !== "object") return undefined;
+  const record = outer as Record<string, unknown>;
+  const nested = record.molibotExecution && typeof record.molibotExecution === "object"
+    ? (record.molibotExecution as { details?: unknown }).details
+    : undefined;
+  const details = record.card !== undefined
+    ? record
+    : nested && typeof nested === "object"
+      ? nested as Record<string, unknown>
+      : record;
+  const appId = typeof details.appId === "string" ? details.appId.trim() : "";
+  if (!appId) return undefined;
+  return sanitizeMiniAppResultCard(details.card, appId) ?? undefined;
 }
 
 export function mapUnsupportedDeveloperRole(

@@ -35,6 +35,8 @@
     toggleChannelSecretClear,
     updateChannelEdit
   } from "../stores/channels.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   let query = $state("");
   let status = $state<"all" | "enabled" | "disabled">("all");
@@ -177,20 +179,20 @@
       <div class="entity-editor-body">
       <div class="provider-editor-toolbar"><strong>{session.text.channelBasicsSection}</strong></div>
       <div class="settings-form">
-        <label class="settings-field"><span>{session.text.channelInstanceId}</span><input value={channelsStore.channelEdit.id} disabled={!channelsStore.channelEdit.isNew} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, id: (event.currentTarget as HTMLInputElement).value }))} /></label>
-        <label class="settings-field"><span>{session.text.channelInstanceName}</span><input value={channelsStore.channelEdit.name} autocomplete="off" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, name: (event.currentTarget as HTMLInputElement).value }))} /></label>
-        <label class="settings-field"><span>{session.text.channelLinkedAgent}</span><SelectControl value={channelsStore.channelEdit.agentId} ariaLabel={session.text.channelLinkedAgent} options={agentsStore.agents?.items.filter((agent) => agent.enabled).map((agent) => ({ value: agent.id, label: agent.name })) ?? []} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, agentId: value }))} /></label>
-        <label class="settings-field"><span>{session.text.channelPermissionMode}</span><SelectControl value={channelsStore.channelEdit.permissionMode ?? "inherit"} ariaLabel={session.text.channelPermissionMode} options={[{ value: "inherit", label: session.text.agentPermissionModeInherit }, { value: "plan", label: session.text.permissionModePlan }, { value: "manual", label: session.text.permissionModeManual }, { value: "accept_edits", label: session.text.permissionModeAcceptEdits }, { value: "auto", label: session.text.permissionModeAuto }]} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, permissionMode: value === "inherit" ? null : value as "plan" | "manual" | "accept_edits" | "auto" }))} /></label>
-        {#if !editingWeb}<label class="settings-field settings-field-wide"><span>{session.text.channelAllowedChatIds}</span><textarea rows="3" value={channelsStore.channelEdit.allowedChatIds.join("\n")} placeholder={session.text.channelAllowedChatHint} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, allowedChatIds: (event.currentTarget as HTMLTextAreaElement).value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean) }))}></textarea></label>{/if}
+        <SettingsField label={session.text.channelInstanceId}><input value={channelsStore.channelEdit.id} disabled={!channelsStore.channelEdit.isNew} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, id: (event.currentTarget as HTMLInputElement).value }))} /></SettingsField>
+        <SettingsField label={session.text.channelInstanceName}><input value={channelsStore.channelEdit.name} autocomplete="off" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, name: (event.currentTarget as HTMLInputElement).value }))} /></SettingsField>
+        <SettingsField label={session.text.channelLinkedAgent}><SelectControl value={channelsStore.channelEdit.agentId} ariaLabel={session.text.channelLinkedAgent} options={agentsStore.agents?.items.filter((agent) => agent.enabled).map((agent) => ({ value: agent.id, label: agent.name })) ?? []} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, agentId: value }))} /></SettingsField>
+        <SettingsField label={session.text.channelPermissionMode}><SelectControl value={channelsStore.channelEdit.permissionMode ?? "inherit"} ariaLabel={session.text.channelPermissionMode} options={[{ value: "inherit", label: session.text.agentPermissionModeInherit }, { value: "plan", label: session.text.permissionModePlan }, { value: "manual", label: session.text.permissionModeManual }, { value: "accept_edits", label: session.text.permissionModeAcceptEdits }, { value: "auto", label: session.text.permissionModeAuto }]} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, permissionMode: value === "inherit" ? null : value as "plan" | "manual" | "accept_edits" | "auto" }))} /></SettingsField>
+        {#if !editingWeb}<SettingsField label={session.text.channelAllowedChatIds} wide><textarea rows="3" value={channelsStore.channelEdit.allowedChatIds.join("\n")} placeholder={session.text.channelAllowedChatHint} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, allowedChatIds: (event.currentTarget as HTMLTextAreaElement).value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean) }))}></textarea></SettingsField>{/if}
       </div>
       <div class="provider-inline-options"><div class="inline-switch-row"><span>{session.text.channelEnabled}</span><IosSwitch checked={channelsStore.channelEdit.enabled} ariaLabel={session.text.channelEnabled} onCheckedChange={(checked) => updateChannelEdit((draft) => ({ ...draft, enabled: checked }))} /></div></div>
       {#if !editingWeb}
       <div class="provider-editor-toolbar"><strong>{session.text.channelDisplaySection}</strong></div>
       <div class="settings-form">
-        <label class="settings-field"><span>{session.text.systemToolProgress}</span><SelectControl value={channelsStore.channelEdit.display.toolProgress ?? "inherit"} ariaLabel={session.text.systemToolProgress} options={toolProgressOptions} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, toolProgress: value === "inherit" ? undefined : value as DesktopChannelDisplaySettings["toolProgress"] } }))} /></label>
-        <label class="settings-field"><span>{session.text.systemReasoning}</span><SelectControl value={channelsStore.channelEdit.display.showReasoning ?? "inherit"} ariaLabel={session.text.systemReasoning} options={showReasoningOptions} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, showReasoning: value === "inherit" ? undefined : value as DesktopChannelDisplaySettings["showReasoning"] } }))} /></label>
-        <label class="settings-field"><span>{session.text.systemRunLogNotice}</span><SelectControl value={channelsStore.channelEdit.display.runLogNotice === undefined ? "inherit" : channelsStore.channelEdit.display.runLogNotice ? "on" : "off"} ariaLabel={session.text.systemRunLogNotice} options={runLogNoticeOptions} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, runLogNotice: value === "inherit" ? undefined : value === "on" } }))} /></label>
-        <label class="settings-field"><span>{session.text.systemNotifyInterval}</span><input type="number" min="0" step="1" value={channelsStore.channelEdit.display.gatewayNotifyInterval ?? ""} placeholder={String(globalDisplay.gatewayNotifyInterval ?? 0)} aria-label={session.text.systemNotifyInterval} oninput={(event) => { const raw = (event.currentTarget as HTMLInputElement).value.trim(); updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, gatewayNotifyInterval: raw === "" ? undefined : Number(raw) } })); }} /><small>{session.text.channelNotifyEmptyHint}</small></label>
+        <SettingsField label={session.text.systemToolProgress}><SelectControl value={channelsStore.channelEdit.display.toolProgress ?? "inherit"} ariaLabel={session.text.systemToolProgress} options={toolProgressOptions} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, toolProgress: value === "inherit" ? undefined : value as DesktopChannelDisplaySettings["toolProgress"] } }))} /></SettingsField>
+        <SettingsField label={session.text.systemReasoning}><SelectControl value={channelsStore.channelEdit.display.showReasoning ?? "inherit"} ariaLabel={session.text.systemReasoning} options={showReasoningOptions} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, showReasoning: value === "inherit" ? undefined : value as DesktopChannelDisplaySettings["showReasoning"] } }))} /></SettingsField>
+        <SettingsField label={session.text.systemRunLogNotice}><SelectControl value={channelsStore.channelEdit.display.runLogNotice === undefined ? "inherit" : channelsStore.channelEdit.display.runLogNotice ? "on" : "off"} ariaLabel={session.text.systemRunLogNotice} options={runLogNoticeOptions} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, runLogNotice: value === "inherit" ? undefined : value === "on" } }))} /></SettingsField>
+        <SettingsField label={session.text.systemNotifyInterval}><input type="number" min="0" step="1" value={channelsStore.channelEdit.display.gatewayNotifyInterval ?? ""} placeholder={String(globalDisplay.gatewayNotifyInterval ?? 0)} aria-label={session.text.systemNotifyInterval} oninput={(event) => { const raw = (event.currentTarget as HTMLInputElement).value.trim(); updateChannelEdit((draft) => ({ ...draft, display: { ...draft.display, gatewayNotifyInterval: raw === "" ? undefined : Number(raw) } })); }} /><small>{session.text.channelNotifyEmptyHint}</small></SettingsField>
       </div>
       <section class="channel-compaction-card" data-enabled={channelsStore.channelEdit.idleCompaction.enabled ? "true" : "false"} aria-label={session.text.channelIdleCompactionSection}>
         <header class="channel-compaction-head">
@@ -330,37 +332,36 @@
       <div class="settings-form">
         {#each CHANNEL_FIELD_CONFIG[channelsStore.channelEdit.channel].visible as key (key)}
           {#if key === "streamOutput"}
-            <label class="settings-field"><span>{session.text.channelStreamOutput}</span><SelectControl value={channelsStore.channelEdit.fields[key] ?? "true"} ariaLabel={session.text.channelStreamOutput} options={[{ value: "true", label: session.text.yes }, { value: "false", label: session.text.no }]} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, fields: { ...draft.fields, [key]: value } }))} /></label>
+            <SettingsField label={session.text.channelStreamOutput}><SelectControl value={channelsStore.channelEdit.fields[key] ?? "true"} ariaLabel={session.text.channelStreamOutput} options={[{ value: "true", label: session.text.yes }, { value: "false", label: session.text.no }]} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, fields: { ...draft.fields, [key]: value } }))} /></SettingsField>
           {:else}
-            <label class="settings-field"><span>{key === "appId" ? session.text.channelAppId : session.text.channelBaseUrl}</span><input value={channelsStore.channelEdit.fields[key] ?? ""} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, fields: { ...draft.fields, [key]: (event.currentTarget as HTMLInputElement).value } }))} /></label>
+            <SettingsField label={key === "appId" ? session.text.channelAppId : session.text.channelBaseUrl}><input value={channelsStore.channelEdit.fields[key] ?? ""} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, fields: { ...draft.fields, [key]: (event.currentTarget as HTMLInputElement).value } }))} /></SettingsField>
           {/if}
         {/each}
         {#each CHANNEL_FIELD_CONFIG[channelsStore.channelEdit.channel].secret as key (key)}
-          <label class="settings-field">
-            <span>{key === "token" ? session.text.channelToken : key === "appSecret" ? session.text.channelAppSecret : key === "verificationToken" ? session.text.channelVerificationToken : key === "encryptKey" ? session.text.channelEncryptKey : session.text.channelClientSecret}</span>
+          <SettingsField label={key === "token" ? session.text.channelToken : key === "appSecret" ? session.text.channelAppSecret : key === "verificationToken" ? session.text.channelVerificationToken : key === "encryptKey" ? session.text.channelEncryptKey : session.text.channelClientSecret}>
             <input type="password" value={channelsStore.channelEdit.secretValues?.[key] ?? ""} placeholder={savedInstance?.configuredSecrets.includes(key) ? session.text.channelSecretConfigured : ""} autocomplete="new-password" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, secretValues: { ...(draft.secretValues ?? {}), [key]: (event.currentTarget as HTMLInputElement).value } }))} />
             {#if savedInstance?.configuredSecrets.includes(key)}<label class="inline-check"><input type="checkbox" checked={channelsStore.channelEdit.clearSecrets?.includes(key)} onchange={() => toggleChannelSecretClear(key)} /> {session.text.channelClearSecret}</label>{/if}
-          </label>
+          </SettingsField>
         {/each}
       </div>
       {/if}
       <div class="provider-editor-toolbar"><strong>{session.text.channelBotFiles}</strong></div>
       <div class="profile-files-editor">
         {#each PROFILE_FILE_NAMES as fileName (fileName)}
-          <label class="settings-field"><span>{fileName}</span><textarea rows="7" value={channelsStore.channelEdit.files[fileName] ?? ""} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, files: { ...draft.files, [fileName]: (event.currentTarget as HTMLTextAreaElement).value } }))}></textarea></label>
+          <SettingsField label={fileName}><textarea rows="7" value={channelsStore.channelEdit.files[fileName] ?? ""} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, files: { ...draft.files, [fileName]: (event.currentTarget as HTMLTextAreaElement).value } }))}></textarea></SettingsField>
         {/each}
       </div>
       {#if channelsStore.channelEdit.channel === "weixin"}
         <div class="provider-editor-toolbar"><strong>{session.text.channelQrTitle}</strong></div>
         <p class="settings-section-hint">{session.text.channelQrHint}</p>
-        <label class="settings-field settings-field-wide"><span>{session.text.channelQrLink}</span><textarea rows="3" bind:value={channelsStore.qrLink} placeholder={session.text.channelQrLinkPlaceholder} autocomplete="off"></textarea></label>
+        <SettingsField label={session.text.channelQrLink} wide><textarea rows="3" bind:value={channelsStore.qrLink} placeholder={session.text.channelQrLinkPlaceholder} autocomplete="off"></textarea></SettingsField>
         <div class="settings-row-actions channel-qr-actions">
           <button class="secondary-button" type="button" disabled={channelsStore.qrLoading} onclick={() => void generateChannelQr()}>{channelsStore.qrLoading ? session.text.loading : session.text.channelQrGenerate}</button>
           <button class="secondary-button" type="button" onclick={clearChannelQr}>{session.text.channelQrClear}</button>
           {#if channelsStore.qrLink}<a class="secondary-button" href={channelsStore.qrLink} target="_blank" rel="noreferrer">{session.text.channelQrOpen}</a>{/if}
         </div>
         {#if channelsStore.qrImage}<div class="channel-qr-result"><img src={channelsStore.qrImage} alt="WeChat login QR code" width="220" height="220" /><p>{session.text.channelQrScan}</p></div>{/if}
-        {#if channelsStore.qrError}<p class="settings-action-message error-text">{channelsStore.qrError}</p>{/if}
+        {#if channelsStore.qrError}<SettingsActionMessage message={channelsStore.qrError} tone="plain" class="error-text" />{/if}
       {/if}
       </div>
       <footer class="entity-editor-foot"><button class="secondary-button" type="button" disabled={channelsStore.saving} onclick={() => (channelsStore.channelEdit = null)}>{session.text.cancel}</button><button class="primary-button" type="submit" disabled={channelsStore.saving || !channelsStore.channelEdit.id.trim()}>{channelsStore.saving ? session.text.onboardingProviderSaving : session.text.save}</button></footer>
@@ -385,5 +386,5 @@
     </AlertDialog>
   {/if}
 
-  {#if channelsStore.actionMessage}<p class="settings-action-message" aria-live="polite">{channelsStore.actionMessage}</p>{/if}
+  {#if channelsStore.actionMessage}<SettingsActionMessage message={channelsStore.actionMessage} tone="success" />{/if}
 {/if}

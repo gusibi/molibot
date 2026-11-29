@@ -750,7 +750,10 @@ export class MemoryGateway {
     return disputed;
   }
 
-  async buildProfile(input: Omit<MemoryProfileScope, "authorizedNamespaces">): Promise<MemoryProfileResult> {
+  async buildProfile(
+    input: Omit<MemoryProfileScope, "authorizedNamespaces">,
+    options?: { forceRefreshSummary?: boolean }
+  ): Promise<MemoryProfileResult> {
     const authorized = this.authorizedAgentScope({ ...input, shareOwner: input.includeOwner });
     const derived = deriveMemoryAccessScope(authorized ?? { ...input, shareOwner: false });
     if (!authorized) derived.authorizedNamespaces = [];
@@ -769,7 +772,7 @@ export class MemoryGateway {
       return { items: governed, scannedCount: governed.length, truncated: governed.length >= limit };
     });
     const profile = await builder.build(scope);
-    return this.withSynthesizedSummary(profile);
+    return this.withSynthesizedSummary(profile, options?.forceRefreshSummary);
   }
 
   // LLM synthesis runs at most once per profile fingerprint: cache hits reuse
@@ -778,17 +781,20 @@ export class MemoryGateway {
     this.profileSummarizer = summarizer;
   }
 
-  private async withSynthesizedSummary(profile: MemoryProfileResult): Promise<MemoryProfileResult> {
+  private async withSynthesizedSummary(profile: MemoryProfileResult, forceRefresh = false): Promise<MemoryProfileResult> {
     if (!this.profileSummarizer) return profile;
-    if (profile.stablePreferences.length + profile.profileFacts.length + profile.currentFocus.length === 0) return profile;
+    if (profile.stablePreferences.length + profile.profileFacts.length + profile.currentFocus.length + profile.topicPages.length === 0) return profile;
     const store = this.profileSnapshots ?? getMemoryProfileSnapshotStore();
     const scopeKey = createHash("sha256").update(JSON.stringify(profile.meta.scope)).digest("hex");
-    const cached = store.getSummary(scopeKey, profile.meta.fingerprint);
-    if (cached) return { ...profile, summary: cached };
+    const summaryKey = `v2:${profile.meta.fingerprint}`;
+    if (!forceRefresh) {
+      const cached = store.getSummary(scopeKey, summaryKey);
+      if (cached) return { ...profile, summary: cached };
+    }
     try {
       const summary = (await this.profileSummarizer(profile)).trim();
       if (!summary) return profile;
-      store.setSummary(scopeKey, profile.meta.fingerprint, summary);
+      store.setSummary(scopeKey, summaryKey, summary);
       return { ...profile, summary };
     } catch {
       return profile;
@@ -808,11 +814,15 @@ export class MemoryGateway {
 
   async createProfileTurnSnapshot(sessionId: string, input: Omit<MemoryProfileScope, "authorizedNamespaces">, tokenBudget = 500): Promise<MemoryProfileTurnSnapshot> {
     const profile = await this.buildProfile(input);
-    const candidates = [...profile.stablePreferences, ...profile.profileFacts];
+    const candidates = [...profile.stablePreferences, ...profile.profileFacts, ...profile.topicPages];
     const items: MemoryInjectionItem[] = [];
     let usedTokens = 0;
     for (const record of candidates) {
-      const promptText = `- ${record.content.replace(/\s+/g, " ").trim()}`;
+      const isTopic = record.nodeKind === "topic" || record.type === "topic";
+      const summary = record.content.replace(/\s+/g, " ").trim();
+      const promptText = isTopic && record.path
+        ? `- [topic] ${record.path} (${record.title?.trim() || record.subject || "topic"}): ${summary} (use read_memory for details)`
+        : `- ${summary}`;
       const tokens = tokenizeWords(promptText).length;
       if (tokens === 0 || usedTokens + tokens > tokenBudget) continue;
       usedTokens += tokens;
@@ -852,6 +862,53 @@ export class MemoryGateway {
       else effectiveItems.push(item);
     }
     return { ...base, revokedMemoryIds, effectiveItems };
+  }
+
+  async readByPath(scope: MemoryScope, rawPath: string): Promise<MemoryRecord[]> {
+    if (!this.isEnabled()) return [];
+    const authorized = this.authorizedAgentScope(scope);
+    if (!authorized) return [];
+    const backend = this.getBackend();
+    if (!backend.readByPath) return [];
+    const rows = await backend.readByPath(authorized, rawPath);
+    return rows.map((record) => this.withGovernanceState(record)).filter((record) => !record.privacySuppressed);
+  }
+
+  async listIndex(scope: MemoryScope, options: { limit?: number } = {}): Promise<{ topics: MemoryRecord[]; highlights: MemoryRecord[] }> {
+    if (!this.isEnabled()) return { topics: [], highlights: [] };
+    const authorized = this.authorizedAgentScope(scope);
+    if (!authorized) return { topics: [], highlights: [] };
+    const limit = Math.max(1, Math.min(50, options.limit ?? 15));
+    const derived = deriveMemoryAccessScope(authorized);
+    const backend = this.getBackend();
+    const items = backend.listProfileRecords
+      ? await backend.listProfileRecords(derived.authorizedNamespaces, authorized, 300)
+      : await backend.search(authorized, { query: "", mode: "recent", limit: 200 });
+    const active = items
+      .map((record) => this.withGovernanceState(record))
+      .filter((record) => record.state === "active" && !record.hasConflict && !record.privacySuppressed);
+    const topics = active
+      .filter((record) => record.nodeKind === "topic" || record.type === "topic")
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, limit);
+    const highlights = active
+      .filter((record) => record.nodeKind !== "topic" && record.type !== "topic")
+      .sort((a, b) => (b.injectionCount + b.accessCount) - (a.injectionCount + a.accessCount) || b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, limit);
+    return { topics, highlights };
+  }
+
+  async runDream(
+    scope: MemoryScope,
+    options: Omit<import("#mory").DreamPassOptions, "userId"> & { namespaces?: import("$lib/server/memory/types.js").MemoryNamespace[] },
+    deps: Omit<import("#mory").MoryDreamDeps, "storage" | "embedder" | "now">
+  ): Promise<import("#mory").DreamPassResult[]> {
+    if (!this.isEnabled()) return [];
+    const authorized = this.authorizedAgentScope(scope);
+    if (!authorized) return [];
+    const backend = this.getBackend();
+    if (!backend.dream) return [];
+    return backend.dream(authorized, options, deps);
   }
 
   async versions(scope: MemoryScope, id: string): Promise<MemoryRecord[]> {

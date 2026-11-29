@@ -1760,6 +1760,8 @@ export interface DesktopConversationActivity {
     rootKind: "project" | "scratch";
     action: "created" | "modified";
   };
+  /** Display-only Mini App shortcut card emitted by a successful Mini App tool call. */
+  miniAppCard?: DesktopMiniAppResultCard;
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
@@ -3221,7 +3223,13 @@ export interface DesktopMemoryItem {
   hasEmbedding?: boolean;
   channel: string;
   externalUserId: string;
+  title?: string;
   content: string;
+  detail?: string;
+  nodeKind?: "atomic" | "topic";
+  verificationStatus?: "unverified" | "confirmed" | "disputed";
+  evidenceSummary?: string;
+  links?: string[];
   tags: string[];
   layer: "long_term" | "daily";
   hasConflict?: boolean;
@@ -3303,9 +3311,36 @@ export interface DesktopMemoryComparison {
   candidateUpdatedAt: string;
   originals: Array<{ relation: "replaces" | "disputes"; available: boolean; content?: string; updatedAt?: string }>;
 }
-export type DesktopMemoryAction = "compare-candidate" | "profile" | "restore-state" | "list" | "search" | "sync" | "flush" | "compact" | "backfill-embeddings" | "migrate-json-file" | "source" | "update" | "delete" | "forget" | "versions" | "list-candidates" | "confirm-candidate" | "ignore-candidate";
-export interface DesktopMemoryActionRequest { action: DesktopMemoryAction; expectedUpdatedAt?: string; agentId?: string; channel?: string; userId?: string; botId?: string; ownerId?: string; conversationId?: string; projectId?: string; includeOwner?: boolean; includeAgentSelf?: boolean; allScopes?: boolean; query?: string; limit?: number; id?: string; sessionId?: string; messageId?: string; content?: string; tags?: string[]; expiresAt?: string | null; namespace?: string; domain?: "owner" | "project" | "agent_self" | "content"; type?: string; subject?: string; confidence?: number; reason?: string; pinned?: boolean; allowInjection?: boolean }
-export interface DesktopMemoryActionResponse { ok: true; comparison?: DesktopMemoryComparison; profile?: DesktopMemoryProfile; items?: DesktopMemoryItem[]; item?: DesktopMemoryItem; versions?: DesktopMemoryItem[]; sourceMessages?: Array<{ id: string; role: string; content: string; createdAt: string; selected: boolean }>; candidates?: DesktopMemoryCandidate[]; candidate?: DesktopMemoryCandidate | null; deleted?: boolean; result?: Record<string, number>; sync?: Record<string, number> }
+export interface DesktopMemoryDreamAuditItem {
+  action: "keep" | "rewrite" | "merge" | "archive" | "upsert_topic" | "propose_review";
+  status: "applied" | "rejected" | "dry_run" | "proposed";
+  memoryIds: string[];
+  createdMemoryId?: string;
+  path?: string;
+  title?: string;
+  preview?: string;
+  reason: string;
+}
+export interface DesktopMemoryDreamReport {
+  status: "completed" | "skipped" | "disabled";
+  dryRun: boolean;
+  completedAt: string;
+  scannedCount: number;
+  selectedCount: number;
+  batchCount: number;
+  keptCount: number;
+  rewrittenCount: number;
+  mergedCount: number;
+  archivedCount: number;
+  topicUpsertedCount: number;
+  proposedReviewCount: number;
+  rejectedCount: number;
+  healedLinksCount: number;
+  audit: DesktopMemoryDreamAuditItem[];
+}
+export type DesktopMemoryAction = "compare-candidate" | "profile" | "restore-state" | "list" | "search" | "sync" | "flush" | "compact" | "backfill-embeddings" | "migrate-json-file" | "dream" | "source" | "update" | "delete" | "forget" | "versions" | "list-candidates" | "confirm-candidate" | "ignore-candidate";
+export interface DesktopMemoryActionRequest { action: DesktopMemoryAction; expectedUpdatedAt?: string; agentId?: string; channel?: string; userId?: string; botId?: string; ownerId?: string; conversationId?: string; projectId?: string; includeOwner?: boolean; includeAgentSelf?: boolean; allScopes?: boolean; force?: boolean; dryRun?: boolean; query?: string; limit?: number; id?: string; sessionId?: string; messageId?: string; content?: string; tags?: string[]; expiresAt?: string | null; namespace?: string; domain?: "owner" | "project" | "agent_self" | "content"; type?: string; subject?: string; confidence?: number; reason?: string; pinned?: boolean; allowInjection?: boolean }
+export interface DesktopMemoryActionResponse { ok: true; comparison?: DesktopMemoryComparison; profile?: DesktopMemoryProfile; items?: DesktopMemoryItem[]; item?: DesktopMemoryItem; versions?: DesktopMemoryItem[]; sourceMessages?: Array<{ id: string; role: string; content: string; createdAt: string; selected: boolean }>; candidates?: DesktopMemoryCandidate[]; candidate?: DesktopMemoryCandidate | null; deleted?: boolean; dream?: DesktopMemoryDreamReport; result?: Record<string, number>; sync?: Record<string, number> }
 export interface DesktopMemoryRejection { createdAt: string; action: "add" | "update"; channel: string; externalUserId: string; reason: string; content: string; layer?: string; tags: string[] }
 export interface DesktopMemoryRejectionsResponse { ok: true; items: DesktopMemoryRejection[]; counts: { total: number; add: number; update: number } }
 
@@ -3778,6 +3813,7 @@ export interface DesktopImageRecognitionEngine {
 
 export interface DesktopImageRecognitionSummary {
   enabled: boolean;
+  maxImageSizeKiB: number;
   defaultEngine: string;
   /** Engines are returned in failover order. */
   engines: DesktopImageRecognitionEngine[];
@@ -3793,6 +3829,7 @@ export interface DesktopImageRecognitionResponse {
 
 export interface DesktopImageRecognitionUpdateRequest {
   enabled: boolean;
+  maxImageSizeKiB?: number;
   defaultEngine: string;
   /** Array order is the auto-routing failover order. */
   engines: DesktopImageRecognitionEngine[];

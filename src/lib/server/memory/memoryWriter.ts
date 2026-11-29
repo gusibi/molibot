@@ -23,6 +23,11 @@ export interface ExtractedMemoryItem {
   type: MemorySemanticType;
   subject: string;
   value: string;
+  title?: string;
+  detail?: string;
+  evidenceSummary?: string;
+  verificationStatus?: "unverified" | "confirmed" | "disputed";
+  links?: string[];
   confidence?: number;
   reason?: string;
   /** The extractor's own judgement; the deterministic check below can only add to it. */
@@ -162,6 +167,12 @@ export class MemoryWriter implements MemoryWriterPort {
       try {
         const record = await this.gateway.add(scope, {
           content: value,
+          title: item.title,
+          detail: item.detail,
+          nodeKind: item.type === "topic" ? "topic" : "atomic",
+          verificationStatus: item.verificationStatus,
+          evidenceSummary: item.evidenceSummary,
+          links: item.links,
           namespace,
           domain: item.domain,
           type: item.type,

@@ -1,17 +1,17 @@
 <script lang="ts">
   import Copy from "reicon-svelte/icons/Copy";
   import Database from "reicon-svelte/icons/Database";
-  import Eye from "reicon-svelte/icons/Eye";
-  import EyeSlash from "reicon-svelte/icons/EyeSlash";
   import HardDrive from "reicon-svelte/icons/HardDrive";
   import PenLine from "reicon-svelte/icons/PenLine";
   import Plus from "reicon-svelte/icons/Plus";
   import Pulse from "reicon-svelte/icons/Pulse";
-  import Refresh from "reicon-svelte/icons/Refresh";
   import Trash from "reicon-svelte/icons/Trash";
+  import X from "reicon-svelte/icons/X";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
+  import SecretInput from "../components/ui/SecretInput.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
   import { session } from "../stores/session.svelte";
@@ -29,6 +29,8 @@
     type DesktopEmbeddingStatus,
     type DesktopLocalEmbeddingService
   } from "../api";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   const emptyDraft = (): DesktopEmbeddingModel => ({
     id: "",
@@ -485,7 +487,7 @@
           <p class="embedding-empty-note"><i aria-hidden="true"></i>{copy.statusLexical}</p>
         </div>
         <div class="embedding-empty-actions">
-          <button class="primary-button" type="button" onclick={openNew}><Plus size={14} aria-hidden="true" />{copy.add}</button>
+          <button class="primary-button" type="button" onclick={openNew}>{copy.add}</button>
         </div>
       </section>
     {:else}
@@ -526,9 +528,7 @@
 
       <SettingGroup title={copy.lanesTitle} description={copy.lanesDescription}>
         <svelte:fragment slot="action">
-          <button class="icon-button" type="button" aria-label={copy.refresh} title={copy.refresh} onclick={() => void load()} disabled={loading}>
-            <Refresh size={15} aria-hidden="true" />
-          </button>
+          <RefreshButton label={copy.refresh} {loading} onclick={() => void load()} />
         </svelte:fragment>
         <div class="embedding-lanes">
           {#each items as item (item.id)}
@@ -561,18 +561,18 @@
               </div>
               <div class="embedding-lane-actions">
                 {#if !isActive && item.enabled}
-                  <button class="embedding-use" type="button" onclick={() => void activate(item.id)} disabled={Boolean(busy)}>
+                  <button class="secondary-button compact-button" type="button" onclick={() => void activate(item.id)} disabled={Boolean(busy)}>
                     {busy === `active:${item.id}` ? copy.switching : copy.use}
                   </button>
                 {/if}
-                <button class="embedding-icon-action" class:is-busy={busy === `test:${item.id}`} type="button" aria-label={copy.test} title={copy.test} aria-busy={busy === `test:${item.id}`} onclick={() => void quickTest(item)} disabled={busy === `test:${item.id}`}>
-                  <Pulse size={15} aria-hidden="true" />
+                <button class="icon-button compact-button" class:is-busy={busy === `test:${item.id}`} type="button" aria-label={copy.test} title={copy.test} aria-busy={busy === `test:${item.id}`} onclick={() => void quickTest(item)} disabled={busy === `test:${item.id}`}>
+                  <Pulse size={16} aria-hidden="true" />
                 </button>
-                <button class="embedding-icon-action" type="button" aria-label={copy.editLabel} title={copy.editLabel} onclick={() => openEdit(item)}>
-                  <PenLine size={15} aria-hidden="true" />
+                <button class="icon-button compact-button" type="button" aria-label={copy.editLabel} title={copy.editLabel} onclick={() => openEdit(item)}>
+                  <PenLine size={16} aria-hidden="true" />
                 </button>
-                <button class="embedding-icon-action is-danger" type="button" aria-label={copy.delete} title={copy.delete} onclick={() => { deleting = item; error = ""; }} disabled={Boolean(busy)}>
-                  <Trash size={15} aria-hidden="true" />
+                <button class="icon-button compact-button danger-action" type="button" aria-label={copy.delete} title={copy.delete} onclick={() => { deleting = item; error = ""; }} disabled={Boolean(busy)}>
+                  <Trash size={16} aria-hidden="true" />
                 </button>
               </div>
             </article>
@@ -622,7 +622,7 @@
           </div>
           <div class="embedding-command">
             <pre>{copy.localInstall}</pre>
-            <button class="embedding-copy" type="button" aria-label={copy.copyCommand} onclick={() => void copyText(copy.localInstall, "install")}>
+            <button class="secondary-button compact-button embedding-copy" type="button" aria-label={copy.copyCommand} onclick={() => void copyText(copy.localInstall, "install")}>
               <Copy size={14} aria-hidden="true" />
               {copiedId === "install" ? copy.copied : copy.copyCommand}
             </button>
@@ -635,10 +635,10 @@
       <p class="embedding-footnote">{status.providerName} / {status.model}{activeItem ? ` · ${endpointFor(activeItem.baseUrl)}` : ""}</p>
     {/if}
     {#if lastError && items.length > 0}
-      <p class="settings-action-message error-message" role="alert">{copy.lastError} · {lastError.providerName}{lastError.model ? ` / ${lastError.model}` : ""} — {lastError.message}</p>
+      <SettingsActionMessage message={`${copy.lastError} · ${lastError.providerName}${lastError.model ? ` / ${lastError.model}` : ""} — ${lastError.message}`} tone="error" class="error-message" />
     {/if}
-    {#if message}<p class="settings-action-message" aria-live="polite">{message}</p>{/if}
-    {#if error}<p class="settings-action-message error-message" role="alert">{error}</p>{/if}
+    {#if message}<SettingsActionMessage message={message} tone="success" />{/if}
+    {#if error}<SettingsActionMessage message={error} tone="error" class="error-message" />{/if}
   {/if}
 </div>
 
@@ -651,35 +651,34 @@
           <strong id="embedding-editor-title">{draft.name.trim() || (draftIsNew ? copy.newTitle : copy.editTitle)}</strong>
         </div>
         <button class="modal-close" type="button" aria-label={copy.close} onclick={closeDraft}>
-          <span aria-hidden="true">×</span>
+          <X size={16} aria-hidden="true" />
         </button>
       </header>
       <div class="entity-editor-body">
         <p id="embedding-editor-description" class="embedding-editor-description">{draftIsNew ? copy.newDescription : copy.editDescription}</p>
         <div class="embedding-form">
-          <label class="settings-field">
-            <span>{copy.name}</span>
+          <SettingsField label={copy.name}>
             <input bind:value={draft.name} autocomplete="off" placeholder="SiliconFlow BGE" />
-          </label>
-          <label class="settings-field">
-            <span>{copy.host}</span>
+          </SettingsField>
+          <SettingsField label={copy.host}>
             <input bind:value={draft.baseUrl} autocomplete="off" spellcheck="false" placeholder="https://api.siliconflow.cn" />
-          </label>
-          <label class="settings-field">
-            <span>{copy.model}</span>
+          </SettingsField>
+          <SettingsField label={copy.model}>
             <input bind:value={draft.model} list="desktop-embedding-models" autocomplete="off" spellcheck="false" placeholder="BAAI/bge-m3" />
             <datalist id="desktop-embedding-models">{#each suggestions as suggestion (suggestion)}<option value={suggestion}></option>{/each}</datalist>
-          </label>
-          <label class="settings-field">
-            <span>{copy.key}</span>
-            <div class="secret-input">
-              <input type={showKey ? "text" : "password"} bind:value={draft.apiKey} autocomplete="off" placeholder={copy.keyPlaceholder} />
-              <button class="secret-reveal" type="button" aria-label={showKey ? copy.hideKey : copy.showKey} title={showKey ? copy.hideKey : copy.showKey} onclick={() => (showKey = !showKey)}>
-                {#if showKey}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}
-              </button>
-            </div>
+          </SettingsField>
+          <SettingsField label={copy.key}>
+            <SecretInput
+              bind:value={draft.apiKey}
+              autocomplete="off"
+              placeholder={copy.keyPlaceholder}
+              revealed={showKey}
+              revealLabel={copy.showKey}
+              hideLabel={copy.hideKey}
+              onToggleReveal={() => (showKey = !showKey)}
+            />
             <small>{copy.keyHint}</small>
-          </label>
+          </SettingsField>
           <div class="embedding-editor-toggle">
             <div>
               <strong>{copy.enabled}</strong>
@@ -788,7 +787,7 @@
   .embedding-lane { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; }
   .embedding-lane + .embedding-lane { border-top: 1px solid var(--hairline); }
   .embedding-lane.is-active { background: color-mix(in srgb, var(--accent) 4%, transparent); }
-  .embedding-lane, .embedding-use, .embedding-icon-action, .embedding-add-row, .embedding-model-chip, .embedding-copy { transition: background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard); }
+  .embedding-lane, .embedding-add-row, .embedding-model-chip { transition: background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard); }
   .embedding-lane.is-disabled { opacity: .66; }
   .embedding-lane-rail { position: absolute; top: 12px; bottom: 12px; left: 0; width: 2px; border-radius: 2px; background: var(--accent); }
   .embedding-lane-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; margin-top: 1px; border: 1px solid var(--hairline); border-radius: var(--rounded-full); background: var(--fill); color: var(--label-secondary); }
@@ -805,15 +804,8 @@
   .embedding-lane-meta code { overflow: hidden; max-width: 42%; color: var(--label-primary); font-family: var(--font-mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
   .embedding-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .embedding-sep { flex: none; width: 2px; height: 2px; border-radius: 50%; background: var(--label-tertiary); opacity: .8; }
-  .embedding-lane-actions { display: flex; flex: none; align-items: center; gap: 2px; padding-top: 1px; }
-  .embedding-use { height: var(--control-h-compact); padding: 0 8px; border: 1px solid var(--control-border); border-radius: var(--rounded-sm); background: var(--card-bg); color: var(--label-primary); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: pointer; }
-  .embedding-use:hover:not(:disabled) { background: var(--control-bg-hover); border-color: var(--control-border-strong); }
-  .embedding-use:disabled { opacity: .45; cursor: default; }
-  .embedding-icon-action { display: inline-flex; align-items: center; justify-content: center; width: var(--control-h-compact); height: var(--control-h-compact); padding: 0; border: 0; border-radius: var(--rounded-sm); background: transparent; color: var(--label-secondary); cursor: pointer; }
-  .embedding-icon-action:hover:not(:disabled) { background: var(--fill); color: var(--label-primary); }
-  .embedding-icon-action.is-danger:hover:not(:disabled) { color: var(--danger); }
-  .embedding-icon-action.is-busy { color: var(--accent); }
-  .embedding-icon-action:disabled { opacity: .4; cursor: default; }
+  .embedding-lane-actions { display: flex; flex: none; align-items: center; gap: 4px; padding-top: 1px; }
+  .embedding-lane-actions .icon-button.is-busy { color: var(--accent); }
   .embedding-probe { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; color: var(--online, #279141); font-family: var(--font-mono); font-size: 10.5px; line-height: 15px; }
   .embedding-probe i { flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
   .embedding-probe.is-error { color: var(--danger); }
@@ -845,8 +837,7 @@
   .embedding-local-empty-copy strong { display: block; color: var(--label-primary); font-size: var(--fs-label); font-weight: 550; }
   .embedding-command { position: relative; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--rounded-sm); background: var(--fill); }
   .embedding-command pre { margin: 0; padding: 12px 12px 34px; overflow-x: auto; color: var(--label-secondary); font-family: var(--font-mono); font-size: 11px; line-height: 1.6; white-space: pre-wrap; }
-  .embedding-copy { position: absolute; right: 6px; bottom: 6px; display: inline-flex; align-items: center; gap: 5px; height: var(--control-h-compact); padding: 0 8px; border: 1px solid var(--control-border); border-radius: var(--rounded-sm); background: var(--card-bg); color: var(--label-secondary); font-size: 10px; cursor: pointer; }
-  .embedding-copy:hover { color: var(--label-primary); }
+  .embedding-copy { position: absolute; right: 6px; bottom: 6px; }
 
   .embedding-footnote { width: var(--settings-col); margin: -10px auto 0; overflow: hidden; color: var(--label-secondary); font-family: var(--font-mono); font-size: var(--fs-meta); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
   .embedding-unavailable { display: grid; gap: 4px; padding: 18px 16px; }
@@ -857,12 +848,11 @@
   :global(.embedding-editor) .entity-editor-head { align-items: flex-start; }
   :global(.embedding-editor) .entity-editor-head > div { display: grid; gap: 2px; }
   :global(.embedding-editor) .entity-editor-head strong { font-size: var(--fs-heading); font-weight: 600; line-height: var(--lh-heading); }
-  :global(.embedding-editor) .modal-close { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: var(--rounded-full); background: var(--fill); color: var(--label-secondary); font-size: 18px; line-height: 1; cursor: pointer; }
   :global(.embedding-editor) .modal-close:hover { color: var(--label-primary); }
   .embedding-editor-description { margin: 0; padding: 0 16px 12px; color: var(--label-secondary); font-size: var(--fs-meta); line-height: 1.55; }
   .embedding-form { display: grid; gap: 14px; padding: 0 16px 16px; }
-  .embedding-form .settings-field { font-size: var(--fs-meta); }
-  .embedding-form .settings-field input { font-size: var(--fs-label); }
+  .embedding-form :global(.settings-field) { font-size: var(--fs-meta); }
+  .embedding-form :global(.settings-field input) { font-size: var(--fs-label); }
   .embedding-editor-toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0 0; border-top: 1px solid var(--hairline); }
   .embedding-editor-toggle strong { color: var(--label-primary); font-size: var(--fs-label); font-weight: 500; }
   .embedding-editor-toggle p { margin: 2px 0 0; color: var(--label-tertiary); font-size: var(--fs-meta); line-height: 1.45; }
@@ -883,7 +873,7 @@
     .embedding-lane { flex-wrap: wrap; }
     .embedding-lane-body { min-width: calc(100% - 42px); }
     .embedding-lane-actions { width: 100%; padding-left: 40px; }
-    .embedding-lane-actions .embedding-use { margin-right: auto; }
+    .embedding-lane-actions .secondary-button { margin-right: auto; }
     .embedding-lane-meta { flex-wrap: wrap; }
     .embedding-lane-meta code { max-width: 100%; }
     .embedding-local-row { flex-wrap: wrap; }

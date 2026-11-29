@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import Refresh from "reicon-svelte/icons/Refresh";
   import Magnifier from "reicon-svelte/icons/Magnifier";
   import type { DesktopExtractionStatus, DesktopManagedSessionItem, DesktopManagedViewState } from "../api";
   import type { DesktopSessionFile } from "@molibot/desktop-contract";
@@ -17,6 +16,9 @@
   import Dialog from "../components/ui/Dialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import PaginationBar from "../components/ui/PaginationBar.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
   import StatusBadge from "../components/ui/StatusBadge.svelte";
@@ -49,6 +51,8 @@
     applySessionBotOverride,
     removeSessionBotOverride
   } from "../stores/sessionManagement.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   let filtersOpen = $state(false);
   let policyOpen = $state(false);
@@ -310,12 +314,15 @@
 {:else}
   <div class="session-manager-shell">
   <div class="session-manager-heading">
-    <nav class="memory-center-tabs session-manager-tabs" aria-label={session.text.sessionMgmtViews}>
-      {#each viewTabs as tab (tab.id)}
-        <button type="button" class:active={sessionManagementStore.view === tab.id} aria-current={sessionManagementStore.view === tab.id ? "page" : undefined} disabled={sessionManagementStore.bulkBusy || sessionManagementStore.selectingAll} onclick={() => setSessionView(endpoint, tab.id)}>{tab.label} <span>{tab.count}</span></button>
-      {/each}
-    </nav>
-    <button class="icon-button" type="button" aria-label={session.text.sessionMgmtRefresh} title={session.text.sessionMgmtRefresh} disabled={sessionManagementStore.loading || sessionManagementStore.bulkBusy || sessionManagementStore.selectingAll} onclick={() => void loadManagedSessions(endpoint)}><Refresh size={16} aria-hidden="true" /></button>
+    <SegmentedControl
+      class="session-manager-tabs"
+      role="tablist"
+      ariaLabel={session.text.sessionMgmtViews}
+      value={sessionManagementStore.view}
+      options={viewTabs.map((tab) => ({ value: tab.id, label: tab.label, count: tab.count, disabled: sessionManagementStore.bulkBusy || sessionManagementStore.selectingAll }))}
+      onChange={(next) => setSessionView(endpoint, next)}
+    />
+    <RefreshButton label={session.text.sessionMgmtRefresh} loading={sessionManagementStore.loading} disabled={sessionManagementStore.bulkBusy || sessionManagementStore.selectingAll} onclick={() => void loadManagedSessions(endpoint)} />
   </div>
   <form class="session-manager-search" onsubmit={event => { event.preventDefault(); applySessionFilters(endpoint); }}>
     <label class="search-field"><Magnifier size={16} aria-hidden="true" /><input type="search" aria-label={session.text.sessionMgmtFilterKeyword} bind:value={sessionManagementStore.keyword} autocomplete="off" spellcheck="false" placeholder={session.text.sessionMgmtFilterKeywordPh} /></label>
@@ -329,13 +336,13 @@
   {#if filtersOpen}
     <div class="settings-card" id="session-manager-advanced" data-session-management="filters">
       <div class="settings-form">
-      <label class="settings-field"><span>{session.text.sessionMgmtFilterBot}</span><input bind:value={sessionManagementStore.botIds} autocomplete="off" spellcheck="false" placeholder={session.text.sessionMgmtFilterBotPh} onchange={() => applySessionFilters(endpoint)} /></label>
-      <div class="settings-field"><span>{session.text.sessionMgmtFilterInactive}</span><SelectControl value={sessionManagementStore.inactiveDays} ariaLabel={session.text.sessionMgmtFilterInactive} options={inactiveOptions} onChange={(value) => { sessionManagementStore.inactiveDays = value; applySessionFilters(endpoint); }} /></div>
-      <label class="settings-field"><span>{session.text.sessionMgmtFilterFrom}</span><input type="date" bind:value={sessionManagementStore.fromDate} onchange={() => applySessionFilters(endpoint)} /></label>
-      <label class="settings-field"><span>{session.text.sessionMgmtFilterTo}</span><input type="date" bind:value={sessionManagementStore.toDate} onchange={() => applySessionFilters(endpoint)} /></label>
+      <SettingsField label={session.text.sessionMgmtFilterBot}><input bind:value={sessionManagementStore.botIds} autocomplete="off" spellcheck="false" placeholder={session.text.sessionMgmtFilterBotPh} onchange={() => applySessionFilters(endpoint)} /></SettingsField>
+      <SettingsField label={session.text.sessionMgmtFilterInactive}><SelectControl value={sessionManagementStore.inactiveDays} ariaLabel={session.text.sessionMgmtFilterInactive} options={inactiveOptions} onChange={(value) => { sessionManagementStore.inactiveDays = value; applySessionFilters(endpoint); }} /></SettingsField>
+      <SettingsField label={session.text.sessionMgmtFilterFrom}><input type="date" bind:value={sessionManagementStore.fromDate} onchange={() => applySessionFilters(endpoint)} /></SettingsField>
+      <SettingsField label={session.text.sessionMgmtFilterTo}><input type="date" bind:value={sessionManagementStore.toDate} onchange={() => applySessionFilters(endpoint)} /></SettingsField>
       <div class="session-manager-toggle"><span>{session.text.sessionMgmtFilterEmpty}</span><IosSwitch checked={sessionManagementStore.empty} ariaLabel={session.text.sessionMgmtFilterEmpty} onCheckedChange={checked => { sessionManagementStore.empty = checked; applySessionFilters(endpoint); }} /></div>
       <div class="session-manager-toggle"><span>{session.text.sessionMgmtFilterShort}</span><IosSwitch checked={sessionManagementStore.short} ariaLabel={session.text.sessionMgmtFilterShort} onCheckedChange={checked => { sessionManagementStore.short = checked; applySessionFilters(endpoint); }} /></div>
-      <div class="settings-field"><span>{session.text.sessionMgmtFilterExtraction}</span><SelectControl value={sessionManagementStore.extractionFilter} ariaLabel={session.text.sessionMgmtFilterExtraction} options={extractionOptions} onChange={(value) => { sessionManagementStore.extractionFilter = value; applySessionFilters(endpoint); }} /></div>
+      <SettingsField label={session.text.sessionMgmtFilterExtraction}><SelectControl value={sessionManagementStore.extractionFilter} ariaLabel={session.text.sessionMgmtFilterExtraction} options={extractionOptions} onChange={(value) => { sessionManagementStore.extractionFilter = value; applySessionFilters(endpoint); }} /></SettingsField>
       <div class="session-manager-toggle"><span>{session.text.sessionMgmtProcessedOnly}</span><IosSwitch checked={sessionManagementStore.processedOnly} ariaLabel={session.text.sessionMgmtProcessedOnly} onCheckedChange={checked => { sessionManagementStore.processedOnly = checked; applySessionFilters(endpoint); }} /></div>
       </div>
     </div>
@@ -364,9 +371,9 @@
     {#if sessionManagementStore.bulkFailed > 0 && sessionManagementStore.lastOperationId}<div class="session-manager-bulk"><button class="secondary-button" type="button" disabled={sessionManagementStore.bulkBusy} onclick={() => void retrySessionBulk(endpoint)}>{session.text.sessionMgmtRetry}</button></div>{/if}
 
     {#if sessionManagementStore.bulkCounts}
-      <p class="settings-action-message" aria-live="polite">{fill(session.text.sessionMgmtOpDone, { ok: sessionManagementStore.bulkCounts.succeeded, skip: sessionManagementStore.bulkCounts.skipped, fail: sessionManagementStore.bulkCounts.failed })}</p>
+      <SettingsActionMessage message={fill(session.text.sessionMgmtOpDone, { ok: sessionManagementStore.bulkCounts.succeeded, skip: sessionManagementStore.bulkCounts.skipped, fail: sessionManagementStore.bulkCounts.failed })} tone="success" />
     {:else if sessionManagementStore.extractCounts}
-      <p class="settings-action-message" aria-live="polite">{fill(session.text.sessionMgmtExtractDone, { archived: sessionManagementStore.extractCounts.archived, total: sessionManagementStore.extractCounts.total, fail: sessionManagementStore.extractCounts.failed })}</p>
+      <SettingsActionMessage message={fill(session.text.sessionMgmtExtractDone, { archived: sessionManagementStore.extractCounts.archived, total: sessionManagementStore.extractCounts.total, fail: sessionManagementStore.extractCounts.failed })} tone="success" />
     {/if}
     {#if sessionManagementStore.bulkError}<p class="error-message" role="alert">{sessionManagementStore.bulkError}</p>{/if}
     {#each sessionManagementStore.extractResults as result (result.conversationId)}
@@ -417,18 +424,21 @@
           <div class="settings-row-actions">
             {#if item.retain}<span class="session-manager-note">{session.text.sessionMgmtRetain}</span>{/if}
             <StatusBadge label={sessionExtractionLabel(rowExtractionStatus(item))} state={rowExtractionStatus(item) === "failed" ? "error" : rowExtractionStatus(item) === "unprocessed" ? "disconnected" : "ready"} />
-            <button class="secondary-button" type="button" onclick={() => openPreview(item)}>{session.text.sessionMgmtPreviewRow}</button>
+            <button class="secondary-button compact-button" type="button" onclick={() => openPreview(item)}>{session.text.sessionMgmtPreviewRow}</button>
           </div>
         </div>
       {/each}
       </div>
-      <div class="observatory-pagination">
-        <span>{fill(session.text.sessionMgmtPageOf, { page: pageIdx + 1, pages: pageCount, total: sessionManagementStore.total })}</span>
-        <div>
-          <button class="secondary-button" type="button" disabled={pageIdx === 0 || sessionManagementStore.loading} onclick={() => turnSessionPage(endpoint, -1)}>{session.text.sessionMgmtPrevPage}</button>
-          <button class="secondary-button" type="button" disabled={pageIdx + 1 >= pageCount || sessionManagementStore.loading} onclick={() => turnSessionPage(endpoint, 1)}>{session.text.sessionMgmtNextPage}</button>
-        </div>
-      </div>
+      <PaginationBar
+        summary={fill(session.text.sessionMgmtPageOf, { page: pageIdx + 1, pages: pageCount, total: sessionManagementStore.total })}
+        page={pageIdx + 1}
+        totalPages={pageCount}
+        busy={sessionManagementStore.loading}
+        previousLabel={session.text.sessionMgmtPrevPage}
+        nextLabel={session.text.sessionMgmtNextPage}
+        onPrevious={() => turnSessionPage(endpoint, -1)}
+        onNext={() => turnSessionPage(endpoint, 1)}
+      />
     {/if}
   </div>
 
@@ -505,7 +515,7 @@
       <SkeletonRows count={2} label={session.text.loading} />
     {:else}
       {#if sessionManagementStore.policyError}<p class="error-message" role="alert">{sessionManagementStore.policyError}</p>{/if}
-      {#if sessionManagementStore.policyMessage}<p class="settings-action-message" aria-live="polite">{sessionManagementStore.policyMessage}</p>{/if}
+      {#if sessionManagementStore.policyMessage}<SettingsActionMessage message={sessionManagementStore.policyMessage} tone="success" />{/if}
       <div class="settings-row">
         <div class="profile-info"><strong>{session.text.sessionMgmtPolicyEnabled}</strong></div>
         <IosSwitch checked={sessionManagementStore.policyEnabled} ariaLabel={session.text.sessionMgmtPolicyEnabled} onCheckedChange={(checked) => { sessionManagementStore.policyEnabled = checked; void refreshSessionPolicyPreview(endpoint); }} />

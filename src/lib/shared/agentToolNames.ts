@@ -1,5 +1,5 @@
 /** The model-facing memory tools that replaced the single `memory` action enum. */
-export const MEMORY_TOOL_NAMES = ["save_memory", "recall_memory", "forget_memory"] as const;
+export const MEMORY_TOOL_NAMES = ["save_memory", "recall_memory", "read_memory", "list_memory_index", "forget_memory"] as const;
 
 /**
  * A stored Agent opt-out for the old `memory` tool must keep the replacement

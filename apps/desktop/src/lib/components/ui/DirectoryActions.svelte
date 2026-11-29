@@ -12,7 +12,7 @@
 </script>
 
 <DropdownMenu.Root>
-  <DropdownMenu.Trigger bind:ref={trigger} class="icon-button" {disabled} aria-label={label} title={label}><More size={16} aria-hidden="true" /></DropdownMenu.Trigger>
+  <DropdownMenu.Trigger bind:ref={trigger} class="icon-button compact-button" {disabled} aria-label={label} title={label}><More size={16} aria-hidden="true" /></DropdownMenu.Trigger>
   <DropdownMenu.Portal>
     <DropdownMenu.Content class="list-context-menu" align="end" sideOffset={4} onCloseAutoFocus={event => {
       if (!pending) return;

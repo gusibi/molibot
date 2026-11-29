@@ -9,6 +9,7 @@
   import { onDestroy } from "svelte";
   import type { ReiconComponent } from "../components/ui/iconTypes";
   import SelectControl from "../components/ui/SelectControl.svelte";
+  import SettingsFootbar from "../components/ui/SettingsFootbar.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
   import StatusBadge from "../components/ui/StatusBadge.svelte";
@@ -26,6 +27,8 @@
     updateSandboxEdit,
     type SandboxEditor
   } from "../stores/sandbox.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   type Mode = "plan" | "manual" | "accept_edits" | "auto";
 
@@ -193,10 +196,10 @@
 
       <SettingGroup title={session.text.sandboxEnvironment} contentClass="provider-editor">
         <div class="settings-form sandbox-policy-form">
-          <label class="settings-field settings-field-wide"><span>{session.text.sandboxEnvFile}</span><input value={sandboxStore.sandboxEdit.envFilePath} placeholder=".env…" autocomplete="off" spellcheck="false" oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, envFilePath: event.currentTarget.value }))} /><small>{sandboxStore.sandboxEdit.preserveExternalEnvFilePath && !sandboxStore.sandboxEdit.envFilePath ? session.text.sandboxEnvPathExternal : session.text.sandboxEnvPathHint}</small></label>
-          <label class="settings-field"><span>{session.text.sandboxEnvInherit}</span><SelectControl value={sandboxStore.sandboxEdit.envInheritMode} ariaLabel={session.text.sandboxEnvInherit} options={[{ value: "minimal", label: session.text.sandboxEnvMinimal }, { value: "allowlist", label: session.text.sandboxEnvAllowlist }, { value: "full", label: session.text.sandboxEnvFull }]} onChange={(value) => updateSandboxEdit((draft) => ({ ...draft, envInheritMode: value as SandboxEditor["envInheritMode"] }))} /></label>
-          <label class="settings-field"><span>{session.text.sandboxEnvAllow}</span><textarea rows="6" value={sandboxStore.sandboxEdit.envAllowText} placeholder={'OPENAI_API_KEY\nTAVILY_API_KEY\n…'} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, envAllowText: event.currentTarget.value }))}></textarea></label>
-          <label class="settings-field"><span>{session.text.sandboxEnvDeny}</span><textarea rows="6" value={sandboxStore.sandboxEdit.envDenyText} placeholder={'TELEGRAM_BOT_TOKEN\nMOLIBOT_*\n…'} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, envDenyText: event.currentTarget.value }))}></textarea></label>
+          <SettingsField label={session.text.sandboxEnvFile} wide><input value={sandboxStore.sandboxEdit.envFilePath} placeholder=".env…" autocomplete="off" spellcheck="false" oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, envFilePath: event.currentTarget.value }))} /><small>{sandboxStore.sandboxEdit.preserveExternalEnvFilePath && !sandboxStore.sandboxEdit.envFilePath ? session.text.sandboxEnvPathExternal : session.text.sandboxEnvPathHint}</small></SettingsField>
+          <SettingsField label={session.text.sandboxEnvInherit}><SelectControl value={sandboxStore.sandboxEdit.envInheritMode} ariaLabel={session.text.sandboxEnvInherit} options={[{ value: "minimal", label: session.text.sandboxEnvMinimal }, { value: "allowlist", label: session.text.sandboxEnvAllowlist }, { value: "full", label: session.text.sandboxEnvFull }]} onChange={(value) => updateSandboxEdit((draft) => ({ ...draft, envInheritMode: value as SandboxEditor["envInheritMode"] }))} /></SettingsField>
+          <SettingsField label={session.text.sandboxEnvAllow}><textarea rows="6" value={sandboxStore.sandboxEdit.envAllowText} placeholder={'OPENAI_API_KEY\nTAVILY_API_KEY\n…'} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, envAllowText: event.currentTarget.value }))}></textarea></SettingsField>
+          <SettingsField label={session.text.sandboxEnvDeny}><textarea rows="6" value={sandboxStore.sandboxEdit.envDenyText} placeholder={'TELEGRAM_BOT_TOKEN\nMOLIBOT_*\n…'} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, envDenyText: event.currentTarget.value }))}></textarea></SettingsField>
         </div>
       </SettingGroup>
 
@@ -204,30 +207,32 @@
         <div class="settings-card provider-editor">
           <div class="provider-editor-toolbar"><div><strong>{session.text.sandboxNetwork}</strong><p>{session.text.sandboxNetworkHint}</p></div></div>
           <div class="settings-form sandbox-policy-form single-column">
-            <label class="settings-field"><span>{session.text.sandboxNetworkAllow}</span><textarea rows="8" value={sandboxStore.sandboxEdit.networkAllowText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, networkAllowText: event.currentTarget.value }))}></textarea></label>
-            <label class="settings-field"><span>{session.text.sandboxNetworkDeny}</span><textarea rows="4" value={sandboxStore.sandboxEdit.networkDenyText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, networkDenyText: event.currentTarget.value }))}></textarea></label>
+            <SettingsField label={session.text.sandboxNetworkAllow}><textarea rows="8" value={sandboxStore.sandboxEdit.networkAllowText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, networkAllowText: event.currentTarget.value }))}></textarea></SettingsField>
+            <SettingsField label={session.text.sandboxNetworkDeny}><textarea rows="4" value={sandboxStore.sandboxEdit.networkDenyText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, networkDenyText: event.currentTarget.value }))}></textarea></SettingsField>
           </div>
         </div>
         <div class="settings-card provider-editor">
           <div class="provider-editor-toolbar"><div><strong>{session.text.sandboxFilesystem}</strong><p>{session.text.sandboxFilesystemHint}</p></div></div>
           <div class="settings-form sandbox-policy-form single-column">
-            <label class="settings-field"><span>{session.text.sandboxFilesystemAllowWrite}</span><textarea rows="4" value={sandboxStore.sandboxEdit.allowWriteText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, allowWriteText: event.currentTarget.value }))}></textarea></label>
-            <label class="settings-field"><span>{session.text.sandboxFilesystemDenyRead}</span><textarea rows="4" value={sandboxStore.sandboxEdit.denyReadText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, denyReadText: event.currentTarget.value }))}></textarea></label>
-            <label class="settings-field"><span>{session.text.sandboxFilesystemDenyWrite}</span><textarea rows="4" value={sandboxStore.sandboxEdit.denyWriteText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, denyWriteText: event.currentTarget.value }))}></textarea></label>
+            <SettingsField label={session.text.sandboxFilesystemAllowWrite}><textarea rows="4" value={sandboxStore.sandboxEdit.allowWriteText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, allowWriteText: event.currentTarget.value }))}></textarea></SettingsField>
+            <SettingsField label={session.text.sandboxFilesystemDenyRead}><textarea rows="4" value={sandboxStore.sandboxEdit.denyReadText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, denyReadText: event.currentTarget.value }))}></textarea></SettingsField>
+            <SettingsField label={session.text.sandboxFilesystemDenyWrite}><textarea rows="4" value={sandboxStore.sandboxEdit.denyWriteText} oninput={(event) => updateSandboxEdit((draft) => ({ ...draft, denyWriteText: event.currentTarget.value }))}></textarea></SettingsField>
           </div>
         </div>
       </div>
     </details>
   {/if}
-  {#if actionMessage}<p class="settings-action-message" aria-live="polite">{actionMessage}</p>{/if}
+  {#if actionMessage}<SettingsActionMessage message={actionMessage} tone="success" />{/if}
 {/if}
 
 {#if dirty}
-  <footer class="settings-footbar">
-    <span class="settings-footbar-label">{session.text.settingsUnsaved}</span>
-    <div class="settings-footbar-actions">
-      <button class="secondary-button" type="button" disabled={saving} onclick={discard}>{session.text.discardChanges}</button>
-      <button class="primary-button" type="button" disabled={saving || loading || (sandboxDirty && sandboxSaveBlocked)} onclick={() => void save()}>{saving ? session.text.onboardingProviderSaving : session.text.settingsSave}</button>
-    </div>
-  </footer>
+  <SettingsFootbar
+    label={session.text.settingsUnsaved}
+    cancelLabel={session.text.discardChanges}
+    saveLabel={saving ? session.text.onboardingProviderSaving : session.text.settingsSave}
+    {saving}
+    saveDisabled={loading || (sandboxDirty && sandboxSaveBlocked)}
+    onCancel={discard}
+    onSave={() => void save()}
+  />
 {/if}

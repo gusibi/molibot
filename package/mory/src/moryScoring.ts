@@ -62,6 +62,7 @@ const TYPE_IMPORTANCE_PRIOR: Record<MemoryType, number> = {
   event: 0.55,
   task: 0.8,
   world_knowledge: 0.5,
+  topic: 0.85,
 };
 
 const TYPE_UTILITY_PRIOR: Record<MemoryType, number> = {
@@ -71,6 +72,7 @@ const TYPE_UTILITY_PRIOR: Record<MemoryType, number> = {
   event: 0.5,
   task: 0.9,
   world_knowledge: 0.45,
+  topic: 0.9,
 };
 
 function clamp01(value: number): number {

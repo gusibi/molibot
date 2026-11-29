@@ -391,3 +391,39 @@ test("model_retry failed phase updates state to error with retry limit message",
   assert.equal(failed?.label, "服务器繁忙，重试已达上限 (5/5)");
   assert.match(failed?.summary ?? "", /exceeded retry limit/);
 });
+
+test("tool_execution_end preserves miniAppCard on the recorded activity", () => {
+  const collector = new ConversationActivityCollector(() => Date.parse("2026-11-29T06:12:31.646Z"));
+  collector.record({
+    type: "tool_execution_start",
+    toolCallId: "call-miniapp-1",
+    toolName: "miniapp__md-preview__preview",
+    displayName: "Preview Markdown Document",
+    label: "Preview Markdown Document",
+    startedAt: "2026-11-29T06:12:31.461Z"
+  });
+  const ended = collector.record({
+    type: "tool_execution_end",
+    toolCallId: "call-miniapp-1",
+    toolName: "miniapp__md-preview__preview",
+    displayName: "Preview Markdown Document",
+    isError: false,
+    summary: "Previewing \"Guide\" in MD Preview.",
+    miniAppCard: {
+      title: "Guide",
+      subtitle: "Opened in MD Preview",
+      icon: "eye",
+      fields: [{ label: "Theme", value: "default" }],
+      link: "molibot://miniapp/md-preview/doc/doc-1"
+    }
+  });
+
+  assert.deepEqual(ended?.miniAppCard, {
+    title: "Guide",
+    subtitle: "Opened in MD Preview",
+    icon: "eye",
+    fields: [{ label: "Theme", value: "default" }],
+    link: "molibot://miniapp/md-preview/doc/doc-1"
+  });
+  assert.deepEqual(collector.finalSnapshot()[0]?.miniAppCard, ended?.miniAppCard);
+});

@@ -1,17 +1,26 @@
 <script lang="ts">
-  import { tablist } from "../a11y/tablist";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import ImageGenerateSection from "./ImageGenerateSection.svelte";
   import ImageRecognitionSection from "./ImageRecognitionSection.svelte";
   import { session } from "../stores/session.svelte";
 
   let activeTab = $state<"generation" | "recognition">("generation");
+
+  const tabs = $derived([
+    { value: "generation" as const, label: session.text.imageGenerationTab, id: "image-generation-tab", controls: "image-generation-panel" },
+    { value: "recognition" as const, label: session.text.imageRecognitionTab, id: "image-recognition-tab", controls: "image-recognition-panel" }
+  ]);
 </script>
 
 <div class="settings-subtabs-wrap">
-  <div class="settings-subtabs segmented" role="tablist" aria-label={session.text.imageGenerate} use:tablist>
-    <button type="button" role="tab" id="image-generation-tab" class="segmented-item" class:active={activeTab === "generation"} aria-selected={activeTab === "generation"} aria-controls="image-generation-panel" onclick={() => activeTab = "generation"}>{session.text.imageGenerationTab}</button>
-    <button type="button" role="tab" id="image-recognition-tab" class="segmented-item" class:active={activeTab === "recognition"} aria-selected={activeTab === "recognition"} aria-controls="image-recognition-panel" onclick={() => activeTab = "recognition"}>{session.text.imageRecognitionTab}</button>
-  </div>
+  <SegmentedControl
+    options={tabs}
+    value={activeTab}
+    role="tablist"
+    ariaLabel={session.text.imageGenerate}
+    class="settings-subtabs"
+    onChange={(next) => (activeTab = next)}
+  />
 </div>
 
 {#if activeTab === "generation"}

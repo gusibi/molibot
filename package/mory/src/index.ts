@@ -39,6 +39,8 @@ export {
 
 export type {
     MemoryType,
+    MemoryNodeKind,
+    MemoryVerificationStatus,
     UpdatePolicy,
     CanonicalMemory,
     PathRegistryEntry,
@@ -219,6 +221,47 @@ export {
 export type {
     MoryMetricsSnapshot,
 } from "./moryMetrics.js";
+
+// ── Topic pages & Memory Index ────────────────────────────────────────────
+export {
+    slugifyTopic,
+    buildTopicPath,
+    normalizeTopicLinks,
+    toTopicCanonicalMemory,
+    buildMemoryIndex,
+} from "./moryTopic.js";
+
+export type {
+    TopicPageInput,
+    MemoryIndexEntry,
+    MemoryIndexOptions,
+    MemoryIndexResult,
+} from "./moryTopic.js";
+
+// ── Dreaming Pass (offline sleep-time consolidation) ──────────────────────
+export {
+    selectDreamCandidates,
+    groupCandidatesIntoBatches,
+    buildDefaultDreamPrompt,
+    parseDreamActionsJson,
+    validateDreamAction,
+    executeDreamPass,
+} from "./moryDream.js";
+
+export type {
+    DreamPriorityReason,
+    DreamCandidate,
+    DreamEvidenceSnippet,
+    DreamBatchInput,
+    DreamAction,
+    DreamGuardContext,
+    MoryDreamDeps,
+    DreamSelectOptions,
+    DreamPassOptions,
+    DreamAuditEntry,
+    DreamPassResult,
+    ValidatedDreamAction,
+} from "./moryDream.js";
 
 // ── Engine orchestration ──────────────────────────────────────────────────
 export {

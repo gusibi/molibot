@@ -4,6 +4,7 @@
   import type { DesktopPlanDetail, DesktopPlanTaskInput } from "@molibot/desktop-contract";
   import type { Translation } from "../i18n";
   import { runDesktopPlanAction } from "../api";
+  import SettingsField from "../components/ui/SettingsField.svelte";
 
   export let detail: DesktopPlanDetail;
   export let endpoint: string;
@@ -79,12 +80,12 @@
       <section><h4>{copy.planEditorAfter}</h4><p>{draft.title}</p><p>{draft.summary}</p><ul>{#each draft.tasks as task}<li><strong>{task.title}</strong><p>{task.description}</p><ol>{#each task.steps as step}<li>{step.title}<p>{step.description}</p></li>{/each}</ol></li>{/each}</ul><p>{draft.acceptanceCriteria.map(item => `${item.required ? "[required]" : "[optional]"} ${item.description}`).join("\n")}</p></section>
     </div>
   {:else}
-    <label class="settings-field"><span>{copy.planEditorName}</span><input bind:value={draft.title} disabled={busy} /></label>
-    <label class="settings-field"><span>{copy.planEditorSummary}</span><textarea bind:value={draft.summary} disabled={busy} rows="2"></textarea></label>
+    <SettingsField label={copy.planEditorName}><input bind:value={draft.title} disabled={busy} /></SettingsField>
+    <SettingsField label={copy.planEditorSummary}><textarea bind:value={draft.summary} disabled={busy} rows="2"></textarea></SettingsField>
     {#each draft.tasks as task, index}
       <section class="plans-rework-task" aria-label={`${copy.planBoardReworkTitle} ${index + 1}`}>
-        <label class="settings-field"><span>{copy.planBoardReworkTitle} {index + 1}</span><input bind:value={task.title} disabled={busy} /></label>
-        <label class="settings-field"><span>{copy.planEditorSummary}</span><textarea bind:value={task.description} disabled={busy} rows="2"></textarea></label>
+        <SettingsField label={`${copy.planBoardReworkTitle} ${index + 1}`}><input bind:value={task.title} disabled={busy} /></SettingsField>
+        <SettingsField label={copy.planEditorSummary}><textarea bind:value={task.description} disabled={busy} rows="2"></textarea></SettingsField>
         <div class="plans-rework-actions">
           <Button disabled={busy || index === 0} onclick={() => draft.tasks = move(draft.tasks, index, -1)}>{copy.planEditorUp}</Button>
           <Button disabled={busy || index === draft.tasks.length - 1} onclick={() => draft.tasks = move(draft.tasks, index, 1)}>{copy.planEditorDown}</Button>
@@ -92,8 +93,8 @@
         </div>
         {#each task.steps as step, position}
           <div class="plans-editor-step" class:completed={Boolean(step.id && completedIds.has(step.id))}>
-            <label class="settings-field"><span>{copy.planEditorStep} {position + 1}{step.id && completedIds.has(step.id) ? ` · ${copy.planStatusCompleted}` : ""}</span><input bind:value={step.title} disabled={busy || Boolean(step.id && completedIds.has(step.id))} /></label>
-            <label class="settings-field"><span>{copy.planEditorSummary}</span><textarea bind:value={step.description} disabled={busy || Boolean(step.id && completedIds.has(step.id))} rows="2"></textarea></label>
+            <SettingsField label={`${copy.planEditorStep} ${position + 1}${step.id && completedIds.has(step.id) ? ` · ${copy.planStatusCompleted}` : ""}`}><input bind:value={step.title} disabled={busy || Boolean(step.id && completedIds.has(step.id))} /></SettingsField>
+            <SettingsField label={copy.planEditorSummary}><textarea bind:value={step.description} disabled={busy || Boolean(step.id && completedIds.has(step.id))} rows="2"></textarea></SettingsField>
             <div class="plans-rework-actions">
               <Button disabled={busy || position === 0} onclick={() => task.steps = move(task.steps, position, -1)}>{copy.planEditorUp}</Button>
               <Button disabled={busy || position === task.steps.length - 1} onclick={() => task.steps = move(task.steps, position, 1)}>{copy.planEditorDown}</Button>
@@ -105,8 +106,8 @@
       </section>
     {/each}
     <Button disabled={busy || !valid} onclick={() => draft.tasks = [...draft.tasks, { title: "", steps: [{ title: "" }] }]}>{copy.planBoardReworkAdd}</Button>
-    <label class="settings-field"><span>{copy.planEditorCriteria}</span><textarea rows="3" value={draft.acceptanceCriteria.map(item => item.description).join("\n")} oninput={(event) => draft.acceptanceCriteria = event.currentTarget.value.split("\n").map(description => ({ description, required: true }))}></textarea></label>
-    <div class="plans-editor-assist"><label class="settings-field"><span>{copy.planEditorInstruction}</span><textarea bind:value={instruction} rows="2" disabled={busy}></textarea></label>
+    <SettingsField label={copy.planEditorCriteria}><textarea rows="3" value={draft.acceptanceCriteria.map(item => item.description).join("\n")} oninput={(event) => draft.acceptanceCriteria = event.currentTarget.value.split("\n").map(description => ({ description, required: true }))}></textarea></SettingsField>
+    <div class="plans-editor-assist"><SettingsField label={copy.planEditorInstruction}><textarea bind:value={instruction} rows="2" disabled={busy}></textarea></SettingsField>
     <Button disabled={busy || !instruction.trim()} onclick={() => void propose()}>{busy ? copy.loading : copy.planEditorPropose}</Button></div>
   {/if}
   </div>

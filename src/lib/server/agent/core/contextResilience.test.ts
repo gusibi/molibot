@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PhotonImage } from "@silvia-odwyer/photon-node";
+import { prepareImageForModel } from "../imageRecognition/modelImageInput.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
   assertProviderPayloadSize,
   enforceContextPayloadByteBudget,
   isContextOverflowError,
+  prepareCurrentInputImages,
   removeOrphanToolResultsFromContext
 } from "$lib/server/agent/core/runnerHelpers.js";
 import { capOversizedMessages } from "$lib/server/agent/session/compaction.js";
@@ -124,4 +127,82 @@ test("payload budgeting retains the current image and rejects oversized serializ
   const payload = { messages: [], tools: [{ description: "图".repeat(400) }] };
   assert.throws(() => assertProviderPayloadSize(payload, 1024), /413 Request Entity Too Large/);
   assert.doesNotThrow(() => assertProviderPayloadSize(payload, Buffer.byteLength(JSON.stringify(payload))));
+});
+
+test("oversized PNGs preserve image dimensions and use a lossless encoding when it fits", () => {
+  const pixels = new Uint8Array(128 * 128 * 4);
+  let seed = 1;
+  for (let index = 0; index < pixels.length; index += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    pixels[index] = seed >>> 24;
+    pixels[index + 1] = seed >>> 16;
+    pixels[index + 2] = seed >>> 8;
+    pixels[index + 3] = 255;
+  }
+  const source = new PhotonImage(pixels, 128, 128);
+  try {
+    const png = Buffer.from(source.get_bytes());
+    const webpBytes = source.get_bytes_webp().length;
+    const jpegBytes = source.get_bytes_jpeg(95).length;
+    assert.ok(png.length > webpBytes && webpBytes > jpegBytes);
+    const image = { type: "image" as const, mimeType: "image/png", data: png.toString("base64") };
+
+    assert.equal(prepareImageForModel(image, png.length), image);
+    const lossless = prepareImageForModel(image, webpBytes);
+    assert.equal(lossless.mimeType, "image/webp");
+    const decoded = PhotonImage.new_from_byteslice(Buffer.from(lossless.data, "base64"));
+    try {
+      assert.deepEqual(decoded.get_raw_pixels(), source.get_raw_pixels());
+    } finally {
+      decoded.free();
+    }
+
+    const fallback = prepareImageForModel(image, jpegBytes);
+    assert.equal(fallback.mimeType, "image/jpeg");
+    const jpeg = PhotonImage.new_from_byteslice(Buffer.from(fallback.data, "base64"));
+    try {
+      assert.equal(jpeg.get_width(), 128);
+      assert.equal(jpeg.get_height(), 128);
+    } finally {
+      jpeg.free();
+    }
+    const sourceJpeg = Buffer.from(source.get_bytes_jpeg(100));
+    const smallerJpeg = prepareImageForModel({
+      type: "image", mimeType: "image/jpeg", data: sourceJpeg.toString("base64")
+    }, sourceJpeg.length - 1);
+    assert.ok(Buffer.from(smallerJpeg.data, "base64").length < sourceJpeg.length);
+
+    assert.throws(() => prepareImageForModel(image, 32), /413 Image payload/);
+    assert.equal(image.mimeType, "image/png");
+    assert.equal(image.data, png.toString("base64"));
+  } finally {
+    source.free();
+  }
+});
+
+test("current images share the request budget without changing the stored input", () => {
+  const tile = new PhotonImage(new Uint8Array(64 * 64 * 4).fill(255), 64, 64);
+  let png: Buffer;
+  try {
+    png = Buffer.from(tile.get_bytes());
+  } finally {
+    tile.free();
+  }
+  const image = { type: "image" as const, mimeType: "image/png", data: png.toString("base64") };
+  const passthrough = { type: "image" as const, mimeType: "image/jpeg", data: "A".repeat(1024) };
+  const context = {
+    messages: [{ role: "user", content: [passthrough, image, { ...image }], timestamp: 0 }] as AgentMessage[]
+  };
+  const estimatedBytes = Buffer.byteLength(JSON.stringify(context));
+  const imageSavings = 128;
+  const prepared = prepareCurrentInputImages(context, estimatedBytes, 2048, 128 * 1024 + estimatedBytes - imageSavings);
+  const content = prepared.messages[0];
+  assert.equal(content.role, "user");
+  assert.ok(Array.isArray(content.content));
+  assert.equal(content.content[0], passthrough);
+  assert.ok(Buffer.byteLength(JSON.stringify(prepared)) <= estimatedBytes - imageSavings);
+  const original = context.messages[0];
+  assert.equal(original.role, "user");
+  assert.ok(Array.isArray(original.content));
+  assert.equal(original.content[1], image);
 });

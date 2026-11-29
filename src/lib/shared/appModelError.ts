@@ -1,5 +1,8 @@
 /** User-facing summaries never include endpoints, provider payloads or aggregated attempt logs. */
 export function appModelErrorSummary(error: string, chinese = true): string {
+  if (/image payload exceeds the local byte limit at original resolution/i.test(error)) return chinese
+    ? "图片无法在保留原分辨率的情况下压到发送上限内。请裁出需要阅读的区域，或提取文字后发送。"
+    : "The image could not fit at its original resolution. Crop to the area you need or send the extracted text.";
   if (/serialized model payload exceeds the local byte limit/i.test(error)) return chinese
     ? "请求内容超出发送上限。请缩小本轮图片、减少附件或新开会话后重试。"
     : "The request exceeds the size limit. Resize this turn’s images, reduce attachments, or start a new session.";

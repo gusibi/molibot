@@ -6,6 +6,7 @@
   import type { DesktopAgentItem, DesktopKanbanCreateRequest } from "@molibot/desktop-contract";
   import type { DesktopProject } from "../api";
   import type { Translation } from "../i18n";
+  import SettingsField from "../components/ui/SettingsField.svelte";
 
   interface Props {
     open: boolean;
@@ -111,21 +112,21 @@
       </div>
     </header>
     <div class="kanban-create-body">
-      <label class="settings-field"><span>{copy.kanbanFieldTitle}</span>
+      <SettingsField label={copy.kanbanFieldTitle}>
         <input type="text" bind:value={title} placeholder={copy.kanbanFieldTitlePlaceholder} />
-      </label>
-      <label class="settings-field"><span>{copy.kanbanFieldGoal}</span>
+      </SettingsField>
+      <SettingsField label={copy.kanbanFieldGoal}>
         <textarea rows={2} bind:value={goal} placeholder={copy.kanbanFieldGoalPlaceholder}></textarea>
-      </label>
+      </SettingsField>
       {#if form === "single"}
-        <div class="settings-field"><span>{copy.kanbanFieldAgent}</span>
+        <SettingsField label={copy.kanbanFieldAgent}>
           <SelectControl value={agentId} ariaLabel={copy.kanbanFieldAgent} options={agentOptions} onChange={value => agentId = value} />
-        </div>
+        </SettingsField>
       {:else}
-        <div class="settings-field"><span>{copy.kanbanFieldCoordinator}</span>
+        <SettingsField label={copy.kanbanFieldCoordinator}>
           <SelectControl value={coordinatorAgentId} ariaLabel={copy.kanbanFieldCoordinator} options={agentOptions} onChange={selectCoordinator} />
-        </div>
-        <div class="settings-field"><span>{copy.kanbanFieldMembers}</span>
+        </SettingsField>
+        <SettingsField label={copy.kanbanFieldMembers} element="div">
           {#if enabledAgents.length > 0}
             <div class="kanban-create-members" role="group" aria-label={copy.kanbanFieldMembers}>
               {#each enabledAgents as agent (agent.id)}
@@ -138,29 +139,29 @@
           {:else}
             <p class="kanban-create-hint">{copy.kanbanMembersEmpty}</p>
           {/if}
-        </div>
+        </SettingsField>
       {/if}
       <div class="kanban-create-row">
-        <div class="settings-field"><span>{copy.kanbanFieldProject}</span>
+        <SettingsField label={copy.kanbanFieldProject}>
           <SelectControl value={projectId} ariaLabel={copy.kanbanFieldProject} options={[{ value: "", label: copy.kanbanFieldNoProject }, ...projects.map(project => ({ value: project.id, label: project.name }))]} onChange={value => projectId = value} />
-        </div>
-        <label class="settings-field"><span>{copy.kanbanFieldWorkDir}</span>
+        </SettingsField>
+        <SettingsField label={copy.kanbanFieldWorkDir}>
           <input type="text" bind:value={workDir} placeholder={copy.kanbanFieldWorkDirPlaceholder} />
-        </label>
+        </SettingsField>
       </div>
-      <label class="settings-field"><span>{copy.kanbanFieldConditions}</span>
+      <SettingsField label={copy.kanbanFieldConditions}>
         <textarea rows={3} bind:value={conditionsText}></textarea>
-      </label>
+      </SettingsField>
       <div class="kanban-create-row">
-        <label class="settings-field"><span>{copy.kanbanFieldBudget}</span>
+        <SettingsField label={copy.kanbanFieldBudget}>
           <input type="number" min={1} step={100_000} bind:value={budget} />
-        </label>
-        <label class="settings-field"><span>{copy.kanbanFieldHandoffLimit}</span>
+        </SettingsField>
+        <SettingsField label={copy.kanbanFieldHandoffLimit}>
           <input type="number" min={1} step={1} bind:value={handoffLimit} />
-        </label>
-        <div class="settings-field"><span>{copy.kanbanFieldApproval}</span>
+        </SettingsField>
+        <SettingsField label={copy.kanbanFieldApproval}>
           <SelectControl value={approvalPolicy} ariaLabel={copy.kanbanFieldApproval} options={[{ value: "suspend", label: copy.kanbanApprovalSuspend }, { value: "deny", label: copy.kanbanApprovalDeny }]} onChange={value => approvalPolicy = value as typeof approvalPolicy} />
-        </div>
+        </SettingsField>
       </div>
       <label class="kanban-create-autostart">
         <input type="checkbox" bind:checked={humanAcceptance} />

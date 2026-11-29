@@ -385,7 +385,6 @@
     height: 100%;
     position: relative;
     background: transparent;
-    border-left: 1px solid var(--separator);
     color: var(--label-primary);
   }
   /* The header strip sits in the window header row and stays transparent over

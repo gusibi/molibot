@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Tuning from "reicon-svelte/icons/Tuning";
+  import AngleDown from "reicon-svelte/icons/AngleDown";
   import { onDestroy } from "svelte";
   import {
     DESKTOP_THINKING_LEVELS,
@@ -11,6 +11,7 @@
   import IosSwitch from "../components/ui/IosSwitch.svelte";
   import MiniAppsAiSettings from "../miniapps/MiniAppsAiSettings.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
+  import SettingsFootbar from "../components/ui/SettingsFootbar.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
@@ -30,6 +31,8 @@
     saveAdvancedModelRouting,
     updateAdvancedModelRouting
   } from "../stores/models.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   let advancedOpen = $state(false);
   const defaultThinkingOptions = $derived.by(() => {
@@ -115,9 +118,9 @@
 
   {#if modelsStore.routing}
     <div class="settings-disclosure">
-      <button class="secondary-button disclosure-button" type="button" aria-expanded={advancedOpen} onclick={() => (advancedOpen = !advancedOpen)}>
-        <Tuning size={16} aria-hidden="true" />
+      <button class="secondary-button compact-button disclosure-button" type="button" aria-expanded={advancedOpen} onclick={() => (advancedOpen = !advancedOpen)}>
         {advancedOpen ? session.text.modelAdvancedHide : session.text.modelAdvancedShow}
+        <AngleDown size={14} aria-hidden="true" />
       </button>
     </div>
 
@@ -189,7 +192,7 @@
             { key: "reserveTokens", label: session.text.modelReserveTokens, min: 1024, step: 256 },
             { key: "keepRecentTokens", label: session.text.modelKeepRecentTokens, min: 2048, step: 512 }
           ] as field (field.key)}
-            <label class="settings-field"><span>{field.label}</span><input type="number" min={field.min} step={field.step} autocomplete="off" value={modelsStore.routing.compaction[field.key as keyof typeof modelsStore.routing.compaction]} oninput={(event) => updateAdvancedModelRouting((draft) => ({ ...draft, compaction: { ...draft.compaction, [field.key]: Number(event.currentTarget.value) } }))} /></label>
+            <SettingsField label={field.label}><input type="number" min={field.min} step={field.step} autocomplete="off" value={modelsStore.routing.compaction[field.key as keyof typeof modelsStore.routing.compaction]} oninput={(event) => updateAdvancedModelRouting((draft) => ({ ...draft, compaction: { ...draft.compaction, [field.key]: Number(event.currentTarget.value) } }))} /></SettingsField>
           {/each}
         </div>
         <div class="routing-preview-callout">
@@ -198,7 +201,7 @@
         </div>
       </SettingGroup>
     {/if}
-    {#if modelsStore.routingMessage}<p class="settings-action-message" role="status">{modelsStore.routingMessage}</p>{/if}
+    {#if modelsStore.routingMessage}<SettingsActionMessage message={modelsStore.routingMessage} tone="status" />{/if}
   {/if}
 
   <!-- Mini App AI is a model route like every other one on this page, so it
@@ -210,11 +213,12 @@
 {/if}
 
 {#if modelsStore.routingDirty}
-  <footer class="settings-footbar">
-    <span class="settings-footbar-label">{session.text.settingsUnsaved}</span>
-    <div class="settings-footbar-actions">
-      <button class="secondary-button" type="button" disabled={modelsStore.routingSaving} onclick={discardModelRouting}>{session.text.discardChanges}</button>
-      <button class="primary-button" type="button" disabled={modelsStore.routingSaving} onclick={() => void saveAdvancedModelRouting()}>{modelsStore.routingSaving ? session.text.onboardingProviderSaving : session.text.save}</button>
-    </div>
-  </footer>
+  <SettingsFootbar
+    label={session.text.settingsUnsaved}
+    cancelLabel={session.text.discardChanges}
+    saveLabel={modelsStore.routingSaving ? session.text.onboardingProviderSaving : session.text.save}
+    saving={modelsStore.routingSaving}
+    onCancel={discardModelRouting}
+    onSave={() => void saveAdvancedModelRouting()}
+  />
 {/if}

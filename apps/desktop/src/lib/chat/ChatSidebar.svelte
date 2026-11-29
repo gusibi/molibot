@@ -6,7 +6,6 @@
   import Users2 from "../icons/duotone/components/Users2.svelte";
   import Widget2 from "../icons/duotone/components/Widget2.svelte";
   import Bulb2 from "reicon-svelte/icons/Bulb2";
-  import Database from "reicon-svelte/icons/Database";
   import Package from "reicon-svelte/icons/Package";
   import SendClock from "reicon-svelte/icons/SendClock";
   import Settings2 from "reicon-svelte/icons/Settings2";
@@ -136,7 +135,6 @@
     { key: "automations", label: copy.autoTasks, icon: SendClock, active: activeWorkspacePane === "automations", badge: automationUnreadCount, onSelect: onOpenAutoTasks },
     { key: "plans", label: copy.planBoardNav, icon: Bulb2, active: activeWorkspacePane === "plans", badge: 0, onSelect: onOpenPlans },
     { key: "skills", label: copy.skillsSquare, icon: RulerPen, active: activeWorkspacePane === "skills", badge: 0, onSelect: onOpenSkills },
-    { key: "memory", label: copy.memory, icon: Database, active: activeWorkspacePane === "memory", badge: 0, onSelect: onOpenMemory },
     { key: "miniapps", label: copy.miniAppsNav, icon: Widget2, active: activeWorkspacePane === "miniapps", badge: 0, onSelect: onOpenMiniApps }
   ]);
 

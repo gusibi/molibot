@@ -76,6 +76,7 @@ import { MemoryCandidateReview, MemoryReviewStore } from "$lib/server/memory/rev
 import { DailyMaterialsService, dailyMaterialsTargetId, type DailyMaterialsInternal } from "$lib/server/memory/dailyMaterials.js";
 import { DailyMaterialsBackfillJob } from "$lib/server/app/dailyMaterialsBackfill.js";
 import { MemoryMaintenanceService, MemoryMaintenanceStore, type MemoryMaintenanceTarget } from "$lib/server/memory/maintenance.js";
+import { MemoryDreamingService, createLlmMemoryDreamer } from "$lib/server/memory/dreaming.js";
 import type { MomEvent } from "$lib/server/agent/events.js";
 import { planExecutionPolicy } from "$lib/server/agent/plans/sessionDelivery.js";
 import { deliverDurableAttempt, ensureDurableConversationResponse, updateDurableConversationOutput, updateDurableConversationProgress } from "$lib/server/agent/durable/conversation.js";
@@ -109,6 +110,7 @@ interface RuntimeState {
   taskScheduler: TaskScheduler;
   reflectionState: ReflectionStateStore;
   maintenanceService: MemoryMaintenanceService;
+  dreamingService: MemoryDreamingService;
   dailyMaterialsService: DailyMaterialsService;
   dailyMaterialsBackfill: DailyMaterialsBackfillJob;
   sessionAutoArchive: SessionAutoArchiveService;
@@ -499,8 +501,8 @@ function initializeRuntime(): RuntimeState {
       const prompt = [
         "Extract durable personal memory from this conversation transcript.",
         "Return JSON only: {\"noUsefulInformation\":false,\"memories\":[{\"domain\":\"owner|project|agent_self\",\"type\":\"user_preference|user_fact|skill|event|task|world_knowledge\",\"subject\":\"stable_snake_case\",\"value\":\"complete durable statement in the user's language\",\"confidence\":0.0,\"reason\":\"why it matters\",\"sensitivity\":\"normal|sensitive\",\"supersedesSubject\":\"optional existing subject\"}]}",
-        "Only include what the user would expect an assistant to remember later: identity, stable preferences, constraints, relationships, ongoing projects, decisions, and corrections.",
-        "Never include reminders, transient execution state, tool output, secrets or credentials, the assistant's own suggestions, or guesses.",
+        "Only include high-salience knowledge that cannot be re-read from the current screen, files, or tool output later: identity, stable preferences, constraints, relationships, ongoing projects, decisions, verified rules/lessons learned, and explicit corrections.",
+        "Never include reminders, transient execution state, ephemeral debugging logs, tool output, secrets or credentials, the assistant's own unconfirmed suggestions, or guesses.",
         "Mark health, medication, allergies, location, address, identity documents, relationships, politics, religion, sexuality, and income as sensitivity=\"sensitive\".",
         "Write each value as a complete self-contained statement. Use a stable subject (for example user.employer); a later correction with the same subject replaces the old value.",
         "Authorized related memories (when this conversation corrects or evolves one, reuse its exact subject as both subject and supersedesSubject; otherwise use a new stable subject):",
@@ -591,13 +593,23 @@ function initializeRuntime(): RuntimeState {
       onTrace: recordExtractionTraceEvent
     });
     memory.setProfileSummarizer(async (profile) => {
-      const lines = [...profile.stablePreferences, ...profile.profileFacts, ...profile.currentFocus]
-        .map((record) => `- [${record.type}] ${record.content.replace(/\s+/g, " ").trim()}`)
+      const lines = [
+        ...profile.stablePreferences,
+        ...profile.profileFacts,
+        ...profile.currentFocus,
+        ...profile.topicPages
+      ]
+        .map((record) => `- [${record.type}] ${record.title ? `${record.title}: ` : ""}${record.content.replace(/\s+/g, " ").trim()}`)
         .join("\n");
       const prompt = [
-        "Synthesize the memory records below into a second-person user profile of 2-4 flowing sentences (\"你…\").",
-        "Write in the language most of the records use (Simplified Chinese when mixed). Merge related records, keep concrete specifics such as names, numbers, and dates, and never invent information.",
-        "Return only the profile text — no lists, no headings, no preamble.",
+        "你是一个长期与用户共事、真正了解对方的个人助理。请根据下面的长期记忆，用第二人称（「你」）写一份简明、自然、有条理的用户理解概览。",
+        "要求：",
+        "1. 提炼高层次画像，而不是逐条罗列或用分号把多件事硬拼成一句长话。",
+        "2. 分成 2-3 个简短自然段，总字数控制在 120-220 字（英文则 80-140 words），语言与记忆主要语言一致（混用时用简体中文）：",
+        "   - 先概括沟通、协作与输出偏好（最直接决定助手如何与你配合）；",
+        "   - 再概括工作/技术方向与常驻背景；",
+        "   - 如有长期关注的生活或投资主线，只提框架与原则，不要罗列具体股票代码、基金代码、单次体重小数、具体日期流水或一次性报错细节。",
+        "3. 直陈白描，自然长短句，不要标题、列表、前缀客套或结尾升华，绝不编造记忆中没有的事实。",
         lines
       ].join("\n\n");
       return assistant.reply([{
@@ -672,10 +684,26 @@ function initializeRuntime(): RuntimeState {
     const memoryReview = new MemoryCandidateReview(memory, memoryReviewStore);
     const reflectionTrashExcluded = (conversationId: string): boolean =>
       getSessionLifecycleStore().get(conversationId)?.state === "trashed";
+    const maintenanceStore = new MemoryMaintenanceStore(storagePaths.moryDbFile);
     const maintenanceService = new MemoryMaintenanceService(
       memory,
-      new MemoryMaintenanceStore(storagePaths.moryDbFile),
+      maintenanceStore,
       (sourceEntryId) => Boolean(getMemoryTraceStore().getBySourceEntryId(sourceEntryId))
+    );
+    const dreamingService = new MemoryDreamingService(
+      memory,
+      sessions,
+      maintenanceStore,
+      createLlmMemoryDreamer((prompt) => assistant.reply([{
+        id: `memory-dream:${Date.now()}`,
+        conversationId: "memory-dream",
+        role: "user",
+        content: prompt,
+        createdAt: new Date().toISOString()
+      }], prompt, "", {
+        modelKey: currentSettings.value.modelRouting.compactionModelKey || undefined,
+        sessionId: "memory-dream"
+      }))
     );
     const dailyMaterialsService = new DailyMaterialsService(
       new SessionReflectionSourceReader(sessions, reflectionState, undefined, config.dataDir, dailyMaterialsTargetId, reflectionTrashExcluded),
@@ -791,6 +819,18 @@ function initializeRuntime(): RuntimeState {
           throw error;
         }
         for (const maintenanceTarget of targets) {
+          try {
+            const dreamed = await dreamingService.run(maintenanceTarget as MemoryMaintenanceTarget, {
+              triggerKey: `reflection:${filename}:${maintenanceTarget.botId}`
+            });
+            if (dreamed.selectedCount > 0) {
+              console.log(
+                `${memoryLabel("dreaming")} bot=${maintenanceTarget.botId} selected=${dreamed.selectedCount} rewritten=${dreamed.rewrittenCount} merged=${dreamed.mergedCount} archived=${dreamed.archivedCount} topics=${dreamed.topicUpsertedCount} proposed=${dreamed.proposedReviewCount}`
+              );
+            }
+          } catch (dreamError) {
+            console.warn(`${memoryLabel("dreaming")} failed bot=${maintenanceTarget.botId}:`, dreamError);
+          }
           await maintenanceService.run(maintenanceTarget as MemoryMaintenanceTarget, {
             triggerKey: `reflection:${filename}:${maintenanceTarget.botId}`
           });
@@ -999,6 +1039,7 @@ function initializeRuntime(): RuntimeState {
       taskScheduler,
       reflectionState,
       maintenanceService,
+      dreamingService,
       dailyMaterialsService,
       dailyMaterialsBackfill,
       sessionAutoArchive,

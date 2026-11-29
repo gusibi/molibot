@@ -30,7 +30,12 @@ export type MemoryType =
   | "skill"
   | "event"
   | "task"
-  | "world_knowledge";
+  | "world_knowledge"
+  | "topic";
+
+export type MemoryNodeKind = "atomic" | "topic";
+
+export type MemoryVerificationStatus = "unverified" | "confirmed" | "disputed";
 
 export const ALL_MEMORY_TYPES: MemoryType[] = [
   "user_preference",
@@ -39,6 +44,7 @@ export const ALL_MEMORY_TYPES: MemoryType[] = [
   "event",
   "task",
   "world_knowledge",
+  "topic",
 ];
 
 // ---------------------------------------------------------------------------
@@ -129,6 +135,21 @@ export interface CanonicalMemory {
    * If omitted, derived from subject.
    */
   title?: string;
+
+  /** Optional L2 full detail (e.g. structured Markdown for a topic page or rule rationale) */
+  detail?: string;
+
+  /** Structural kind: atomic KV fact/preference vs. multi-paragraph topic page */
+  nodeKind?: MemoryNodeKind;
+
+  /** Verification status backed by transcript/user evidence */
+  verificationStatus?: MemoryVerificationStatus;
+
+  /** Short rationale or transcript evidence explaining how this memory was verified */
+  evidenceSummary?: string;
+
+  /** Cross-memory links (canonical mory:// paths) for topic/wiki navigation */
+  links?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -289,6 +310,15 @@ export const MORY_PATH_REGISTRY: PathRegistryEntry[] = [
     isDynamic: true,
     defaultPolicy: "highest_confidence",
     description: "General knowledge not tied to the user; topic is dynamic",
+  },
+
+  // ── topic (dynamic wiki/topic page) ──────────────────────────────────────
+  {
+    path: "mory://topic/",
+    type: "topic",
+    isDynamic: true,
+    defaultPolicy: "overwrite",
+    description: "Structured topic/wiki page rewritten as a whole; slug is dynamic, e.g. 'project.molibot'",
   },
 ];
 

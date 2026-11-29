@@ -9,6 +9,9 @@
   import { session } from "../stores/session.svelte";
   import { trackUnsaved } from "../unsavedGuard";
   import { skillsStore, discardSkillsSearch, loadSkills, saveSkillsSearch } from "../stores/skills.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
+  import SettingsLoading from "../components/ui/SettingsLoading.svelte";
 
   $effect(() => {
     if (session.serviceReady && session.endpoint && session.endpoint !== skillsStore.endpoint) {
@@ -27,7 +30,7 @@
 {#if !session.serviceReady}
   <SettingGroup><EmptyState title={session.text.skillsUnavailable} icon="sparkle" /></SettingGroup>
 {:else if skillsStore.loading || !skillsStore.searchDraft}
-  <SettingGroup><div class="settings-row"><p>{session.text.loading}</p></div></SettingGroup>
+  <SettingsLoading />
 {:else}
   {#if skillsStore.searchDraft}
     {@const selectedSkillProvider = skillsStore.searchDraft.providers.find((provider) => provider.id === skillsStore.searchDraft?.apiProvider)}
@@ -43,20 +46,20 @@
           <IosSwitch checked={skillsStore.searchDraft.apiEnabled} ariaLabel={session.text.skillSearchApi} onCheckedChange={(checked) => (skillsStore.searchDraft = skillsStore.searchDraft ? { ...skillsStore.searchDraft, apiEnabled: checked } : null)} />
         </div>
         <div class="settings-form">
-          <label class="settings-field"><span>{session.text.skillsSearchProvider}</span><SelectControl value={skillsStore.searchDraft.apiProvider} ariaLabel={session.text.skillsSearchProvider} options={[{ value: "", label: session.text.unavailable }, ...skillsStore.searchDraft.providers.map((provider) => ({ value: provider.id, label: provider.name }))]} onChange={(value) => { const provider = skillsStore.searchDraft?.providers.find((item) => item.id === value); if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiProvider: provider?.id ?? "", apiModel: provider?.models.includes(skillsStore.searchDraft.apiModel) ? skillsStore.searchDraft.apiModel : provider?.defaultModel ?? provider?.models[0] ?? "" }; }} /></label>
-          <label class="settings-field"><span>{session.text.skillsSearchModel}</span><SelectControl value={skillsStore.searchDraft.apiModel} ariaLabel={session.text.skillsSearchModel} options={[{ value: "", label: session.text.unavailable }, ...(selectedSkillProvider?.models ?? []).map((model) => ({ value: model, label: model }))]} onChange={(value) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiModel: value }; }} /></label>
-          <label class="settings-field"><span>{session.text.skillsSearchBaseUrl}</span><input type="url" autocomplete="off" spellcheck="false" placeholder="https://" aria-label={session.text.skillsSearchBaseUrl} value={skillsStore.searchDraft.apiBaseUrl} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiBaseUrl: event.currentTarget.value }; }} /></label>
-          <label class="settings-field"><span>{session.text.skillsSearchPath}</span><input type="text" autocomplete="off" spellcheck="false" aria-label={session.text.skillsSearchPath} value={skillsStore.searchDraft.apiPath} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiPath: event.currentTarget.value }; }} /></label>
-          <label class="settings-field"><span>{session.text.skillsSearchApiKey}</span><input type="password" autocomplete="new-password" spellcheck="false" aria-label={session.text.skillsSearchApiKey} placeholder={skillsStore.searchDraft.apiKeySet ? session.text.skillsSearchApiKeySet : session.text.skillsSearchApiKeyEmpty} value={skillsStore.apiKeyDraft} oninput={(event) => (skillsStore.apiKeyDraft = event.currentTarget.value)} /></label>
-          <label class="settings-field"><span>{session.text.skillsMaxTokens}</span><input type="number" min="128" max="4096" autocomplete="off" aria-label={session.text.skillsMaxTokens} value={skillsStore.searchDraft.maxTokens} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, maxTokens: Number(event.currentTarget.value) }; }} /></label>
-          <label class="settings-field"><span>{session.text.skillsTemperature}</span><input type="number" min="0" max="1" step="0.1" autocomplete="off" aria-label={session.text.skillsTemperature} value={skillsStore.searchDraft.temperature} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, temperature: Number(event.currentTarget.value) }; }} /></label>
-          <label class="settings-field"><span>{session.text.skillsTimeout}</span><input type="number" min="1000" max="60000" step="500" autocomplete="off" aria-label={session.text.skillsTimeout} value={skillsStore.searchDraft.timeoutMs} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, timeoutMs: Number(event.currentTarget.value) }; }} /></label>
-          <label class="settings-field"><span>{session.text.skillsConfidence}</span><input type="number" min="0" max="1" step="0.05" autocomplete="off" aria-label={session.text.skillsConfidence} value={skillsStore.searchDraft.minConfidence} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, minConfidence: Number(event.currentTarget.value) }; }} /></label>
+          <SettingsField label={session.text.skillsSearchProvider}><SelectControl value={skillsStore.searchDraft.apiProvider} ariaLabel={session.text.skillsSearchProvider} options={[{ value: "", label: session.text.unavailable }, ...skillsStore.searchDraft.providers.map((provider) => ({ value: provider.id, label: provider.name }))]} onChange={(value) => { const provider = skillsStore.searchDraft?.providers.find((item) => item.id === value); if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiProvider: provider?.id ?? "", apiModel: provider?.models.includes(skillsStore.searchDraft.apiModel) ? skillsStore.searchDraft.apiModel : provider?.defaultModel ?? provider?.models[0] ?? "" }; }} /></SettingsField>
+          <SettingsField label={session.text.skillsSearchModel}><SelectControl value={skillsStore.searchDraft.apiModel} ariaLabel={session.text.skillsSearchModel} options={[{ value: "", label: session.text.unavailable }, ...(selectedSkillProvider?.models ?? []).map((model) => ({ value: model, label: model }))]} onChange={(value) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiModel: value }; }} /></SettingsField>
+          <SettingsField label={session.text.skillsSearchBaseUrl}><input type="url" autocomplete="off" spellcheck="false" placeholder="https://" aria-label={session.text.skillsSearchBaseUrl} value={skillsStore.searchDraft.apiBaseUrl} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiBaseUrl: event.currentTarget.value }; }} /></SettingsField>
+          <SettingsField label={session.text.skillsSearchPath}><input type="text" autocomplete="off" spellcheck="false" aria-label={session.text.skillsSearchPath} value={skillsStore.searchDraft.apiPath} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, apiPath: event.currentTarget.value }; }} /></SettingsField>
+          <SettingsField label={session.text.skillsSearchApiKey}><input type="password" autocomplete="new-password" spellcheck="false" aria-label={session.text.skillsSearchApiKey} placeholder={skillsStore.searchDraft.apiKeySet ? session.text.skillsSearchApiKeySet : session.text.skillsSearchApiKeyEmpty} value={skillsStore.apiKeyDraft} oninput={(event) => (skillsStore.apiKeyDraft = event.currentTarget.value)} /></SettingsField>
+          <SettingsField label={session.text.skillsMaxTokens}><input type="number" min="128" max="4096" autocomplete="off" aria-label={session.text.skillsMaxTokens} value={skillsStore.searchDraft.maxTokens} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, maxTokens: Number(event.currentTarget.value) }; }} /></SettingsField>
+          <SettingsField label={session.text.skillsTemperature}><input type="number" min="0" max="1" step="0.1" autocomplete="off" aria-label={session.text.skillsTemperature} value={skillsStore.searchDraft.temperature} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, temperature: Number(event.currentTarget.value) }; }} /></SettingsField>
+          <SettingsField label={session.text.skillsTimeout}><input type="number" min="1000" max="60000" step="500" autocomplete="off" aria-label={session.text.skillsTimeout} value={skillsStore.searchDraft.timeoutMs} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, timeoutMs: Number(event.currentTarget.value) }; }} /></SettingsField>
+          <SettingsField label={session.text.skillsConfidence}><input type="number" min="0" max="1" step="0.05" autocomplete="off" aria-label={session.text.skillsConfidence} value={skillsStore.searchDraft.minConfidence} oninput={(event) => { if (skillsStore.searchDraft) skillsStore.searchDraft = { ...skillsStore.searchDraft, minConfidence: Number(event.currentTarget.value) }; }} /></SettingsField>
         </div>
       </form>
     </details>
   {/if}
-  {#if skillsStore.saved}<p class="settings-action-message" aria-live="polite">{session.text.skillsSearchSaved}</p>{/if}
+  {#if skillsStore.saved}<SettingsActionMessage message={session.text.skillsSearchSaved} tone="success" />{/if}
 {/if}
 
 {#if session.serviceReady}<SkillDraftsSection />{/if}

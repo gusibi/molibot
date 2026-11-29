@@ -16,6 +16,12 @@ The macOS Desktop app brings chat, project context, files, automations, and Sett
 2. Create or connect a local project directory.
 3. Start a project conversation and use the file panel to inspect project context.
 
+## Image attachments
+
+In Settings → Search & Media → Image → Vision, set the maximum size per model image. The default is 2.5 MiB (2560 KiB). The app keeps the original attachment and prepares a separate copy for chat and on-demand image recognition. Oversized PNG and JPEG images try lossless WebP first, then high-quality JPEG for opaque images when needed. Both keep the original pixel dimensions. If the image still exceeds the budget, crop to the relevant area or send the extracted text.
+
+Chat also budgets for Base64, conversation context, and tool definitions within the 4 MiB model request limit. Several images in one turn share that budget.
+
 ## Conversation recovery
 
 Ordinary Desktop conversations, including project chats, keep the selected model during transient connection failures. Before a generation emits content, the runtime permits up to ten additional requests, with waits of about 2, 3, 5, 8 and then 10 seconds. A three-minute recovery deadline starts at the first failure and includes subsequent request time. Provider cooldown hints take precedence. If no first-token timeout is configured, Desktop uses 60 seconds.

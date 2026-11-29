@@ -38,6 +38,8 @@
   import { chatImageResolver, unreferencedMediaAttachments } from "./markdownImages";
   import TurnFilesCard from "./TurnFilesCard.svelte";
   import { collectTurnFiles, type TurnFileItem } from "./turnFiles";
+  import MiniAppResultCard from "../miniapps/MiniAppResultCard.svelte";
+  import { collectTurnMiniAppCards } from "./turnMiniAppCards";
 
   export let messages: TranscriptMessage[];
   export let showUnresolvedStatus = false;
@@ -171,6 +173,7 @@
   {@const awaitsDecision = message.stopReason === "waiting_for_approval" ||
     turnSections.response.some(block => block.kind === "plan" && block.plan.status === "proposed")}
   {@const turnFiles = message.role === "assistant" ? collectTurnFiles(message, attachmentActions?.filesByLocal) : []}
+  {@const turnMiniAppCards = message.role === "assistant" ? collectTurnMiniAppCards(message) : []}
   {@const responseMarkdown = message.role === "assistant" ? turnSections.response.map((block) => block.kind === "result" ? block.content : "").join("\n") : ""}
   {@const inlineMediaAttachments = message.role === "assistant" ? unreferencedMediaAttachments(message, responseMarkdown) : []}
   {@const nonMediaTurnFiles = inlineMediaAttachments.length ? turnFiles.filter((file) => !inlineMediaAttachments.some((att) => att.local === file.path || att.original === file.name)) : turnFiles}
@@ -351,6 +354,17 @@
         {/if}
         {#if nonMediaTurnFiles.length && onOpenTurnFiles}
           <TurnFilesCard files={nonMediaTurnFiles} {copy} onOpen={onOpenTurnFiles} />
+        {/if}
+        {#if turnMiniAppCards.length}
+          <div class="turn-miniapp-cards">
+            {#each turnMiniAppCards as card, cardIndex (`${card.link ?? card.title}:${cardIndex}`)}
+              <MiniAppResultCard
+                {card}
+                openLabel={copy.miniAppCardOpen}
+                onOpenLink={messageActions?.onOpenMiniAppLink ?? null}
+              />
+            {/each}
+          </div>
         {/if}
         {#if message.attachments?.length && (!turnFiles.length || !onOpenTurnFiles)}
           <TranscriptAttachments attachments={message.attachments} {message} {copy} actions={attachmentActions} />

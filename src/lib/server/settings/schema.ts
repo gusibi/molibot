@@ -653,6 +653,7 @@ export interface ImageRecognitionEngineSettings {
 
 export interface ImageRecognitionSettings {
   enabled: boolean;
+  maxImageSizeKiB: number;
   defaultEngine: ImageRecognitionEngineId | "auto";
   /** Ordered failover chain used by auto routing. Every configured engine appears exactly once. */
   engineOrder: ImageRecognitionEngineId[];

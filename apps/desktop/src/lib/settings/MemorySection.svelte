@@ -1,5 +1,10 @@
 <script lang="ts">
-  import type { DesktopMemoryCandidate, DesktopMemoryComparison, DesktopMemoryItem } from "@molibot/desktop-contract";
+  import type {
+    DesktopMemoryCandidate,
+    DesktopMemoryComparison,
+    DesktopMemoryDreamAuditItem,
+    DesktopMemoryItem
+  } from "@molibot/desktop-contract";
   import ArrowRight from "reicon-svelte/icons/ArrowRight";
   import Bookmark from "reicon-svelte/icons/Bookmark";
   import Box from "reicon-svelte/icons/Box";
@@ -13,6 +18,7 @@
   import Heart from "reicon-svelte/icons/Heart";
   import History from "reicon-svelte/icons/History";
   import Inbox from "reicon-svelte/icons/Inbox";
+  import InfoCircle from "reicon-svelte/icons/InfoCircle";
   import Layers from "reicon-svelte/icons/Layers";
   import Notebook from "reicon-svelte/icons/Notebook";
   import Pen from "reicon-svelte/icons/Pen";
@@ -27,6 +33,7 @@
   import CaretRight from "reicon-svelte/icons/CaretRight";
   import Tuning from "reicon-svelte/icons/Tuning";
   import type { ReiconComponent } from "../components/ui/iconTypes";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
   import type { Translation } from "../i18n";
@@ -44,16 +51,23 @@
     loadMemory,
     refreshMemoryRecords,
     refreshMemoryRejections,
+    regenerateMemoryProfile,
+    runMemoryDream,
     runMemoryMaintenance,
     saveMemoryItem,
     restoreMemoryState
   } from "../stores/memory.svelte";
   import { compactMemoryText, memoryTopicFor, projectMemoryCenter, splitPendingCandidates, type MemoryTopicId } from "./memoryCenter";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
+  import StatusBadge from "../components/ui/StatusBadge.svelte";
+  import SettingsLoading from "../components/ui/SettingsLoading.svelte";
 
   type MemoryCenterTab = "overview" | "topics" | "all" | "uncollected";
 
   let activeTab = $state<MemoryCenterTab>("overview");
   let selectedTopic = $state<MemoryTopicId>("projects");
+  let selectedTopicPageId = $state<string | null>(null);
   let allTopicFilter = $state<MemoryTopicId | null>(null);
   let showAllCandidates = $state(false);
   let agentCandidatesOpen = $state(false);
@@ -155,6 +169,15 @@
   }
 
   const center = $derived(projectMemoryCenter(memoryStore.items, memoryStore.candidates, memoryStore.profile));
+  const topicPageItems = $derived(
+    memoryStore.items
+      .filter((item) => (item.nodeKind === "topic" || item.type === "topic") && item.state !== "archived")
+      .slice()
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  );
+  const selectedTopicPage = $derived(
+    selectedTopicPageId ? topicPageItems.find((item) => item.id === selectedTopicPageId) ?? null : null
+  );
   const selectedTopicData = $derived(center.topics.find((topic) => topic.id === selectedTopic) ?? center.topics[0]);
   const candidateGroups = $derived(splitPendingCandidates(center.pendingCandidates));
   const visibleOwnerCandidates = $derived(showAllCandidates ? candidateGroups.aboutOwner : candidateGroups.aboutOwner.slice(0, 3));
@@ -236,27 +259,79 @@
     allTopicFilter = topic;
     activeTab = "all";
   }
+
+  function openTopicPage(item: DesktopMemoryItem): void {
+    selectedTopicPageId = item.id;
+    activeTab = "topics";
+  }
+
+  function dreamActionLabel(item: DesktopMemoryDreamAuditItem, copy: Translation): string {
+    if (item.status === "rejected") return copy.memoryDreamStatusRejected;
+    switch (item.action) {
+      case "rewrite": return copy.memoryDreamActionRewrite;
+      case "merge": return copy.memoryDreamActionMerge;
+      case "archive": return copy.memoryDreamActionArchive;
+      case "upsert_topic": return copy.memoryDreamActionTopic;
+      case "propose_review": return copy.memoryDreamActionReview;
+      default: return copy.memoryDreamActionKeep;
+    }
+  }
+
+  const dreamBusy = $derived(memoryStore.busyAction === "dream" || memoryStore.busyAction === "dream-dry-run");
+  const dreamAuditItems = $derived(
+    (memoryStore.dreamReport?.audit ?? []).filter((entry) => entry.action !== "keep" || entry.status === "rejected")
+  );
+  const dreamStats = $derived(
+    memoryStore.dreamReport
+      ? [
+          { label: session.text.memoryDreamStatScanned, value: memoryStore.dreamReport.scannedCount, emphasis: false },
+          { label: session.text.memoryDreamStatSelected, value: memoryStore.dreamReport.selectedCount, emphasis: false },
+          { label: session.text.memoryDreamStatRewritten, value: memoryStore.dreamReport.rewrittenCount, emphasis: memoryStore.dreamReport.rewrittenCount > 0 },
+          { label: session.text.memoryDreamStatMerged, value: memoryStore.dreamReport.mergedCount, emphasis: memoryStore.dreamReport.mergedCount > 0 },
+          { label: session.text.memoryDreamStatTopics, value: memoryStore.dreamReport.topicUpsertedCount, emphasis: memoryStore.dreamReport.topicUpsertedCount > 0 },
+          { label: session.text.memoryDreamStatArchived, value: memoryStore.dreamReport.archivedCount, emphasis: memoryStore.dreamReport.archivedCount > 0 },
+          { label: session.text.memoryDreamStatProposed, value: memoryStore.dreamReport.proposedReviewCount, emphasis: memoryStore.dreamReport.proposedReviewCount > 0 }
+        ]
+      : []
+  );
 </script>
 
 {#snippet vectorStatus(item: DesktopMemoryItem)}
-  <span class="status-badge" data-state={item.hasEmbedding === true ? "ready" : "disconnected"}>
-    {item.hasEmbedding === true ? session.text.memoryVectorPresent : item.hasEmbedding === false ? session.text.memoryVectorMissing : session.text.memoryVectorUnknown}
-  </span>
+  <StatusBadge state={item.hasEmbedding === true ? "ready" : "disconnected"} label={item.hasEmbedding === true ? session.text.memoryVectorPresent : item.hasEmbedding === false ? session.text.memoryVectorMissing : session.text.memoryVectorUnknown} />
+{/snippet}
+
+{#snippet panelHeading(Icon: ReiconComponent, title: string, hint: string)}
+  <div class="memory-panel-title-wrap">
+    <i aria-hidden="true"><Icon size={15} /></i>
+    <h4>{title}</h4>
+    <button class="memory-panel-info-icon" type="button" aria-label={hint}><InfoCircle size={13} aria-hidden="true" /></button>
+    <span class="memory-panel-tooltip" role="tooltip">{hint}</span>
+  </div>
 {/snippet}
 
 {#if !session.serviceReady}
   <div class="settings-card"><div class="settings-row"><p>{session.text.memoryUnavailable}</p></div></div>
 {:else if memoryStore.loading || !memoryStore.memory}
-  <div class="settings-card"><div class="settings-row"><p>{session.text.loading}</p></div></div>
+  <SettingsLoading variant="card" />
 {:else}
   <section class="memory-center-shell" aria-label={session.text.memory}>
     <div class="memory-center-toolbar">
-      <nav class="memory-center-tabs" aria-label={session.text.memoryCenterViews}>
-        <button type="button" class:active={activeTab === "overview"} aria-current={activeTab === "overview" ? "page" : undefined} onclick={() => activeTab = "overview"}>{session.text.memoryOverview}</button>
-        <button type="button" class:active={activeTab === "topics"} aria-current={activeTab === "topics" ? "page" : undefined} onclick={() => activeTab = "topics"}>{session.text.memoryTopics}</button>
-        <button type="button" class:active={activeTab === "all"} aria-current={activeTab === "all" ? "page" : undefined} onclick={() => activeTab = "all"}>{session.text.memoryAll}</button>
-        <button type="button" class:active={activeTab === "uncollected"} aria-current={activeTab === "uncollected" ? "page" : undefined} onclick={() => { activeTab = "uncollected"; void refreshMemoryRejections(); }}>{session.text.memoryRejections}</button>
-      </nav>
+      <SegmentedControl
+        class="memory-center-tabs"
+        role="tablist"
+        ariaLabel={session.text.memoryCenterViews}
+        value={activeTab}
+        options={[
+          { value: "overview", label: session.text.memoryOverview },
+          { value: "topics", label: session.text.memoryTopics },
+          { value: "all", label: session.text.memoryAll },
+          { value: "uncollected", label: session.text.memoryRejections }
+        ]}
+        onChange={(next) => {
+          activeTab = next;
+          if (next === "uncollected") void refreshMemoryRejections();
+        }}
+      />
     </div>
     <div class="memory-center-utilities">      <span class="memory-runtime-state" data-enabled={memoryStore.memory.enabled}>
         <i aria-hidden="true">{#if memoryStore.memory.enabled}<CheckCircle weight="Filled" size={13} />{:else}<TriangleWarning size={13} />{/if}</i>
@@ -275,11 +350,23 @@
         <header class="memory-profile-intro">
           <i aria-hidden="true"><UserCircle size={17} /></i>
           <div class="memory-profile-copy">
-            <div><h3>{session.text.memoryUnderstandingTitle}</h3></div>
-            <p id="memory-profile-text">{center.summary ? (profileExpanded ? center.summary : compactMemoryText(center.summary, 180)) : session.text.memoryUnderstandingEmpty}</p>
+            <div class="memory-profile-head">
+              <h3>{session.text.memoryUnderstandingTitle}</h3>
+              <button
+                class="text-button"
+                type="button"
+                disabled={Boolean(memoryStore.busyAction)}
+                onclick={() => void regenerateMemoryProfile()}
+              >
+                {memoryStore.busyAction === "profile-regenerate" ? session.text.memoryProfileRegenerating : session.text.memoryProfileRegenerate}
+              </button>
+            </div>
+            <p id="memory-profile-text">{center.summary ? (profileExpanded || center.summary.length <= 260 ? center.summary : compactMemoryText(center.summary, 260)) : session.text.memoryUnderstandingEmpty}</p>
             {#if center.summary}
-              <button class="text-button memory-profile-toggle" type="button" aria-expanded={profileExpanded} aria-controls="memory-profile-text" onclick={() => profileExpanded = !profileExpanded}>{profileExpanded ? session.text.memoryProfileCollapse : session.text.memoryProfileExpand}<AngleDown size={12} aria-hidden="true" /></button>
-              {#if profileExpanded}<span class="memory-profile-meta"><ChatDots size={11} aria-hidden="true" />{profileMetaText()}</span>{/if}
+              {#if center.summary.length > 260}
+                <button class="text-button memory-profile-toggle" type="button" aria-expanded={profileExpanded} aria-controls="memory-profile-text" onclick={() => profileExpanded = !profileExpanded}>{profileExpanded ? session.text.memoryProfileCollapse : session.text.memoryProfileExpand}<AngleDown size={12} aria-hidden="true" /></button>
+              {/if}
+              {#if profileExpanded || center.summary.length <= 260}<span class="memory-profile-meta"><ChatDots size={11} aria-hidden="true" />{profileMetaText()}</span>{/if}
             {/if}
           </div>
         </header>
@@ -329,10 +416,119 @@
           </details>
         {/if}
 
+        <section class="memory-overview-panel memory-dream-panel" aria-label={session.text.memoryDreamTitle}>
+          <header class="memory-dream-head">
+            <div class="memory-dream-title-group">
+              <i aria-hidden="true"><Layers size={15} /></i>
+              <div class="memory-dream-copy">
+                <h4>{session.text.memoryDreamTitle}</h4>
+                <p>{session.text.memoryDreamHint}</p>
+              </div>
+            </div>
+            <div class="memory-dream-actions">
+              <button
+                class="text-button"
+                type="button"
+                disabled={Boolean(memoryStore.busyAction)}
+                onclick={() => void runMemoryDream({ force: true, dryRun: true })}
+              >
+                {session.text.memoryDreamDryRun}
+              </button>
+              <button
+                class="secondary-button compact-button"
+                type="button"
+                disabled={Boolean(memoryStore.busyAction)}
+                onclick={() => void runMemoryDream({ force: true, dryRun: false })}
+              >
+                {session.text.memoryDream}
+              </button>
+            </div>
+          </header>
+
+          {#if dreamBusy}
+            <p class="memory-dream-status" role="status">
+              {memoryStore.busyAction === "dream-dry-run" ? session.text.memoryDreamDryRunRunning : session.text.memoryDreamRunning}
+            </p>
+          {:else if memoryStore.dreamError}
+            <p class="memory-dream-error" role="alert">{memoryStore.dreamError}</p>
+          {:else if memoryStore.dreamReport}
+            {@const report = memoryStore.dreamReport}
+            <div class="memory-dream-report">
+              <div class="memory-dream-banner" data-dry-run={report.dryRun}>
+                <span>
+                  {#if report.status === "skipped"}
+                    {session.text.memoryDreamSkippedBanner}
+                  {:else if report.dryRun}
+                    {session.text.memoryDreamDryRunBanner}
+                  {:else}
+                    {session.text.memoryDreamAppliedBanner}
+                  {/if}
+                </span>
+                {#if report.dryRun && dreamAuditItems.length > 0}
+                  <button
+                    class="text-button"
+                    type="button"
+                    disabled={Boolean(memoryStore.busyAction)}
+                    onclick={() => void runMemoryDream({ force: true, dryRun: false })}
+                  >
+                    {session.text.memoryDreamApply}
+                  </button>
+                {/if}
+              </div>
+
+              <dl class="memory-dream-stats">
+                {#each dreamStats as stat (stat.label)}
+                  <div class:emphasis={stat.emphasis}>
+                    <dt>{stat.label}</dt>
+                    <dd class="tnum">{stat.value}</dd>
+                  </div>
+                {/each}
+              </dl>
+
+              {#if dreamAuditItems.length > 0}
+                <ul class="memory-dream-audit">
+                  {#each dreamAuditItems as entry, index (`${entry.action}-${entry.memoryIds.join(",")}-${index}`)}
+                    <li data-action={entry.action} data-status={entry.status}>
+                      <span class="memory-dream-action">{dreamActionLabel(entry, session.text)}</span>
+                      <div class="memory-dream-detail">
+                        {#if entry.title || entry.path}
+                          <div class="memory-dream-target">
+                            {#if entry.title}<strong>{entry.title}</strong>{/if}
+                            {#if entry.path}<code>{entry.path}</code>{/if}
+                          </div>
+                        {/if}
+                        {#if entry.preview}<p class="memory-dream-preview">{compactMemoryText(entry.preview, 140)}</p>{/if}
+                        <span>{entry.reason}</span>
+                      </div>
+                    </li>
+                  {/each}
+                </ul>
+              {:else}
+                <p class="memory-dream-empty">
+                  {session.text.memoryDreamNoChanges.replace("{selected}", String(report.selectedCount))}
+                </p>
+              {/if}
+            </div>
+          {/if}
+        </section>
+
         <div class="memory-overview-grid">
+          {#if topicPageItems.length > 0}
+          <section class="memory-overview-panel">
+            <header>{@render panelHeading(Notebook, session.text.memoryTopicPagesOverview, session.text.memoryTopicPagesOverviewHint)}<button type="button" onclick={() => { selectedTopicPageId = topicPageItems[0].id; activeTab = "topics"; }}>{session.text.memoryViewAll}</button></header>
+
+              <ul class="memory-reading-list">
+                {#each topicPageItems.slice(0, 5) as item (item.id)}
+                  <li><button type="button" onclick={() => openTopicPage(item)}><span><strong>{item.title || item.subject || item.path}</strong> · {compactMemoryText(item.content, 72)}</span><i aria-hidden="true"><CaretRight size={11} /></i></button></li>
+                {/each}
+              </ul>
+
+          </section>
+          {/if}
+
           {#if center.currentFocus.length > 0}
           <section class="memory-overview-panel">
-            <header><div><i aria-hidden="true"><Crosshairs size={15} /></i><h4>{session.text.memoryCurrentFocus}</h4></div></header>
+            <header>{@render panelHeading(Crosshairs, session.text.memoryCurrentFocus, session.text.memoryCurrentFocusHint)}</header>
 
               <ul class="memory-reading-list">
                 {#each center.currentFocus as item (item.id)}
@@ -345,11 +541,11 @@
 
           {#if center.attentionItems.length > 0}
           <section class="memory-overview-panel">
-            <header><div><i aria-hidden="true"><TriangleWarning size={15} /></i><h4>{session.text.memoryNeedsAttention}</h4></div></header>
+            <header>{@render panelHeading(TriangleWarning, session.text.memoryNeedsAttention, session.text.memoryNeedsAttentionHint)}</header>
 
               <ul class="memory-reading-list">
                 {#each center.attentionItems as item (item.id)}
-                  <li><button type="button" onclick={() => void beginMemoryEdit(item)}>{compactMemoryText(item.content, 72)}</button>{#if (item.state === "disputed" || item.state === "dormant") && !item.privacySuppressed}<button class="secondary-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => void restoreMemoryState(item)}>{session.text.memoryRestoreState}</button>{/if}</li>
+                  <li><button type="button" onclick={() => void beginMemoryEdit(item)}>{compactMemoryText(item.content, 72)}</button>{#if (item.state === "disputed" || item.state === "dormant") && !item.privacySuppressed}<button class="secondary-button compact-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => void restoreMemoryState(item)}>{session.text.memoryRestoreState}</button>{/if}</li>
                 {/each}
               </ul>
 
@@ -358,7 +554,7 @@
 
           {#if center.recentItems.length > 0}
           <section class="memory-overview-panel">
-            <header><div><i aria-hidden="true"><History size={15} /></i><h4>{session.text.memoryRecent}</h4></div><button type="button" onclick={() => activeTab = "all"}>{session.text.memoryViewAll}</button></header>
+            <header>{@render panelHeading(History, session.text.memoryRecent, session.text.memoryRecentHint)}<button type="button" onclick={() => activeTab = "all"}>{session.text.memoryViewAll}</button></header>
 
               <ol class="memory-recent-list">
                 {#each center.recentItems.slice(0, 3) as item (item.id)}
@@ -371,7 +567,7 @@
 
           {#if center.stablePreferences.length > 0}
           <section class="memory-overview-panel">
-            <header><div><i aria-hidden="true"><Heart size={15} /></i><h4>{session.text.memoryStablePreferences}</h4></div><button type="button" onclick={() => activeTab = "all"}>{session.text.memoryViewAll}</button></header>
+            <header>{@render panelHeading(Heart, session.text.memoryStablePreferences, session.text.memoryStablePreferencesHint)}<button type="button" onclick={() => activeTab = "all"}>{session.text.memoryViewAll}</button></header>
 
               <ul class="memory-reading-list">
                 {#each center.stablePreferences.slice(0, 3) as item (item.id)}
@@ -387,9 +583,27 @@
     {:else if activeTab === "topics"}
       <div class="memory-topic-workspace" data-memory-view="topics">
         <aside class="memory-topic-list" aria-label={session.text.memoryTopics}>
+          {#if topicPageItems.length > 0}
+            <p class="memory-topic-list-heading">{session.text.memoryTopicPagesHeading} ({topicPageItems.length})</p>
+            {#each topicPageItems as page (page.id)}
+              <button
+                type="button"
+                class:active={selectedTopicPageId === page.id}
+                aria-current={selectedTopicPageId === page.id ? "true" : undefined}
+                onclick={() => { selectedTopicPageId = page.id; }}
+              >
+                <i aria-hidden="true"><Notebook size={16} /></i>
+                <span>
+                  <strong>{page.title || page.subject || page.path}</strong>
+                  <small>{formatMemoryDate(page.updatedAt, session.locale)}</small>
+                </span>
+              </button>
+            {/each}
+            <p class="memory-topic-list-heading">{session.text.memoryTopicDomainsHeading}</p>
+          {/if}
           {#each center.topics as topic (topic.id)}
             {@const TopicIcon = topicCopy[topic.id].icon}
-            <button type="button" class:active={selectedTopic === topic.id} aria-current={selectedTopic === topic.id ? "true" : undefined} onclick={() => selectedTopic = topic.id}>
+            <button type="button" class:active={!selectedTopicPageId && selectedTopic === topic.id} aria-current={!selectedTopicPageId && selectedTopic === topic.id ? "true" : undefined} onclick={() => { selectedTopicPageId = null; selectedTopic = topic.id; }}>
               <i aria-hidden="true"><TopicIcon size={16} /></i>
               <span><strong>{topicCopy[topic.id].label}</strong><small>{replaceCount(session.text.memoryTopicCount, topic.items.length)} · {formatMemoryDate(topic.updatedAt, session.locale)}</small></span>
             </button>
@@ -397,6 +611,41 @@
         </aside>
 
         <section class="memory-topic-detail">
+          {#if selectedTopicPage}
+            <header class="memory-topic-heading">
+              <div>
+                <p>{selectedTopicPage.path ?? session.text.memoryTopicPagesHeading}</p>
+                <h3>{selectedTopicPage.title || selectedTopicPage.subject}</h3>
+                <span>{selectedTopicPage.content}</span>
+              </div>
+              <button class="secondary-button" type="button" onclick={() => void beginMemoryEdit(selectedTopicPage)}>{session.text.memoryTopicPageEdit}</button>
+            </header>
+
+            {#if selectedTopicPage.detail}
+              <section class="memory-topic-page-body">
+                <h4>{session.text.memoryTopicPageDetail}</h4>
+                <pre class="memory-topic-page-markdown">{selectedTopicPage.detail}</pre>
+              </section>
+            {/if}
+
+            {#if selectedTopicPage.evidenceSummary}
+              <section class="memory-agent-summary">
+                <h4>{session.text.memoryTopicPageEvidence}</h4>
+                <p>{selectedTopicPage.evidenceSummary}</p>
+              </section>
+            {/if}
+
+            {#if selectedTopicPage.links && selectedTopicPage.links.length > 0}
+              <section class="memory-agent-summary">
+                <h4>{session.text.memoryTopicPageLinks}</h4>
+                <ul class="memory-topic-links">
+                  {#each selectedTopicPage.links as link (link)}
+                    <li><code>{link}</code></li>
+                  {/each}
+                </ul>
+              </section>
+            {/if}
+          {:else}
           <header class="memory-topic-heading">
             <div><p>{session.text.memoryTopicEyebrow}</p><h3>{topicCopy[selectedTopic].label}</h3><span>{topicCopy[selectedTopic].description}</span></div>
             {#if selectedTopicData}<button class="secondary-button" type="button" disabled={selectedTopicData.items.length === 0} onclick={() => openTopicMemories(selectedTopic)}>{session.text.memoryViewUnderlying}</button>{/if}
@@ -441,6 +690,7 @@
                 </div>
               </section>
             {/if}
+          {/if}
           {/if}
         </section>
       </div>
@@ -524,12 +774,12 @@
               {/if}
             </section>
           {/if}
-          <label class="settings-field settings-field-wide"><span>{session.text.memoryContent}</span><textarea rows="6" bind:value={memoryStore.candidateEdit.value}></textarea></label>
-          <label class="settings-field"><span>{session.text.memoryCandidateNamespace}</span><input bind:value={memoryStore.candidateEdit.namespace} autocomplete="off" /></label>
-          <label class="settings-field"><span>{session.text.memoryCandidateDomain}</span><input bind:value={memoryStore.candidateEdit.domain} autocomplete="off" /></label>
-          <label class="settings-field"><span>{session.text.memoryCandidateType}</span><input bind:value={memoryStore.candidateEdit.type} autocomplete="off" /></label>
-          <label class="settings-field"><span>{session.text.memoryCandidateSubject}</span><input bind:value={memoryStore.candidateEdit.subject} autocomplete="off" /></label>
-          <label class="settings-field settings-field-wide"><span>{session.text.memoryCandidateReason}</span><input bind:value={memoryStore.candidateEdit.reason} autocomplete="off" /></label>
+          <SettingsField label={session.text.memoryContent} wide><textarea rows="6" bind:value={memoryStore.candidateEdit.value}></textarea></SettingsField>
+          <SettingsField label={session.text.memoryCandidateNamespace}><input bind:value={memoryStore.candidateEdit.namespace} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateDomain}><input bind:value={memoryStore.candidateEdit.domain} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateType}><input bind:value={memoryStore.candidateEdit.type} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateSubject}><input bind:value={memoryStore.candidateEdit.subject} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateReason} wide><input bind:value={memoryStore.candidateEdit.reason} autocomplete="off" /></SettingsField>
           {#if memoryStore.candidateEdit.skillDraftSuggestion}
             <div class="settings-field settings-field-wide">
               <span>{session.text.memorySkillDraftReview}</span>
@@ -557,9 +807,9 @@
         <header class="entity-editor-head"><div><strong id="memory-edit-title">{session.text.memory}</strong><p>{memoryStore.memoryEdit.channel}:{memoryStore.memoryEdit.externalUserId}</p></div><button class="modal-close" type="button" aria-label={session.text.dialogClose} disabled={Boolean(memoryStore.busyAction)} onclick={() => (memoryStore.memoryEdit = null)}><X size={16} aria-hidden="true" /></button></header>
         <div class="modal-body memory-detail-body">
           <div class="settings-form">
-            <label class="settings-field settings-field-wide"><span>{session.text.memoryContent}</span><textarea rows="7" bind:value={memoryStore.memoryEdit.content}></textarea></label>
-            <label class="settings-field"><span>{session.text.memoryTags}</span><input value={memoryStore.memoryEdit.tags.join(",")} autocomplete="off" oninput={(event) => { if (memoryStore.memoryEdit) memoryStore.memoryEdit = { ...memoryStore.memoryEdit, tags: event.currentTarget.value.split(",").map((value) => value.trim()).filter(Boolean) }; }} /></label>
-            <label class="settings-field"><span>{session.text.memoryExpires}</span><input bind:value={memoryStore.memoryEdit.expiresAt} autocomplete="off" /></label>
+            <SettingsField label={session.text.memoryContent} wide><textarea rows="7" bind:value={memoryStore.memoryEdit.content}></textarea></SettingsField>
+            <SettingsField label={session.text.memoryTags}><input value={memoryStore.memoryEdit.tags.join(",")} autocomplete="off" oninput={(event) => { if (memoryStore.memoryEdit) memoryStore.memoryEdit = { ...memoryStore.memoryEdit, tags: event.currentTarget.value.split(",").map((value) => value.trim()).filter(Boolean) }; }} /></SettingsField>
+            <SettingsField label={session.text.memoryExpires}><input bind:value={memoryStore.memoryEdit.expiresAt} autocomplete="off" /></SettingsField>
           </div>
           <div class="settings-row"><strong>{session.text.memoryPinned}</strong><IosSwitch
   checked={Boolean(memoryStore.memoryEdit.pinned)}
@@ -603,8 +853,8 @@
       <header class="entity-editor-head"><div><strong id="memory-advanced-title">{session.text.memoryAdvanced}</strong><p id="memory-advanced-hint">{session.text.memoryAdvancedHint}</p></div><button class="modal-close" type="button" aria-label={session.text.dialogClose} onclick={() => advancedOpen = false}><X size={16} aria-hidden="true" /></button></header>
         <div class="modal-body memory-advanced-body">
           <section class="settings-card">
-            <div class="settings-row"><strong>{session.text.memoryRuntimeEnabled}</strong><span class="status-badge" data-state={memoryStore.memory.enabled ? "ready" : "disconnected"}>{memoryStore.memory.enabled ? session.text.yes : session.text.no}</span></div>
-            <div class="settings-row"><strong>{session.text.memoryConfigEnabled}</strong><span class="status-badge" data-state={memoryStore.memory.configEnabled ? "ready" : "disconnected"}>{memoryStore.memory.configEnabled ? session.text.yes : session.text.no}</span></div>
+            <div class="settings-row"><strong>{session.text.memoryRuntimeEnabled}</strong><StatusBadge state={memoryStore.memory.enabled ? "ready" : "disconnected"} label={memoryStore.memory.enabled ? session.text.yes : session.text.no} /></div>
+            <div class="settings-row"><strong>{session.text.memoryConfigEnabled}</strong><StatusBadge state={memoryStore.memory.configEnabled ? "ready" : "disconnected"} label={memoryStore.memory.configEnabled ? session.text.yes : session.text.no} /></div>
             <div class="settings-row">
               <strong>{session.text.memoryBackend}</strong>
               <div class="memory-advanced-action-row">
@@ -698,9 +948,9 @@
           <section class="settings-card provider-editor">
             <div class="provider-editor-toolbar"><strong>{session.text.memoryOperations}</strong></div>
             <div class="settings-form">
-              <label class="settings-field"><span>{session.text.memoryChannel}</span><input bind:value={memoryStore.channel} autocomplete="off" placeholder={session.text.memoryChannelPlaceholder} /></label>
-              <label class="settings-field"><span>{session.text.memoryUserId}</span><input bind:value={memoryStore.userId} autocomplete="off" placeholder={session.text.memoryUserIdPlaceholder} /></label>
-              <label class="settings-field settings-field-wide"><span>{session.text.memorySearch}</span><input bind:value={memoryStore.query} autocomplete="off" placeholder={session.text.memorySearchHint} /></label>
+              <SettingsField label={session.text.memoryChannel}><input bind:value={memoryStore.channel} autocomplete="off" placeholder={session.text.memoryChannelPlaceholder} /></SettingsField>
+              <SettingsField label={session.text.memoryUserId}><input bind:value={memoryStore.userId} autocomplete="off" placeholder={session.text.memoryUserIdPlaceholder} /></SettingsField>
+              <SettingsField label={session.text.memorySearch} wide><input bind:value={memoryStore.query} autocomplete="off" placeholder={session.text.memorySearchHint} /></SettingsField>
             </div>
             <div class="settings-row"><strong>{session.text.memoryAllScopes}</strong><IosSwitch
   checked={memoryStore.allScopes}
@@ -717,7 +967,7 @@
             </div>
           </section>
 
-          {#if memoryStore.actionMessage}<p class="settings-action-message" aria-live="polite">{memoryStore.actionMessage}</p>{/if}
+          {#if memoryStore.actionMessage}<SettingsActionMessage message={memoryStore.actionMessage} tone="success" />{/if}
         </div>
     </Dialog>
   {/if}

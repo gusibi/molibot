@@ -61,7 +61,7 @@ export const POST: RequestHandler = async ({ request }) => {
         projectId: body.projectId?.trim() || undefined,
         includeOwner: body.includeOwner !== false,
         includeAgentSelf: body.includeAgentSelf !== false
-      }) };
+      }, { forceRefreshSummary: Boolean(body.force) }) };
     } else if (body.action === "restore-state") {
       if (!body.id?.trim()) throw new Error("id is required");
       const existing = await memory.getForGovernance(scope, body.id.trim());
@@ -115,6 +115,62 @@ export const POST: RequestHandler = async ({ request }) => {
       payload = { ok: true, result: await memory.backfillEmbeddings(body.limit ?? 100) };
     } else if (body.action === "migrate-json-file") {
       payload = { ok: true, result: await memory.migrateJsonFileToMory() };
+    } else if (body.action === "dream") {
+      const runtime = getRuntime();
+      const defaultProfile = resolveDesktopWebProfiles(runtime.getSettings()).find((profile) => profile.enabled);
+      const botId = String(body.botId ?? defaultProfile?.agentId ?? defaultProfile?.id ?? "default").trim() || "default";
+      const ownerId = String(body.ownerId ?? "owner").trim() || "owner";
+      const dreamScope = {
+        ...scope,
+        ownerId,
+        botId,
+        projectId: body.projectId?.trim() || undefined,
+        conversationId: body.conversationId?.trim() || undefined
+      };
+      const maxNodes = Math.max(1, Math.min(50, Number(body.limit ?? 24) || 24));
+      let priorityIds: string[] | undefined;
+      if (body.force) {
+        const active = await memory.listForMaintenance(dreamScope, 200);
+        priorityIds = active
+          .filter((item) => item.state === "active" || item.state === "disputed")
+          .slice(0, maxNodes)
+          .map((item) => item.id);
+      }
+      const dreamResult = await runtime.dreamingService.run(
+        { ownerId, botId, sourceScopes: [dreamScope] },
+        {
+          triggerKey: `manual:${Date.now()}`,
+          maxNodes,
+          cooldownDays: body.force ? 0 : 7,
+          priorityIds,
+          dryRun: Boolean(body.dryRun)
+        }
+      );
+      const audit = dreamResult.results.flatMap((entry) => entry.audit).slice(0, 40);
+      const counts = {
+        scannedCount: dreamResult.scannedCount,
+        selectedCount: dreamResult.selectedCount,
+        batchCount: dreamResult.batchCount,
+        keptCount: dreamResult.keptCount,
+        rewrittenCount: dreamResult.rewrittenCount,
+        mergedCount: dreamResult.mergedCount,
+        archivedCount: dreamResult.archivedCount,
+        topicUpsertedCount: dreamResult.topicUpsertedCount,
+        proposedReviewCount: dreamResult.proposedReviewCount,
+        rejectedCount: dreamResult.rejectedCount,
+        healedLinksCount: dreamResult.healedLinksCount
+      };
+      payload = {
+        ok: true,
+        dream: {
+          status: dreamResult.status,
+          dryRun: Boolean(body.dryRun),
+          completedAt: new Date().toISOString(),
+          ...counts,
+          audit
+        },
+        result: counts
+      };
     } else if (body.action === "list" || body.action === "search") {
       const query = body.action === "search" ? String(body.query ?? "") : "";
       const items = body.allScopes ? await memory.searchAll({ query, limit: body.limit ?? 200, mode: body.action === "search" ? "hybrid" : "recent" }) : await memory.search(scope, { query, limit: body.limit ?? 200, mode: body.action === "search" ? "hybrid" : "recent" });

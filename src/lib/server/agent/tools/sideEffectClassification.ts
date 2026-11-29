@@ -69,7 +69,7 @@ function targetSummary(toolId: string, input: unknown): string {
 }
 
 function classify(toolId: string, input: unknown): SideEffectClass {
-  if (toolId === "recall_memory") return "pure";
+  if (toolId === "recall_memory" || toolId === "read_memory" || toolId === "list_memory_index") return "pure";
   if (toolId === "save_memory" || toolId === "forget_memory") return "non_idempotent";
   if (PURE_TOOLS.has(toolId)) return "pure";
   if (IDEMPOTENT_TOOLS.has(toolId)) return "idempotent";

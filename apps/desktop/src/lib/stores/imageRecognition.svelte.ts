@@ -28,6 +28,7 @@ export const imageRecognitionStore = $state({
 function draftFromSummary(summary: DesktopImageRecognitionSummary): DesktopImageRecognitionUpdateRequest {
   return {
     enabled: summary.enabled,
+    maxImageSizeKiB: summary.maxImageSizeKiB,
     defaultEngine: summary.defaultEngine,
     engines: summary.engines.map((engine) => ({ ...engine }))
   };

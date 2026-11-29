@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_IMAGE_SIZE_KIB, isModelImageSizeKiB } from "$lib/shared/imageInputLimits.js";
 import {
   type AgentSettings,
   DEFAULT_AGENT_ID,
@@ -502,6 +503,9 @@ export function sanitizeImageRecognitionSettings(
 
   return {
     enabled: source.enabled === undefined ? fallbackSettings.enabled : Boolean(source.enabled),
+    maxImageSizeKiB: isModelImageSizeKiB(source.maxImageSizeKiB)
+      ? source.maxImageSizeKiB
+      : fallbackSettings.maxImageSizeKiB ?? DEFAULT_MODEL_IMAGE_SIZE_KIB,
     defaultEngine: requestedDefault === "auto" || Boolean(engines[requestedDefault])
       ? requestedDefault
       : "auto",

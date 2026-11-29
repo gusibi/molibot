@@ -1,6 +1,7 @@
 <script lang="ts">
   import { loadDesktopBuiltInSubagents, type DesktopBuiltInSubagent } from "../api";
   import { session } from "../stores/session.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   let open = $state(false);
   let items = $state<DesktopBuiltInSubagent[]>([]);
@@ -29,9 +30,9 @@
 
 <details class="directory-template-disclosure" bind:open>
   <summary>{zh ? "内置子代理" : "Built-in subagents"}</summary>
-  {#if error}<p class="settings-action-message" role="alert">{error}</p>
-  {:else if loading}<p class="settings-action-message" role="status">{session.text.loading}</p>
-  {:else if !items.length}<p class="settings-action-message">{zh ? "没有内置子代理" : "No built-in subagents"}</p>
+  {#if error}<SettingsActionMessage message={error} tone="error" />
+  {:else if loading}<SettingsActionMessage message={session.text.loading} tone="status" />
+  {:else if !items.length}<SettingsActionMessage message={zh ? "没有内置子代理" : "No built-in subagents"} tone="plain" />
   {/if}
   {#each items as item (item.name)}
     <div class="settings-row">

@@ -11,6 +11,7 @@ test("desktop image recognition projection preserves failover order without cred
   const settings = structuredClone(defaultRuntimeSettings);
   settings.imageRecognition = {
     enabled: true,
+    maxImageSizeKiB: 2048,
     defaultEngine: "auto",
     engineOrder: ["primary", "backup"],
     engines: {
@@ -19,6 +20,7 @@ test("desktop image recognition projection preserves failover order without cred
     }
   };
   const summary = buildDesktopImageRecognitionSummary(settings);
+  assert.equal(summary.maxImageSizeKiB, 2048);
   assert.deepEqual(summary.engines.map((engine) => engine.id), ["primary", "backup"]);
   assert.deepEqual(summary.adapterTypes, ["api"]);
   assert.deepEqual(summary.plannedAdapterTypes, ["cli"]);
@@ -27,6 +29,7 @@ test("desktop image recognition projection preserves failover order without cred
 test("desktop image recognition request maps ordered engines to runtime settings", () => {
   const request = {
     enabled: true,
+    maxImageSizeKiB: 2200,
     defaultEngine: "backup",
     engines: [
       { id: "primary", enabled: true, name: "Primary", modelKey: "pi|openai|gpt-4.1" },
@@ -35,6 +38,8 @@ test("desktop image recognition request maps ordered engines to runtime settings
   };
   assert.equal(isDesktopImageRecognitionUpdateRequest(request), true);
   const value = buildImageRecognitionSettingsInput(request);
+  assert.equal(value.maxImageSizeKiB, 2200);
+  assert.equal(isDesktopImageRecognitionUpdateRequest({ ...request, maxImageSizeKiB: 4096 }), false);
   assert.deepEqual(value.engineOrder, ["primary", "backup"]);
   assert.equal(value.defaultEngine, "backup");
   assert.equal(value.engines.backup.modelKey, "custom|local|vision");

@@ -19,7 +19,6 @@
   import Soundwave from "reicon-svelte/icons/Soundwave";
   import Speaker from "reicon-svelte/icons/Speaker";
   import Sparkle from "reicon-svelte/icons/Sparkle";
-  import SquareArrowUp from "reicon-svelte/icons/SquareArrowUp";
   import Star from "reicon-svelte/icons/Star";
   import Text from "reicon-svelte/icons/Text";
   import Timer from "reicon-svelte/icons/Timer";
@@ -43,6 +42,7 @@
   import OverflowMenu from "../components/ui/OverflowMenu.svelte";
   import SearchField from "../components/ui/SearchField.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
@@ -92,6 +92,7 @@
     verifyProvider,
     verifyProviderModel
   } from "../stores/providers.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   $effect(() => {
     if (session.serviceReady && session.endpoint && session.endpoint !== providersStore.endpoint) {
@@ -650,34 +651,19 @@
   {/if}
   <SettingGroup title={session.text.providerGlobalSettings}>
     <SettingRow title={session.text.providersMode}>
-      <div class="segmented" role="tablist" aria-label={session.text.providersMode} use:tablist>
-        <button
-          type="button"
-          role="tab"
-          id="providers-mode-pi-tab"
-          aria-selected={providersStore.globals.providerMode !== "custom"}
-          aria-controls="providers-mode-pi-panel"
-          class="segmented-item"
-          class:active={providersStore.globals.providerMode !== "custom"}
-          onclick={() => {
-            providersStore.globals = { ...providersStore.globals, providerMode: "pi" };
-            providersStore.globalsDirty = true;
-          }}
-        >{session.text.providersModePi}</button>
-        <button
-          type="button"
-          role="tab"
-          id="providers-mode-custom-tab"
-          aria-selected={providersStore.globals.providerMode === "custom"}
-          aria-controls="providers-mode-custom-panel"
-          class="segmented-item"
-          class:active={providersStore.globals.providerMode === "custom"}
-          onclick={() => {
-            providersStore.globals = { ...providersStore.globals, providerMode: "custom" };
-            providersStore.globalsDirty = true;
-          }}
-        >{session.text.providersModeCustom}</button>
-      </div>
+      <SegmentedControl
+        role="tablist"
+        ariaLabel={session.text.providersMode}
+        value={providersStore.globals.providerMode === "custom" ? "custom" : "pi"}
+        options={[
+          { value: "pi", label: session.text.providersModePi, id: "providers-mode-pi-tab", controls: "providers-mode-pi-panel" },
+          { value: "custom", label: session.text.providersModeCustom, id: "providers-mode-custom-tab", controls: "providers-mode-custom-panel" }
+        ]}
+        onChange={(providerMode) => {
+          providersStore.globals = { ...providersStore.globals, providerMode };
+          providersStore.globalsDirty = true;
+        }}
+      />
     </SettingRow>
     {#if providersStore.globals.providerMode !== "custom"}
       <div id="providers-mode-pi-panel" role="tabpanel" aria-labelledby="providers-mode-pi-tab">
@@ -926,7 +912,7 @@
             {#if apiKeyRevealError}<small class="provider-field-error" role="alert">{apiKeyRevealError}</small>{/if}
             <p class="provider-field-hint">{savedEditProvider?.hasApiKey ? session.text.providerApiKeySaved : session.text.providerCreateKeyHint}</p>
             {#if providersStore.actionMessage && !modelEditorDraft}
-              <p class:run-history-failed={providersStore.actionFailed} class="settings-action-message provider-pane-message" role="status">{providersStore.actionMessage}</p>
+              <SettingsActionMessage message={providersStore.actionMessage} tone="status" class={`provider-pane-message${providersStore.actionFailed ? " run-history-failed" : ""}`} />
             {/if}
           </section>
 
@@ -946,7 +932,7 @@
               </div>
               <div class="provider-models-tools">
                 <button
-                  class="secondary-button"
+                  class="secondary-button compact-button"
                   type="button"
                   disabled={!canDiscoverModels}
                   title={canDiscoverModels ? undefined : session.text.providerSaveBeforeRemote}
@@ -955,7 +941,7 @@
                   {#if providersStore.discovering}
                     <Loader class="spin" size={14} aria-hidden="true" />{session.text.loading}
                   {:else}
-                    <Refresh size={14} aria-hidden="true" />{session.text.providerPullModels}
+                    {session.text.providerPullModels}
                   {/if}
                 </button>
                 <button class="provider-icon-button" type="button" aria-label={session.text.providerAddModel} title={session.text.providerAddModel} onclick={openNewModelEditor}><Plus size={14} aria-hidden="true" /></button>
@@ -1211,7 +1197,7 @@
   {/if}
 
   {#if providersStore.actionMessage && !editor}
-    <p class:run-history-failed={providersStore.actionFailed} class="settings-action-message" aria-live="polite">{providersStore.actionMessage}</p>
+    <SettingsActionMessage message={providersStore.actionMessage} tone="success" class={providersStore.actionFailed ? "run-history-failed" : ""} />
   {/if}
 {/if}
 
@@ -1221,7 +1207,7 @@
     <p id="provider-switch-description">{session.text.providerSwitchUnsavedHint}</p>
     <div class="confirm-dialog-actions">
       <button class="secondary-button" type="button" onclick={() => (pendingSwitchProviderId = "")}>{session.text.cancel}</button>
-      <button class="primary-button danger-button" type="button" onclick={resolvePendingSwitch}>{session.text.providerDiscard}</button>
+      <button class="primary-button danger-action" type="button" onclick={resolvePendingSwitch}>{session.text.providerDiscard}</button>
     </div>
   </AlertDialog>
 {/if}
@@ -1232,7 +1218,7 @@
     <p id="provider-delete-description">{session.text.providerDeleteConfirm}</p>
     <div class="confirm-dialog-actions">
       <button class="secondary-button" type="button" disabled={providersStore.saving} onclick={() => (pendingDeleteProviderId = "")}>{session.text.cancel}</button>
-      <button class="primary-button danger-button" type="button" disabled={providersStore.saving} onclick={async () => { const providerId = pendingDeleteProviderId; await removeProvider(providerId); pendingDeleteProviderId = ""; selectedProviderId = ""; }}>{session.text.providerDelete}</button>
+      <button class="primary-button danger-action" type="button" disabled={providersStore.saving} onclick={async () => { const providerId = pendingDeleteProviderId; await removeProvider(providerId); pendingDeleteProviderId = ""; selectedProviderId = ""; }}>{session.text.providerDelete}</button>
     </div>
   </AlertDialog>
 {/if}
@@ -1262,7 +1248,7 @@
         {#if authSession.authUrl}
           <section class="provider-auth-step">
             <div><i aria-hidden="true"><Globe size={15} /></i><span>{authSession.authUrl.instructions ?? session.text.providerAuthOpenBrowser}</span></div>
-            <button class="primary-button" type="button" onclick={() => void openProviderAuthUrl(authSession.authUrl!.url)}>{session.text.providerAuthOpenBrowser}<SquareArrowUp size={13} aria-hidden="true" /></button>
+            <button class="primary-button" type="button" onclick={() => void openProviderAuthUrl(authSession.authUrl!.url)}>{session.text.providerAuthOpenBrowser}</button>
           </section>
         {/if}
 
@@ -1272,7 +1258,7 @@
             <code>{authSession.deviceCode.userCode}</code>
             <div>
               <button class="secondary-button" type="button" onclick={() => void copyProviderAuthCode(authSession.deviceCode!.userCode)}>{authCopiedCode === authSession.deviceCode.userCode ? session.text.providerAuthCodeCopied : session.text.providerAuthCopyCode}</button>
-              <button class="primary-button" type="button" onclick={() => void openProviderAuthUrl(authSession.deviceCode!.verificationUri)}>{session.text.providerAuthOpenBrowser}<SquareArrowUp size={13} aria-hidden="true" /></button>
+              <button class="primary-button" type="button" onclick={() => void openProviderAuthUrl(authSession.deviceCode!.verificationUri)}>{session.text.providerAuthOpenBrowser}</button>
             </div>
           </section>
         {/if}
@@ -1303,7 +1289,7 @@
           </div>
         {/if}
       {/if}
-      {#if providerAuthStore.error}<p class="settings-action-message run-history-failed" aria-live="polite">{providerAuthStore.error}</p>{/if}
+      {#if providerAuthStore.error}<SettingsActionMessage message={providerAuthStore.error} tone="success" class="run-history-failed" />{/if}
     </div>
     <footer class="provider-auth-dialog-foot">
       <button class="secondary-button" type="button" onclick={() => void closeProviderAuth()}>{providerAuthIsTerminal(authSession.state) ? session.text.providerAuthClose : session.text.cancel}</button>

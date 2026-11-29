@@ -10,6 +10,7 @@ function settings(defaultEngine: string | "auto" = "auto"): RuntimeSettings {
   return {
     ...defaultRuntimeSettings,
     imageRecognition: {
+      ...defaultRuntimeSettings.imageRecognition,
       enabled: true,
       defaultEngine,
       engineOrder: ["fast", "accurate", "disabled"],

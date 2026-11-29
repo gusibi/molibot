@@ -32,6 +32,8 @@ function toolsWith(overrides: Record<string, any> = {}, writesAllowed = true, to
       isPrivacySuppressed: () => false,
       getForGovernance: async () => memoryRecord,
       search: async (..._args: any[]) => [memoryRecord],
+      readByPath: async (..._args: any[]) => [memoryRecord],
+      listIndex: async (..._args: any[]) => ({ topics: [], highlights: [memoryRecord] }),
       delete: async (..._args: any[]) => true,
       forget: async (..._args: any[]) => true,
       ...overrides
@@ -156,9 +158,51 @@ test("save_memory is blocked on a no-memory turn", async () => {
   assert.deepEqual(calls, []);
 });
 
+test("read_memory and list_memory_index expose topic pages and full L2 details", async () => {
+  const topicRecord = {
+    ...memoryRecord,
+    id: "mem-topic-1",
+    path: "mory://topic/project.molibot",
+    type: "topic",
+    nodeKind: "topic",
+    title: "Molibot 架构",
+    content: "本地 AI 助手，记忆内核为 package/mory",
+    detail: "## 细节\n- SQLite 存储\n- Dreaming Pass",
+    verificationStatus: "confirmed",
+    evidenceSummary: "Verified from design session"
+  };
+  const { byName } = toolsWith({
+    readByPath: async () => [topicRecord],
+    listIndex: async () => ({ topics: [topicRecord], highlights: [memoryRecord] })
+  });
+
+  const indexResult = await byName("list_memory_index").execute("call-10", {} as any, undefined as any);
+  assert.match(String((indexResult.content[0] as any).text), /Topic pages:/);
+  assert.match(String((indexResult.content[0] as any).text), /mory:\/\/topic\/project\.molibot/);
+
+  const readResult = await byName("read_memory").execute("call-11", { path: "mory://topic/project.molibot" } as any, undefined as any);
+  assert.match(String((readResult.content[0] as any).text), /## 细节/);
+  assert.match(String((readResult.content[0] as any).text), /verification: confirmed/);
+});
+
+test("save_memory supports kind=preference/rule/topic with detail and evidence", async () => {
+  const { byName, calls } = toolsWith();
+  const result = await byName("save_memory").execute("call-12", {
+    fact: "3次失败后改变重试间隔",
+    kind: "rule",
+    subject: "retry.timing",
+    evidence: "实测连续失败后加等待立即成功"
+  } as any, undefined as any);
+  assert.equal((result as any).isError, undefined);
+  const addCall = calls.find((c) => c.method === "add");
+  assert.equal(addCall?.args[1]?.type, "skill");
+  assert.equal(addCall?.args[1]?.verificationStatus, "confirmed");
+  assert.equal(addCall?.args[1]?.evidenceSummary, "实测连续失败后加等待立即成功");
+});
+
 test("maintenance and the published-content corpus are not model-facing tools", () => {
   const { tools } = toolsWith();
-  assert.deepEqual(tools.map((tool) => tool.name), ["save_memory", "recall_memory", "forget_memory"]);
+  assert.deepEqual(tools.map((tool) => tool.name), ["save_memory", "recall_memory", "read_memory", "list_memory_index", "forget_memory"]);
   for (const tool of tools) {
     assert.equal("action" in (tool.parameters as any).properties, false);
   }

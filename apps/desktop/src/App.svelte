@@ -2,6 +2,7 @@
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
   import Chart from "reicon-svelte/icons/Chart";
   import Cpu from "reicon-svelte/icons/Cpu";
+  import Database from "reicon-svelte/icons/Database";
   import Gear from "reicon-svelte/icons/Gear";
   import Globe from "reicon-svelte/icons/Globe";
   import History from "reicon-svelte/icons/History";
@@ -20,12 +21,13 @@
   import { onMount } from "svelte";
   import ChatView from "./ChatView.svelte";
   import AppFooterMark from "./lib/components/AppFooterMark.svelte";
+  import SegmentedControl from "./lib/components/ui/SegmentedControl.svelte";
   import Users2 from "./lib/icons/duotone/components/Users2.svelte";
-  import { tablist } from "./lib/a11y/tablist";
   import AgentSettingsPage from "./lib/settings/AgentSettingsPage.svelte";
   import { agentsStore } from "./lib/stores/agents.svelte";
   import AgentsSection from "./lib/settings/AgentsSection.svelte";
   import ChannelsSection from "./lib/settings/ChannelsSection.svelte";
+  import MemorySection from "./lib/settings/MemorySection.svelte";
   import ProvidersSection from "./lib/settings/ProvidersSection.svelte";
   import ModelsHubSection from "./lib/settings/ModelsHubSection.svelte";
   import MediaToolsSection from "./lib/settings/MediaToolsSection.svelte";
@@ -579,6 +581,7 @@
     { id: "models", icon: Cpu },
     { id: "agents", icon: Users2 },
     { id: "channels", icon: Radio },
+    { id: "memory", icon: Database },
     { id: "media", icon: Globe },
     { id: "extensions", icon: PuzzlePiece },
     { id: "permissions", icon: ShieldCheck },
@@ -593,7 +596,7 @@
   const SETTINGS_GROUPS: { id: SettingsGroupId; sections: SettingsSection[] }[] = [
     { id: "general", sections: ["general", "appearance"] },
     { id: "models", sections: ["providers", "models"] },
-    { id: "assistant", sections: ["agents", "channels"] },
+    { id: "assistant", sections: ["agents", "channels", "memory"] },
     { id: "capabilities", sections: ["media", "extensions"] },
     { id: "system", sections: ["permissions", "data", "observability", "system"] }
   ];
@@ -631,6 +634,7 @@
       case "models": return copy.models;
       case "agents": return copy.agents;
       case "channels": return copy.channels;
+      case "memory": return copy.memory;
       case "media": return copy.mediaTools;
       case "extensions": return copy.extensions;
       case "permissions": return copy.permissionsHub;
@@ -648,6 +652,7 @@
       case "models": return copy.modelsHint;
       case "agents": return copy.agentsHint;
       case "channels": return copy.channelsHint;
+      case "memory": return copy.memoryHint;
       case "media": return copy.mediaToolsHint;
       case "extensions": return copy.extensionsHint;
       case "permissions": return copy.permissionsHubHint;
@@ -1328,38 +1333,24 @@
           <div class="appearance-block">
             <p class="appearance-label">{text.appearanceMode}</p>
             <p class="appearance-description">{text.appearanceModeDescription}</p>
-            <div class="appearance-segmented" role="radiogroup" aria-label={text.appearanceMode} use:tablist={'[role="radio"]'}>
-              {#each APPEARANCE_OPTIONS as option (option.value)}
-                <button
-                  type="button"
-                  class:active={appearance === option.value}
-                  role="radio"
-                  aria-checked={appearance === option.value}
-                  tabindex={appearance === option.value ? 0 : -1}
-                  onclick={() => changeAppearance(option.value)}
-                >
-                  {text[option.labelKey]}
-                </button>
-              {/each}
-            </div>
+            <SegmentedControl
+              class="appearance-segmented"
+              ariaLabel={text.appearanceMode}
+              value={appearance}
+              options={APPEARANCE_OPTIONS.map((option) => ({ value: option.value, label: text[option.labelKey] }))}
+              onChange={(value) => changeAppearance(value)}
+            />
           </div>
           <div class="appearance-block">
             <p class="appearance-label">{text.docStyle}</p>
             <p class="appearance-description">{text.docStyleDescription}</p>
-            <div class="appearance-segmented" role="radiogroup" aria-label={text.docStyle} use:tablist={'[role="radio"]'}>
-              {#each DOC_STYLE_OPTIONS as option (option.value)}
-                <button
-                  type="button"
-                  class:active={docStyle === option.value}
-                  role="radio"
-                  aria-checked={docStyle === option.value}
-                  tabindex={docStyle === option.value ? 0 : -1}
-                  onclick={() => changeDocStyle(option.value)}
-                >
-                  {text[option.labelKey]}
-                </button>
-              {/each}
-            </div>
+            <SegmentedControl
+              class="appearance-segmented"
+              ariaLabel={text.docStyle}
+              value={docStyle}
+              options={DOC_STYLE_OPTIONS.map((option) => ({ value: option.value, label: text[option.labelKey] }))}
+              onChange={(value) => changeDocStyle(value)}
+            />
           </div>
           <div class="appearance-block">
             <p class="appearance-label">{text.themeFamily}</p>
@@ -1489,6 +1480,8 @@
         <AgentsSection />
       {:else if activeSection === "channels"}
         <ChannelsSection />
+      {:else if activeSection === "memory"}
+        <MemorySection />
       {:else if activeSection === "media"}
         <MediaToolsSection bind:activeTab={activeTabs.media} />
       {:else if activeSection === "extensions"}

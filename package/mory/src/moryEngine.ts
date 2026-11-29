@@ -17,6 +17,19 @@ import type { PersistedMemoryNode, StorageAdapter } from "./moryAdapter.js";
 import { executeRetrieval, readMemoryByPathResult, type RetrievalResult, type RetrieveOptions } from "./moryRetrieval.js";
 import { MoryMetrics, type MoryMetricsSnapshot } from "./moryMetrics.js";
 import { validateCanonicalMemory, validateExtractionPayload, type ValidationIssue } from "./moryValidation.js";
+import {
+  buildMemoryIndex,
+  toTopicCanonicalMemory,
+  type MemoryIndexOptions,
+  type MemoryIndexResult,
+  type TopicPageInput,
+} from "./moryTopic.js";
+import {
+  executeDreamPass,
+  type DreamPassOptions,
+  type DreamPassResult,
+  type MoryDreamDeps,
+} from "./moryDream.js";
 
 export interface CommitInput {
   userId: string;
@@ -53,6 +66,7 @@ export interface MoryEngineOptions {
   storage: StorageAdapter;
   extractor?: (dialogue: string) => Promise<unknown>;
   embedder?: (text: string) => Promise<number[]>;
+  dream?: Omit<MoryDreamDeps, "storage" | "embedder" | "now">;
   metrics?: MoryMetrics;
   now?: () => string;
 }
@@ -246,7 +260,7 @@ export class MoryEngine {
       subject: memory.subject || path.split("/").pop() || "unknown",
       title: memory.title,
       value,
-      detail: undefined,
+      detail: memory.detail,
       confidence,
       importance: memory.importance ?? 0.6,
       utility: memory.utility,
@@ -262,6 +276,10 @@ export class MoryEngine {
       conflictFlag: opts.conflictFlag,
       lifecycleState: opts.conflictFlag ? "disputed" : "active",
       archivedAt: undefined,
+      nodeKind: memory.nodeKind ?? (memoryType === "topic" ? "topic" : "atomic"),
+      verificationStatus: opts.conflictFlag ? "disputed" : (memory.verificationStatus ?? "unverified"),
+      evidenceSummary: memory.evidenceSummary,
+      links: memory.links,
     };
 
     return this.options.storage.insert(node);
@@ -357,6 +375,47 @@ export class MoryEngine {
       path,
       records: rows.map((row) => readMemoryByPathResult(row)),
     };
+  }
+
+  async upsertTopic(userId: string, input: TopicPageInput): Promise<CommitItemResult> {
+    const memory = toTopicCanonicalMemory(input);
+    return this.ingest({
+      userId,
+      memory,
+      source: input.source,
+      observedAt: input.observedAt,
+    });
+  }
+
+  async listIndex(userId: string, options: MemoryIndexOptions = {}): Promise<MemoryIndexResult> {
+    const rows = await this.options.storage.list(userId, {
+      includeArchived: false,
+      lifecycleStates: ["active"],
+      limit: 500,
+    });
+    return buildMemoryIndex(rows, options);
+  }
+
+  async dream(
+    options: DreamPassOptions,
+    depsOverride?: Partial<Omit<MoryDreamDeps, "storage" | "embedder" | "now">>
+  ): Promise<DreamPassResult> {
+    const dreamer = depsOverride?.dreamer ?? this.options.dream?.dreamer;
+    if (!dreamer) {
+      throw new Error("MoryEngine.dream requires a dreamer function in engine options or call override");
+    }
+    return executeDreamPass(
+      {
+        storage: this.options.storage,
+        embedder: this.options.embedder,
+        now: () => this.now(),
+        loadEvidence: depsOverride?.loadEvidence ?? this.options.dream?.loadEvidence,
+        dreamer,
+        policyGuard: depsOverride?.policyGuard ?? this.options.dream?.policyGuard,
+        onProposeReview: depsOverride?.onProposeReview ?? this.options.dream?.onProposeReview,
+      },
+      options
+    );
   }
 
   getMetrics(): MoryMetricsSnapshot {

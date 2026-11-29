@@ -1,6 +1,5 @@
 <script lang="ts">
   import AngleDown from "reicon-svelte/icons/AngleDown";
-  import Refresh from "reicon-svelte/icons/Refresh";
   import StopCircle from "reicon-svelte/icons/StopCircle";
   import Trash from "reicon-svelte/icons/Trash";
   import Tuning from "reicon-svelte/icons/Tuning";
@@ -10,6 +9,9 @@
   import EmptyState from "../components/ui/EmptyState.svelte";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import OverflowMenu from "../components/ui/OverflowMenu.svelte";
+  import PaginationBar from "../components/ui/PaginationBar.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
   import StatusBadge from "../components/ui/StatusBadge.svelte";
@@ -260,7 +262,16 @@
       </dl>
     </section>
     <div class="settings-card analytics-filter-panel" role="group" aria-label={session.text.traceFilters}>
-      <div class="analytics-toolbar-top"><div class="analytics-range-tabs" role="group" aria-label={session.text.traceRange}>{#each TRACE_RANGES as range}<Button class="analytics-range-button" aria-pressed={traceStore.query.range === range} onclick={() => updateTraceQuery({ range })}>{traceRangeLabel(range, session.text)}</Button>{/each}</div><div class="observatory-filter-actions"><Button onclick={clearFilters}>{session.text.traceResetFilters}</Button><Button variant="icon" title={session.text.traceRefresh} disabled={traceStore.refreshing} onclick={() => session.endpoint && loadTrace(session.endpoint)}><Refresh size={16} aria-hidden="true" /></Button></div></div>
+      <div class="analytics-toolbar-top">
+        <SegmentedControl
+          role="group"
+          ariaLabel={session.text.traceRange}
+          value={traceStore.query.range}
+          options={TRACE_RANGES.map((range) => ({ value: range, label: traceRangeLabel(range, session.text) }))}
+          onChange={(range) => updateTraceQuery({ range })}
+        />
+        <div class="observatory-filter-actions"><Button size="compact" onclick={clearFilters}>{session.text.traceResetFilters}</Button><RefreshButton size="compact" label={session.text.traceRefresh} loading={traceStore.refreshing} onclick={() => session.endpoint && loadTrace(session.endpoint)} /></div>
+      </div>
       <div class="analytics-filters">
         <label class="analytics-filter"><span>{session.text.analyticsAgent}</span><SelectControl value={traceStore.query.agentId} ariaLabel={session.text.analyticsAgent} options={[{ value: "", label: session.text.analyticsAllAgents }, ...trace.options.agents.map(item => ({ value: item.id, label: formatAnalyticsActorLabel(item.id, item.label, session.text) }))]} onChange={value => { agentId = value; updateTraceQuery({ agentId: value }); }} /></label>
         <label class="analytics-filter"><span>{session.text.usageChannel}</span><SelectControl value={traceStore.query.channel} ariaLabel={session.text.usageChannel} options={[{ value: "", label: session.text.usageAllChannels }, ...trace.options.channels.map(value => ({ value, label: value }))]} onChange={value => { channel = value; updateTraceQuery({ channel: value }); }} /></label>
@@ -336,7 +347,20 @@
       <div class="observatory-table-wrap"><table class="observatory-table"><thead><tr><th>{session.text.usageTime}</th><th>{session.text.traceType}</th><th>{session.text.traceName}</th><th>{session.text.traceStatus}</th><th>{session.text.usageChannel}</th><th>{session.text.usageBot}</th><th>{session.text.traceRunId}</th><th>{session.text.traceSessionId}</th><th>{session.text.traceDurations}</th><th>{session.text.traceTokens}</th></tr></thead><tbody>{#each trace.facts.items as fact (fact.id)}<tr><td>{formatNaturalDateTime(fact.updatedAt, session.locale)}</td><td>{factTypeLabel(fact.factType)}</td><td><strong>{factName(fact)}</strong>{#if fact.factType === "memory_extraction"}<small>{memoryOutcomeSummary(fact)}</small>{:else if fact.factType === "compaction"}<small>{compactionOutcomeSummary(fact)}</small>{:else if fact.api}<small>{fact.provider} · {fact.api}</small>{/if}</td><td><StatusBadge label={statusLabel(fact.status)} state={statusState(fact.status)} /></td><td>{fact.channel}</td><td class="observatory-id" title={fact.botId}>{shortId(fact.botId)}</td><td class="observatory-id" title={fact.runId}>{shortId(fact.runId)}</td><td class="observatory-id" title={fact.sessionId}>{shortId(fact.sessionId)}</td><td>{fact.durationMs ? formatDurationMs(fact.durationMs) : "—"}</td><td>{fact.totalTokens ? formatTokenCount(fact.totalTokens) : "—"}</td></tr>{/each}</tbody></table></div>
       <div class="observatory-mobile-list">{#each trace.facts.items as fact (fact.id)}<article><header><strong>{factName(fact)}</strong><StatusBadge label={statusLabel(fact.status)} state={statusState(fact.status)} /></header><p>{formatNaturalDateTime(fact.updatedAt, session.locale)} · {factTypeLabel(fact.factType)} · {fact.channel}</p>{#if fact.factType === "memory_extraction"}<p>{memoryOutcomeSummary(fact)}</p>{:else if fact.factType === "compaction"}<p>{compactionOutcomeSummary(fact)}</p>{/if}<dl><div><dt>{session.text.usageBot}</dt><dd title={fact.botId}>{shortId(fact.botId)}</dd></div><div><dt>{session.text.traceRunId}</dt><dd title={fact.runId}>{shortId(fact.runId)}</dd></div><div><dt>{session.text.traceDurations}</dt><dd>{fact.durationMs ? formatDurationMs(fact.durationMs) : "—"}</dd></div><div><dt>{session.text.traceTokens}</dt><dd>{fact.totalTokens ? formatTokenCount(fact.totalTokens) : "—"}</dd></div></dl></article>{/each}</div>
     {/if}
-    <div class="observatory-pagination"><span>{session.text.tracePage.replace("{page}", String(trace.facts.page)).replace("{pages}", String(totalPages)).replace("{total}", String(trace.facts.total))}</span><div><label>{session.text.usagePageSize}<SelectControl value={String(traceStore.query.pageSize)} ariaLabel={session.text.usagePageSize} options={[10, 20, 50, 100].map((value) => ({ value: String(value), label: String(value) }))} onChange={(value) => updateTraceQuery({ pageSize: Number(value) })} /></label><button class="secondary-button" type="button" disabled={trace.facts.page <= 1 || traceStore.refreshing} onclick={() => updateTraceQuery({ page: trace.facts.page - 1 }, false)}>{session.text.usagePrevious}</button><button class="secondary-button" type="button" disabled={trace.facts.page >= totalPages || traceStore.refreshing} onclick={() => updateTraceQuery({ page: trace.facts.page + 1 }, false)}>{session.text.usageNext}</button></div></div>
+    <PaginationBar
+      summary={session.text.tracePage.replace("{page}", String(trace.facts.page)).replace("{pages}", String(totalPages)).replace("{total}", String(trace.facts.total))}
+      page={trace.facts.page}
+      {totalPages}
+      busy={traceStore.refreshing}
+      previousLabel={session.text.usagePrevious}
+      nextLabel={session.text.usageNext}
+      pageSize={traceStore.query.pageSize}
+      pageSizeOptions={[10, 20, 50, 100]}
+      pageSizeLabel={session.text.usagePageSize}
+      onPageSizeChange={(size) => updateTraceQuery({ pageSize: size })}
+      onPrevious={() => updateTraceQuery({ page: trace.facts.page - 1 }, false)}
+      onNext={() => updateTraceQuery({ page: trace.facts.page + 1 }, false)}
+    />
   </div>    </div></details>
   </div>
 {/if}

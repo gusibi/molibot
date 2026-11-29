@@ -6,10 +6,18 @@ import type { Channel } from "$lib/shared/types/message.js";
 import {
   MoryEngine,
   createSqliteStorageAdapter,
+  normalizeMoryPath,
   planForgetting,
   scoreLexical
 } from "#mory";
-import type { MemoryType, PersistedMemoryNode, SqliteStorageAdapter } from "#mory";
+import type {
+  DreamPassOptions,
+  DreamPassResult,
+  MemoryType,
+  MoryDreamDeps,
+  PersistedMemoryNode,
+  SqliteStorageAdapter
+} from "#mory";
 import type {
   MemoryAddInput,
   MemoryBackend,
@@ -56,6 +64,7 @@ interface MoryRecordMeta {
   origin?: MemoryOrigin;
   privacySuppressed?: boolean;
   suppressionKey?: string;
+  detailBody?: string;
 }
 
 export interface MoryWritePlan {
@@ -202,27 +211,50 @@ function parseMeta(detail: string | undefined, fallback: MemoryScope, fallbackLa
   if (detail) {
     try {
       const parsed = JSON.parse(detail) as Partial<MoryRecordMeta>;
-      return {
-        channel: String(parsed.channel ?? fallback.channel),
-        externalUserId: String(parsed.externalUserId ?? fallback.externalUserId),
-        layer: parsed.layer === "daily" ? "daily" : fallbackLayer,
-        tags: normalizeTags(Array.isArray(parsed.tags) ? parsed.tags : []),
-        expiresAt: normalizeExpiresAt(parsed.expiresAt),
-        factKey: typeof parsed.factKey === "string" ? parsed.factKey : undefined,
-        sourceSessionId: typeof parsed.sourceSessionId === "string" ? parsed.sourceSessionId : undefined,
-        namespace: typeof parsed.namespace === "string" ? parsed.namespace as MemoryNamespace : undefined,
-        domain: typeof parsed.domain === "string" ? parsed.domain as MemoryDomain : undefined,
-        lowConfidencePath: parsed.lowConfidencePath === true,
-        reason: typeof parsed.reason === "string" ? parsed.reason : undefined,
-        sources: Array.isArray(parsed.sources) ? parsed.sources : undefined,
-        pinned: parsed.pinned === true,
-        allowInjection: parsed.allowInjection !== false,
-        origin: parsed.origin && typeof parsed.origin === "object" ? { ...parsed.origin } : undefined,
-        privacySuppressed: parsed.privacySuppressed === true,
-        suppressionKey: typeof parsed.suppressionKey === "string" ? parsed.suppressionKey : undefined
-      };
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return {
+          channel: String(parsed.channel ?? fallback.channel),
+          externalUserId: String(parsed.externalUserId ?? fallback.externalUserId),
+          layer: parsed.layer === "daily" ? "daily" : fallbackLayer,
+          tags: normalizeTags(Array.isArray(parsed.tags) ? parsed.tags : []),
+          expiresAt: normalizeExpiresAt(parsed.expiresAt),
+          factKey: typeof parsed.factKey === "string" ? parsed.factKey : undefined,
+          sourceSessionId: typeof parsed.sourceSessionId === "string" ? parsed.sourceSessionId : undefined,
+          namespace: typeof parsed.namespace === "string" ? parsed.namespace as MemoryNamespace : undefined,
+          domain: typeof parsed.domain === "string" ? parsed.domain as MemoryDomain : undefined,
+          lowConfidencePath: parsed.lowConfidencePath === true,
+          reason: typeof parsed.reason === "string" ? parsed.reason : undefined,
+          sources: Array.isArray(parsed.sources) ? parsed.sources : undefined,
+          pinned: parsed.pinned === true,
+          allowInjection: parsed.allowInjection !== false,
+          origin: parsed.origin && typeof parsed.origin === "object" ? { ...parsed.origin } : undefined,
+          privacySuppressed: parsed.privacySuppressed === true,
+          suppressionKey: typeof parsed.suppressionKey === "string" ? parsed.suppressionKey : undefined,
+          detailBody: typeof parsed.detailBody === "string" ? parsed.detailBody : undefined
+        };
+      }
     } catch {
-      // fall through
+      // Plain text / Markdown detail written directly by MoryEngine (e.g. Dreaming / Topic Page)
+      return {
+        channel: fallback.channel,
+        externalUserId: fallback.externalUserId,
+        layer: fallbackLayer,
+        tags: [],
+        expiresAt: undefined,
+        factKey: undefined,
+        sourceSessionId: undefined,
+        namespace: undefined,
+        domain: undefined,
+        lowConfidencePath: undefined,
+        reason: undefined,
+        sources: undefined,
+        pinned: undefined,
+        allowInjection: true,
+        origin: undefined,
+        privacySuppressed: false,
+        suppressionKey: undefined,
+        detailBody: detail
+      };
     }
   }
   return {
@@ -242,7 +274,8 @@ function parseMeta(detail: string | undefined, fallback: MemoryScope, fallbackLa
     allowInjection: true,
     origin: undefined,
     privacySuppressed: false,
-    suppressionKey: undefined
+    suppressionKey: undefined,
+    detailBody: undefined
   };
 }
 
@@ -254,7 +287,14 @@ function toRecord(row: PersistedMemoryNode, fallbackScope: MemoryScope): MemoryR
     hasEmbedding: Boolean(row.embedding?.length),
     channel: meta.channel,
     externalUserId: meta.externalUserId,
+    title: row.title,
     content: row.value,
+    detail: meta.detailBody,
+    nodeKind: row.nodeKind ?? (row.memoryType === "topic" ? "topic" : "atomic"),
+    verificationStatus: row.verificationStatus ?? "unverified",
+    evidenceSummary: row.evidenceSummary,
+    links: row.links,
+    lastDreamedAt: row.lastDreamedAt,
     tags: meta.tags,
     layer: meta.layer,
     namespace: meta.namespace ?? row.userId as MemoryNamespace,
@@ -496,10 +536,16 @@ export class MoryMemoryBackend implements MemoryBackend {
         allowInjection: input.allowInjection ?? existing.allowInjection,
         origin: existing.origin,
         privacySuppressed: existing.privacySuppressed,
-        suppressionKey: existing.suppressionKey
+        suppressionKey: existing.suppressionKey,
+        detailBody: input.detail ?? existing.detail
       };
       const updated = await this.storage.update(userId, existing.id, {
+        title: input.title ?? existing.title,
         detail: JSON.stringify(meta),
+        nodeKind: input.nodeKind ?? existing.nodeKind,
+        verificationStatus: input.verificationStatus ?? existing.verificationStatus,
+        evidenceSummary: input.evidenceSummary ?? existing.evidenceSummary,
+        links: input.links ?? existing.links,
         updatedAt: new Date().toISOString(),
         conflictFlag: false
       });
@@ -515,7 +561,11 @@ export class MoryMemoryBackend implements MemoryBackend {
       value: content,
       confidence: input.confidence ?? 0.85,
       updatedPolicy: plan.updatedPolicy,
-      title: content.slice(0, 40),
+      title: input.title?.trim() || content.slice(0, 40),
+      nodeKind: input.nodeKind ?? (plan.type === "topic" ? "topic" as const : "atomic" as const),
+      verificationStatus: input.verificationStatus,
+      evidenceSummary: input.evidenceSummary,
+      links: input.links,
       source: input.sourceSessionId,
       observedAt: nowIso
     };
@@ -559,7 +609,8 @@ export class MoryMemoryBackend implements MemoryBackend {
         projectId: scope.projectId,
         conversationId: scope.conversationId
       },
-      privacySuppressed: false
+      privacySuppressed: false,
+      detailBody: input.detail
     };
 
     const updated = await this.storage.update(userId, row.id, {
@@ -568,6 +619,56 @@ export class MoryMemoryBackend implements MemoryBackend {
     });
 
     return toRecord(updated ?? row, scope);
+  }
+
+  async readByPath(scope: MemoryScope, rawPath: string): Promise<MemoryRecord[]> {
+    await this.ensureInit();
+    const canonical = normalizeMoryPath(rawPath);
+    const namespaces = [...new Set([...promptMemoryNamespaces(scope), legacyEncodeScope(scope)])];
+    const hits: MemoryRecord[] = [];
+    const nowMs = Date.now();
+    for (const userId of namespaces) {
+      const rows = await this.storage.readByPath(userId, canonical, false);
+      for (const row of rows) {
+        const record = toRecord(row, scope);
+        if (!isExpired(record, nowMs)) {
+          hits.push(record);
+          await this.storage.update(userId, row.id, {
+            accessCount: row.accessCount + 1,
+            lastAccessedAt: new Date().toISOString(),
+            updatedAt: row.updatedAt
+          });
+        }
+      }
+    }
+    return hits.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async dream(
+    scope: MemoryScope,
+    options: Omit<DreamPassOptions, "userId"> & { namespaces?: MemoryNamespace[] },
+    deps: Omit<MoryDreamDeps, "storage" | "embedder" | "now">
+  ): Promise<DreamPassResult[]> {
+    await this.ensureInit();
+    const namespaces = options.namespaces?.length
+      ? [...new Set(options.namespaces)]
+      : [...new Set(promptMemoryNamespaces(scope))];
+    const engine = this.embeddingAvailable() ? this.engine : this.lexicalEngine;
+    const results: DreamPassResult[] = [];
+    for (const userId of namespaces) {
+      const rows = await this.storage.list(userId, { includeArchived: false, limit: 500 });
+      const pinnedIds = new Set<string>(options.pinnedIds ?? []);
+      for (const row of rows) {
+        const record = toRecord(row, scope);
+        if (record.pinned || record.privacySuppressed) pinnedIds.add(row.id);
+      }
+      const res = await engine.dream(
+        { ...options, userId, pinnedIds },
+        deps
+      );
+      results.push(res);
+    }
+    return results;
   }
 
   async get(scope: MemoryScope, id: string): Promise<MemoryRecord | null> {
@@ -610,7 +711,7 @@ export class MoryMemoryBackend implements MemoryBackend {
     const rows = (await Promise.all([...new Set(namespaces)].map((namespace) => this.storage.list(namespace, {
       includeArchived: false,
       lifecycleStates: ["active", "disputed", "dormant"],
-      memoryTypes: ["user_preference", "user_fact", "task", "event"],
+      memoryTypes: ["user_preference", "user_fact", "task", "event", "topic"],
       limit: safeLimit
     })))).flat();
     return rows.map((row) => toRecord(row, scope)).slice(0, safeLimit);
@@ -763,18 +864,23 @@ export class MoryMemoryBackend implements MemoryBackend {
       allowInjection: nextAllowInjection,
       origin: current.origin,
       privacySuppressed: input.privacySuppressed ?? current.privacySuppressed,
-      suppressionKey: input.suppressionKey === null ? undefined : input.suppressionKey ?? current.suppressionKey
+      suppressionKey: input.suppressionKey === null ? undefined : input.suppressionKey ?? current.suppressionKey,
+      detailBody: typeof input.detail === "string" ? input.detail : current.detail
     };
 
     const updated = await this.storage.update(userId, id, {
       value: nextContent,
-      title: nextContent.slice(0, 40),
+      title: typeof input.title === "string" ? input.title : (current.title ?? nextContent.slice(0, 40)),
       detail: JSON.stringify(meta),
       updatedAt: new Date().toISOString(),
       conflictFlag: nextState === "disputed",
       lifecycleState: nextState,
       confidence: nextConfidence,
-      utility: nextUtility
+      utility: nextUtility,
+      verificationStatus: input.verificationStatus ?? current.verificationStatus,
+      evidenceSummary: typeof input.evidenceSummary === "string" ? input.evidenceSummary : current.evidenceSummary,
+      links: Array.isArray(input.links) ? input.links : current.links,
+      lastDreamedAt: typeof input.lastDreamedAt === "string" ? input.lastDreamedAt : current.lastDreamedAt
     });
 
     return updated ? toRecord(updated, scope) : null;

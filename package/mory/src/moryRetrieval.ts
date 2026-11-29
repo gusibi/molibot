@@ -102,22 +102,20 @@ export async function executeRetrieval(
   const namespaces = [...new Set(options.namespaces?.length ? options.namespaces : [userId])];
   const allowedDomains = options.domains?.length ? new Set(options.domains) : null;
 
+  const allowedPlanTypes = new Set<string>(plan.memoryTypes);
   let semanticHits: Array<{ node: PersistedMemoryNode; similarity: number }> = [];
   if (deps.embedder) {
     const queryVec = await deps.embedder(query);
     semanticHits = (await Promise.all(namespaces.map((namespace) => deps.storage.vectorSearch(namespace, {
         vector: queryVec,
-        topK: Math.max(topK * 2, topK),
-        memoryTypes: plan.memoryTypes,
-        pathPrefixes: plan.pathPrefixes,
+        topK: Math.max(topK * 3, topK),
       })))).flat().filter((hit) => !allowedDomains || (hit.node.domain && allowedDomains.has(hit.node.domain)));
   }
 
   const pool = (await Promise.all(namespaces.map((namespace) => deps.storage.list(namespace, {
       includeArchived: false,
-      memoryTypes: plan.memoryTypes,
-      pathPrefixes: plan.pathPrefixes,
-      limit: Math.max(topK * 6, 60),
+      lifecycleStates: ["active"],
+      limit: Math.max(topK * 8, 120),
     })))).flat().filter((node) => !allowedDomains || (node.domain && allowedDomains.has(node.domain)));
 
   const semanticById = new Map<string, number>();
@@ -126,14 +124,23 @@ export async function executeRetrieval(
   const reranked = pool
     .map((node): RerankedNode => {
       const semanticScore = semanticById.get(node.id) ?? 0;
-      const lexical = lexicalScore(query, `${node.title ?? ""} ${node.value}`);
+      const lexical = lexicalScore(query, `${node.title ?? ""} ${node.value} ${node.detail ?? ""}`);
       const recency = recencyScore(node.updatedAt);
+      // Soft intent boost instead of hard SQL exclusion so topic/skill/task
+      // memories remain discoverable when directly relevant.
+      const intentBoost = allowedPlanTypes.has(node.memoryType) || node.memoryType === "topic" ? 0.06 : 0;
+      const verificationBoost =
+        node.verificationStatus === "confirmed" ? 0.05
+        : node.verificationStatus === "disputed" ? -0.15
+        : 0;
       const score = clamp01(
-        semanticScore * 0.55 +
-        lexical * 0.2 +
-        clamp01(node.confidence) * 0.1 +
-        clamp01(node.importance) * 0.1 +
-        recency * 0.05
+        semanticScore * 0.5 +
+        lexical * 0.24 +
+        clamp01(node.confidence) * 0.08 +
+        clamp01(node.importance) * 0.08 +
+        recency * 0.04 +
+        intentBoost +
+        verificationBoost
       );
       return {
         node,
@@ -192,6 +199,11 @@ export function readMemoryByPathResult(node: PersistedMemoryNode): string {
     `version: ${node.version}`,
   ];
   if (node.detail) lines.push(`detail: ${node.detail}`);
+  if (node.verificationStatus && node.verificationStatus !== "unverified") {
+    lines.push(`verification: ${node.verificationStatus}`);
+  }
+  if (node.evidenceSummary) lines.push(`evidence: ${node.evidenceSummary}`);
+  if (node.links && node.links.length > 0) lines.push(`links: ${node.links.join(", ")}`);
   if (node.supersedes) lines.push(`supersedes: ${node.supersedes}`);
   if (node.conflictFlag) lines.push("conflict_flag: true");
   return lines.join("\n");

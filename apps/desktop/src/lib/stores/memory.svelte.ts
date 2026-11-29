@@ -1,6 +1,13 @@
 // Memory settings — state + orchestration.
 import { loadDesktopMemory, loadDesktopMemoryRejections, runDesktopMemoryAction } from "../api";
-import type { DesktopMemoryCandidate, DesktopMemoryItem, DesktopMemoryProfile, DesktopMemoryRejection, DesktopMemorySummary } from "@molibot/desktop-contract";
+import type {
+  DesktopMemoryCandidate,
+  DesktopMemoryDreamReport,
+  DesktopMemoryItem,
+  DesktopMemoryProfile,
+  DesktopMemoryRejection,
+  DesktopMemorySummary
+} from "@molibot/desktop-contract";
 import { session, setError } from "./session.svelte";
 
 export const memoryStore = $state({
@@ -15,6 +22,8 @@ export const memoryStore = $state({
   memoryVersions: [] as DesktopMemoryItem[],
   sourcePreview: null as null | { sessionId: string; messages: Array<{ id: string; role: string; content: string; createdAt: string; selected: boolean }> },
   rejections: [] as DesktopMemoryRejection[],
+  dreamReport: null as DesktopMemoryDreamReport | null,
+  dreamError: "",
   channel: "",
   userId: "",
   query: "",
@@ -146,18 +155,77 @@ export async function refreshMemoryRecords(): Promise<void> {
   }
 }
 
-export async function runMemoryMaintenance(action: "sync" | "flush" | "compact" | "backfill-embeddings" | "migrate-json-file"): Promise<void> {
+export async function runMemoryMaintenance(
+  action: "sync" | "flush" | "compact" | "backfill-embeddings" | "migrate-json-file"
+): Promise<void> {
   const endpoint = session.endpoint;
   if (!endpoint || memoryStore.busyAction) return;
   memoryStore.busyAction = action;
   session.error = "";
   try {
-    const result = await runDesktopMemoryAction(endpoint, { action, channel: memoryStore.channel, userId: memoryStore.userId, allScopes: memoryStore.allScopes });
+    const result = await runDesktopMemoryAction(endpoint, {
+      action,
+      channel: memoryStore.channel,
+      userId: memoryStore.userId,
+      allScopes: memoryStore.allScopes
+    });
     memoryStore.actionMessage = `${action}: ${JSON.stringify(result.sync ?? result.result ?? {})}`;
     const refreshed = await runDesktopMemoryAction(endpoint, { action: "list", channel: memoryStore.channel, userId: memoryStore.userId, allScopes: memoryStore.allScopes, limit: 200 });
     memoryStore.items = refreshed.items ?? [];
   } catch (cause) {
     setError(cause);
+  } finally {
+    memoryStore.busyAction = "";
+  }
+}
+
+export async function regenerateMemoryProfile(): Promise<void> {
+  const endpoint = session.endpoint;
+  if (!endpoint || memoryStore.busyAction) return;
+  memoryStore.busyAction = "profile-regenerate";
+  session.error = "";
+  try {
+    const response = await runDesktopMemoryAction(endpoint, {
+      action: "profile",
+      includeOwner: true,
+      includeAgentSelf: true,
+      force: true
+    });
+    if (response.profile) {
+      memoryStore.profile = response.profile;
+    }
+  } catch (cause) {
+    setError(cause);
+  } finally {
+    memoryStore.busyAction = "";
+  }
+}
+
+export async function runMemoryDream(options: { force?: boolean; dryRun?: boolean; limit?: number } = {}): Promise<void> {
+  const endpoint = session.endpoint;
+  if (!endpoint || memoryStore.busyAction) return;
+  memoryStore.busyAction = options.dryRun ? "dream-dry-run" : "dream";
+  memoryStore.dreamError = "";
+  session.error = "";
+  try {
+    const response = await runDesktopMemoryAction(endpoint, {
+      action: "dream",
+      channel: memoryStore.channel,
+      userId: memoryStore.userId,
+      allScopes: memoryStore.allScopes,
+      force: options.force ?? true,
+      dryRun: Boolean(options.dryRun),
+      limit: options.limit ?? 24
+    });
+    if (response.dream) {
+      memoryStore.dreamReport = response.dream;
+    }
+    if (!options.dryRun) {
+      memoryStore.profile = null;
+      await loadMemory(endpoint);
+    }
+  } catch (cause) {
+    memoryStore.dreamError = cause instanceof Error ? cause.message : String(cause);
   } finally {
     memoryStore.busyAction = "";
   }

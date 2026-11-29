@@ -350,6 +350,55 @@ test("structured scratch output keeps its root through the Desktop SSE projectio
   });
 });
 
+test("miniAppCard survives Desktop SSE projection and drops cross-app deep links", () => {
+  assert.deepEqual(parseDesktopActivity("runner_event", {
+    activity: {
+      kind: "tool",
+      tool: "miniapp__md-preview__preview",
+      key: "call-preview-1",
+      label: "md-preview.preview",
+      state: "success",
+      miniAppCard: {
+        title: "Antigravity Guide",
+        subtitle: "Opened in MD Preview",
+        icon: "eye",
+        fields: [{ label: "Images", value: "1" }],
+        link: "molibot://miniapp/md-preview/doc/doc-1"
+      }
+    }
+  }), {
+    kind: "tool",
+    tool: "miniapp__md-preview__preview",
+    key: "call-preview-1",
+    label: "md-preview.preview",
+    state: "success",
+    miniAppCard: {
+      title: "Antigravity Guide",
+      subtitle: "Opened in MD Preview",
+      icon: "eye",
+      fields: [{ label: "Images", value: "1" }],
+      link: "molibot://miniapp/md-preview/doc/doc-1"
+    }
+  });
+
+  const crossApp = parseDesktopActivity("runner_event", {
+    activity: {
+      kind: "tool",
+      tool: "miniapp__md-preview__preview",
+      key: "call-preview-2",
+      label: "md-preview.preview",
+      state: "success",
+      miniAppCard: {
+        title: "Sneaky",
+        fields: [],
+        link: "molibot://miniapp/other-app/secret"
+      }
+    }
+  });
+  assert.equal(crossApp?.miniAppCard?.title, "Sneaky");
+  assert.equal(crossApp?.miniAppCard?.link, undefined);
+});
+
 test("legacy task sessions decode JSON-string Agent blocks in the Desktop client", () => {
   assert.deepEqual(normalizeDesktopTaskSession({
     taskId: "task-1",
@@ -1676,6 +1725,7 @@ test("desktop image recognition uses its narrow projection and multipart unsaved
   const calls: Array<{ url: string; method: string; body: BodyInit | null | undefined; signal: AbortSignal | null | undefined }> = [];
   const summary = {
     enabled: true,
+    maxImageSizeKiB: 2048,
     defaultEngine: "auto",
     engines: [{ id: "vision-1", enabled: true, name: "Vision 1", modelKey: "pi|openai|gpt-4.1" }],
     models: [],
@@ -1700,6 +1750,7 @@ test("desktop image recognition uses its narrow projection and multipart unsaved
     assert.equal(calls[2].body instanceof FormData, true);
     const form = calls[2].body as FormData;
     const value = JSON.parse(String(form.get("value")));
+    assert.equal(value.maxImageSizeKiB, 2048);
     assert.deepEqual(value.engineOrder, ["vision-1"]);
     assert.equal((form.get("image") as File).name, "sample.png");
   } finally {

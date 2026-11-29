@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import { tablist } from "../a11y/tablist";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
 
   let {
     tabs,
@@ -14,21 +14,22 @@
     idPrefix: string;
     onSelect: (id: T) => void;
   } = $props();
+
+  const options = $derived(
+    tabs.map((tab) => ({
+      value: tab.id,
+      label: tab.label,
+      id: `${idPrefix}-${tab.id}-tab`,
+      controls: `${idPrefix}-${tab.id}-panel`
+    }))
+  );
 </script>
 
-<div class="settings-tabs segmented" role="tablist" aria-label={ariaLabel} use:tablist>
-  {#each tabs as tab (tab.id)}
-    <button
-      type="button"
-      role="tab"
-      id={`${idPrefix}-${tab.id}-tab`}
-      class="segmented-item"
-      class:active={active === tab.id}
-      aria-selected={active === tab.id}
-      aria-controls={`${idPrefix}-${tab.id}-panel`}
-      onclick={() => onSelect(tab.id)}
-    >
-      {tab.label}
-    </button>
-  {/each}
-</div>
+<SegmentedControl
+  {options}
+  value={active}
+  {ariaLabel}
+  role="tablist"
+  class="settings-tabs"
+  onChange={onSelect}
+/>

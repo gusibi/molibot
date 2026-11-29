@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { MemoryGateway } from "$lib/server/memory/gateway.js";
-import type { MemoryDomain, MemoryScope } from "$lib/server/memory/types.js";
+import type { MemoryDomain, MemoryRecord, MemoryScope, MemorySemanticType } from "$lib/server/memory/types.js";
 import { MemoryWriter, normalizeSubject } from "$lib/server/memory/memoryWriter.js";
 
 export interface MemoryToolOptions {
@@ -12,10 +12,28 @@ export interface MemoryToolOptions {
 
 const saveMemorySchema = Type.Object({
   fact: Type.String({
-    description: "Complete durable fact or preference to remember, in the user's language."
+    description: "Complete durable fact, preference, rule, or topic summary to remember, in the user's language."
   }),
+  kind: Type.Optional(Type.Union([
+    Type.Literal("fact"),
+    Type.Literal("preference"),
+    Type.Literal("rule"),
+    Type.Literal("project_note"),
+    Type.Literal("topic")
+  ], {
+    description: "Memory kind: fact (default), preference, rule (verified lesson/workflow), project_note, or topic (structured topic page)."
+  })),
   subject: Type.Optional(Type.String({
-    description: "Stable slot such as user.employer. Reuse the subject returned by recall_memory when correcting that fact."
+    description: "Stable slot such as user.employer or project.molibot. Reuse the subject returned by recall_memory when correcting that fact."
+  })),
+  title: Type.Optional(Type.String({
+    description: "Short display title, especially useful for topic pages."
+  })),
+  detail: Type.Optional(Type.String({
+    description: "Optional structured Markdown details (L2) for a topic page or rule rationale."
+  })),
+  evidence: Type.Optional(Type.String({
+    description: "Optional short rationale or verification evidence explaining how this rule/fact was confirmed."
   })),
   about: Type.Optional(Type.Union([
     Type.Literal("user"),
@@ -32,6 +50,21 @@ const recallMemorySchema = Type.Object({
   }),
   limit: Type.Optional(Type.Number({
     description: "Maximum results, 1-50. Defaults to 10."
+  }))
+});
+
+const readMemorySchema = Type.Object({
+  path: Type.Optional(Type.String({
+    description: "Canonical memory path (e.g. mory://topic/project.molibot) from the Memory Index or recall_memory."
+  })),
+  id: Type.Optional(Type.String({
+    description: "Memory id returned by recall_memory or list_memory_index."
+  }))
+});
+
+const listMemoryIndexSchema = Type.Object({
+  limit: Type.Optional(Type.Number({
+    description: "Maximum entries per section, 1-50. Defaults to 15."
   }))
 });
 
@@ -57,14 +90,47 @@ function sourcesFor(scope: MemoryScope, toolCallId: string) {
   }];
 }
 
+function semanticTypeForKind(kind?: string): MemorySemanticType {
+  switch (kind) {
+    case "preference":
+      return "user_preference";
+    case "rule":
+      return "skill";
+    case "project_note":
+      return "task";
+    case "topic":
+      return "topic";
+    case "fact":
+    default:
+      return "user_fact";
+  }
+}
+
+function formatFullMemoryRecord(record: MemoryRecord): string {
+  const lines = [
+    `id: ${record.id}`,
+    `path: ${record.path ?? "-"}`,
+    `type: ${record.type ?? "-"} (${record.nodeKind ?? "atomic"})`,
+    `subject: ${record.subject ?? "-"}`,
+    ...(record.title ? [`title: ${record.title}`] : []),
+    `summary: ${record.content}`,
+    ...(record.verificationStatus ? [`verification: ${record.verificationStatus}`] : []),
+    ...(record.evidenceSummary ? [`evidence: ${record.evidenceSummary}`] : []),
+    ...(record.links && record.links.length > 0 ? [`links: ${record.links.join(", ")}`] : []),
+    ...(record.detail ? ["", "detail:", record.detail] : [])
+  ];
+  return lines.join("\n");
+}
+
 export function createSaveMemoryTool(options: MemoryToolOptions): AgentTool<typeof saveMemorySchema> {
   const writer = new MemoryWriter(options.memory);
   return {
     name: "save_memory",
     label: "save memory",
     description: [
-      "Remember one durable fact or preference. Use when the user asks you to remember something,",
-      "or states a stable fact that should survive this conversation.",
+      "Remember one durable fact, preference, verified rule/lesson, or structured topic page.",
+      "Use when the user asks you to remember something, or when you uncover durable knowledge worth reusing across sessions.",
+      "Do NOT save transient state that can be read directly from the current screen, files, or tool output.",
       "",
       "To correct an existing fact, call recall_memory first and reuse the subject it returns.",
       "Sensitive facts (health, medication, allergies, location, identity, relationships, income)",
@@ -75,7 +141,7 @@ export function createSaveMemoryTool(options: MemoryToolOptions): AgentTool<type
     parameters: saveMemorySchema,
     execute: async (toolCallId, params) => {
       if (options.writesAllowed === false) {
-        return errorResult("This turn is not eligible for memory writes. recall_memory and forget_memory remain available.");
+        return errorResult("This turn is not eligible for memory writes. recall_memory, read_memory, list_memory_index, and forget_memory remain available.");
       }
       const fact = String(params.fact ?? "").trim();
       if (!fact) return errorResult("fact is required");
@@ -87,10 +153,24 @@ export function createSaveMemoryTool(options: MemoryToolOptions): AgentTool<type
         return errorResult("Agent self-knowledge requires an Agent identity.");
       }
       const domain: MemoryDomain = about === "agent" ? "agent_self" : about === "project" ? "project" : "owner";
+      const type = semanticTypeForKind(params.kind);
       const subject = String(params.subject ?? "").trim() || normalizeSubject(fact);
+      const title = typeof params.title === "string" ? params.title.trim() || undefined : undefined;
+      const detail = typeof params.detail === "string" ? params.detail.trim() || undefined : undefined;
+      const evidenceSummary = typeof params.evidence === "string" ? params.evidence.trim() || undefined : undefined;
       const result = await writer.write(
         options.scope,
-        [{ domain, type: "user_fact", subject, value: fact, reason: "user_explicit" }],
+        [{
+          domain,
+          type,
+          subject,
+          value: fact,
+          title,
+          detail,
+          evidenceSummary,
+          verificationStatus: evidenceSummary ? "confirmed" : "unverified",
+          reason: "user_explicit"
+        }],
         sourcesFor(options.scope, toolCallId),
         `save:${toolCallId}`
       );
@@ -110,7 +190,7 @@ export function createSaveMemoryTool(options: MemoryToolOptions): AgentTool<type
       if (!id) return errorResult("Memory was not saved.", { result });
       const item = await options.memory.getForGovernance(options.scope, id);
       return {
-        content: [{ type: "text" as const, text: `Saved memory ${id} (subject: ${subject})` }],
+        content: [{ type: "text" as const, text: `Saved memory ${id} (type: ${type}, subject: ${subject})` }],
         details: { item, result }
       };
     }
@@ -122,8 +202,8 @@ export function createRecallMemoryTool(options: MemoryToolOptions): AgentTool<ty
     name: "recall_memory",
     label: "recall memory",
     description: [
-      "Find memories relevant to a query. Returns each memory's id, subject, and content.",
-      "Use the returned id with forget_memory, and reuse the subject when correcting the fact."
+      "Find memories relevant to a query. Returns each memory's id, path, subject, and summary.",
+      "Use read_memory(path or id) to inspect full topic details, forget_memory(id) to delete, and reuse subject when correcting."
     ].join("\n"),
     parameters: recallMemorySchema,
     execute: async (_toolCallId, params) => {
@@ -135,12 +215,87 @@ export function createRecallMemoryTool(options: MemoryToolOptions): AgentTool<ty
       const rows = await options.memory.search(options.scope, { query, limit, mode: "hybrid" });
       const text = rows.length
         ? rows.map((row, index) => (
-            `${index + 1}. id=${row.id} subject=${row.subject ?? "-"} ${row.content}`
+            `${index + 1}. id=${row.id} path=${row.path ?? "-"} subject=${row.subject ?? "-"} ${row.content}${row.detail ? " [has detail]" : ""}`
           )).join("\n")
         : "(no memory found)";
       return {
         content: [{ type: "text" as const, text }],
         details: { rows }
+      };
+    }
+  };
+}
+
+export function createReadMemoryTool(options: MemoryToolOptions): AgentTool<typeof readMemorySchema> {
+  return {
+    name: "read_memory",
+    label: "read memory",
+    description: [
+      "Read the full record (summary, L2 detail, verification status, evidence, and linked paths) of a memory by path or id.",
+      "Use this to expand topic pages listed in the Memory Index or recall_memory results."
+    ].join("\n"),
+    parameters: readMemorySchema,
+    execute: async (_toolCallId, params) => {
+      const path = typeof params.path === "string" ? params.path.trim() : "";
+      const id = typeof params.id === "string" ? params.id.trim() : "";
+      if (!path && !id) return errorResult("path or id is required");
+
+      const records: MemoryRecord[] = [];
+      if (id) {
+        const found = await options.memory.getForGovernance(options.scope, id);
+        if (found && !found.privacySuppressed) records.push(found);
+      } else if (path) {
+        records.push(...(await options.memory.readByPath(options.scope, path)));
+      }
+
+      if (records.length === 0) {
+        return {
+          content: [{ type: "text" as const, text: "(memory not found)" }],
+          details: { records: [] }
+        };
+      }
+
+      return {
+        content: [{
+          type: "text" as const,
+          text: records.map(formatFullMemoryRecord).join("\n\n---\n\n")
+        }],
+        details: { records }
+      };
+    }
+  };
+}
+
+export function createListMemoryIndexTool(options: MemoryToolOptions): AgentTool<typeof listMemoryIndexSchema> {
+  return {
+    name: "list_memory_index",
+    label: "list memory index",
+    description: [
+      "List the compact Memory Index (available topic pages and top active memory highlights) for this scope.",
+      "Use this to see what topics exist before calling read_memory or recall_memory."
+    ].join("\n"),
+    parameters: listMemoryIndexSchema,
+    execute: async (_toolCallId, params) => {
+      const limit = Number.isFinite(params.limit)
+        ? Math.max(1, Math.min(50, Number(params.limit)))
+        : 15;
+      const index = await options.memory.listIndex(options.scope, { limit });
+      const lines: string[] = [];
+      if (index.topics.length > 0) {
+        lines.push("Topic pages:");
+        for (const item of index.topics) {
+          lines.push(`- id=${item.id} path=${item.path ?? "-"} (${item.title ?? item.subject ?? "topic"}): ${item.content}`);
+        }
+      }
+      if (index.highlights.length > 0) {
+        lines.push("Memory highlights:");
+        for (const item of index.highlights) {
+          lines.push(`- id=${item.id} path=${item.path ?? "-"} subject=${item.subject ?? "-"}: ${item.content}`);
+        }
+      }
+      return {
+        content: [{ type: "text" as const, text: lines.length > 0 ? lines.join("\n") : "(memory index is empty)" }],
+        details: index
       };
     }
   };
@@ -175,6 +330,8 @@ export function createMemoryTools(options: MemoryToolOptions): AgentTool<any>[] 
   return [
     createSaveMemoryTool(options),
     createRecallMemoryTool(options),
+    createReadMemoryTool(options),
+    createListMemoryIndexTool(options),
     createForgetMemoryTool(options)
   ];
 }

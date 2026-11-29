@@ -1182,15 +1182,13 @@
     durableExecutionScheduler = null;
   }
 
-  // Mirrors `--chat-min-w` / `--files-min-w` / `--sidebar-min-w` in styles.css.
+  // Mirrors the inset and width tokens in styles.css.
   // The grid enforces the transcript's floor on its own, but both resizers are
-  // absolutely positioned from the stored widths, so the stored values have to
-  // respect the same budget or a handle drifts off the track edge it drags.
-  // Below NARROW_WIDTH the sidebar is hidden and the layout drops to
-  // transcript + panel, so the three-column budget stops applying.
+  // absolutely positioned from the effective widths, which use the same budget.
   const CHAT_MIN = 460;
   const CHAT_MIN_NARROW = 360;
   const NARROW_WIDTH = 1000;
+  const WORKSPACE_INSET = 8;
   let viewportWidth = window.innerWidth;
   let homeSidebarOpen = false;
   let homeSidebarToggle: HTMLButtonElement;
@@ -1229,7 +1227,6 @@
   let lastExpandedSidebarWidth =
     sidebarWidth >= SIDEBAR_MIN ? sidebarWidth : SIDEBAR_DEFAULT;
   let sidebarCollapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true";
-  let previousViewportWidth = viewportWidth;
   let resizingSidebar = false;
   let sidebarGestureId = "";
   let sidebarResizer: HTMLDivElement | null = null;
@@ -1407,7 +1404,7 @@
       event.pointerId,
       -event.clientX,
       event.timeStamp,
-      filesWidth,
+      effectiveFilesWidth,
     );
   }
   function onFilesResize(event: PointerEvent): void {
@@ -1428,7 +1425,7 @@
     filesManipulation.cancel();
   }
   function onFilesKeydown(event: KeyboardEvent): void {
-    let next = filesWidth;
+    let next = effectiveFilesWidth;
     if (event.key === "ArrowLeft") next += 16;
     else if (event.key === "ArrowRight") next -= 16;
     else return;
@@ -1465,17 +1462,20 @@
     artifactPanelVisible ||
     durablePanelVisible ||
     inspector?.kind === "session-plan";
-  $: threeColumn = inspectorVisible && viewportWidth > NARROW_WIDTH;
+  // Taper the chat floor below the narrow breakpoint so crossing it does not
+  // move the divider by the full difference between the two floors.
+  function chatTrackMinWidth(windowWidth: number): number {
+    const chatMinWidth = Math.min(
+      CHAT_MIN,
+      Math.max(CHAT_MIN_NARROW, windowWidth - (NARROW_WIDTH - CHAT_MIN)),
+    );
+    return chatMinWidth + 2 * WORKSPACE_INSET;
+  }
   // The panel has no width ceiling of its own; the only bound is the transcript
   // floor it may not steal. The sidebar stays in the grid at every width (it is
   // never hidden for the panel), so its width is reserved here too.
   function filesCap(windowWidth: number, sidebar: number): number {
-    return Math.max(
-      FILES_MIN,
-      windowWidth > NARROW_WIDTH
-        ? windowWidth - sidebar - CHAT_MIN
-        : windowWidth - sidebar - CHAT_MIN_NARROW,
-    );
+    return Math.max(FILES_MIN, windowWidth - sidebar - chatTrackMinWidth(windowWidth));
   }
   // What the first grid track reserves: the full sidebar, or the rail plus its
   // flyout. The flyout reuses the remembered expanded width (see `sidebarWidth`).
@@ -1493,7 +1493,7 @@
           SIDEBAR_MAX,
           viewportWidth -
             Math.min(filesWidth, filesMaxWidth) -
-            (threeColumn ? CHAT_MIN : CHAT_MIN_NARROW),
+            chatTrackMinWidth(viewportWidth),
         ),
       );
   // The stored width is the user's preference; only what the grid gets is capped,
@@ -1505,24 +1505,6 @@
         ? Math.max(0, Math.min(sidebarWidth, sidebarMaxWidth - SIDEBAR_RAIL_W))
         : 0)
     : Math.min(sidebarWidth, sidebarMaxWidth);
-
-  // The nav never collapses on its own: only the collapse button or dragging the
-  // divider past the threshold may change `sidebarCollapsed`. A narrow window
-  // just narrows the sidebar through the responsive tier; it must not fold it.
-  $: if (viewportWidth !== previousViewportWidth) {
-    const delta = viewportWidth - previousViewportWidth;
-    previousViewportWidth = viewportWidth;
-    // With the Inspector open the panel absorbs a window resize: the sidebar and
-    // the transcript keep their width, so dragging the window's right edge wider
-    // enlarges the panel — the file you opened — instead of the chat. With no
-    // Inspector the transcript keeps absorbing the growth as before.
-    if (inspectorVisible && delta !== 0) {
-      filesWidth = Math.min(
-        filesCap(viewportWidth, reservedSidebarWidth),
-        Math.max(FILES_MIN, Math.round(filesWidth + delta)),
-      );
-    }
-  }
 
   let searchOpen = false;
   /**
@@ -4433,6 +4415,7 @@
           pendingContributionKey: miniAppActionPendingKey,
           successfulContributionKey: miniAppActionSuccessKey,
           onOpenMiniApp: (appId) => openMiniAppInspector(appId),
+          onOpenMiniAppLink: openMiniAppDeepLink,
           onRunContribution: (action, message, selection) =>
             void runMiniAppMessageAction(action, message, selection),
           onResolvePlan: (message, plan, decision, edits) =>
@@ -4449,6 +4432,7 @@
         pendingContributionKey: miniAppActionPendingKey,
         successfulContributionKey: miniAppActionSuccessKey,
         onOpenMiniApp: (appId) => openMiniAppInspector(appId),
+        onOpenMiniAppLink: openMiniAppDeepLink,
         onRunContribution: (action, message, selection) =>
           void runMiniAppMessageAction(action, message, selection),
       } satisfies TranscriptMessageActions)
@@ -5442,9 +5426,12 @@
     // Opening the panel is the owner seeing whatever the badge was announcing,
     // so the badge is retired here rather than by the app guessing.
     void clearMiniAppBadge(appId);
-    // Opening an app panel returns to Chat: the panel is an inspector beside a
-    // conversation, not something to show next to the manager.
-    workspacePane = "chat";
+    // Opening an app panel returns to Chat from non-conversation panes (such as
+    // the Mini Apps manager), while preserving Project Chat when the user
+    // opened the app from inside a Project conversation.
+    if (!projectPaneActive) {
+      workspacePane = "chat";
+    }
     inspectorClosing = false;
     inspector = {
       kind: "artifact",
@@ -5899,6 +5886,7 @@
   class="chat-layout"
   data-theme-region="window"
   class:sidebar-collapsed={sidebarCollapsed && !homeNarrow}
+  class:sidebar-rail-only={sidebarCollapsed && !homeNarrow && !collapsedFlyout}
   class:home-narrow={homeNarrow}
   class:home-nav-open={homeSidebarOpen}
   class:with-files={inspectorVisible}
@@ -5921,7 +5909,7 @@
        It covers the sidebar column only — the content card reaches the window's
        top edge and owns its own head (`ChatSessionHead`), so the title and the
        page actions live inside that surface instead of a band above it. The
-       cluster's buttons are nudged down onto that head's row; collapsed and
+       cluster's buttons are nudged down onto that head's row; rail-only and
        narrow modes instead let the cluster run full width and give the head
        that same width as its lead, so every mode keeps one row. -->
   <header
@@ -6124,7 +6112,7 @@
     roomsEmptyLabel={roomsCopy[locale].empty}
     onOpenAutoTasks={() => openWorkspacePane("automations")}
     onOpenSkills={() => openWorkspacePane("skills")}
-    onOpenMemory={() => openWorkspacePane("memory")}
+    onOpenMemory={() => openSettings("memory")}
     onOpenPlans={() => openWorkspacePane("plans")}
     onOpenSettings={() => openSettings()}
     onOpenConversations={() => openAgentOverview()}
@@ -6560,7 +6548,7 @@
                 )
                   openTurnFiles([file], file.key);
               }}
-              onOpenMemory={() => openWorkspacePane("memory")}
+              onOpenMemory={() => openSettings("memory")}
             />
           {:else if agentFilesActive}
             <AgentFilesPage
@@ -6824,7 +6812,7 @@
                     onHandoverAnswer={answerHandoverDecision}
                     onHandoverPlan={approveHandoverPlan}
                     endpoint={connectedEndpoint || ""}
-                    onOpenMemory={() => openWorkspacePane("memory")}
+                    onOpenMemory={() => openSettings("memory")}
                     actions={agentCanExecute ? emptyQuickStarts(copy) : []}
                     onPrompt={fillEmptyPrompt}
                     onSession={openSession}

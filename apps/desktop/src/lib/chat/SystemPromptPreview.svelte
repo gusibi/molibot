@@ -1,6 +1,7 @@
 <script lang="ts">
   import Button from "../components/ui/Button.svelte";
   import { loadDesktopSystemPrompt } from "../api";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   let { endpoint, profileId, sessionId, query, locale }: {
     endpoint: string; profileId: string; sessionId: string; query: string; locale: string;
@@ -39,8 +40,8 @@
     <span>{zh ? "按当前会话和输入预览" : "Preview for this conversation and input"}</span>
     <Button disabled={loading} onclick={() => { revision += 1; }}>{zh ? "刷新" : "Refresh"}</Button>
   </div>
-  {#if loading}<p class="settings-action-message" role="status">{zh ? "正在加载…" : "Loading…"}</p>{/if}
-  {#if error}<p class="settings-action-message" role="alert">{error}</p>{/if}
+  {#if loading}<SettingsActionMessage message={zh ? "正在加载…" : "Loading…"} tone="status" />{/if}
+  {#if error}<SettingsActionMessage message={error} tone="error" />{/if}
   {#if preview}
     <div class="prompt-preview">
       {#each sources as source (source.label)}

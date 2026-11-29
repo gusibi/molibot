@@ -1,3 +1,5 @@
+import type { MiniAppResultCard } from "../miniappCard.js";
+
 export type Channel = "telegram" | "cli" | "web" | "feishu" | "qq" | "weixin";
 export type Role = "user" | "assistant" | "system";
 export type TurnRetentionPolicy = "standard" | "no_memory" | "not_searchable" | "turn_only";
@@ -74,6 +76,8 @@ export interface ConversationActivity {
   mutates?: boolean;
   /** Successful Project or Session scratch result used by the completed-turn file list. */
   fileOutput?: ConversationFileOutput;
+  /** Display-only Mini App shortcut card emitted by a successful Mini App tool call. */
+  miniAppCard?: MiniAppResultCard;
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;

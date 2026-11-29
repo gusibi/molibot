@@ -17,6 +17,7 @@
   import Button from "../components/ui/Button.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import TasksSection from "../settings/TasksSection.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
 
   export let project: DesktopProject;
   export let copy: Translation;
@@ -139,19 +140,19 @@
     <div class="modal-body project-settings-body">
       <div class="settings-form project-settings-grid">
         <div class="project-identity-grid settings-field-wide">
-          <label class="settings-field"><span>{copy.projectName}</span><input bind:value={name} autocomplete="off" required /></label>
-          <label class="settings-field"><span>{copy.projectPath}</span><input class="project-path-input" value={project.rootPath} title={project.rootPath} autocomplete="off" spellcheck="false" readonly /></label>
+          <SettingsField label={copy.projectName}><input bind:value={name} autocomplete="off" required /></SettingsField>
+          <SettingsField label={copy.projectPath}><input class="project-path-input" value={project.rootPath} title={project.rootPath} autocomplete="off" spellcheck="false" readonly /></SettingsField>
         </div>
-        <label class="settings-field settings-field-wide"><span>{copy.projectInstructions}</span><textarea rows="2" bind:value={instructions} placeholder={withEllipsis(copy.projectInstructionsHint)}></textarea></label>
+        <SettingsField label={copy.projectInstructions} wide><textarea rows="2" bind:value={instructions} placeholder={withEllipsis(copy.projectInstructionsHint)}></textarea></SettingsField>
         <div class="project-defaults-card settings-field-wide">
           <div class="project-defaults-primary">
-            <label class="settings-field"><span>{copy.projectDefaultModel}</span><SelectControl value={modelKey} ariaLabel={copy.projectDefaultModel} options={[{ value: "", label: copy.projectFollowGlobal }, ...modelOptions.map((model) => ({ value: model.key, label: modelOptionCopy(model).name }))]} onChange={(value) => modelKey = value} /></label>
-            <label class="settings-field"><span>{copy.projectDefaultThinking}</span><SelectControl value={thinkingLevel} ariaLabel={copy.projectDefaultThinking} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "auto", label: autoAvailable ? copy.providerThinkingAuto : copy.providerThinkingAutoUnavailable, disabled: !autoAvailable }, ...thinkingLevelOptions.map((level) => ({ value: level, label: thinkingLabel(level) }))]} onChange={(value) => thinkingLevel = value as "" | DesktopThinkingSelection} /></label>
+            <SettingsField label={copy.projectDefaultModel}><SelectControl value={modelKey} ariaLabel={copy.projectDefaultModel} options={[{ value: "", label: copy.projectFollowGlobal }, ...modelOptions.map((model) => ({ value: model.key, label: modelOptionCopy(model).name }))]} onChange={(value) => modelKey = value} /></SettingsField>
+            <SettingsField label={copy.projectDefaultThinking}><SelectControl value={thinkingLevel} ariaLabel={copy.projectDefaultThinking} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "auto", label: autoAvailable ? copy.providerThinkingAuto : copy.providerThinkingAutoUnavailable, disabled: !autoAvailable }, ...thinkingLevelOptions.map((level) => ({ value: level, label: thinkingLabel(level) }))]} onChange={(value) => thinkingLevel = value as "" | DesktopThinkingSelection} /></SettingsField>
           </div>
           <div class="project-defaults-secondary">
-            <label class="settings-field"><span>{copy.projectToolProgress}</span><SelectControl value={toolProgress} ariaLabel={copy.projectToolProgress} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "off", label: copy.projectDisplayOff }, { value: "new", label: copy.projectDisplayNew }, { value: "all", label: copy.projectDisplayAll }, { value: "verbose", label: copy.projectDisplayVerbose }]} onChange={(value) => toolProgress = value as typeof toolProgress} /></label>
-            <label class="settings-field"><span>{copy.projectReasoning}</span><SelectControl value={showReasoning} ariaLabel={copy.projectReasoning} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "off", label: copy.projectDisplayOff }, { value: "on", label: copy.projectDisplayOn }, { value: "stream", label: copy.projectDisplayStream }, { value: "new", label: copy.projectDisplayNew }]} onChange={(value) => showReasoning = value as typeof showReasoning} /></label>
-            <label class="settings-field"><span>{copy.projectRunlogNotice}</span><SelectControl value={runLogNotice} ariaLabel={copy.projectRunlogNotice} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "on", label: copy.projectDisplayOn }, { value: "off", label: copy.projectDisplayOff }]} onChange={(value) => runLogNotice = value} /></label>
+            <SettingsField label={copy.projectToolProgress}><SelectControl value={toolProgress} ariaLabel={copy.projectToolProgress} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "off", label: copy.projectDisplayOff }, { value: "new", label: copy.projectDisplayNew }, { value: "all", label: copy.projectDisplayAll }, { value: "verbose", label: copy.projectDisplayVerbose }]} onChange={(value) => toolProgress = value as typeof toolProgress} /></SettingsField>
+            <SettingsField label={copy.projectReasoning}><SelectControl value={showReasoning} ariaLabel={copy.projectReasoning} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "off", label: copy.projectDisplayOff }, { value: "on", label: copy.projectDisplayOn }, { value: "stream", label: copy.projectDisplayStream }, { value: "new", label: copy.projectDisplayNew }]} onChange={(value) => showReasoning = value as typeof showReasoning} /></SettingsField>
+            <SettingsField label={copy.projectRunlogNotice}><SelectControl value={runLogNotice} ariaLabel={copy.projectRunlogNotice} options={[{ value: "", label: copy.projectFollowGlobal }, { value: "on", label: copy.projectDisplayOn }, { value: "off", label: copy.projectDisplayOff }]} onChange={(value) => runLogNotice = value} /></SettingsField>
           </div>
         </div>
         <div class="settings-field settings-field-wide project-commands">

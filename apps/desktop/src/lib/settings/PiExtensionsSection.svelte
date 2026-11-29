@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
@@ -111,7 +112,7 @@
 
 <SettingGroup title={copy.title} description={copy.description}>
   <svelte:fragment slot="action">
-    <button class="secondary-button" type="button" disabled={!endpoint || busy || loading} onclick={() => ready ? act({ action: "reload" }) : load(endpoint, generation)}>{busy ? copy.busy : copy.reload}</button>
+    <RefreshButton label={busy ? copy.busy : copy.reload} loading={busy || loading} disabled={!endpoint} onclick={() => ready ? act({ action: "reload" }) : load(endpoint, generation)} />
   </svelte:fragment>
   <SettingRow title={copy.master} description={copy.masterHint}>
     <IosSwitch checked={masterDraft ?? masterEnabled} ariaLabel={copy.master} disabled={!ready || busy || loading} onCheckedChange={(enabled) => toggle(enabled)} />
@@ -167,9 +168,9 @@
               <IosSwitch checked={toggleDrafts[extension.id] ?? extension.enabled} ariaLabel={extension.name} disabled={busy || loading} onCheckedChange={(enabled) => toggle(enabled, extension.id)} />
               {#if removing === extension.id}
                 <span class="pi-confirm">{copy.confirmUninstall}</span>
-                <button class="secondary-button" type="button" disabled={busy} onclick={() => removing = null}>{copy.cancel}</button>
-                <button class="danger-button" type="button" disabled={busy} onclick={() => act({ action: "uninstall", id: extension.id })}>{copy.uninstall}</button>
-              {:else}<button class="tertiary-button" type="button" disabled={busy} onclick={() => removing = extension.id}>{copy.uninstall}</button>{/if}
+                <button class="secondary-button compact-button" type="button" disabled={busy} onclick={() => removing = null}>{copy.cancel}</button>
+                <button class="primary-button compact-button danger-action" type="button" disabled={busy} onclick={() => act({ action: "uninstall", id: extension.id })}>{copy.uninstall}</button>
+              {:else}<button class="tertiary-button compact-button danger-action" type="button" disabled={busy} onclick={() => removing = extension.id}>{copy.uninstall}</button>{/if}
             </span>
           </article>
         {/each}

@@ -5,6 +5,7 @@ export type SettingsSection =
   | "models"
   | "agents"
   | "channels"
+  | "memory"
   | "media"
   | "extensions"
   | "permissions"
@@ -39,7 +40,7 @@ export type SettingsTabMap = {
 
 export type ResolvedSettingsTarget =
   | { kind: "settings"; section: SettingsSection; tab?: string }
-  | { kind: "workspace"; pane: "memory" | "skills"; openSettings?: boolean };
+  | { kind: "workspace"; pane: "skills"; openSettings?: boolean };
 
 const LEGACY_SECTION_MAP: Record<string, ResolvedSettingsTarget> = {
   // Primary sections
@@ -49,6 +50,7 @@ const LEGACY_SECTION_MAP: Record<string, ResolvedSettingsTarget> = {
   models: { kind: "settings", section: "models", tab: "routing" },
   agents: { kind: "settings", section: "agents" },
   channels: { kind: "settings", section: "channels" },
+  memory: { kind: "settings", section: "memory" },
   media: { kind: "settings", section: "media", tab: "search" },
   extensions: { kind: "settings", section: "extensions", tab: "mcp" },
   permissions: { kind: "settings", section: "permissions", tab: "execution" },
@@ -77,7 +79,6 @@ const LEGACY_SECTION_MAP: Record<string, ResolvedSettingsTarget> = {
   diagnostics: { kind: "settings", section: "system", tab: "diagnostics" },
 
   // Promoted to main workspace
-  memory: { kind: "workspace", pane: "memory" },
   skills: { kind: "workspace", pane: "skills", openSettings: true }
 };
 
@@ -99,6 +100,7 @@ export const SETTINGS_SEARCH_KEYWORDS: Record<SettingsSection, string> = {
   models: "routing decision embedding vector thinking compaction 模型 路由 决策 向量",
   agents: "agent persona rules template 助手 角色 模板",
   channels: "telegram feishu qq wechat bot 渠道 机器人",
+  memory: "memory mory profile dreaming topic wiki 记忆 画像 深度整理 主题",
   media: "web search image recognition video tts speech voice 搜索 图像 识图 视频 语音",
   extensions: "mcp openconnector plugins pi extensions 扩展 连接器 插件",
   permissions: "execution sandbox host bash approval whitelist 权限 安全 沙箱 审批 白名单",

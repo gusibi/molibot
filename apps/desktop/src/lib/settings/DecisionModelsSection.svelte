@@ -1,19 +1,19 @@
 <script lang="ts">
-  import Play from "reicon-svelte/icons/Play";
   import AngleDown from "reicon-svelte/icons/AngleDown";
   import ChevronDown from "reicon-svelte/icons/ChevronDown";
   import Code from "reicon-svelte/icons/Code";
-  import Eye from "reicon-svelte/icons/Eye";
-  import EyeSlash from "reicon-svelte/icons/EyeSlash";
   import Plus from "reicon-svelte/icons/Plus";
-  import Trash from "reicon-svelte/icons/Trash";
+  import X from "reicon-svelte/icons/X";
   import { onDestroy } from "svelte";
   import type { DesktopModelOption } from "@molibot/desktop-contract";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
   import ProviderAvatar from "../components/ui/ProviderAvatar.svelte";
+  import SecretInput from "../components/ui/SecretInput.svelte";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
+  import SettingsFootbar from "../components/ui/SettingsFootbar.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
   import { session, notifySettingsChanged } from "../stores/session.svelte";
@@ -28,6 +28,8 @@
     type DesktopAdaptiveThinkingSettings,
     type DesktopDecisionModelSettings
   } from "../api";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   type ThinkingLevel = "low" | "medium" | "high";
   type Strategy = "fixed" | "auto";
@@ -434,7 +436,7 @@
               </button>
               <div class="decision-model-actions">
                 {#if !isActive && model.enabled !== false}
-                  <button class="decision-use" type="button" disabled={saving || !ready} title={ready ? session.text.decisionModelsUseForAuto : session.text.decisionModelsUseUnavailable} onclick={() => selectDecisionModel(model.id)}>
+                  <button class="secondary-button compact-button" type="button" disabled={saving || !ready} title={ready ? session.text.decisionModelsUseForAuto : session.text.decisionModelsUseUnavailable} onclick={() => selectDecisionModel(model.id)}>
                     {session.text.decisionModelsUseForAuto}
                   </button>
                 {/if}
@@ -447,86 +449,81 @@
                 <div class="decision-model-body-head">
                   <span>{session.text.decisionModelsConnection}</span>
                   {#if !["jev", "llm", builtInSiliconFlowId].includes(model.id)}
-                    <button class="decision-remove" type="button" disabled={saving || testingProvider !== ""} onclick={() => (removing = model)}>
-                      <Trash size={13} aria-hidden="true" />{session.text.decisionModelsRemove}
+                    <button class="tertiary-button compact-button danger-action decision-remove" type="button" disabled={saving || testingProvider !== ""} onclick={() => (removing = model)}>
+                      {session.text.decisionModelsRemove}
                     </button>
                   {/if}
                 </div>
 
                 <div class="settings-form decision-form">
                   {#if model.provider === "jev"}
-                    <label class="settings-field">
-                      <span>{session.text.decisionModelsHost}</span>
+                    <SettingsField label={session.text.decisionModelsHost}>
                       <input value={model.baseUrl} oninput={(event) => updateModel(model.id, { baseUrl: event.currentTarget.value })} autocomplete="off" spellcheck="false" />
                       <small>{session.text.decisionModelsHostHint}</small>
-                    </label>
-                    <label class="settings-field">
-                      <span>{session.text.decisionModelsApiKey}</span>
-                      <div class="secret-input">
-                        <input type={showApiKeys[model.id] ? "text" : "password"} value={apiKeys[model.id] ?? ""} oninput={(event) => updateApiKey(model.id, event.currentTarget.value)} placeholder={model.hasApiKey ? session.text.channelSecretConfigured : ""} autocomplete="new-password" spellcheck="false" />
-                        <button class="secret-reveal" type="button" aria-label={session.text.toggleReveal} onclick={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}>
-                          {#if showApiKeys[model.id]}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}
-                        </button>
-                      </div>
+                    </SettingsField>
+                    <SettingsField label={session.text.decisionModelsApiKey}>
+                      <SecretInput
+                        value={apiKeys[model.id] ?? ""}
+                        placeholder={model.hasApiKey ? session.text.channelSecretConfigured : ""}
+                        revealed={Boolean(showApiKeys[model.id])}
+                        onInput={(value) => updateApiKey(model.id, value)}
+                        onToggleReveal={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}
+                      />
                       <small>{session.text.decisionModelsApiKeyHint}</small>
                       {#if model.hasApiKey}
                         <label class="inline-check"><input type="checkbox" checked={clearApiKeys.includes(model.id)} onchange={(event) => toggleClearApiKey(model.id, event.currentTarget.checked)} />{session.text.channelClearSecret}</label>
                       {/if}
-                    </label>
+                    </SettingsField>
                   {:else if model.provider === "cloudflare"}
-                    <label class="settings-field">
-                      <span>{session.text.decisionModelsCloudflareAccountId}</span>
+                    <SettingsField label={session.text.decisionModelsCloudflareAccountId}>
                       <input value={model.accountId} oninput={(event) => updateModel(model.id, { accountId: event.currentTarget.value })} autocomplete="off" spellcheck="false" />
                       <small>{session.text.decisionModelsCloudflareAccountIdHint}</small>
-                    </label>
-                    <label class="settings-field">
-                      <span>{session.text.decisionModelsApiToken}</span>
-                      <div class="secret-input">
-                        <input type={showApiKeys[model.id] ? "text" : "password"} value={apiKeys[model.id] ?? ""} oninput={(event) => updateApiKey(model.id, event.currentTarget.value)} placeholder={model.hasApiToken ? session.text.channelSecretConfigured : ""} autocomplete="new-password" spellcheck="false" />
-                        <button class="secret-reveal" type="button" aria-label={session.text.toggleReveal} onclick={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}>
-                          {#if showApiKeys[model.id]}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}
-                        </button>
-                      </div>
+                    </SettingsField>
+                    <SettingsField label={session.text.decisionModelsApiToken}>
+                      <SecretInput
+                        value={apiKeys[model.id] ?? ""}
+                        placeholder={model.hasApiToken ? session.text.channelSecretConfigured : ""}
+                        revealed={Boolean(showApiKeys[model.id])}
+                        onInput={(value) => updateApiKey(model.id, value)}
+                        onToggleReveal={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}
+                      />
                       <small>{session.text.decisionModelsApiTokenHint}</small>
                       {#if model.hasApiToken}
                         <label class="inline-check"><input type="checkbox" checked={clearApiKeys.includes(model.id)} onchange={(event) => toggleClearApiKey(model.id, event.currentTarget.checked)} />{session.text.channelClearSecret}</label>
                       {/if}
-                    </label>
+                    </SettingsField>
                   {:else if model.provider === "siliconflow" || model.provider === "custom-jev"}
                     {#if model.provider === "custom-jev"}
-                      <label class="settings-field">
-                        <span>{session.text.decisionModelsCustomName}</span>
+                      <SettingsField label={session.text.decisionModelsCustomName}>
                         <input value={model.name} oninput={(event) => updateModel(model.id, { name: event.currentTarget.value })} autocomplete="off" />
-                      </label>
+                      </SettingsField>
                     {/if}
-                    <label class="settings-field">
-                      <span>{model.provider === "custom-jev" ? session.text.decisionModelsHost : session.text.decisionModelsSiliconFlowHost}</span>
+                    <SettingsField label={model.provider === "custom-jev" ? session.text.decisionModelsHost : session.text.decisionModelsSiliconFlowHost}>
                       <input value={model.baseUrl} oninput={(event) => updateModel(model.id, { baseUrl: event.currentTarget.value })} placeholder={model.provider === "custom-jev" ? "https://example.com" : "https://api.siliconflow.cn"} autocomplete="off" spellcheck="false" />
                       <small>{model.provider === "custom-jev" ? session.text.decisionModelsCustomHostHint : session.text.decisionModelsSiliconFlowHostHint}</small>
-                    </label>
-                    <label class="settings-field">
-                      <span>{session.text.decisionModelsSiliconFlowModelId}</span>
+                    </SettingsField>
+                    <SettingsField label={session.text.decisionModelsSiliconFlowModelId}>
                       <input value={model.modelId} oninput={(event) => updateModel(model.id, { modelId: event.currentTarget.value })} placeholder="Qwen/..." autocomplete="off" spellcheck="false" />
                       <small>{model.provider === "custom-jev" ? session.text.decisionModelsCustomModelHint : session.text.decisionModelsSiliconFlowModelIdHint}</small>
-                    </label>
-                    <label class="settings-field settings-field-wide">
-                      <span>{model.provider === "custom-jev" ? session.text.decisionModelsApiKey : session.text.decisionModelsSiliconFlowApiKey}</span>
-                      <div class="secret-input">
-                        <input type={showApiKeys[model.id] ? "text" : "password"} value={apiKeys[model.id] ?? ""} oninput={(event) => updateApiKey(model.id, event.currentTarget.value)} placeholder={model.hasApiKey ? session.text.channelSecretConfigured : ""} autocomplete="new-password" spellcheck="false" />
-                        <button class="secret-reveal" type="button" aria-label={session.text.toggleReveal} onclick={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}>
-                          {#if showApiKeys[model.id]}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}
-                        </button>
-                      </div>
+                    </SettingsField>
+                    <SettingsField label={model.provider === "custom-jev" ? session.text.decisionModelsApiKey : session.text.decisionModelsSiliconFlowApiKey} wide>
+                      <SecretInput
+                        value={apiKeys[model.id] ?? ""}
+                        placeholder={model.hasApiKey ? session.text.channelSecretConfigured : ""}
+                        revealed={Boolean(showApiKeys[model.id])}
+                        onInput={(value) => updateApiKey(model.id, value)}
+                        onToggleReveal={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}
+                      />
                       <small>{model.provider === "custom-jev" ? session.text.decisionModelsApiKeyHint : session.text.decisionModelsSiliconFlowApiKeyHint}</small>
                       {#if model.hasApiKey}
                         <label class="inline-check"><input type="checkbox" checked={clearApiKeys.includes(model.id)} onchange={(event) => toggleClearApiKey(model.id, event.currentTarget.checked)} />{session.text.channelClearSecret}</label>
                       {/if}
-                    </label>
+                    </SettingsField>
                   {:else}
-                    <label class="settings-field settings-field-wide"><span>{session.text.decisionModelsLlmModel}</span>
+                    <SettingsField label={session.text.decisionModelsLlmModel} wide>
                       <SelectControl value={model.llmModelKey} ariaLabel={session.text.decisionModelsLlmModel} options={[{ value: "", label: session.text.modelUnconfigured }, ...modelOptions.map((option) => ({ value: option.key, label: option.alias || option.label }))]} onChange={(value) => updateModel(model.id, { llmModelKey: value })} />
                       <small>{session.text.decisionModelsLlmModelHint}</small>
-                    </label>
+                    </SettingsField>
                   {/if}
                 </div>
 
@@ -537,8 +534,7 @@
                   </div>
                   <div class="decision-evaluation-actions">
                     {#each ["noul", "choice", "score"] as mode (mode)}
-                      <button class="decision-test" type="button" title={session.text.decisionModelsTestCasesHint} disabled={testingProvider !== "" || saving || !canTestCase(model)} onclick={() => void runTestCase(model, mode as DecisionTestMode)}>
-                        <Play size={13} aria-hidden="true" />
+                      <button class="secondary-button compact-button" type="button" title={session.text.decisionModelsTestCasesHint} disabled={testingProvider !== "" || saving || !canTestCase(model)} onclick={() => void runTestCase(model, mode as DecisionTestMode)}>
                         {testingProvider === model.id && testingCase === mode ? session.text.decisionModelsTesting : testModeLabel(mode as DecisionTestMode)}
                       </button>
                     {/each}
@@ -586,7 +582,7 @@
           <div class="decision-add-panel">
             <div class="decision-add-head">
               <span>{session.text.decisionModelsAdd}</span>
-              <button class="decision-add-close" type="button" aria-label={session.text.decisionModelsClose} onclick={() => (addOpen = false)}>×</button>
+              <button class="icon-button compact-button" type="button" aria-label={session.text.decisionModelsClose} title={session.text.decisionModelsClose} onclick={() => (addOpen = false)}><X size={16} aria-hidden="true" /></button>
             </div>
             <div class="decision-add-options">
               {#each addableProviders as option (option.value)}
@@ -619,25 +615,17 @@
           <strong>{session.text.adaptiveThinkingDefaultStrategy}</strong>
           <p>{session.text.adaptiveThinkingDefaultStrategyHint}</p>
         </div>
-        <div class="segmented decision-segmented" role="tablist" aria-label={session.text.adaptiveThinkingDefaultStrategy}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={edit.defaultStrategy === "fixed"}
-            class="segmented-item"
-            class:active={edit.defaultStrategy === "fixed"}
-            onclick={() => updateEdit({ defaultStrategy: "fixed" })}
-          >{session.text.adaptiveThinkingFixed}</button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={edit.defaultStrategy === "auto"}
-            class="segmented-item"
-            class:active={edit.defaultStrategy === "auto"}
-            disabled={!autoCanBeSelected}
-            onclick={() => updateEdit({ defaultStrategy: "auto" })}
-          >{session.text.adaptiveThinkingAuto}</button>
-        </div>
+        <SegmentedControl
+          class="decision-segmented"
+          role="tablist"
+          ariaLabel={session.text.adaptiveThinkingDefaultStrategy}
+          value={edit.defaultStrategy}
+          options={[
+            { value: "fixed", label: session.text.adaptiveThinkingFixed },
+            { value: "auto", label: session.text.adaptiveThinkingAuto, disabled: !autoCanBeSelected }
+          ]}
+          onChange={(defaultStrategy) => updateEdit({ defaultStrategy })}
+        />
       </div>
 
       <div class="decision-policy-preview">
@@ -669,8 +657,8 @@
       </div>
     </SettingGroup>
 
-    {#if failure}<p class="settings-action-message error-message" role="alert">{failure}</p>{/if}
-    {#if message}<p class="settings-action-message" aria-live="polite">{message}</p>{/if}
+    {#if failure}<SettingsActionMessage message={failure} tone="error" class="error-message" />{/if}
+    {#if message}<SettingsActionMessage message={message} tone="success" />{/if}
   </div>
 {/if}
 
@@ -689,13 +677,14 @@
 {/if}
 
 {#if dirty}
-  <footer class="settings-footbar">
-    <span class="settings-footbar-label">{session.text.settingsUnsaved}</span>
-    <div class="settings-footbar-actions">
-      <button class="secondary-button" type="button" disabled={saving} onclick={reset}>{session.text.cancel}</button>
-      <button class="primary-button" type="button" disabled={saving} onclick={() => void save()}>{saving ? session.text.onboardingProviderSaving : session.text.save}</button>
-    </div>
-  </footer>
+  <SettingsFootbar
+    label={session.text.settingsUnsaved}
+    cancelLabel={session.text.cancel}
+    saveLabel={saving ? session.text.onboardingProviderSaving : session.text.save}
+    {saving}
+    onCancel={reset}
+    onSave={() => void save()}
+  />
 {/if}
 
 <style>
@@ -750,7 +739,7 @@
   .decision-model { position: relative; }
   .decision-model + .decision-model { border-top: 1px solid var(--hairline); }
   .decision-model.is-active { background: color-mix(in srgb, var(--accent) 3.5%, transparent); }
-  .decision-model, .decision-use, .decision-test, .decision-add-trigger, .decision-add-option, .decision-remove, .decision-add-close { transition: background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard); }
+  .decision-model, .decision-add-trigger, .decision-add-option { transition: background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard); }
   .decision-model.is-disabled { opacity: .72; }
   .decision-model.is-open { background: color-mix(in srgb, var(--label-primary) 1.2%, var(--card-bg)); }
   .decision-model.is-active.is-open { background: color-mix(in srgb, var(--accent) 3.5%, var(--card-bg)); }
@@ -768,25 +757,18 @@
   .decision-model-trigger[aria-expanded="true"] .decision-model-caret { transform: rotate(180deg); }
   .decision-model-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--rounded-sm); }
   .decision-model-actions { display: flex; flex: none; align-items: center; gap: 7px; }
-  .decision-use { height: var(--control-h-compact); padding: 0 8px; border: 1px solid var(--control-border); border-radius: var(--rounded-sm); background: var(--card-bg); color: var(--label-primary); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: pointer; }
-  .decision-use:hover:not(:disabled) { background: var(--control-bg-hover); border-color: var(--control-border-strong); }
-  .decision-use:disabled { opacity: .4; cursor: default; }
 
   .decision-model-body { padding: 0 16px 16px 53px; }
   .decision-model-body-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0 11px; border-top: 1px solid var(--hairline); }
   .decision-model-body-head > span { padding-top: 11px; color: var(--label-tertiary); font-size: var(--fs-meta); font-weight: 600; letter-spacing: var(--tracking-caps); text-transform: uppercase; }
-  .decision-remove { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; padding: 2px 6px; border: 0; border-radius: var(--rounded-sm); background: transparent; color: var(--danger); font-size: var(--fs-meta); cursor: pointer; }
-  .decision-remove:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+  .decision-remove { margin-top: 8px; }
   .decision-form { padding: 0; gap: 12px 16px; }
 
   .decision-evaluation { display: grid; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--hairline); }
   .decision-evaluation-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   .decision-evaluation-head > span { color: var(--label-primary); font-size: var(--fs-label); font-weight: 600; }
   .decision-evaluation-head small { max-width: 60ch; color: var(--label-secondary); font-size: var(--fs-meta); line-height: 1.45; }
-  .decision-evaluation-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-  .decision-test { display: inline-flex; align-items: center; gap: 5px; height: var(--control-h-compact); padding: 0 8px; border: 1px solid var(--control-border); border-radius: var(--rounded-full); background: var(--card-bg); color: var(--label-secondary); font-size: var(--fs-meta); cursor: pointer; }
-  .decision-test:hover:not(:disabled) { color: var(--label-primary); border-color: var(--control-border-strong); background: var(--control-bg-hover); }
-  .decision-test:disabled { opacity: .42; cursor: default; }
+  .decision-evaluation-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .decision-eval-note { max-width: 68ch; margin: 0; color: var(--label-secondary); font-size: var(--fs-meta); line-height: 1.5; }
   .decision-test-error { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0 0; color: var(--danger); font-size: var(--fs-meta); line-height: 1.45; }
   .decision-test-error i { flex: none; width: 5px; height: 5px; margin-top: 5px; border-radius: 0; background: currentColor; transform: rotate(45deg); }
@@ -812,7 +794,6 @@
   .decision-add-trigger small { color: var(--label-secondary); font-size: var(--fs-meta); line-height: 15px; }
   .decision-add-panel { padding: 12px 16px 16px; }
   .decision-add-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 9px; color: var(--label-primary); font-size: var(--fs-label); font-weight: 600; }
-  .decision-add-close { width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--fill); color: var(--label-secondary); font-size: 16px; line-height: 1; cursor: pointer; }
   .decision-add-options { display: grid; gap: 6px; }
   .decision-add-option { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--hairline); border-radius: var(--rounded-sm); background: var(--card-bg); color: inherit; text-align: left; cursor: pointer; }
   .decision-add-option:hover { border-color: var(--control-border-strong); background: var(--control-bg-hover); }
@@ -828,8 +809,7 @@
   .decision-strategy-copy { display: grid; gap: 2px; }
   .decision-strategy-copy strong { color: var(--label-primary); font-size: var(--fs-label); font-weight: 550; line-height: 18px; }
   .decision-strategy-copy p { margin: 0; color: var(--label-secondary); font-size: var(--fs-meta); line-height: 1.45; }
-  .decision-segmented { flex: none; }
-  .decision-segmented .segmented-item:disabled { opacity: .42; cursor: default; }
+  :global(.decision-segmented) { flex: none; }
   .decision-policy-preview { display: grid; gap: 3px; margin: 0 16px 2px; padding: 10px 12px; border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 4%, transparent); }
   .decision-policy-preview > span { color: var(--label-tertiary); font-size: 10px; font-weight: 600; letter-spacing: var(--tracking-caps); text-transform: uppercase; }
   .decision-policy-preview p { margin: 0; color: var(--label-primary); font-size: var(--fs-label); line-height: 18px; }

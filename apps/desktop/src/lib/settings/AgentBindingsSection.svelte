@@ -4,6 +4,7 @@
   import SettingRow from "../components/ui/SettingRow.svelte";
   import type { DesktopAgentBinding } from "../api";
   import { projectAgentBindings } from "./agentBindings";
+  import SettingsField from "../components/ui/SettingsField.svelte";
   let { items, agentId, agentName, agents, zh, bindings = $bindable() }: {
     items: DesktopAgentBinding[]; agentId: string; agentName: string;
     agents: { id: string; name: string }[]; zh: boolean; bindings: Record<string, boolean>;
@@ -39,7 +40,7 @@
   {#if adding}
     {#if options.length}
       <div class="agent-binding-picker">
-        <label class="settings-field"><span>{zh ? "选择机器人" : "Choose a bot"}</span><SelectControl value={selection} options={[{value: "", label: zh ? "请选择机器人" : "Select a bot"}, ...options]} ariaLabel={zh ? "选择机器人" : "Choose a bot"} onChange={value => selection = value} /></label>
+        <SettingsField label={zh ? "选择机器人" : "Choose a bot"}><SelectControl value={selection} options={[{value: "", label: zh ? "请选择机器人" : "Select a bot"}, ...options]} ariaLabel={zh ? "选择机器人" : "Choose a bot"} onChange={value => selection = value} /></SettingsField>
         {#if selected}<p class="agent-settings-hint">{selected.agentId === agentId ? (zh ? "重新绑定将撤销这个机器人的移交。" : "Binding this bot again cancels its pending transfer.") : (zh ? `保存后，“${selected.name}”的新对话将从 ${previousName} 改由 ${agentName} 回复。` : `After saving, new conversations for “${selected.name}” will be handled by ${agentName} instead of ${previousName}.`)}</p>{/if}
         <Button disabled={!selected} onclick={bindSelected}>{zh ? `绑定到 ${agentName}` : `Bind to ${agentName}`}</Button>
       </div>

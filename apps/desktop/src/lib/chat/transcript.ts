@@ -188,6 +188,8 @@ export type TranscriptMessageActions = {
   successfulContributionKey?: string;
   /** Opens the Mini App named by a persisted `@app-id` invocation. */
   onOpenMiniApp?: (appId: string) => void;
+  /** Follows a `molibot://miniapp/<appId>/<path>` deep link from a turn shortcut card. */
+  onOpenMiniAppLink?: (link: string) => void;
   onRunContribution?: (
     action: TranscriptContributionAction,
     message: TranscriptMessage,

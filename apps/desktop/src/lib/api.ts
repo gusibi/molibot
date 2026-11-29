@@ -1,4 +1,6 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import { sanitizeMiniAppResultCard } from "@molibot/shared/miniappCard";
+import { parseMiniAppDeepLink } from "@molibot/shared/miniappDeepLink";
 import type {
   DesktopAgentsResponse,
   DesktopAgentActivityResponse,
@@ -2388,6 +2390,7 @@ export async function testDesktopImageRecognitionSettings(
   const value = {
     enabled: input.enabled,
     defaultEngine: input.defaultEngine,
+    maxImageSizeKiB: input.maxImageSizeKiB,
     engineOrder: input.engines.map((engine) => engine.id),
     engines: Object.fromEntries(input.engines.map(({ id, ...engine }) => [id, engine]))
   };
@@ -3522,6 +3525,14 @@ export function parseDesktopActivity(
       const outputPath = typeof rawOutput?.path === "string" ? rawOutput.path.trim() : "";
       const outputAction = rawOutput?.action === "created" || rawOutput?.action === "modified" ? rawOutput.action : null;
       const outputRootKind = rawOutput?.rootKind === "project" || rawOutput?.rootKind === "scratch" ? rawOutput.rootKind : null;
+      const rawMiniAppCard = item.miniAppCard && typeof item.miniAppCard === "object" ? item.miniAppCard as Record<string, unknown> : null;
+      const miniAppToolId = typeof item.tool === "string" && item.tool.startsWith("miniapp__")
+        ? item.tool.slice("miniapp__".length).split("__", 1)[0]
+        : "";
+      const miniAppCardAppId = miniAppToolId || parseMiniAppDeepLink(rawMiniAppCard?.link)?.appId || "";
+      const miniAppCard = rawMiniAppCard && miniAppCardAppId
+        ? sanitizeMiniAppResultCard(rawMiniAppCard, miniAppCardAppId)
+        : null;
       const rawRetry = item.retry && typeof item.retry === "object" ? item.retry as Record<string, unknown> : null;
       const retry = rawRetry && ["scheduled", "countdown", "attempt_start", "recovered", "failed", "cancelled"].includes(String(rawRetry.phase))
         && [rawRetry.attempt, rawRetry.maxRetries, rawRetry.remainingSeconds].every(value => typeof value === "number" && Number.isInteger(value) && value >= 0)
@@ -3538,6 +3549,7 @@ export function parseDesktopActivity(
         ...(typeof item.diff === "string" && item.diff ? { diff: item.diff } : {}),
         ...(paths.length ? { paths, mutates: item.mutates === true } : {}),
         ...(outputPath && outputAction && outputRootKind ? { fileOutput: { path: outputPath, action: outputAction, rootKind: outputRootKind } } : {}),
+        ...(miniAppCard ? { miniAppCard } : {}),
         ...(typeof item.startedAt === "string" ? { startedAt: item.startedAt } : {}),
         ...(typeof item.finishedAt === "string" ? { finishedAt: item.finishedAt } : {}),
         ...(Number.isFinite(item.durationMs) ? { durationMs: Number(item.durationMs) } : {}),

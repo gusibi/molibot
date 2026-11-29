@@ -168,6 +168,7 @@ export class ConversationActivityCollector {
       ...(Number.isFinite(event.tokenUsage) ? { tokenUsage: event.tokenUsage } : {}),
       ...(diff ? { diff: diff.slice(0, MAX_DIFF_LENGTH) } : {}),
       ...(event.fileOutput ? { fileOutput: { ...event.fileOutput } } : {}),
+      ...(event.miniAppCard ? { miniAppCard: { ...event.miniAppCard, fields: event.miniAppCard.fields.map((field) => ({ ...field })) } } : {}),
       ...(started?.paths?.length ? { paths: started.paths, mutates: started.mutates === true } : {})
     };
 

@@ -1,3 +1,4 @@
+import { isModelImageSizeKiB } from "$lib/shared/imageInputLimits.js";
 import { getPiCatalogModels } from "$lib/server/providers/piRuntime.js";
 import { ModelRegistryService } from "$lib/server/providers/modelRegistry.js";
 import type { RuntimeSettings } from "$lib/server/settings/schema.js";
@@ -56,6 +57,7 @@ export function buildDesktopImageRecognitionSummary(
   const config = settings.imageRecognition;
   return {
     enabled: config.enabled,
+    maxImageSizeKiB: config.maxImageSizeKiB,
     defaultEngine: config.defaultEngine,
     engines: config.engineOrder.flatMap((id) => {
       const engine = config.engines[id];
@@ -73,6 +75,7 @@ export function isDesktopImageRecognitionUpdateRequest(
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const input = value as Record<string, unknown>;
   if (typeof input.enabled !== "boolean" || typeof input.defaultEngine !== "string" || !Array.isArray(input.engines)) return false;
+  if (input.maxImageSizeKiB !== undefined && !isModelImageSizeKiB(input.maxImageSizeKiB)) return false;
   const ids = new Set<string>();
   for (const raw of input.engines) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
@@ -86,9 +89,10 @@ export function isDesktopImageRecognitionUpdateRequest(
 
 export function buildImageRecognitionSettingsInput(
   request: DesktopImageRecognitionUpdateRequest
-): RuntimeSettings["imageRecognition"] {
+) {
   return {
     enabled: request.enabled,
+    maxImageSizeKiB: request.maxImageSizeKiB,
     defaultEngine: request.defaultEngine,
     engineOrder: request.engines.map((engine) => engine.id),
     engines: Object.fromEntries(request.engines.map(({ id, enabled, name, modelKey }) => [id, {

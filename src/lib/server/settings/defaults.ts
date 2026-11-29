@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_IMAGE_SIZE_KIB } from "$lib/shared/imageInputLimits.js";
 import type { KnownProvider } from "@earendil-works/pi-ai";
 import {
   type AgentSettings,
@@ -354,6 +355,7 @@ const defaultImageGenerateSettings: ImageGenerateSettings = {
 
 const defaultImageRecognitionSettings: ImageRecognitionSettings = {
   enabled: true,
+  maxImageSizeKiB: DEFAULT_MODEL_IMAGE_SIZE_KIB,
   defaultEngine: "auto",
   engineOrder: [],
   engines: {}

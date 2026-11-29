@@ -158,6 +158,7 @@ import {
   formatPayloadReasoningSummary,
   removeOrphanToolResultsFromContext,
   enforceContextPayloadByteBudget,
+  prepareCurrentInputImages,
   assertProviderPayloadSize,
   envVarForProvider,
   injectExplicitSkillInvocationContext,
@@ -167,6 +168,7 @@ import {
   isContextOverflowResponse,
   extractTextFromResult,
   extractHostBashApprovalPrompt,
+  extractMiniAppResultCard,
   extractToolDiff,
   mapUnsupportedDeveloperRole,
   moveAnthropicSystemMessagesToTopLevel
@@ -653,7 +655,11 @@ export class MomRunner implements RunnerLike {
             estimatedBytes: payloadBudgetResult.estimatedBytes
           });
         }
-        const patchedContext = payloadBudgetResult.context;
+        const patchedContext = prepareCurrentInputImages(
+          payloadBudgetResult.context,
+          payloadBudgetResult.estimatedBytes,
+          settingsNow.imageRecognition.maxImageSizeKiB * 1024
+        );
         const contextWindow = selectedModel.contextWindow || settingsNow.compaction.defaultContextWindow;
         const transcript = normalizeContext(patchedContext);
         const contextAssessment = assertModelContextFits({
@@ -2164,6 +2170,7 @@ export class MomRunner implements RunnerLike {
                   action: fileOutputReceipt.action === "modified" ? "modified" : "created"
                 }
               : undefined,
+            miniAppCard: extractMiniAppResultCard(event.isError, event.result),
             finishedAt: new Date().toISOString(),
             exitCode: (() => {
               const match = body.match(/(?:exited with code|exit(?:ed)?\s+)(-?\d+)/i);

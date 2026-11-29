@@ -22,6 +22,7 @@ export interface MemoryProfileResult {
   stablePreferences: MemoryRecord[];
   profileFacts: MemoryRecord[];
   currentFocus: MemoryRecord[];
+  topicPages: MemoryRecord[];
   recentItems: MemoryRecord[];
   attentionItems: MemoryRecord[];
   meta: {
@@ -30,6 +31,7 @@ export interface MemoryProfileResult {
     stablePreferences: MemoryProfileSectionMeta;
     profileFacts: MemoryProfileSectionMeta;
     currentFocus: MemoryProfileSectionMeta;
+    topicPages: MemoryProfileSectionMeta;
     recentItems: MemoryProfileSectionMeta;
     attentionItems: MemoryProfileSectionMeta;
   };
@@ -118,6 +120,10 @@ export class MemoryProfileBuilder {
       (record.type === "task" || record.type === "event")
       && (record.domain === "project" || record.namespace?.startsWith("chat:"))
     ).sort((a, b) => timestamp(b.updatedAt) - timestamp(a.updatedAt) || a.id.localeCompare(b.id)).slice(0, limit);
+    const topicPages = eligible
+      .filter((record) => record.nodeKind === "topic" || record.type === "topic")
+      .sort((a, b) => compareProfileStability(a, b, nowMs))
+      .slice(0, Math.min(limit, 8));
     const recentItems = eligible.slice().sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt) || a.id.localeCompare(b.id)).slice(0, limit);
     const attentionItems = rows.filter((record) => !isEligible(record, nowMs)).sort((a, b) => timestamp(b.updatedAt) - timestamp(a.updatedAt) || a.id.localeCompare(b.id)).slice(0, limit);
     const summary = summaryFrom(stablePreferences, profileFacts, currentFocus);
@@ -125,7 +131,8 @@ export class MemoryProfileBuilder {
       scope: scope.authorizedNamespaces,
       stable: stablePreferences.map((record) => [record.id, record.updatedAt]),
       facts: profileFacts.map((record) => [record.id, record.updatedAt]),
-      focus: currentFocus.map((record) => [record.id, record.updatedAt])
+      focus: currentFocus.map((record) => [record.id, record.updatedAt]),
+      topics: topicPages.map((record) => [record.id, record.updatedAt])
     })).digest("hex");
     const metaFor = (selectedCount: number, rule: string): MemoryProfileSectionMeta => ({
       selectedCount,
@@ -139,6 +146,7 @@ export class MemoryProfileBuilder {
       stablePreferences,
       profileFacts,
       currentFocus,
+      topicPages,
       recentItems,
       attentionItems,
       meta: {
@@ -157,6 +165,7 @@ export class MemoryProfileBuilder {
         stablePreferences: metaFor(stablePreferences.length, STABILITY_RULE),
         profileFacts: metaFor(profileFacts.length, STABILITY_RULE),
         currentFocus: metaFor(currentFocus.length, "active task/event from current chat or project, recent first"),
+        topicPages: metaFor(topicPages.length, "active topic/wiki pages ordered by stability"),
         recentItems: metaFor(recentItems.length, "eligible records, createdAt desc"),
         attentionItems: metaFor(attentionItems.length, "conflict, disabled, private, disputed, dormant, archived, or expired")
       }

@@ -1,10 +1,12 @@
 <script lang="ts">
-  import Refresh from "reicon-svelte/icons/Refresh";
   import { untrack } from "svelte";
   import type { DesktopUsageRange } from "@molibot/desktop-contract";
   import { formatTokenCount } from "../api";
   import Button from "../components/ui/Button.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
+  import PaginationBar from "../components/ui/PaginationBar.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
   import { formatNaturalDateTime, humanizeModelOption } from "../presentation";
@@ -78,8 +80,14 @@
     </section>
     <div class="settings-card analytics-filter-panel" role="group" aria-label={session.text.usageFilters}>
       <div class="analytics-toolbar-top">
-        <div class="analytics-range-tabs" role="group" aria-label={session.text.traceRange}>{#each USAGE_RANGES as range}<Button class="analytics-range-button" aria-pressed={usageStore.query.range === range} onclick={() => updateUsageQuery({ range })}>{usageWindowLabel(range, session.text)}</Button>{/each}</div>
-        <div class="observatory-filter-actions"><Button onclick={resetUsageFilters}>{session.text.usageClearFilters}</Button><Button variant="icon" title={session.text.usageRefresh} disabled={usageStore.refreshing} onclick={() => session.endpoint && loadUsage(session.endpoint)}><Refresh size={16} aria-hidden="true" /></Button></div>
+        <SegmentedControl
+          role="group"
+          ariaLabel={session.text.traceRange}
+          value={usageStore.query.range}
+          options={USAGE_RANGES.map((range) => ({ value: range, label: usageWindowLabel(range, session.text) }))}
+          onChange={(range) => updateUsageQuery({ range })}
+        />
+        <div class="observatory-filter-actions"><Button size="compact" onclick={resetUsageFilters}>{session.text.usageClearFilters}</Button><RefreshButton size="compact" label={session.text.usageRefresh} loading={usageStore.refreshing} onclick={() => session.endpoint && loadUsage(session.endpoint)} /></div>
       </div>
       <div class="analytics-filters">
         <label class="analytics-filter"><span>{session.text.usageModel}</span><SelectControl value={usageStore.query.modelId} ariaLabel={session.text.usageModel} options={[{ value: "all", label: session.text.usageAllModels }, ...usage.options.models.map(item => ({ value: item.id, label: humanizeModelOption(item.label, item.id).label }))]} onChange={modelId => updateUsageQuery({ modelId })} /></label>
@@ -125,7 +133,20 @@
       <div class="observatory-table-wrap"><table class="observatory-table"><thead><tr><th>{session.text.usageTime}</th><th>{session.text.usageModel}</th><th>{session.text.usageChannel}</th><th>{session.text.analyticsAgent}</th><th>{session.text.usageBot}</th><th>{session.text.usageRankApi}</th><th>{session.text.usageInput}</th><th>{session.text.usageOutput}</th><th>{session.text.usageCacheRead}</th><th>{session.text.usageCacheWrite}</th><th>{session.text.usageTotalTokens}</th><th>{session.text.analyticsCostShort}</th></tr></thead><tbody>{#each usage.records.items as record (record.requestId ?? record.ts + record.botId + record.model)}<tr><td>{formatDate(record.ts)}</td><td><strong>{humanizeModelOption(`${record.provider}/${record.model}`, `${record.provider}::${record.model}`).label}</strong><small>{record.provider}</small></td><td>{record.channel}</td><td>{formatAnalyticsActorLabel(record.agentId ?? "unknown", usage.options.agents.find(agent => agent.id === record.agentId)?.label, session.text)}</td><td class="observatory-id">{record.botId}</td><td class="observatory-id">{record.api}</td><td>{formatTokenCount(record.inputTokens)}</td><td>{formatTokenCount(record.outputTokens)}</td><td>{formatTokenCount(record.cacheReadTokens)}</td><td>{formatTokenCount(record.cacheWriteTokens)}</td><td><strong>{formatTokenCount(record.totalTokens)}</strong></td><td title={costTitle(record.estimatedCostUsd)}>{formatCostUsd(record.estimatedCostUsd)}</td></tr>{/each}</tbody></table></div>
       <div class="observatory-mobile-list">{#each usage.records.items as record (record.requestId ?? record.ts + record.botId + record.model)}<article><header><strong>{humanizeModelOption(`${record.provider}/${record.model}`, `${record.provider}::${record.model}`).label}</strong><span>{formatTokenCount(record.totalTokens)} {session.text.usageTokens}</span></header><p>{formatDate(record.ts)} · {record.channel} · {record.botId}</p><dl><div><dt>{session.text.usageInput}</dt><dd>{formatTokenCount(record.inputTokens)}</dd></div><div><dt>{session.text.usageOutput}</dt><dd>{formatTokenCount(record.outputTokens)}</dd></div><div><dt>{session.text.usageCacheRead}</dt><dd>{formatTokenCount(record.cacheReadTokens)}</dd></div><div><dt>{session.text.usageCacheWrite}</dt><dd>{formatTokenCount(record.cacheWriteTokens)}</dd></div><div><dt>{session.text.analyticsCostShort}</dt><dd>{formatCostUsd(record.estimatedCostUsd)}</dd></div><div><dt>{session.text.usageRankApi}</dt><dd>{record.api}</dd></div></dl></article>{/each}</div>
     {/if}
-    <div class="observatory-pagination"><span>{session.text.usagePage.replace("{page}", String(usage.records.page)).replace("{pages}", String(totalPages)).replace("{total}", String(usage.records.total))}</span><div><label>{session.text.usagePageSize}<SelectControl value={String(usageStore.query.pageSize)} ariaLabel={session.text.usagePageSize} options={[10, 20, 50, 100].map((value) => ({ value: String(value), label: String(value) }))} onChange={(value) => updateUsageQuery({ pageSize: Number(value) })} /></label><button class="secondary-button" type="button" disabled={usage.records.page <= 1 || usageStore.refreshing} onclick={() => updateUsageQuery({ page: usage.records.page - 1 }, false)}>{session.text.usagePrevious}</button><button class="secondary-button" type="button" disabled={usage.records.page >= totalPages || usageStore.refreshing} onclick={() => updateUsageQuery({ page: usage.records.page + 1 }, false)}>{session.text.usageNext}</button></div></div>
+    <PaginationBar
+      summary={session.text.usagePage.replace("{page}", String(usage.records.page)).replace("{pages}", String(totalPages)).replace("{total}", String(usage.records.total))}
+      page={usage.records.page}
+      {totalPages}
+      busy={usageStore.refreshing}
+      previousLabel={session.text.usagePrevious}
+      nextLabel={session.text.usageNext}
+      pageSize={usageStore.query.pageSize}
+      pageSizeOptions={[10, 20, 50, 100]}
+      pageSizeLabel={session.text.usagePageSize}
+      onPageSizeChange={(size) => updateUsageQuery({ pageSize: size })}
+      onPrevious={() => updateUsageQuery({ page: usage.records.page - 1 }, false)}
+      onNext={() => updateUsageQuery({ page: usage.records.page + 1 }, false)}
+    />
   </div>
       </div>
     </details>

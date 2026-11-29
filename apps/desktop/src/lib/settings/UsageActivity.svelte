@@ -5,6 +5,7 @@
   import { formatTokenCount } from "../api";
   import { compactCount, formatAnalyticsActorLabel } from "./analytics";
   import AnalyticsRanking from "./AnalyticsRanking.svelte";
+  import SegmentedControl from "../components/ui/SegmentedControl.svelte";
 
   let { activity, agentNames }: { activity: DesktopUsageActivity; agentNames: { id: string; label: string }[] } = $props();
   let metric = $state<"requests" | "totalTokens">("requests");
@@ -51,10 +52,17 @@
 </script>
 
 <section class="settings-card usage-activity" aria-label={session.text.usageActivity}>
-  <header class="analytics-panel-head"><strong>{session.text.usageActivity}</strong><div class="memory-center-tabs usage-activity-metrics" role="group" aria-label={session.text.usageActivity}>
-    <button type="button" class:active={metric === "requests"} aria-pressed={metric === "requests"} onclick={() => metric = "requests"}>{session.text.usageActivityFrequency}</button>
-    <button type="button" class:active={metric === "totalTokens"} aria-pressed={metric === "totalTokens"} onclick={() => metric = "totalTokens"}>{session.text.usageTokens}</button>
-  </div></header>
+  <header class="analytics-panel-head"><strong>{session.text.usageActivity}</strong><SegmentedControl
+    class="usage-activity-metrics"
+    role="group"
+    ariaLabel={session.text.usageActivity}
+    value={metric}
+    options={[
+      { value: "requests", label: session.text.usageActivityFrequency },
+      { value: "totalTokens", label: session.text.usageTokens }
+    ]}
+    onChange={(next) => (metric = next)}
+  /></header>
   <p class="usage-activity-scope">{session.text.usageActivityScope}</p>
   <dl class="usage-activity-stats">
     <div><dt>{session.text.usageActivityRecorded}</dt><dd title={formatTokenCount(activity.recordedTokens)}>{compactCount(activity.recordedTokens)}</dd></div>
@@ -83,7 +91,14 @@
 </section>
 
 <div class="usage-activity-frequency">
-  <div class="usage-activity-frequency-heading"><strong>{session.text.usageActivityScenarios}</strong><nav class="memory-center-tabs usage-activity-dimensions" aria-label={session.text.usageActivityScenarios}>{#each dimensions as item}<button type="button" class:active={dimension === item.id} aria-pressed={dimension === item.id} onclick={() => dimension = item.id}>{item.label}</button>{/each}</nav></div>
+  <div class="usage-activity-frequency-heading"><strong>{session.text.usageActivityScenarios}</strong><SegmentedControl
+    class="usage-activity-dimensions"
+    role="group"
+    ariaLabel={session.text.usageActivityScenarios}
+    value={dimension}
+    options={dimensions.map((item) => ({ value: item.id, label: item.label }))}
+    onChange={(next) => (dimension = next)}
+  /></div>
   <p class="usage-activity-scope">{session.text.usageActivityScenariosHint}</p>
   <AnalyticsRanking title={dimensions.find(item => item.id === dimension)!.label} {rows} unit={session.text.usageActivityFrequency} total={activity.requests} />
 </div>

@@ -44,6 +44,11 @@ export interface PersistedMemoryNode {
   conflictFlag: boolean;
   lifecycleState: "active" | "disputed" | "dormant" | "archived";
   archivedAt?: string;
+  nodeKind?: "atomic" | "topic";
+  verificationStatus?: "unverified" | "confirmed" | "disputed";
+  evidenceSummary?: string;
+  links?: string[];
+  lastDreamedAt?: string;
 }
 
 export interface ListOptions {
@@ -51,6 +56,7 @@ export interface ListOptions {
   memoryTypes?: string[];
   pathPrefixes?: string[];
   lifecycleStates?: PersistedMemoryNode["lifecycleState"][];
+  nodeKinds?: Array<"atomic" | "topic">;
   limit?: number;
 }
 
@@ -87,6 +93,10 @@ function matchesListOptions(node: PersistedMemoryNode, options: ListOptions): bo
   }
   if (options.lifecycleStates && options.lifecycleStates.length > 0 && !options.lifecycleStates.includes(node.lifecycleState)) {
     return false;
+  }
+  if (options.nodeKinds && options.nodeKinds.length > 0) {
+    const kind = node.nodeKind ?? (node.memoryType === "topic" ? "topic" : "atomic");
+    if (!options.nodeKinds.includes(kind)) return false;
   }
   return true;
 }
@@ -223,6 +233,18 @@ function rowToNode(row: SqlMemoryRow): PersistedMemoryNode {
     }
   }
 
+  let links: string[] | undefined;
+  if (typeof row.links_json === "string" && row.links_json.trim()) {
+    try {
+      const parsed = JSON.parse(row.links_json) as unknown;
+      if (Array.isArray(parsed)) {
+        links = parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+      }
+    } catch {
+      links = undefined;
+    }
+  }
+
   return {
     id: row.id,
     userId: row.user_id,
@@ -248,6 +270,13 @@ function rowToNode(row: SqlMemoryRow): PersistedMemoryNode {
     conflictFlag: !!row.conflict_flag,
     lifecycleState: row.archived_at ? "archived" : (row.lifecycle_state === "disputed" || row.lifecycle_state === "dormant" ? row.lifecycle_state : "active"),
     archivedAt: row.archived_at ?? undefined,
+    nodeKind: row.node_kind === "topic" || row.memory_type === "topic" ? "topic" : "atomic",
+    verificationStatus: row.verification_status === "confirmed" || row.verification_status === "disputed"
+      ? row.verification_status
+      : "unverified",
+    evidenceSummary: row.evidence_summary ?? undefined,
+    links,
+    lastDreamedAt: row.last_dreamed_at ?? undefined,
   };
 }
 
@@ -301,8 +330,24 @@ export class SqliteStorageAdapter implements StorageAdapter {
     if (!columns.some((column) => column.name === "last_injected_at")) {
       await this.driver.run("ALTER TABLE memory_nodes ADD COLUMN last_injected_at TEXT");
     }
+    if (!columns.some((column) => column.name === "node_kind")) {
+      await this.driver.run("ALTER TABLE memory_nodes ADD COLUMN node_kind TEXT NOT NULL DEFAULT 'atomic'");
+    }
+    if (!columns.some((column) => column.name === "verification_status")) {
+      await this.driver.run("ALTER TABLE memory_nodes ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'unverified'");
+    }
+    if (!columns.some((column) => column.name === "evidence_summary")) {
+      await this.driver.run("ALTER TABLE memory_nodes ADD COLUMN evidence_summary TEXT");
+    }
+    if (!columns.some((column) => column.name === "links_json")) {
+      await this.driver.run("ALTER TABLE memory_nodes ADD COLUMN links_json TEXT");
+    }
+    if (!columns.some((column) => column.name === "last_dreamed_at")) {
+      await this.driver.run("ALTER TABLE memory_nodes ADD COLUMN last_dreamed_at TEXT");
+    }
     await this.driver.run("CREATE INDEX IF NOT EXISTS idx_memory_nodes_user_domain ON memory_nodes(user_id, domain)");
     await this.driver.run("CREATE INDEX IF NOT EXISTS idx_memory_nodes_user_state_type ON memory_nodes(user_id, lifecycle_state, memory_type)");
+    await this.driver.run("CREATE INDEX IF NOT EXISTS idx_memory_nodes_user_kind ON memory_nodes(user_id, node_kind)");
   }
 
   async readByPath(userId: string, path: string, includeArchived = false): Promise<PersistedMemoryNode[]> {
@@ -348,7 +393,8 @@ export class SqliteStorageAdapter implements StorageAdapter {
         confidence = ?, importance = ?, utility = ?,
         access_count = ?, injection_count = ?, updated_at = ?, last_accessed_at = ?, last_injected_at = ?,
         version = ?, supersedes = ?, conflict_flag = ?, lifecycle_state = ?,
-        archived_at = ?, embedding = ?
+        archived_at = ?, embedding = ?,
+        node_kind = ?, verification_status = ?, evidence_summary = ?, links_json = ?, last_dreamed_at = ?
       WHERE user_id = ? AND id = ?`,
       [
         next.domain ?? null,
@@ -369,6 +415,11 @@ export class SqliteStorageAdapter implements StorageAdapter {
         next.archivedAt ? "archived" : next.lifecycleState,
         next.archivedAt ?? null,
         next.embedding ? JSON.stringify(next.embedding) : null,
+        next.nodeKind ?? (next.memoryType === "topic" ? "topic" : "atomic"),
+        next.verificationStatus ?? "unverified",
+        next.evidenceSummary ?? null,
+        next.links && next.links.length > 0 ? JSON.stringify(next.links) : null,
+        next.lastDreamedAt ?? null,
         userId,
         id,
       ]

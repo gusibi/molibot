@@ -1,8 +1,9 @@
 <script lang="ts">
-  import Button from "../components/ui/Button.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import { loadDesktopModelErrors, type DesktopModelError } from "../api";
   import { session } from "../stores/session.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
 
   let open = $state(false);
   let revision = $state(0);
@@ -64,7 +65,7 @@
       <strong>{zh ? "最近 200 条模型失败记录" : "Recent model failures (up to 200)"}</strong>
       <p>{recovered} {recoveredCount} · {failed} {visible.length - recoveredCount}</p>
     </div>
-    <Button disabled={loading} onclick={() => { revision += 1; }}>{zh ? "刷新" : "Refresh"}</Button>
+    <RefreshButton label={zh ? "刷新" : "Refresh"} {loading} onclick={() => { revision += 1; }} />
   </div>
   <div class="settings-row error-filters">
     <SelectControl value={channel} ariaLabel={zh ? "渠道" : "Channel"} options={options(items.map(item => item.channel), zh ? "全部渠道" : "All channels")} onChange={value => channel = value} />
@@ -72,9 +73,9 @@
     <SelectControl value={kind} ariaLabel={zh ? "错误类型" : "Error type"} options={[{ value: "", label: zh ? "全部错误类型" : "All error types" }, ...Object.entries(kinds).map(([value, label]) => ({ value, label }))]} onChange={value => kind = value} />
     <SelectControl value={recovery} ariaLabel={zh ? "恢复状态" : "Recovery status"} options={[{ value: "", label: zh ? "全部恢复状态" : "All recovery states" }, { value: "recovered", label: recovered }, { value: "failed", label: failed }]} onChange={value => recovery = value} />
   </div>
-  {#if error}<p class="settings-action-message" role="alert">{error}</p>
-  {:else if loading}<p class="settings-action-message" role="status">{session.text.loading}</p>
-  {:else if !visible.length}<p class="settings-action-message">{zh ? "没有匹配的模型报错" : "No matching model errors"}</p>
+  {#if error}<SettingsActionMessage message={error} tone="error" />
+  {:else if loading}<SettingsActionMessage message={session.text.loading} tone="status" />
+  {:else if !visible.length}<SettingsActionMessage message={zh ? "没有匹配的模型报错" : "No matching model errors"} tone="plain" />
   {/if}
   {#if providerRanks.length}
     <div class="settings-row">

@@ -1,18 +1,21 @@
 <script lang="ts">
   import AngleDown from "reicon-svelte/icons/AngleDown";
   import ArrowRight from "reicon-svelte/icons/ArrowRight";
-  import Eye from "reicon-svelte/icons/Eye";
-  import EyeSlash from "reicon-svelte/icons/EyeSlash";
-  import Refresh from "reicon-svelte/icons/Refresh";
   import SquareArrowUp from "reicon-svelte/icons/SquareArrowUp";
   import { invoke } from "@tauri-apps/api/core";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SearchField from "../components/ui/SearchField.svelte";
+  import SecretInput from "../components/ui/SecretInput.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
+  import SettingsFootbar from "../components/ui/SettingsFootbar.svelte";
   import MultiSelectControl from "../components/ui/MultiSelectControl.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import { session } from "../stores/session.svelte";
   import { loadOpenConnector, openConnectorStore, refreshOpenConnector, revealOpenConnectorToken, saveOpenConnector } from "../stores/openConnector.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import StatusBadge from "../components/ui/StatusBadge.svelte";
+  import SettingsLoading from "../components/ui/SettingsLoading.svelte";
 
   let query = $state("");
   let statusFilter = $state("all");
@@ -78,20 +81,20 @@
 </script>
 
 {#if !session.serviceReady || openConnectorStore.loading || !openConnectorStore.summary}
-  <div class="settings-card"><div class="settings-row"><p>{session.text.loading}</p></div></div>
+  <SettingsLoading variant="card" />
 {:else}
   <div class="connector-overview" data-state={openConnectorStore.summary.state}>
     <div class="connector-overview-copy">
-      <span class="status-badge" data-state={openConnectorStore.summary.state === "ready" ? "ready" : openConnectorStore.summary.state === "error" ? "error" : "disconnected"}>{stateLabel()}</span>
+      <StatusBadge state={openConnectorStore.summary.state === "ready" ? "ready" : openConnectorStore.summary.state === "error" ? "error" : "disconnected"} label={stateLabel()} />
       <p>{session.text.openConnectorOverview}</p>
     </div>
-    <button class="secondary-button" type="button" onclick={() => void refreshOpenConnector()} disabled={openConnectorStore.loading}><Refresh size={16} aria-hidden="true" />{session.text.openConnectorRefresh}</button>
+    <RefreshButton label={session.text.openConnectorRefresh} loading={openConnectorStore.loading} onclick={() => void refreshOpenConnector()} />
   </div>
 
   <details class="settings-card connector-config-panel">
     <summary>
       <div class="profile-info"><strong>{session.text.openConnectorConfiguration}</strong><p>{openConnectorStore.summary.config.baseUrl}</p></div>
-      <span class="connector-config-summary-state"><span class="status-badge" data-state={openConnectorStore.summary.config.enabled ? "ready" : "disconnected"}>{openConnectorStore.summary.config.enabled ? session.text.providerEnabled : session.text.providerDisabled}</span><AngleDown size={12} aria-hidden="true" /></span>
+      <span class="connector-config-summary-state"><StatusBadge state={openConnectorStore.summary.config.enabled ? "ready" : "disconnected"} label={openConnectorStore.summary.config.enabled ? session.text.providerEnabled : session.text.providerDisabled} /><AngleDown size={12} aria-hidden="true" /></span>
     </summary>
     <div class="connector-config-body">
       <div class="settings-row">
@@ -99,11 +102,11 @@
         <IosSwitch checked={openConnectorStore.draft.enabled} ariaLabel={session.text.openConnectorEnabled} onCheckedChange={(enabled) => (openConnectorStore.draft.enabled = enabled)} />
       </div>
       <div class="settings-form connector-config-form">
-        <label class="settings-field settings-field-wide"><span>{session.text.openConnectorBaseUrl}</span><input bind:value={openConnectorStore.draft.baseUrl} autocomplete="url" spellcheck="false" /></label>
-        <label class="settings-field settings-field-wide"><span>{session.text.openConnectorConsoleUrl}</span><input bind:value={openConnectorStore.draft.consoleUrl} autocomplete="url" spellcheck="false" /></label>
-        <label class="settings-field settings-field-wide"><span>{session.text.openConnectorToken}</span><div class="secret-input"><input type={tokenVisible ? "text" : "password"} bind:value={openConnectorStore.draft.runtimeToken} placeholder={openConnectorStore.summary.config.tokenConfigured ? session.text.channelSecretConfigured : "oct_…"} autocomplete="new-password" spellcheck="false" /><button class="secret-reveal" type="button" aria-label={tokenVisible ? session.text.openConnectorHideToken : session.text.openConnectorShowToken} title={tokenVisible ? session.text.openConnectorHideToken : session.text.openConnectorShowToken} onclick={(event) => { event.preventDefault(); void toggleTokenVisibility(); }}>{#if tokenVisible}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}</button></div>
+        <SettingsField label={session.text.openConnectorBaseUrl} wide><input bind:value={openConnectorStore.draft.baseUrl} autocomplete="url" spellcheck="false" /></SettingsField>
+        <SettingsField label={session.text.openConnectorConsoleUrl} wide><input bind:value={openConnectorStore.draft.consoleUrl} autocomplete="url" spellcheck="false" /></SettingsField>
+        <SettingsField label={session.text.openConnectorToken} wide><SecretInput bind:value={openConnectorStore.draft.runtimeToken} placeholder={openConnectorStore.summary.config.tokenConfigured ? session.text.channelSecretConfigured : "oct_…"} revealed={tokenVisible} revealLabel={session.text.openConnectorShowToken} hideLabel={session.text.openConnectorHideToken} onToggleReveal={() => void toggleTokenVisibility()} />
           {#if openConnectorStore.summary.config.tokenConfigured}<label class="inline-check"><input type="checkbox" bind:checked={openConnectorStore.draft.clearRuntimeToken} /> {session.text.openConnectorClearToken}</label>{/if}
-        </label>
+        </SettingsField>
       </div>
     </div>
   </details>
@@ -112,7 +115,7 @@
     <div class="connector-catalog">
       <div class="connector-catalog-head">
         <div><strong>{session.text.openConnectorCatalog}</strong><p>{session.text.openConnectorCatalogHint.replace("{count}", String(openConnectorStore.summary.providers.length)).replace("{connected}", String(connectionsByService.size))}</p></div>
-        <button class="secondary-button" type="button" onclick={() => void openUrl(openConnectorStore.summary!.config.consoleUrl)}>{session.text.openConnectorOpenConsole}<SquareArrowUp size={16} aria-hidden="true" /></button>
+        <button class="secondary-button compact-button" type="button" onclick={() => void openUrl(openConnectorStore.summary!.config.consoleUrl)}>{session.text.openConnectorOpenConsole}</button>
       </div>
       <div class="connector-filter-toolbar">
         <SearchField value={query} placeholder={session.text.openConnectorSearch} label={session.text.openConnectorSearch} onInput={(value) => (query = value)} />
@@ -144,7 +147,7 @@
                 </div>
               {/if}
               <div class="connector-card-actions">
-                <span class="status-badge" data-state={connections.length ? "ready" : "disconnected"}>{connections.length ? session.text.openConnectorConnected : session.text.openConnectorAvailable}</span>
+                <StatusBadge state={connections.length ? "ready" : "disconnected"} label={connections.length ? session.text.openConnectorConnected : session.text.openConnectorAvailable} />
                 <button class="connector-card-action" type="button" aria-label={connections.length ? session.text.openConnectorManage : session.text.openConnectorConnect} onclick={() => void openUrl(providerUrl(provider.service))}><span>{connections.length ? session.text.openConnectorManage : session.text.openConnectorConnect}</span><ArrowRight size={14} aria-hidden="true" /></button>
               </div>
             </article>
@@ -156,8 +159,11 @@
     <div class="settings-card"><div class="settings-row"><div class="profile-info"><strong>{session.text.openConnectorError}</strong><p class="settings-error-copy">{openConnectorStore.summary.error}</p></div></div></div>
   {/if}
 
-  <footer class="settings-footbar">
-    <span class="settings-footbar-label" aria-live="polite">{openConnectorStore.message || session.text.openConnectorSaveHint}</span>
-    <div class="settings-footbar-actions"><button class="primary-button" type="button" onclick={() => void saveOpenConnector()} disabled={openConnectorStore.saving || !openConnectorStore.draft.baseUrl.trim()}>{openConnectorStore.saving ? session.text.onboardingProviderSaving : session.text.save}</button></div>
-  </footer>
+  <SettingsFootbar
+    label={openConnectorStore.message || session.text.openConnectorSaveHint}
+    saveLabel={openConnectorStore.saving ? session.text.onboardingProviderSaving : session.text.save}
+    saving={openConnectorStore.saving}
+    saveDisabled={!openConnectorStore.draft.baseUrl.trim()}
+    onSave={() => void saveOpenConnector()}
+  />
 {/if}

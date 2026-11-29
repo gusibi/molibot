@@ -380,9 +380,9 @@ test("enabled MCP servers reconcile on runtime cold start", () => {
 });
 
 test("media tests and sandbox policies keep balanced settings layouts", () => {
-  assert.match(sections.image, /class="settings-form tool-test-form"[\s\S]*toolImageSize[\s\S]*toolPrompt/);
+  assert.match(sections.image, /<ToolTestCard[\s\S]*formClass="tool-test-form"[\s\S]*toolImageSize[\s\S]*toolPrompt/);
   assert.match(sections.tts, /class="settings-form tool-provider-form"/);
-  assert.match(sections.tts, /settings-field settings-field-wide[^>]*>[\s\S]*toolApiKey/);
+  assert.match(sections.tts, /<SettingsField label=\{session\.text\.toolApiKey\} wide>[\s\S]*ariaLabel=\{session\.text\.toolApiKey\}/);
   assert.match(sections.sandbox, /class="sandbox-policy-grid sandbox-policy-stack"/);
   assert.match(styles, /\.sandbox-policy-stack\s*\{[^}]*grid-template-columns:\s*1fr/s);
   // Sandbox policy cards must fill their grid cell; resetting only margin leaves
@@ -397,6 +397,23 @@ test("media tests and sandbox policies keep balanced settings layouts", () => {
   assert.match(styles, /\.tool-test-actions\s*\{[^}]*padding:\s*10px\s+16px/s);
   assert.match(styles, /\.tool-test-audio\s*\{[^}]*margin-top:\s*10px/s);
   assert.match(styles, /\.md-audio-player\s*\{[^}]*display:\s*flex/s);
+});
+
+test("settings sections compose the shared field, badge, message, and tool components", () => {
+  // A settings panel must not reimplement the shared primitives. Field layout,
+  // inline status, action feedback, engine cards, and the test card all come
+  // from components/ui so one change lands everywhere.
+  const dir = new URL("./lib/settings/", import.meta.url);
+  const files = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".svelte"))
+    .map((entry) => [entry.name, readFileSync(new URL(entry.name, dir), "utf8")]);
+  for (const [name, source] of files) {
+    assert.doesNotMatch(source, /<label class="settings-field/, `${name} must use SettingsField`);
+    assert.doesNotMatch(source, /<p[^>]*class="settings-action-message/, `${name} must use SettingsActionMessage`);
+    assert.doesNotMatch(source, /<span[^>]*class="status-badge/, `${name} must use StatusBadge`);
+    assert.doesNotMatch(source, /<details class="tool-engine-card"/, `${name} must use ToolEngineCard`);
+    assert.doesNotMatch(source, /contentClass="tool-test-card"/, `${name} must use ToolTestCard`);
+  }
 });
 
 test("native feedback requests permission only on explicit enablement and observes terminal task transitions", () => {
@@ -1570,9 +1587,9 @@ test("Content card owns the window's full height and its own identity row", () =
   // width of the control cluster that now shares it.
   assert.match(styles, /--workspace-inset:\s*8px;/);
   assert.match(styles, /\.workspace-main,\s*\.workspace-inspector \{[^}]*grid-row:\s*1 \/ 3;[^}]*margin:\s*var\(--workspace-inset\) var\(--workspace-inset\) var\(--workspace-inset\) 0;/s);
-  assert.doesNotMatch(styles, /\.chat-layout:is\(\.sidebar-collapsed, \.home-narrow\) \.workspace-main/);
+  assert.doesNotMatch(styles, /\.chat-layout:is\(\.sidebar-rail-only, \.home-narrow\) \.workspace-main/);
   assert.match(styles, /\.chat-layout \{[^}]*--session-head-lead:\s*16px;/s);
-  assert.match(styles, /\.chat-layout\.sidebar-collapsed \{[^}]*--session-head-lead:\s*132px;/s);
+  assert.match(styles, /\.chat-layout\.sidebar-rail-only \{[^}]*--session-head-lead:\s*132px;/s);
   assert.match(styles, /\.chat-layout\.home-narrow \{[^}]*--session-head-lead:\s*180px;/s);
   // The identity row lives inside the card: avatar + Agent name / title + the
   // channel + the page actions, published by pages through `ChatHeader`.
@@ -1581,7 +1598,7 @@ test("Content card owns the window's full height and its own identity row", () =
   // `--desk-cloth` color as the start page and drops the divider there, so the
   // warm sheet starts at the card's top edge instead of a full-width seam. The
   // contrast/reduced-transparency fallbacks strip the wash and restore the line.
-  assert.match(styles, /\.chat-start-page:has\(> \.agent-home\),\s*\.workspace-main:has\(\.chat-start-page > \.agent-home\) \.chat-session-head,\s*\.chat-layout\.sidebar-collapsed:has\(\.workspace-main \.chat-start-page > \.agent-home\) \{[^}]*background-color:\s*var\(--workspace-desk-bg\);/s);
+  assert.match(styles, /\.chat-start-page:has\(> \.agent-home\),\s*\.workspace-main:has\(\.chat-start-page > \.agent-home\) \.chat-session-head,\s*\.chat-layout\.sidebar-rail-only:has\(\.workspace-main \.chat-start-page > \.agent-home\) \{[^}]*background-color:\s*var\(--workspace-desk-bg\);/s);
   assert.match(styles, /\.workspace-main:has\(\.chat-start-page > \.agent-home\) \.chat-session-head \{[^}]*border-bottom-color:\s*transparent;/s);
   assert.match(
     styles,
@@ -1608,7 +1625,7 @@ test("Content card owns the window's full height and its own identity row", () =
   assert.match(styles, /\.chat-header \{[^}]*height:\s*var\(--chat-header-h\);[^}]*padding:\s*var\(--workspace-inset\) 8px 0 0;/s);
   assert.match(styles, /\.titlebar-cluster \{[^}]*grid-column:\s*1;[^}]*padding-left:\s*84px;/s);
   assert.doesNotMatch(styles, /\.titlebar-cluster \{[^}]*margin-top/);
-  assert.match(styles, /\.chat-layout:is\(\.sidebar-collapsed, \.home-narrow\) \.chat-header \{[^}]*display:\s*flex;[^}]*grid-column:\s*1 \/ 3;/s);
+  assert.match(styles, /\.chat-layout:is\(\.sidebar-rail-only, \.home-narrow\) \.chat-header \{[^}]*display:\s*flex;[^}]*grid-column:\s*1 \/ 3;/s);
   // The composer is the card's last layout row: nothing floats over the
   // transcript and nothing has to reserve a measured height for it.
   assert.doesNotMatch(styles, /--composer-h:/);
@@ -4059,23 +4076,20 @@ test("project file panel follows file changes live and stays resizable", () => {
   assert.match(styles, /\.files-resizer/);
   // Opening the file panel must never squeeze the transcript below its floor:
   // the grid gives the sidebar and the panel back their width first, and
-  // ChatView clamps the STORED widths to the same budget so the absolutely
+  // ChatView clamps the effective widths to the same budget so the absolutely
   // positioned drag handles stay on the real track edges.
-  assert.match(styles, /\.chat-layout\.with-files \{[^}]*minmax\(var\(--chat-min-w\), 1fr\)[^}]*minmax\(var\(--files-min-w\)/s);
+  assert.match(styles, /\.chat-layout\.with-files \{[^}]*--chat-track-min-w:\s*calc\(var\(--chat-min-w\) \+ 2 \* var\(--workspace-inset\)\)[^}]*minmax\(var\(--chat-track-min-w\), 1fr\)[^}]*minmax\(var\(--files-min-w\)/s);
   // The panel has no width ceiling of its own — only the transcript floor it may
   // not steal — so the old 720px cap is gone.
   assert.doesNotMatch(view, /FILES_MAX/);
   // The filesCap reserves the sidebar in BOTH tiers (the nav is never hidden for
   // the panel), so dragging the panel can never steal the nav's width.
-  assert.match(view, /function filesCap\(windowWidth: number, sidebar: number\)[\s\S]*windowWidth - sidebar - CHAT_MIN[\s\S]*windowWidth - sidebar - CHAT_MIN_NARROW/);
+  assert.match(view, /function filesCap\(windowWidth: number, sidebar: number\)[\s\S]*windowWidth - sidebar - chatTrackMinWidth\(windowWidth\)/);
   // Dragging the panel touches ONLY the panel: its manipulation updates
   // `filesWidth` (and the resizing flag), never the nav.
-  assert.match(view, /const filesManipulation = new DirectManipulation\(\{[\s\S]*?onUpdate\(snapshot\) \{\s*filesWidth = clampFilesWidth\(snapshot\.position\);\s*resizingFiles = [^}]*\}/s);
+  assert.match(view, /const filesManipulation = new DirectManipulation\(\{[\s\S]*?onUpdate\(snapshot\) \{\s*filesWidth = clampFilesWidth\(snapshot\.position\);\s*resizingFiles\s*=[^}]*\}/s);
   assert.match(view, /\$: filesMaxWidth = inspectorVisible\s*\?\s*filesCap\(viewportWidth, reservedSidebarWidth\)\s*:\s*Number\.POSITIVE_INFINITY/);
   assert.match(view, /\$: effectiveFilesWidth = Math\.min\(filesWidth, filesMaxWidth\)/);
-  // With the Inspector open the panel absorbs a window resize: the sidebar and
-  // transcript keep their width, so widening the window widens the panel.
-  assert.match(view, /\$: if \(viewportWidth !== previousViewportWidth\) \{[\s\S]*?if \(inspectorVisible && delta !== 0\) \{\s*filesWidth = Math\.min\(filesCap\(viewportWidth, reservedSidebarWidth\), Math\.max\(FILES_MIN, Math\.round\(filesWidth \+ delta\)\)\)/s);
   assert.match(view, /--sidebar-w:\$\{effectiveSidebarWidth\}px; --files-w:\$\{effectiveFilesWidth\}px/);
   assert.match(view, /bind:innerWidth=\{viewportWidth\}/);
 });
@@ -4410,7 +4424,7 @@ test("Execution environment declares the backend, keeps advanced restrictions co
   assert.match(sections.sandbox, /session\.text\.sandboxEnvAllow/);
   assert.match(sections.sandbox, /session\.text\.sandboxNetworkAllow/);
   assert.match(sections.sandbox, /session\.text\.sandboxFilesystemAllowWrite/);
-  assert.match(sections.sandbox, /class="settings-footbar"/);
+  assert.match(sections.sandbox, /<SettingsFootbar/);
   assert.doesNotMatch(sections.sandbox, /sandbox-slider|id: "locked"|IosSwitch/);
   assert.match(styles, /\.settings-advanced-group\s*\{/s);
 });
@@ -4684,7 +4698,7 @@ test("OpenConnector is a first-class peer to MCP with a safe catalog and fixed s
   assert.match(multiSelectControl, /value\.includes\(option\.value\)/);
   assert.match(connector, /class="connector-grid"/);
   assert.match(connector, /class="connector-card-action"/);
-  assert.match(connector, /class="connector-card-actions">[\s\S]*class="status-badge"[\s\S]*class="connector-card-action"/);
+  assert.match(connector, /class="connector-card-actions">[\s\S]*<StatusBadge[\s\S]*class="connector-card-action"/);
   assert.match(connector, /\{#if provider\.homepageUrl\}[\s\S]*class="connector-card-head connector-provider-link"[\s\S]*openUrl\(provider\.homepageUrl\)/);
   assert.match(connector, /openConnectorOpenHomepage\.replace\("\{name\}", provider\.displayName\)/);
   assert.match(connector, /reicon-svelte\/icons\/SquareArrowUp/);
@@ -4878,7 +4892,6 @@ test("Chat mounts one shared inspector host for artifact, durable, and session P
   // One grid class, one resizer, one max-width computation for both adapters —
   // a second panel must never introduce a fourth column.
   assert.match(view, /class:with-files=\{inspectorVisible\}/);
-  assert.match(view, /\$: threeColumn = inspectorVisible && viewportWidth > NARROW_WIDTH/);
   assert.match(view, /\$: filesMaxWidth = inspectorVisible\s*\?\s*filesCap\(viewportWidth, reservedSidebarWidth\)\s*:\s*Number\.POSITIVE_INFINITY/);
   assert.match(view, /\{#if inspectorVisible(?: && !inspectorMaximized)?\}[\s\S]{0,400}class="files-resizer"/);
   // ChatView mounts exactly one Artifact Panel plus the Durable Execution adapter;
@@ -6147,18 +6160,15 @@ test("Room model preview and persisted failures use runtime metadata", () => {
   assert.match(source, /errorMessage: execution\?\.error/);
 });
 
-test("window chrome shares one material and hosts all panes in the content frame", () => {
+test("window chrome shares one material behind independent content cards", () => {
   assert.match(view, /class="window-material" aria-hidden="true"/);
   assert.doesNotMatch(view, /window-toolbar-surface/);
   assert.match(styles, /\.window-material\s*\{[^}]*inset: 0;[^}]*background: var\(--sidebar-material-tint\);[^}]*backdrop-filter: var\(--sidebar-material-filter\);[^}]*pointer-events: none;/s);
   assert.match(styles, /\.chat-layout \.chat-sidebar::before\s*\{\s*display: none;/s);
   assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} \/>\s*\{#if agentSettingsActive\}/);
-  assert.match(view, /<div class="workspace-inspector">/);
-  // The chat content owns the window's full right side, from its top edge to its
-  // bottom, floating above the window material with the shared content shadow.
-  assert.match(styles, /\.workspace-main, \.workspace-inspector\s*\{[^}]*grid-row: 1 \/ 3;[^}]*margin: 8px 8px 8px 0;[^}]*border-radius: var\(--rounded-md\)/s);
-  // One shared shadow on a frame overlay covers chat + Inspector as one surface.
-  assert.match(styles, /\.chat-layout::after \{[^}]*box-shadow: var\(--content-shadow\)/s);
+  assert.match(view, /<div class="workspace-inspector" class:is-maximized=\{inspectorMaximized\}>/);
+  assert.match(styles, /\.workspace-main,\s*\.workspace-inspector\s*\{[^}]*grid-row: 1 \/ 3;[^}]*margin: var\(--workspace-inset\) var\(--workspace-inset\) var\(--workspace-inset\) 0;[^}]*border-radius: var\(--rounded-md\)/s);
+  assert.match(styles, /\.chat-layout:not\(\.sidebar-rail-only\) > :is\(\.workspace-main, \.workspace-inspector:not\(\.is-maximized\)\) \{[^}]*box-shadow: var\(--content-shadow\)/s);
   assert.match(styles, /--content-shadow:/);
   // The Inspector is an independent column that shares the card's top edge; its
   // surface is the panel itself now that there is no transparent header strip.

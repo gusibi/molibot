@@ -3,6 +3,7 @@
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import { loadDesktopSharedAgentRules, saveDesktopSharedAgentRules } from "../api";
   import { session, notifySettingsChanged } from "../stores/session.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
   let { onClose }: { onClose: () => void } = $props();
   let rules = $state("");
   let loading = $state(true);
@@ -43,7 +44,7 @@
       {#if error}<p class="agent-settings-error" role="alert">{error}</p>{/if}
       {#if loading}<p>{session.text.loading}</p>
       {:else}
-        <label class="settings-field"><span>AGENTS.md</span><textarea rows="16" bind:value={rules} spellcheck="false" disabled={saving}></textarea></label>
+        <SettingsField label="AGENTS.md"><textarea rows="16" bind:value={rules} spellcheck="false" disabled={saving}></textarea></SettingsField>
         {#if error}<Button disabled={saving} onclick={() => retry++}>{zh ? "重新加载" : "Reload"}</Button>{/if}
       {/if}
     </div>

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createMiniAppHost, type MiniAppEnablementEntry } from "$lib/server/miniapps/host.js";
 import { buildMiniAppDeferredTools } from "$lib/server/miniapps/toolAdapter.js";
+import { extractMiniAppResultCard } from "$lib/server/agent/core/runnerHelpers.js";
 import { getRuntimeToolClassification } from "$lib/server/agent/tools/toolClassification.js";
 import { createToolSearchTool, type DeferredToolEntry } from "$lib/server/agent/tools/toolSearch.js";
 
@@ -370,6 +371,97 @@ test("a file param without a staging scope fails loudly instead of passing a hos
     const [render] = buildMiniAppDeferredTools(host);
     const result = await render.tool.execute("t1", { docPath: "draft.md" }) as any;
     assert.match(result.error as string, /cannot stage files/);
+    assert.equal(result.details?.card, undefined);
+  } finally {
+    host.dispose();
+  }
+});
+
+test("successful Mini App tool calls emit a fallback shortcut card when the app returns no card", async () => {
+  const { host } = makeHost();
+  try {
+    const add = buildMiniAppDeferredTools(host).find((entry) => entry.name === "miniapp__todo__add")!;
+    const result = await add.tool.execute("t-fallback", { title: "Buy milk" }) as any;
+    assert.deepEqual(result.details?.card, {
+      title: "Todo",
+      subtitle: "todo.add",
+      fields: [],
+      link: "molibot://miniapp/todo"
+    });
+    assert.deepEqual(extractMiniAppResultCard(false, result), result.details.card);
+    assert.equal(extractMiniAppResultCard(true, result), undefined);
+    assert.deepEqual(
+      extractMiniAppResultCard(false, { details: { molibotExecution: { version: 1, details: result.details } } }),
+      result.details.card
+    );
+  } finally {
+    host.dispose();
+  }
+});
+
+test("successful Mini App tool calls forward the app's own result card and deep link", async () => {
+  const root = mkdtempSync(join(tmpdir(), "molibot-miniapp-card-"));
+  const codeRoot = join(root, "apps");
+  const dataRoot = join(root, "data");
+  const appDir = join(codeRoot, "previewer");
+  mkdirSync(join(appDir, "server"), { recursive: true });
+  mkdirSync(join(appDir, "ui"), { recursive: true });
+  mkdirSync(dataRoot, { recursive: true });
+  writeFileSync(join(appDir, "manifest.json"), JSON.stringify({
+    ...MANIFEST,
+    id: "previewer",
+    name: "Previewer",
+    tools: [
+      {
+        name: "open",
+        title: "Open Preview",
+        description: "Open a preview card.",
+        keywords: ["preview"],
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        readOnlyHint: true,
+        destructiveHint: false
+      }
+    ]
+  }), "utf8");
+  writeFileSync(join(appDir, "server", "index.mjs"), `export default function create(context) {
+    return {
+      tools: {
+        open: async () => ({
+          content: [{ type: "text", text: "Opened" }],
+          card: {
+            title: "My Post",
+            subtitle: "Opened in Previewer",
+            icon: "eye",
+            fields: [{ label: "Status", value: "Ready" }],
+            link: "molibot://miniapp/" + context.appId + "/doc/42"
+          }
+        })
+      },
+      async handleHttp() { return { body: {} }; }
+    };
+  }`, "utf8");
+  writeFileSync(join(appDir, "ui", "index.html"), "<!doctype html>", "utf8");
+
+  const enablement: Record<string, MiniAppEnablementEntry> = {};
+  const host = createMiniAppHost({
+    codeRoot,
+    dataRoot,
+    getEnablement: () => enablement,
+    setEnablement: (appId, entry) => {
+      if (entry === null) delete enablement[appId];
+      else enablement[appId] = entry;
+    }
+  });
+  try {
+    const [open] = buildMiniAppDeferredTools(host);
+    const result = await open.tool.execute("t-card", {}) as any;
+    assert.deepEqual(result.details?.card, {
+      title: "My Post",
+      subtitle: "Opened in Previewer",
+      icon: "eye",
+      fields: [{ label: "Status", value: "Ready" }],
+      link: "molibot://miniapp/previewer/doc/42"
+    });
   } finally {
     host.dispose();
   }

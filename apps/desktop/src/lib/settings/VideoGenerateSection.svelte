@@ -1,6 +1,4 @@
 <script lang="ts">
-  import Eye from "reicon-svelte/icons/Eye";
-  import EyeSlash from "reicon-svelte/icons/EyeSlash";
   import Refresh from "reicon-svelte/icons/Refresh";
   import Trash from "reicon-svelte/icons/Trash";
   import X from "reicon-svelte/icons/X";
@@ -8,9 +6,16 @@
   import Dialog from "../components/ui/Dialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SecretInput from "../components/ui/SecretInput.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
+  import SettingsField from "../components/ui/SettingsField.svelte";
+  import SettingsLoading from "../components/ui/SettingsLoading.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
+  import StatusBadge from "../components/ui/StatusBadge.svelte";
+  import ToolEngineCard from "../components/ui/ToolEngineCard.svelte";
+  import ToolSettingsFooter from "../components/ui/ToolSettingsFooter.svelte";
+  import ToolTestCard from "../components/ui/ToolTestCard.svelte";
   import { formatTimestamp } from "../presentation";
   import { session } from "../stores/session.svelte";
   import { trackUnsaved } from "../unsavedGuard";
@@ -56,7 +61,7 @@
 {#if !session.serviceReady}
   <SettingGroup><EmptyState title={session.text.videoGenerateUnavailable} icon="film-strip" /></SettingGroup>
 {:else if toolsStore.videoGenerateLoading || !toolsStore.videoGenerateEdit}
-  <SettingGroup><div class="settings-row"><p>{session.text.loading}</p></div></SettingGroup>
+  <SettingsLoading />
 {:else}
   <SettingGroup ariaLabel={session.text.videoGenerateEnabled}>
     <SettingRow title={session.text.videoGenerateEnabled}>
@@ -69,64 +74,58 @@
 
   <SettingGroup title={session.text.mediaEngines} contentClass="tool-engine-list">
     {#each toolsStore.videoGenerateEdit.engines as engine (engine.id)}
-      <details class="tool-engine-card">
-        <summary>
-          <span>{mediaEngineLabel("video", engine.id)}</span>
-          <span class="status-badge" data-state={engine.enabled ? "ready" : "disconnected"}>{engine.enabled ? session.text.providerEnabled : session.text.providerDisabled}</span>
-        </summary>
-        <div class="tool-engine-body">
-          <div class="settings-row">
-            <strong>{session.text.providerEnabledLabel}</strong>
-            <IosSwitch checked={engine.enabled} ariaLabel={mediaEngineLabel("video", engine.id)} onCheckedChange={(checked) => { if (toolsStore.videoGenerateEdit) toolsStore.videoGenerateEdit = { ...toolsStore.videoGenerateEdit, engines: toolsStore.videoGenerateEdit.engines.map((item) => item.id === engine.id ? { ...item, enabled: checked } : item) }; markToolSettingsDirty("videoGenerate"); }} />
-          </div>
-          <div class="settings-form">
-            <label class="settings-field">
-              <span>{session.text.toolBaseUrl}</span>
-              <input bind:value={engine.baseUrl} autocomplete="off" spellcheck="false" oninput={() => markToolSettingsDirty("videoGenerate")} />
-            </label>
-            <label class="settings-field">
-              <span>{session.text.toolModel}</span>
-              <input bind:value={engine.model} autocomplete="off" spellcheck="false" oninput={() => markToolSettingsDirty("videoGenerate")} />
-            </label>
-            <label class="settings-field settings-field-wide">
-              <span>{session.text.toolApiKey}</span>
-              <div class="secret-input">
-                <input type={secretRevealed(`video:${engine.id}`) ? "text" : "password"} aria-label={session.text.toolApiKey} bind:value={engine.apiKey} placeholder={engine.hasApiKey ? session.text.channelSecretConfigured : ""} autocomplete="new-password" spellcheck="false" oninput={() => markToolSettingsDirty("videoGenerate")} />
-                <button class="secret-reveal" type="button" aria-label={session.text.toggleReveal} onclick={(event) => { event.preventDefault(); toggleRevealSecret(`video:${engine.id}`); }}>
-                  {#if secretRevealed(`video:${engine.id}`)}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}
-                </button>
-              </div>
-              {#if engine.hasApiKey}
-                <label class="inline-check">
-                  <input type="checkbox" bind:checked={engine.clearApiKey} onchange={() => markToolSettingsDirty("videoGenerate")} />
-                  {session.text.channelClearSecret}
-                </label>
-              {/if}
-            </label>
-          </div>
+      <ToolEngineCard
+        title={mediaEngineLabel("video", engine.id)}
+        enabled={engine.enabled}
+        ariaLabel={mediaEngineLabel("video", engine.id)}
+        onEnabledChange={(checked) => {
+          if (toolsStore.videoGenerateEdit) toolsStore.videoGenerateEdit = { ...toolsStore.videoGenerateEdit, engines: toolsStore.videoGenerateEdit.engines.map((item) => item.id === engine.id ? { ...item, enabled: checked } : item) };
+          markToolSettingsDirty("videoGenerate");
+        }}
+      >
+        <div class="settings-form">
+          <SettingsField label={session.text.toolBaseUrl}>
+            <input bind:value={engine.baseUrl} autocomplete="off" spellcheck="false" oninput={() => markToolSettingsDirty("videoGenerate")} />
+          </SettingsField>
+          <SettingsField label={session.text.toolModel}>
+            <input bind:value={engine.model} autocomplete="off" spellcheck="false" oninput={() => markToolSettingsDirty("videoGenerate")} />
+          </SettingsField>
+          <SettingsField label={session.text.toolApiKey} wide>
+            <SecretInput
+              ariaLabel={session.text.toolApiKey}
+              bind:value={engine.apiKey}
+              placeholder={engine.hasApiKey ? session.text.channelSecretConfigured : ""}
+              revealed={secretRevealed(`video:${engine.id}`)}
+              onToggleReveal={() => toggleRevealSecret(`video:${engine.id}`)}
+              onInput={() => markToolSettingsDirty("videoGenerate")}
+            />
+            {#if engine.hasApiKey}
+              <label class="inline-check">
+                <input type="checkbox" bind:checked={engine.clearApiKey} onchange={() => markToolSettingsDirty("videoGenerate")} />
+                {session.text.channelClearSecret}
+              </label>
+            {/if}
+          </SettingsField>
         </div>
-      </details>
+      </ToolEngineCard>
     {/each}
   </SettingGroup>
 
-  <SettingGroup title={session.text.toolTest} contentClass="tool-test-card">
-    <div class="settings-form">
-      <label class="settings-field">
-        <span>{session.text.videoTestEngine}</span>
-        <SelectControl value={toolsStore.videoTestEngine} ariaLabel={session.text.videoTestEngine} options={[{ value: "auto", label: session.text.mediaEngineAuto }, ...toolsStore.videoGenerateEdit.engines.map((engine) => ({ value: engine.id, label: mediaEngineLabel("video", engine.id) }))]} onChange={(value) => toolsStore.videoTestEngine = value} />
-      </label>
-      <label class="settings-field settings-field-wide">
-        <span>{session.text.toolPrompt}</span>
-        <input bind:value={toolsStore.videoTestPrompt} autocomplete="off" />
-      </label>
-    </div>
-    <div class="settings-row-actions tool-test-actions">
-      <button class="secondary-button" type="button" disabled={toolsStore.testBusy} onclick={() => void testToolSettings("videoGenerate")}>{toolsStore.testBusy ? session.text.loading : session.text.toolTest}</button>
-    </div>
-    {#if toolsStore.testResult}
-      <pre class:run-history-failed={!toolsStore.testResult.ok} class="tool-test-result">{JSON.stringify(toolsStore.testResult.result ?? toolsStore.testResult.error, null, 2)}</pre>
-    {/if}
-  </SettingGroup>
+  <ToolTestCard
+    title={session.text.toolTest}
+    busy={toolsStore.testBusy}
+    runLabel={session.text.toolTest}
+    busyLabel={session.text.loading}
+    result={toolsStore.testResult}
+    onRun={() => void testToolSettings("videoGenerate")}
+  >
+    <SettingsField label={session.text.videoTestEngine}>
+      <SelectControl value={toolsStore.videoTestEngine} ariaLabel={session.text.videoTestEngine} options={[{ value: "auto", label: session.text.mediaEngineAuto }, ...toolsStore.videoGenerateEdit.engines.map((engine) => ({ value: engine.id, label: mediaEngineLabel("video", engine.id) }))]} onChange={(value) => toolsStore.videoTestEngine = value} />
+    </SettingsField>
+    <SettingsField label={session.text.toolPrompt} wide>
+      <input bind:value={toolsStore.videoTestPrompt} autocomplete="off" />
+    </SettingsField>
+  </ToolTestCard>
 
   <SettingGroup title={session.text.mediaTasks}>
     {#if toolsStore.videoTasks.length === 0}
@@ -135,17 +134,17 @@
       {#each toolsStore.videoTasks as task (task.id)}
         <div class="settings-row media-task-row">
           <div class="media-task-summary">
-            <span class="status-badge" data-state={task.status === "completed" ? "ready" : task.status === "failed" ? "error" : "pending"}>{task.status === "completed" ? session.text.mediaTaskCompleted : task.status === "failed" ? session.text.mediaTaskFailed : session.text.mediaTaskProcessing}</span>
+            <StatusBadge state={task.status === "completed" ? "ready" : task.status === "failed" ? "error" : "pending"} label={task.status === "completed" ? session.text.mediaTaskCompleted : task.status === "failed" ? session.text.mediaTaskFailed : session.text.mediaTaskProcessing} />
             <span class="media-task-prompt" title={task.prompt}>{task.prompt}</span>
             <span class="media-task-meta">{mediaEngineLabel("video", task.engine)}{#if task.status === "processing"} · {task.progress ?? 0}%{/if} · {formatTimestamp(task.createdAt, session.locale)}</span>
           </div>
           <div class="settings-row-actions">
-            <button class="secondary-button" type="button" onclick={() => openMediaTaskDetail(task)}>{session.text.mediaTaskView}</button>
+            <button class="secondary-button compact-button" type="button" onclick={() => openMediaTaskDetail(task)}>{session.text.mediaTaskView}</button>
             {#if confirmingDelete === task.id}
-              <button class="secondary-button danger-action" type="button" disabled={toolsStore.mediaTaskBusy === task.id} onblur={disarmDeleteOnBlur} onclick={() => void removeMediaTask("video", task.id)}>{session.text.confirmDelete}</button>
-              <button class="secondary-button" type="button" onblur={disarmDeleteOnBlur} onclick={() => (confirmingDelete = "")}>{session.text.cancel}</button>
+              <button class="secondary-button compact-button danger-action" type="button" disabled={toolsStore.mediaTaskBusy === task.id} onblur={disarmDeleteOnBlur} onclick={() => void removeMediaTask("video", task.id)}>{session.text.confirmDelete}</button>
+              <button class="secondary-button compact-button" type="button" onblur={disarmDeleteOnBlur} onclick={() => (confirmingDelete = "")}>{session.text.cancel}</button>
             {:else}
-              <button class="row-icon-btn danger-action" type="button" title={session.text.mediaTaskDelete} aria-label={session.text.mediaTaskDelete} disabled={toolsStore.mediaTaskBusy === task.id} onclick={() => (confirmingDelete = task.id)}><Trash size={16} aria-hidden="true" /></button>
+              <button class="icon-button compact-button danger-action" type="button" title={session.text.mediaTaskDelete} aria-label={session.text.mediaTaskDelete} disabled={toolsStore.mediaTaskBusy === task.id} onclick={() => (confirmingDelete = task.id)}><Trash size={16} aria-hidden="true" /></button>
             {/if}
           </div>
         </div>
@@ -195,12 +194,12 @@
   {/if}
 {/if}
 
-{#if toolsStore.message}<p class="settings-action-message" aria-live="polite">{toolsStore.message}</p>{/if}
-{#if toolsStore.dirty.has("videoGenerate")}
-  <footer class="settings-footbar">
-    <span class="settings-footbar-label">{session.text.settingsUnsaved}</span>
-    <div class="settings-footbar-actions">
-      <button class="primary-button" type="button" disabled={toolsStore.saving} onclick={() => void saveToolSettings("videoGenerate")}>{toolsStore.saving ? session.text.onboardingProviderSaving : session.text.save}</button>
-    </div>
-  </footer>
-{/if}
+<ToolSettingsFooter
+  message={toolsStore.message}
+  dirty={toolsStore.dirty.has("videoGenerate")}
+  saving={toolsStore.saving}
+  unsavedLabel={session.text.settingsUnsaved}
+  saveLabel={session.text.save}
+  savingLabel={session.text.onboardingProviderSaving}
+  onSave={() => void saveToolSettings("videoGenerate")}
+/>

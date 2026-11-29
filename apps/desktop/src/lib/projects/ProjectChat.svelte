@@ -779,6 +779,7 @@
         pendingContributionKey: miniAppActionPendingKey,
         successfulContributionKey: miniAppActionSuccessKey,
         onOpenMiniApp: (appId) => requestMiniAppDeepLinkOpen(formatMiniAppDeepLink(appId)),
+        onOpenMiniAppLink: requestMiniAppDeepLinkOpen,
         onRunContribution: (action, transcriptMessage, selection) => void runMiniAppMessageAction(action, transcriptMessage, selection),
         onResolvePlan: (transcriptMessage, plan, decision, edits) => void resolvePlan(transcriptMessage, plan, decision, edits)
       } satisfies TranscriptMessageActions;

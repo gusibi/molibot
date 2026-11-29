@@ -25,6 +25,8 @@
     removeAgent,
     updateAgentFromTemplate
   } from "../stores/agents.svelte";
+  import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
+  import StatusBadge from "../components/ui/StatusBadge.svelte";
 
   let query = $state("");
   let status = $state<"all" | "enabled" | "disabled">("all");
@@ -113,7 +115,7 @@
             </p>
           </div>
           {#if template.updateAvailable}
-            <span class="status-badge" data-state="warning">{session.text.agentTemplateUpdateAvailable}</span>
+            <StatusBadge state="warning" label={session.text.agentTemplateUpdateAvailable} />
           {/if}
           <div class="settings-row-actions">
             {#if template.installed}
@@ -166,4 +168,4 @@
   </AlertDialog>
 {/if}
 
-{#if agentsStore.actionMessage}<p class="settings-action-message" aria-live="polite">{agentsStore.actionMessage}</p>{/if}
+{#if agentsStore.actionMessage}<SettingsActionMessage message={agentsStore.actionMessage} tone="success" />{/if}

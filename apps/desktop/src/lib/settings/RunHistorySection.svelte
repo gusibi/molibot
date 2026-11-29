@@ -1,9 +1,10 @@
 <script lang="ts">
-  import Refresh from "reicon-svelte/icons/Refresh";
   import Magnifier from "reicon-svelte/icons/Magnifier";
   import { untrack } from "svelte";
   import { formatDurationMs } from "../api";
   import EmptyState from "../components/ui/EmptyState.svelte";
+  import PaginationBar from "../components/ui/PaginationBar.svelte";
+  import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
   import StatusBadge from "../components/ui/StatusBadge.svelte";
@@ -45,9 +46,7 @@
 <div class="run-history-shell">
   <div class="run-history-toolbar">
     <p class="run-history-scope">{runHistoryStore.loaded ? session.text.runHistoryRecent.replace("{count}", String(counts.all)) : session.text.runHistoryTotal}</p>
-    <button class="icon-button" type="button" aria-label={session.text.runHistoryRefresh} title={session.text.runHistoryRefresh} disabled={pending || !session.serviceReady} onclick={refreshRunHistory}>
-      <Refresh size={16} aria-hidden="true" />
-    </button>
+    <RefreshButton label={session.text.runHistoryRefresh} loading={pending} disabled={!session.serviceReady} onclick={refreshRunHistory} />
   </div>
 
   <div class="run-history-stats" role="group" aria-label={session.text.runHistoryTotal}>
@@ -109,13 +108,19 @@
         </article>
       {/each}
     </div>
-    <div class="run-history-pagination">
-      <span>{session.text.runHistoryPage.replace("{page}", String(currentPage)).replace("{pages}", String(totalPages)).replace("{total}", String(filtered.length))}</span>
-      <div>
-        <SelectControl value={String(runHistoryStore.pageSize)} ariaLabel={session.text.runHistoryPageSize} options={[10, 20, 50, 100].map(value => ({ value: String(value), label: String(value) }))} onChange={value => { runHistoryStore.pageSize = Number(value); runHistoryStore.page = 1; }} />
-        <button class="secondary-button" type="button" disabled={currentPage <= 1} onclick={() => runHistoryStore.page = currentPage - 1}>{session.text.runHistoryPrevious}</button>
-        <button class="secondary-button" type="button" disabled={currentPage >= totalPages} onclick={() => runHistoryStore.page = currentPage + 1}>{session.text.runHistoryNext}</button>
-      </div>
-    </div>
+    <PaginationBar
+      class="run-history-pagination"
+      summary={session.text.runHistoryPage.replace("{page}", String(currentPage)).replace("{pages}", String(totalPages)).replace("{total}", String(filtered.length))}
+      page={currentPage}
+      {totalPages}
+      previousLabel={session.text.runHistoryPrevious}
+      nextLabel={session.text.runHistoryNext}
+      pageSize={runHistoryStore.pageSize}
+      pageSizeOptions={[10, 20, 50, 100]}
+      pageSizeLabel={session.text.runHistoryPageSize}
+      onPageSizeChange={(size) => { runHistoryStore.pageSize = size; runHistoryStore.page = 1; }}
+      onPrevious={() => (runHistoryStore.page = currentPage - 1)}
+      onNext={() => (runHistoryStore.page = currentPage + 1)}
+    />
   {/if}
 </div>

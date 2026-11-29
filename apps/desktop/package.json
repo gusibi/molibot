@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "pretest": "corepack pnpm exec tsx --test ../../src/lib/shared/agentNavigation.test.ts src/lib/chat/turnFiles.test.ts src/lib/chat/sessionPlanUi.test.ts src/lib/chat/composerInput.test.ts src/lib/chat/homeInbox.test.ts src/lib/chat/homePresence.test.ts src/lib/stores/appLogo.test.ts",
+    "pretest": "corepack pnpm exec tsx --test ../../src/lib/shared/agentNavigation.test.ts src/lib/chat/turnFiles.test.ts src/lib/chat/turnMiniAppCards.test.ts src/lib/chat/sessionPlanUi.test.ts src/lib/chat/composerInput.test.ts src/lib/chat/homeInbox.test.ts src/lib/chat/homePresence.test.ts src/lib/stores/appLogo.test.ts",
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",

@@ -12,7 +12,9 @@ export interface MemoryScope {
 export type MemoryLayer = "long_term" | "daily";
 export type MemorySearchMode = "keyword" | "recent" | "hybrid";
 export type MemoryDomain = "owner" | "project" | "agent_self" | "content";
-export type MemorySemanticType = "user_preference" | "user_fact" | "skill" | "event" | "task" | "world_knowledge";
+export type MemorySemanticType = "user_preference" | "user_fact" | "skill" | "event" | "task" | "world_knowledge" | "topic";
+export type MemoryNodeKind = "atomic" | "topic";
+export type MemoryVerificationStatus = "unverified" | "confirmed" | "disputed";
 export type MemoryNamespace = `owner:${string}` | `chat:${string}:${string}:${string}` | `project:${string}:${string}` | `agent:${string}` | `content:${string}`;
 export type MemoryState = "active" | "disputed" | "dormant" | "archived";
 export type MemoryMutableState = Exclude<MemoryState, "archived">;
@@ -50,7 +52,14 @@ export interface MemoryRecord {
   hasEmbedding?: boolean;
   channel: string;
   externalUserId: string;
+  title?: string;
   content: string;
+  detail?: string;
+  nodeKind?: MemoryNodeKind;
+  verificationStatus?: MemoryVerificationStatus;
+  evidenceSummary?: string;
+  links?: string[];
+  lastDreamedAt?: string;
   tags: string[];
   layer: MemoryLayer;
   namespace?: MemoryNamespace;
@@ -86,6 +95,12 @@ export interface MemoryRecord {
 
 export interface MemoryAddInput {
   content: string;
+  title?: string;
+  detail?: string;
+  nodeKind?: MemoryNodeKind;
+  verificationStatus?: MemoryVerificationStatus;
+  evidenceSummary?: string;
+  links?: string[];
   tags?: string[];
   layer?: MemoryLayer;
   sourceSessionId?: string;
@@ -136,6 +151,12 @@ export type MemoryCandidateEdit = Partial<Pick<MemoryCandidate, "namespace" | "d
 
 export interface MemoryUpdateInput {
   content?: string;
+  title?: string;
+  detail?: string;
+  verificationStatus?: MemoryVerificationStatus;
+  evidenceSummary?: string;
+  links?: string[];
+  lastDreamedAt?: string;
   tags?: string[];
   expiresAt?: string | null;
   pinned?: boolean;
@@ -244,6 +265,12 @@ export interface MemoryBackend {
   searchNamespaces?(namespaces: MemoryNamespace[], scope: MemoryScope, input: MemorySearchInput): Promise<MemoryRecord[]>;
   listProfileRecords?(namespaces: MemoryNamespace[], scope: MemoryScope, limit: number): Promise<MemoryRecord[]>;
   listMaintenanceRecords?(scope: MemoryScope, limit: number): Promise<MemoryRecord[]>;
+  readByPath?(scope: MemoryScope, path: string): Promise<MemoryRecord[]>;
+  dream?(
+    scope: MemoryScope,
+    options: Omit<import("#mory").DreamPassOptions, "userId"> & { namespaces?: MemoryNamespace[] },
+    deps: Omit<import("#mory").MoryDreamDeps, "storage" | "embedder" | "now">
+  ): Promise<import("#mory").DreamPassResult[]>;
   versions?(scope: MemoryScope, id: string): Promise<MemoryRecord[]>;
   configureEmbedder?(embedder?: (text: string) => Promise<number[]>, modelVersion?: string): void;
   backfillEmbeddings?(limit?: number): Promise<{ scannedCount: number; updatedCount: number; remainingCount: number }>;

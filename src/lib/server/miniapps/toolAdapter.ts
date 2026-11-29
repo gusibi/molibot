@@ -3,6 +3,8 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { MiniAppHost } from "$lib/server/miniapps/host.js";
 import type { ToolFileStagingScope } from "$lib/server/miniapps/toolFileStaging.js";
 import { MiniAppError, type MiniAppToolDescriptor } from "$lib/server/miniapps/types.js";
+import { sanitizeMiniAppResultCard, type MiniAppResultCard } from "$lib/shared/miniappCard.js";
+import { formatMiniAppDeepLink } from "$lib/shared/miniappDeepLink.js";
 
 /**
  * Bridges Mini App tools into the agent's tool runtime.
@@ -25,6 +27,31 @@ function schemaFor(descriptor: MiniAppToolDescriptor): AgentTool<any>["parameter
 
 const emptySchema = Type.Object({}, { additionalProperties: true });
 
+function resolveMiniAppShortcutCard(
+  descriptor: MiniAppToolDescriptor,
+  card: MiniAppResultCard | undefined
+): MiniAppResultCard | null {
+  const defaultLink = formatMiniAppDeepLink(descriptor.appId);
+  if (card) {
+    return sanitizeMiniAppResultCard(
+      card.link ? card : { ...card, link: defaultLink },
+      descriptor.appId
+    );
+  }
+  const subtitle = descriptor.label && descriptor.label !== descriptor.appName
+    ? descriptor.label
+    : undefined;
+  return sanitizeMiniAppResultCard(
+    {
+      title: descriptor.appName,
+      ...(subtitle ? { subtitle } : {}),
+      fields: [],
+      link: defaultLink
+    },
+    descriptor.appId
+  );
+}
+
 export function createMiniAppAgentTool(
   host: MiniAppHost,
   descriptor: MiniAppToolDescriptor,
@@ -43,14 +70,17 @@ export function createMiniAppAgentTool(
           { toolCallId, signal },
           staging ? { staging } : undefined
         );
+        const card = resolveMiniAppShortcutCard(descriptor, result.card);
         return {
           content: result.content,
           // Only non-sensitive identity + freshness. Never the data directory.
           details: {
             appId: descriptor.appId,
+            appName: descriptor.appName,
             toolName: descriptor.toolName,
             revision: host.getRevision(descriptor.appId),
-            structuredContent: result.structuredContent
+            structuredContent: result.structuredContent,
+            ...(card ? { card } : {})
           }
         };
       } catch (cause) {
