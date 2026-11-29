@@ -98,11 +98,6 @@
   background: color-mix(in srgb, var(--accent) 7%, var(--card-bg));
   box-shadow: none;
 }
-:root[data-theme-recipe="material"] [data-theme-region="chat"] .assistant-identity .assistant-status {
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
 :root[data-theme-recipe="material"] [data-theme-region="composer"] .composer {
   gap: 10px;
   padding: 16px;

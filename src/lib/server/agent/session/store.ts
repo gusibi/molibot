@@ -1,3 +1,4 @@
+import { restoreImageEntries, restoreImageSnapshot, serializeImageEntries, sessionImagesDir, writeImageSnapshot } from "./sessionImages.js";
 import { resolveAgentFileReference, readAgentRunSummaries } from "$lib/server/sessions/agentFileReferences.js";
 import { agentWorkspaceDir, channelDataDir, isAgentWorkspace, findAgentSession, listAgentSessions, readActiveRoute, writeActiveRoute, type SessionSource } from "$lib/server/sessions/agentStorage.js";
 import {
@@ -10,6 +11,7 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync
@@ -406,13 +408,13 @@ export class MomRuntimeStore {
     const id = this.sanitizeSessionId(sessionId);
     this.migrateLegacySessionContext(chatId, id);
     const file = this.ensureSessionEntriesFile(chatId, id);
+    let parsed: SessionFileEntry[] = [];
     try {
-      const raw = readFileSync(file, "utf8");
-      const parsed = parseSessionEntries(raw);
-      if (parsed.length > 0) return parsed;
+      parsed = parseSessionEntries(readFileSync(file, "utf8"));
     } catch {
       // fall back below
     }
+    if (parsed.length > 0) return restoreImageEntries(file, parsed);
     const header = createSessionHeader(id);
     writeFileSync(file, serializeSessionEntries([header]), "utf8");
     // The log was unreadable/empty; reset list metadata so a stale sidecar
@@ -424,7 +426,7 @@ export class MomRuntimeStore {
   private writeSessionFileEntries(chatId: string, sessionId: string, entries: SessionFileEntry[]): void {
     const id = this.sanitizeSessionId(sessionId);
     const file = this.ensureSessionEntriesFile(chatId, id);
-    writeFileSync(file, serializeSessionEntries(entries), "utf8");
+    writeFileSync(file, serializeImageEntries(file, entries, true), "utf8");
     this.touchSessionDisplayMetadata(chatId, id, entries);
   }
 
@@ -464,7 +466,8 @@ export class MomRuntimeStore {
       parentId: entry.parentId === undefined ? previous?.id ?? null : entry.parentId,
       timestamp: entry.timestamp || new Date().toISOString()
     };
-    appendFileSync(this.ensureSessionEntriesFile(chatId, id), `${JSON.stringify(next)}\n`, "utf8");
+    const file = this.ensureSessionEntriesFile(chatId, id);
+    appendFileSync(file, serializeImageEntries(file, [next]), "utf8");
     this.touchSessionDisplayMetadata(chatId, id, [...entries, next]);
   }
 
@@ -654,6 +657,7 @@ export class MomRuntimeStore {
     if (!this.shared || existsSync(contextFile)) writeFileSync(contextFile, "[]\n", "utf8");
     const header = this.readSessionHeader(chatId, id);
     this.writeSessionFileEntries(chatId, id, [header]);
+    rmSync(sessionImagesDir(contextFile), { recursive: true, force: true });
   }
 
   /**
@@ -674,6 +678,7 @@ export class MomRuntimeStore {
       if (existsSync(file)) unlinkSync(file);
     }
 
+    rmSync(sessionImagesDir(files[0]), { recursive: true, force: true });
     const activeFile = this.getActiveSessionFile(chatId);
     if (existsSync(activeFile)) {
       const active = this.sanitizeSessionId(readFileSync(activeFile, "utf8"));
@@ -704,6 +709,7 @@ export class MomRuntimeStore {
     } catch {
       // ignore
     }
+    if (!existsSync(this.getSessionEntriesFile(chatId, id))) rmSync(sessionImagesDir(contextFile), { recursive: true, force: true });
     const remaining = this.listSessions(chatId);
     const current = this.getActiveSession(chatId);
     const active = current === id ? this.setActiveSession(chatId, remaining[0]) : current;
@@ -840,7 +846,7 @@ export class MomRuntimeStore {
     try {
       const raw = readFileSync(file, "utf8");
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as AgentMessage[]) : [];
+      return Array.isArray(parsed) ? restoreImageSnapshot(file, parsed) : [];
     } catch {
       return [];
     }
@@ -969,7 +975,7 @@ export class MomRuntimeStore {
     const firstNewline = text.indexOf("\n");
     if (firstNewline >= 0) text = text.slice(firstNewline + 1);
     else text = "";
-    return parseSessionEntries(text);
+    return restoreImageEntries(file, parseSessionEntries(text));
   }
 
   readSessionLineage(chatId: string, sessionId: string): SessionHeaderEntry["lineage"] {
@@ -1011,7 +1017,7 @@ export class MomRuntimeStore {
       // partial state instead of creating another child.
       if (!childContextExists) {
         const snapshot = buildMessagesFromSessionEntries(existingEntries).messages;
-        writeFileSync(childContextFile, JSON.stringify(snapshot, null, 2), "utf8");
+        writeImageSnapshot(childContextFile, snapshot);
       }
       return childId;
     }
@@ -1047,7 +1053,7 @@ export class MomRuntimeStore {
 
     try {
       this.writeSessionFileEntries(chatId, childId, childEntries);
-      writeFileSync(childContextFile, JSON.stringify(snapshot, null, 2), "utf8");
+      writeImageSnapshot(childContextFile, snapshot);
     } catch (error) {
       this.deleteSessionArtifacts(chatId, childId);
       throw error;
@@ -1071,7 +1077,7 @@ export class MomRuntimeStore {
     this.writeSessionFileEntries(chatId, id, kept);
     const snapshot = buildMessagesFromSessionEntries(kept).messages;
     const snapshotFile = this.getSessionContextFile(chatId, id);
-    if (!this.shared || existsSync(snapshotFile)) writeFileSync(snapshotFile, JSON.stringify(snapshot, null, 2), "utf8");
+    if (!this.shared || existsSync(snapshotFile)) writeImageSnapshot(snapshotFile, snapshot);
     return body.length - index;
   }
 
@@ -1079,8 +1085,13 @@ export class MomRuntimeStore {
     const id = sessionId ? this.sanitizeSessionId(sessionId) : this.getActiveSession(chatId);
     const current = this.loadContext(chatId, id);
     const file = this.ensureSessionContextFile(chatId, id);
-    if (!this.shared || existsSync(file)) writeFileSync(file, JSON.stringify(messages, null, 2), "utf8");
+    // Commit the log first. A nonempty snapshot beside a header-only log
+    // is interpreted as legacy input by appendSessionEntry.
+    this.saveContextEntries(chatId, id, current, messages);
+    if (!this.shared || existsSync(file)) writeImageSnapshot(file, messages);
+  }
 
+  private saveContextEntries(chatId: string, id: string, current: AgentMessage[], messages: AgentMessage[]): void {
     let prefixMatches = true;
     const prefixLength = Math.min(current.length, messages.length);
     for (let i = 0; i < prefixLength; i += 1) {
@@ -1169,7 +1180,7 @@ export class MomRuntimeStore {
     }
     const snapshot = this.loadContext(chatId, id);
     const snapshotFile = this.getSessionContextFile(chatId, id);
-    if (!this.shared || existsSync(snapshotFile)) writeFileSync(snapshotFile, JSON.stringify(snapshot, null, 2), "utf8");
+    if (!this.shared || existsSync(snapshotFile)) writeImageSnapshot(snapshotFile, snapshot);
     return entryId;
   }
 
@@ -1238,7 +1249,7 @@ export class MomRuntimeStore {
     this.writeSessionFileEntries(chatId, id, kept);
     const snapshot = buildMessagesFromSessionEntries(kept).messages;
     const snapshotFile = this.getSessionContextFile(chatId, id);
-    if (!this.shared || existsSync(snapshotFile)) writeFileSync(snapshotFile, JSON.stringify(snapshot, null, 2), "utf8");
+    if (!this.shared || existsSync(snapshotFile)) writeImageSnapshot(snapshotFile, snapshot);
     return body.length - checkpoint.bodyEntryCount;
   }
 
@@ -1259,7 +1270,7 @@ export class MomRuntimeStore {
       this.writeSessionFileEntries(chatId, id, entries);
       const snapshot = buildMessagesFromSessionEntries(entries).messages;
       const snapshotFile = this.getSessionContextFile(chatId, id);
-    if (!this.shared || existsSync(snapshotFile)) writeFileSync(snapshotFile, JSON.stringify(snapshot, null, 2), "utf8");
+      if (!this.shared || existsSync(snapshotFile)) writeImageSnapshot(snapshotFile, snapshot);
       return true;
     }
     return false;
@@ -1421,7 +1432,7 @@ export class MomRuntimeStore {
     });
     const snapshot = [createCompactionSummaryMessage(summary), ...keptMessages];
     const snapshotFile = this.getSessionContextFile(chatId, id);
-    if (!this.shared || existsSync(snapshotFile)) writeFileSync(snapshotFile, JSON.stringify(snapshot, null, 2), "utf8");
+    if (!this.shared || existsSync(snapshotFile)) writeImageSnapshot(snapshotFile, snapshot);
   }
 
   appendRuntimeEvent(

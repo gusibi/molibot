@@ -416,7 +416,7 @@
 {#snippet roomComposer()}
   {#if view}
     <input type="file" multiple hidden bind:this={fileInput} onchange={() => { addFiles(Array.from(fileInput.files ?? [])); fileInput.value = ""; }} />
-    <ChatInputArea floating={!showHome} {mentionSuggestions} {copy} {locale} {endpoint} projectId={view.room.projectId ?? ""} bind:value={input}
+    <ChatInputArea {mentionSuggestions} {copy} {locale} {endpoint} projectId={view.room.projectId ?? ""} bind:value={input}
       pendingFiles={files} {pendingAudioUrls} {inferAttachmentKind} {recording} {recordingSeconds} {recordingError}
       {onToggleRecording} {onFinishRecording} {onDismissRecordingError} {onOpenSettings}
       modelOptions={roomModelOptions} activeModelKey={modelKey} {activeModelLabel}
@@ -433,9 +433,9 @@
       onPasteFiles={addFiles} onPickFiles={() => fileInput?.click()} onRemoveFile={index => files = files.filter((_, i) => i !== index)}
       onRemoveQueued={() => {}} {error} onDismissError={() => error = ""}>
       <svelte:fragment slot="mention">
-        <BotMention mode="select" bots={participants.map(agent => ({id: agent.id, name: agent.name, subtitle: agent.description}))}
+        <BotMention bots={participants.map(agent => ({id: agent.id, name: agent.name, subtitle: agent.description}))}
           selectedId={recipients[0] ?? view.room.primaryAgentId} onSelect={id => targets = [id]}
-          labels={{chooseHint: words.primary, lockedHint: words.primary}} />
+          labels={{chooseHint: words.primary}} />
       </svelte:fragment>
       {#if recipients.length > 1}<div class="composer-edit-banner" title={words.limits}><span>{recipients.map(id => agents.find(a => a.id === id)?.name ?? id).join(" · ")} · {words.discussion}</span></div>{/if}
       {#if reply}<div class="composer-edit-banner"><span class="room-quote">{reply.content.slice(0, 160)}</span><Button class="secondary-button" onclick={() => replyToId = ""}>{words.cancelReply}</Button></div>{/if}

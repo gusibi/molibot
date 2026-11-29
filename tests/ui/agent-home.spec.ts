@@ -294,7 +294,7 @@ test('an external source opens by Session id even when the trace channel was web
 
   await openChat(page);
   await page.getByRole('region', { name: /Updates|待处理与新成果/ }).getByRole('button', { name: 'External source task', exact: true }).click();
-  await expect(page.locator('.chat-header')).toContainText('External source title');
+  await expect(page.locator('.chat-session-head')).toContainText('External source title');
   await expect.poll(async () => {
     const response = await page.request.get(`${instance.endpoint}/api/desktop/notifications?status=read`);
     const { notifications } = await response.json();
@@ -309,7 +309,7 @@ test('a waiting row opens its own session instead of the history list @agent-hom
 
   await page.getByTestId('handover-pending-card').getByText('Handover approval', { exact: true }).click();
   await expect(page.locator('.agent-home')).toHaveCount(0);
-  await expect(page.locator('.chat-header')).toContainText('Handover seed');
+  await expect(page.locator('.chat-session-head')).toContainText('Handover seed');
   await expect(composer(page)).toBeVisible();
 });
 
@@ -391,7 +391,9 @@ test('the work home reads as one composed workspace across sizes and themes @age
   await expect(page.locator('html')).toHaveAttribute('data-resolved-appearance', 'dark');
   await testInfo.attach('craft-dark-wide', { body: await page.screenshot(), contentType: 'image/png' });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.window-header .chat-title-block')).toBeHidden();
+  // The identity row is part of the card now, so narrow mode keeps it (the
+  // control cluster lives in its own band above the card and never overlaps).
+  await expect(page.locator('.chat-session-head')).toBeVisible();
   const headerButtonsFit = await page.locator('.window-header').getByRole('button').evaluateAll(nodes => nodes.every(node => {
     const bounds = node.getBoundingClientRect();
     return bounds.left >= 0 && bounds.right <= innerWidth + 1;

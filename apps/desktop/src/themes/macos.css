@@ -93,20 +93,41 @@
   --code-bg: #000000;
   --code-text: #ededed;
 
-  --syntax-code-bg: #0d1117;
-  --syntax-code-gutter: #161b22;
-  --syntax-code-border: #30363d;
-  --syntax-code-fg: #e6edf3;
-  --syntax-code-keyword: #ff7b72;
-  --syntax-code-string: #a5d6ff;
-  --syntax-code-title: #d2a8ff;
-  --syntax-code-number: #79c0ff;
-  --syntax-code-comment: #8b949e;
-  --syntax-code-variable: #ffa657;
-  --syntax-code-attr: #7ee787;
-  --syntax-code-built-in: #d2a8ff;
+  /* Syntax palette: Atom One Dark. Balanced slate-charcoal canvas with warm
+     amber, sage green, coral and soft violet roles — every token clears 4.5:1
+     contrast on #282c34 without harsh electric blue. */
+  --syntax-code-bg: #282c34;
+  --syntax-code-gutter: #21252b;
+  --syntax-code-border: rgb(255 255 255 / 7%);
+  --syntax-code-fg: #abb2bf;
+  --syntax-code-keyword: #c678dd;
+  --syntax-code-string: #98c379;
+  --syntax-code-title: #61afef;
+  --syntax-code-number: #d19a66;
+  --syntax-code-comment: #7f848e;
+  --syntax-code-variable: #e06c75;
+  --syntax-code-attr: #e5c07b;
+  --syntax-code-built-in: #56b6c2;
 
   --wallpaper: var(--mac-window-background); --panel-blur: none;
+}
+
+/* Light appearance pairs with Atom One Light: quiet tinted surface with an
+   ultra-hairline edge, crisp charcoal ink and restrained orchid, sage, ochre
+   and coral roles, every token clearing ≥ 4.7:1 against #f5f5f7. */
+:root[data-theme-family="macos"][data-resolved-appearance="light"] {
+  --syntax-code-bg: #f5f5f7;
+  --syntax-code-gutter: #eceef1;
+  --syntax-code-border: rgb(0 0 0 / 6%);
+  --syntax-code-fg: #383a42;
+  --syntax-code-keyword: #a626a4;
+  --syntax-code-string: #407d3f;
+  --syntax-code-title: #3b6ea5;
+  --syntax-code-number: #986801;
+  --syntax-code-comment: #767a84;
+  --syntax-code-variable: #c94035;
+  --syntax-code-attr: #a65e00;
+  --syntax-code-built-in: #2a7b88;
 }
 
 
@@ -168,9 +189,9 @@
     --chart-purple: #db34f2; --chart-orange: #ff9230; --chart-red: #ff4245; --chart-indigo: #5e5ce6;
     --chart-track: rgba(255,255,255,0.10); --chart-grid: rgba(255,255,255,0.08);
     --code-bg: #000000; --code-text: #ededed;
-    --syntax-code-bg: #0d1117; --syntax-code-gutter: #161b22; --syntax-code-border: #30363d; --syntax-code-fg: #e6edf3;
-    --syntax-code-keyword: #ff7b72; --syntax-code-string: #a5d6ff; --syntax-code-title: #d2a8ff; --syntax-code-number: #79c0ff;
-    --syntax-code-comment: #8b949e; --syntax-code-variable: #ffa657; --syntax-code-attr: #7ee787; --syntax-code-built-in: #d2a8ff;
+    --syntax-code-bg: #282c34; --syntax-code-gutter: #21252b; --syntax-code-border: rgb(255 255 255 / 7%); --syntax-code-fg: #abb2bf;
+    --syntax-code-keyword: #c678dd; --syntax-code-string: #98c379; --syntax-code-title: #61afef; --syntax-code-number: #d19a66;
+    --syntax-code-comment: #7f848e; --syntax-code-variable: #e06c75; --syntax-code-attr: #e5c07b; --syntax-code-built-in: #56b6c2;
     --wallpaper: var(--mac-window-background); --panel-blur: none;
   }
 }
@@ -222,12 +243,8 @@
    styles.css. Structure (stage, greeting, notes, stamps) is shared. */
 :root[data-theme-family="macos"] {
   --desk-paper: #fffdf9;
-  --desk-note-bg: #fff1d9;
   --desk-note-corner: 2px;
-  --desk-note-text: var(--label-primary);
-  --desk-note-border: color-mix(in srgb, var(--label-primary) 16%, var(--desk-note-bg));
-  --desk-note-fold: color-mix(in srgb, var(--label-primary) 13%, var(--desk-note-bg));
-  --desk-cloth: rgb(255 232 196 / 18%);
+  --desk-cloth: color-mix(in srgb, #ffe8c4 18%, var(--header-bg));
   --desk-edge: rgb(255 255 255 / 60%);
   --desk-shadow: 0 1px 2px rgb(60 42 12 / 6%), 0 10px 30px -18px rgb(60 42 12 / 34%);
   --desk-lamp: rgb(255 203 126 / 40%);
@@ -238,8 +255,7 @@
 
 :root[data-theme-family="macos"][data-resolved-appearance="dark"] {
   --desk-paper: #2a2722;
-  --desk-note-bg: #352c21;
-  --desk-cloth: rgb(255 170 90 / 5%);
+  --desk-cloth: color-mix(in srgb, #ffaa5a 5%, var(--header-bg));
   --desk-edge: rgb(255 255 255 / 4%);
   --desk-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px -18px rgb(0 0 0 / 70%);
   --desk-lamp: rgb(255 160 70 / 22%);

@@ -4,6 +4,7 @@
   import DirectoryToolbar from "../components/ui/DirectoryToolbar.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
   import SharedAgentRulesSection from "./SharedAgentRulesSection.svelte";
+  import BuiltInSubagentsSection from "./BuiltInSubagentsSection.svelte";
   import AgentAvatar from "../components/ui/AgentAvatar.svelte";
   import Button from "../components/ui/Button.svelte";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
@@ -144,6 +145,7 @@
     </SettingGroup>
     </details>
   {/if}
+  <BuiltInSubagentsSection />
   </div>
 {/if}
 

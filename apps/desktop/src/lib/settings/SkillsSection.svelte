@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkillDraftsSection from "./SkillDraftsSection.svelte";
   import AngleDown from "reicon-svelte/icons/AngleDown";
   import { onDestroy } from "svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
@@ -58,6 +59,7 @@
   {#if skillsStore.saved}<p class="settings-action-message" aria-live="polite">{session.text.skillsSearchSaved}</p>{/if}
 {/if}
 
+{#if session.serviceReady}<SkillDraftsSection />{/if}
 {#if skillsSearchDirty}
   <footer class="settings-footbar">
     <span class="settings-footbar-label">{session.text.settingsUnsaved}</span>

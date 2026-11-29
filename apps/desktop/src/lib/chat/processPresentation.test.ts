@@ -24,6 +24,15 @@ test("App recovery progress is localized without exposing provider diagnostics",
   assert.equal(processPresentation(blocks, translator("en")).status, "Model connection interrupted; retrying in 5s · 3/10");
   assert.equal(processPresentation(blocks, translator("zh-CN")).status, "模型连接中断，5 秒后重试 · 3/10");
   assert.doesNotMatch(JSON.stringify(processPresentation(blocks, translator("en"))), /RAW_ENDPOINT|server fallback/);
+  // The transcript entry names a recovery itself; every other live phase is
+  // narrated once, by the pinned run-status row.
+  assert.equal(processPresentation(blocks, translator("en")).retrying, true);
+});
+
+test("routine phases are not flagged as a recovery", () => {
+  const blocks: TranscriptProcessBlock[] = [{ id: "tools", kind: "activities", activities: [{ key: "read", kind: "tool", tool: "read", label: "login.ts", state: "running" }] }];
+  assert.equal(processPresentation(blocks, translator("en")).retrying, false);
+  assert.equal(processPresentation([], translator("en")).retrying, false);
 });
 
 test("missing commentary gets a localized honest status and ignores terminal tools", () => {

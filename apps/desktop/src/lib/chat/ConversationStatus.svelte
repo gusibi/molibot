@@ -18,7 +18,7 @@
   <div class="conversation-system-status-line">
     <span>
       {#if deskExpression}
-        <img class="assistant-avatar desk-turn-avatar" data-desk-expression={deskExpression} src={momoExpressionSrc(deskExpression)} alt="" width="28" height="28" />
+        <img class="assistant-avatar desk-turn-avatar" data-desk-expression={deskExpression} src={momoExpressionSrc(deskExpression)} alt="" width="24" height="24" />
       {:else}
         <Icon size={14} aria-hidden="true" />
       {/if}

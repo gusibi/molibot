@@ -42,7 +42,6 @@
     type DesktopHandover,
     type DesktopHandoverPending,
     type DesktopHomeNotification,
-    type DesktopMessageAttachment,
     type DesktopMemoryFeedbackValue,
     type DesktopMemoryTraceResponse,
     type DesktopProfileSummary,
@@ -154,6 +153,7 @@
   import ChatWorkspacePane from "./lib/chat/ChatWorkspacePane.svelte";
   import Refresh from "reicon-svelte/icons/Refresh";
   import ChatHeader from "./lib/chat/ChatHeader.svelte";
+  import ChatSessionHead from "./lib/chat/ChatSessionHead.svelte";
   import AgentSettingsPage from "./lib/settings/AgentSettingsPage.svelte";
   import { appLogo } from "./lib/stores/appLogo.svelte";
   import { deleteConversationSelection } from "./lib/chat/deleteConversationSelection";
@@ -164,7 +164,8 @@
   import Bell from "./lib/icons/duotone/components/Bell.svelte";
   import Library from "reicon-svelte/icons/Library";
   import History from "reicon-svelte/icons/History";
-  import ContextWindowPanel from "./lib/chat/ContextWindowPanel.svelte";
+  import Gauge from "reicon-svelte/icons/Gauge";
+  import ConversationStatsPage from "./lib/chat/ConversationStatsPage.svelte";
   import AgentHome from "./lib/chat/AgentHome.svelte";
   import { windowHeader } from "./lib/chat/windowHeader";
   import { handoverApprovalAction } from "./lib/chat/handoverApproval";
@@ -181,6 +182,7 @@
   } from "./lib/chat/transcript";
   import ApprovalCard from "./lib/chat/ApprovalCard.svelte";
   import ChatInputArea from "./lib/chat/ChatInputArea.svelte";
+  import { inferAttachmentKind, textFromPastedAttachment } from "./lib/chat/composerAttachments";
   import ChatMessagesPane from "./lib/chat/ChatMessagesPane.svelte";
   import ConversationPromptNavigator from "./lib/chat/ConversationPromptNavigator.svelte";
   import { PROMPT_NAVIGATOR_MIN_TURNS } from "./lib/chat/conversationNavigation";
@@ -222,7 +224,6 @@
   import type { ChannelDescriptor } from "./lib/chat/ChannelAccordion.svelte";
   import ConversationBrowserDialog from "./lib/chat/ConversationBrowserDialog.svelte";
   import { checkForUpdates, initUpdater } from "./lib/stores/updater.svelte";
-  import BotMention from "./lib/chat/BotMention.svelte";
   import { ExternalTranscriptLoader } from "./lib/chat/externalTranscriptLoader";
   import { ChatSessionStore } from "./lib/chat/chatSessionStore.svelte";
   import { projectChatStore } from "./lib/projects/projectChatStore.svelte";
@@ -380,6 +381,7 @@
   // switch (plan §10.1).
   let messageInput = "";
   let pendingFiles: File[] = [];
+  let requestBodyLimitBytes: number | null | undefined;
   let fileInput: HTMLInputElement;
   let chatInputArea: ChatInputArea;
   let thinkingLevel: DesktopThinkingSelection = "medium";
@@ -1523,6 +1525,12 @@
   }
 
   let searchOpen = false;
+  /**
+   * The conversation's second "type": the header gauge swaps the transcript
+   * for the statistics page and back, like a tab, without leaving the session.
+   */
+  let statsOpen = false;
+  let statsSessionKey = "";
   let commandOpen = false;
   let commandElement: HTMLElement | null = null;
   let commandInputElement: HTMLInputElement | null = null;
@@ -1534,7 +1542,7 @@
     locale: "en",
     runtime: "browser",
     workspace: "chat",
-    service: { restartAvailable: false, webAvailable: false },
+    service: { restartAvailable: false },
   };
   let commandSnapshot: CommandSnapshot[] = [];
   let commandUsage: CommandUsage = [];
@@ -1777,6 +1785,7 @@
     workspacePane = "chat";
     clearInspector();
     searchOpen = false;
+    statsOpen = false;
   }
   let historyTrigger: HTMLElement | null = null;
   let historyDrawerOpen = false;
@@ -1809,6 +1818,7 @@
     agentFilesActive = true;
     clearInspector();
     searchOpen = false;
+    statsOpen = false;
   }
 
   type NotificationsReturnState = {
@@ -1848,6 +1858,7 @@
     agentNotificationsActive = true;
     clearInspector();
     searchOpen = false;
+    statsOpen = false;
     void refreshUnreadNotifications(true);
   }
 
@@ -2059,6 +2070,11 @@
     contextSessionMessages,
     resolveModelContextWindow(modelOptions, activeModelKey),
   );
+  // Rounds, not model calls: one sent message is one round however many
+  // requests the runtime needed to answer it.
+  $: sessionTurnCount = contextSessionMessages.filter(
+    (message) => message.role === "user",
+  ).length;
   // Session-cumulative usage section: server-summed, entry-scoped, null while
   // the draft/new-conversation pane has no session to attribute usage to.
   // External mirrors have no ledger row of their own — stay empty, never show
@@ -2207,17 +2223,6 @@
   $: modelSelectionHydrating = Boolean(
     activeSessionId && modelHydratingSessionId === activeSessionId,
   );
-  $: botOptions = onboardingAgents
-    .filter(
-      (agent) =>
-        agent.enabled &&
-        (agent.id === defaultAgentId || agent.visible !== false),
-    )
-    .map((agent) => ({
-      id: agent.id,
-      name: agent.name,
-      subtitle: agent.description,
-    }));
   // Per-session model: when the active web session changes, show its model
   // (persisted override → Agent default → global default) and hydrate the override cache once.
   // Gated on loaded options so the selector reflects a valid key.
@@ -2289,6 +2294,16 @@
     viewMode === "external"
       ? Boolean(activeExternalSessionId)
       : !draftMode && Boolean(activeSessionId);
+  // The statistics page belongs to one conversation. Switching session, agent
+  // profile or channel drops back to the transcript instead of leaving the
+  // previous conversation's numbers under the new title.
+  $: {
+    const statsKey = `${viewMode}:${contextProfileId}:${contextSessionId}`;
+    if (statsKey !== statsSessionKey) {
+      statsSessionKey = statsKey;
+      statsOpen = false;
+    }
+  }
   $: activeHeaderChannel =
     viewMode === "external"
       ? activeExternalChannel
@@ -2323,6 +2338,8 @@
   $: activeExternalAgentId = activeExternalSessionItem?.agentId ?? "";
   $: headerAgentId =
     viewMode === "external" ? activeExternalAgentId : selectedAgentId;
+  $: headerAgentAvatar =
+    onboardingAgents.find((agent) => agent.id === headerAgentId)?.avatar ?? "";
   $: activeExternalAgentName = activeExternalAgentId
     ? (agentNameById.get(activeExternalAgentId) ?? activeExternalAgentId)
     : copy.agentUnassignedName;
@@ -2778,6 +2795,7 @@
         onboardingChannels = summarizeOnboardingChannels(nextChannels);
       }
       if (nextRuntimeEnv) {
+        requestBodyLimitBytes = nextRuntimeEnv.requestBodyLimitBytes;
         onboardingDiagnostics = summarizeOnboardingDiagnostics(
           nextRuntimeEnv,
           true,
@@ -2801,6 +2819,7 @@
   async function connect(endpoint: string): Promise<void> {
     const generation = ++connectionGeneration;
     connectedEndpoint = endpoint;
+    requestBodyLimitBytes = undefined;
     connectionReady = false;
     initialNavigationPending = false;
     loading = true;
@@ -2853,6 +2872,7 @@
         );
       channelSummary = nextChannels;
       onboardingChannels = summarizeOnboardingChannels(nextChannels);
+      requestBodyLimitBytes = nextRuntimeEnv?.requestBodyLimitBytes;
       onboardingDiagnostics = summarizeOnboardingDiagnostics(
         nextRuntimeEnv,
         true,
@@ -3558,6 +3578,10 @@
     openAgentChat(defaultAgentId);
   }
 
+  export function openWorkspace(pane: Exclude<ChatWorkspacePaneName, "chat">): void {
+    openWorkspacePane(pane);
+  }
+
   function openSession(item: DesktopConversationItem): void {
     notificationsReturnState = null;
     closeAgentSettings();
@@ -4241,16 +4265,6 @@
       file.mediaType === "video"
     );
   }
-  function inferAttachmentKind(
-    file: File,
-  ): DesktopMessageAttachment["mediaType"] {
-    const type = file.type.toLowerCase();
-    if (type.startsWith("image/")) return "image";
-    if (type.startsWith("audio/")) return "audio";
-    if (type.startsWith("video/")) return "video";
-    return "file";
-  }
-
   function onFilesPicked(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
     const picked = Array.from(input.files ?? []).filter(
@@ -4495,7 +4509,7 @@
   async function sendMessage(): Promise<void> {
     if (modelSelectionHydrating) return;
     const text = messageInput;
-    const submittedKey =
+    let submittedKey =
       draftMode && draftAgentId
         ? agentDraftKey(draftAgentId)
         : composerDraftKey(activeSessionId, activeProfileId);
@@ -4544,8 +4558,13 @@
       messageInput = "";
       pendingFiles = [];
     }
+    const message = !text.trim() && files.some((file) => textFromPastedAttachment(file) !== undefined)
+      ? copy.readPastedText
+      : text;
     try {
-      await chatStore.send(text, files);
+      await chatStore.send(message, files, (draftKey) => {
+        submittedKey = draftKey;
+      });
     } catch (cause) {
       if (
         (draftMode && draftAgentId
@@ -5071,7 +5090,6 @@
   async function executeCommand(id: CommandId): Promise<void> {
     switch (id) {
       case "app.open-chat":
-      case "app.open-web":
       case "app.quit":
         await invoke("execute_native_command", { id });
         return;
@@ -5086,6 +5104,9 @@
         return;
       case "workspace.skills":
         openWorkspacePane("skills");
+        return;
+      case "workspace.memory":
+        openWorkspacePane("memory");
         return;
       case "workspace.agents":
         openWorkspacePane("agents");
@@ -5123,7 +5144,6 @@
     workspace: projectPaneActive ? "project" : workspacePane,
     service: {
       restartAvailable: serviceOwnership === "managed",
-      webAvailable: Boolean(serviceEndpoint),
     },
   };
   $: commandSnapshot = commandSystem.snapshot(commandContext);
@@ -5774,7 +5794,6 @@
   <ChatInputArea
     bind:this={chatInputArea}
     bind:value={messageInput}
-    floating={!draftMode}
     thinkingLevel={clampedThinkingLevel}
     autoAvailable={globalAutoAvailable}
     {thinkingLevelOptions}
@@ -5783,6 +5802,7 @@
     {locale}
     contextUsage={composerContextUsage}
     {sessionUsage}
+    turnCount={sessionTurnCount}
     {sending}
     {streamingText}
     {streamingThinking}
@@ -5811,6 +5831,10 @@
     {recordingError}
     {queuedMessages}
     {pendingFiles}
+    attachLongPastes
+    enhanceDraftEditor
+    editorKey={activeDraftKey}
+    {requestBodyLimitBytes}
     {pendingAudioUrls}
     {recording}
     {recordingSeconds}
@@ -5847,19 +5871,6 @@
     {permissionModeSource}
     onChangePermissionMode={changePermissionMode}
   >
-    <svelte:fragment slot="mention">
-      {#if !draftMode && onboardingAgents.length > 0 && activeSessionId}
-        <!-- Sessions keep a read-only bot badge; agent switching lives in the
-               sidebar, so the composer no longer duplicates it on agent homes. -->
-        <BotMention
-          mode="locked"
-          bots={botOptions}
-          selectedId={selectedAgentId}
-          onSelect={(id) => openAgentChat(id)}
-          labels={{ chooseHint: copy.chooseBot, lockedHint: copy.botLocked }}
-        />
-      {/if}
-    </svelte:fragment>
     {#if editingMessageId}
       <div class="composer-edit-banner" role="status">
         <Pen size={16} aria-hidden="true" />
@@ -5905,11 +5916,14 @@
   {/if}
   <div class="window-material" aria-hidden="true"></div>
   <WindowDragMask />
-  <!-- The one global header for the whole window. Native traffic lights keep a
-       fixed left reservation, then the window-level control cluster (sidebar
-       toggle + search/new-chat), then the current page's title/context and its
-       actions, which every page publishes through `ChatHeader`. The content
-       container starts below this band, so no page repeats a title bar. -->
+  <!-- The window-level control band: native traffic lights keep a fixed left
+       reservation, then the sidebar toggle / search / notification cluster.
+       It covers the sidebar column only — the content card reaches the window's
+       top edge and owns its own head (`ChatSessionHead`), so the title and the
+       page actions live inside that surface instead of a band above it. The
+       cluster's buttons are nudged down onto that head's row; collapsed and
+       narrow modes instead let the cluster run full width and give the head
+       that same width as its lead, so every mode keeps one row. -->
   <header
     class:searching={$windowHeader.searching}
     class="chat-header window-header"
@@ -5990,63 +6004,6 @@
           ></span>
         {/if}
       </button>
-    </div>
-    <div class="window-header-page">
-      {#if $windowHeader.title}
-        <div class="chat-title-block" data-tauri-drag-region>
-          <div class="chat-title-text" data-tauri-drag-region>
-            <div
-              class="chat-title-name"
-              data-tauri-drag-region
-              title={$windowHeader.title}
-            >
-              {$windowHeader.title}
-            </div>
-            {#if $windowHeader.subtitle}
-              <div
-                class="chat-title-sub"
-                data-tauri-drag-region
-                title={$windowHeader.subtitle}
-              >
-                {$windowHeader.subtitle}
-              </div>
-            {/if}
-          </div>
-          {#if $windowHeader.agentLabel}
-            {#if $windowHeader.onAgentClick}
-              <Button
-                variant="text"
-                class="chat-agent-label"
-                title={locale === "zh-CN"
-                  ? `打开 ${$windowHeader.agentLabel} 首页`
-                  : `Open ${$windowHeader.agentLabel} home`}
-                onclick={$windowHeader.onAgentClick}
-                >{$windowHeader.agentLabel}</Button
-              >
-            {:else}
-              <span
-                class="chat-agent-label"
-                data-tauri-drag-region
-                title={$windowHeader.agentLabel}
-                >{$windowHeader.agentLabel}</span
-              >
-            {/if}
-          {/if}
-          {#if $windowHeader.sourceLabel}
-            <span
-              class="chat-source-label"
-              data-tauri-drag-region
-              title={$windowHeader.sourceLabel}
-              >{$windowHeader.sourceLabel}</span
-            >
-          {/if}
-        </div>
-      {/if}
-      <div class="header-actions">
-        {#if $windowHeader.actions}
-          {@render $windowHeader.actions()}
-        {/if}
-      </div>
     </div>
   </header>
   {#if commandOpen}
@@ -6167,6 +6124,7 @@
     roomsEmptyLabel={roomsCopy[locale].empty}
     onOpenAutoTasks={() => openWorkspacePane("automations")}
     onOpenSkills={() => openWorkspacePane("skills")}
+    onOpenMemory={() => openWorkspacePane("memory")}
     onOpenPlans={() => openWorkspacePane("plans")}
     onOpenSettings={() => openSettings()}
     onOpenConversations={() => openAgentOverview()}
@@ -6229,6 +6187,9 @@
   ></div>
 
   <div class="workspace-main" inert={homeNarrow && homeSidebarOpen}>
+    <!-- The card owns its identity row, so the page title/actions sit inside
+         the surface instead of a background band above it. -->
+    <ChatSessionHead {locale} />
     {#if agentSettingsActive}
       {#if !agentSettingsLoading && agentsStore.agentEdit}
         <AgentSettingsPage
@@ -6367,6 +6328,9 @@
                 ? activeExternalAgentName
                 : activeAgentName
               : ""}
+            agentAvatar={startupPending || agentNotificationsActive
+              ? ""
+              : headerAgentAvatar}
             onAgentClick={onboardingAgents.some(
               (agent) => agent.id === headerAgentId,
             )
@@ -6376,28 +6340,13 @@
           >
             {#snippet actions()}
               {#if !startupPending && connectionReady && !agentFilesActive && !agentHistoryActive && !agentNotificationsActive && conversationDetailActive}
-                <ContextWindowPanel
-                  {copy}
-                  {locale}
-                  endpoint={connectedEndpoint}
-                  profileId={contextProfileId}
-                  sessionId={contextSessionId}
-                  external={viewMode === "external"}
-                  usage={composerContextUsage}
-                  {sessionUsage}
-                  fallbackContextWindow={resolveModelContextWindow(
-                    modelOptions,
-                    activeModelKey,
-                  )}
-                  modelLabel={activeModelLabel}
-                  sending={viewMode === "external" ? false : sending}
-                  streamingText={viewMode === "external" ? "" : streamingText}
-                  streamingThinking={viewMode === "external"
-                    ? ""
-                    : streamingThinking}
-                  activities={viewMode === "external" ? [] : activityEntries}
-                  messages={contextSessionMessages}
-                />
+                <Button
+                  variant="icon"
+                  title={statsOpen ? copy.statsBackToChat : copy.statsTitle}
+                  aria-pressed={statsOpen}
+                  onclick={() => (statsOpen = !statsOpen)}
+                  ><Gauge size={16} aria-hidden="true" /></Button
+                >
                 <Button
                   variant="icon"
                   title={locale === "zh-CN"
@@ -6611,7 +6560,7 @@
                 )
                   openTurnFiles([file], file.key);
               }}
-              onOpenMemory={() => openSettings("memory")}
+              onOpenMemory={() => openWorkspacePane("memory")}
             />
           {:else if agentFilesActive}
             <AgentFilesPage
@@ -6679,6 +6628,32 @@
                 onclick={() => openSettings()}>{copy.openSettings}</button
               >
             </div>
+          {:else if statsOpen && conversationDetailActive}
+            <ConversationStatsPage
+              {copy}
+              {locale}
+              title={activeHeaderTitle}
+              endpoint={connectedEndpoint}
+              profileId={contextProfileId}
+              sessionId={contextSessionId}
+              promptQuery={messageInput}
+              external={viewMode === "external"}
+              usage={composerContextUsage}
+              {sessionUsage}
+              fallbackContextWindow={resolveModelContextWindow(
+                modelOptions,
+                activeModelKey,
+              )}
+              modelLabel={activeModelLabel}
+              sending={viewMode === "external" ? false : sending}
+              streamingText={viewMode === "external" ? "" : streamingText}
+              streamingThinking={viewMode === "external"
+                ? ""
+                : streamingThinking}
+              activities={viewMode === "external" ? [] : activityEntries}
+              messages={contextSessionMessages}
+              onBack={() => (statsOpen = false)}
+            />
           {:else if viewMode === "external" && !activeExternalSessionId}
             <div class="empty-state">
               <div class="empty-icon" aria-hidden="true">
@@ -6849,7 +6824,7 @@
                     onHandoverAnswer={answerHandoverDecision}
                     onHandoverPlan={approveHandoverPlan}
                     endpoint={connectedEndpoint || ""}
-                    onOpenMemory={() => openSettings("memory")}
+                    onOpenMemory={() => openWorkspacePane("memory")}
                     actions={agentCanExecute ? emptyQuickStarts(copy) : []}
                     onPrompt={fillEmptyPrompt}
                     onSession={openSession}
@@ -6876,7 +6851,6 @@
                 {sending}
                 {streamingText}
                 {streamingThinking}
-                {activity}
                 activities={activityEntries}
                 {liveSteps}
                 emptyTitle={selectedAgent?.name || copy.emptyChatTitle}
@@ -6889,7 +6863,6 @@
                 onEmptyAction={fillEmptyPrompt}
                 {searchMatchIds}
                 {activeMatchId}
-                showReadReceipt={true}
                 attachmentActions={transcriptAttachmentActions}
                 {messageActions}
                 onOpenTurnFiles={openTurnFiles}
@@ -7683,7 +7656,7 @@
     onManageMemory={(memoryId) => {
       localStorage.setItem("molibot-desktop-memory-focus", memoryId);
       closeMemoryTrace();
-      openSettings("memory");
+      openWorkspacePane("memory");
     }}
     {onHapticCommit}
   />

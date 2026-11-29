@@ -1,5 +1,7 @@
 # Momo Blender / GLB asset contract
 
+> Historical reference for the retired 3D Studio. The desktop overview now opens Atelier or Team Workbench.
+
 Agent Community treats the character model as a replaceable asset boundary. The desktop runtime loads the shipped `/agent-community/momo.glb` first and keeps `momo.gltf` as a readable fallback. Both persistent Agents and temporary Sub-agent Workers use this same Momo asset; role identity stays in lightweight runtime accessories and props.
 
 ## Scene contract

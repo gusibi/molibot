@@ -7,6 +7,9 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { MomRuntimeStore } from "$lib/server/agent/session/store.js";
 import type { HookManager } from "$lib/server/agent/hooks";
 import type { PromptChannel } from "$lib/server/agent/prompts/prompt-channel.js";
+import { MomRunner } from "$lib/server/agent/core/runner.js";
+import { RunnerPool } from "$lib/server/agent/core/runnerPool.js";
+import { ProjectAwareRunnerPool } from "./projectRunnerRouter.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import type { MemoryGateway } from "$lib/server/memory/gateway";
@@ -328,4 +331,28 @@ test("BaseChannelRuntime.runIdleCompactionSweep honors channel defaults, thresho
   } finally {
     env.restore();
   }
+});
+
+test("scheduled timeout controls reach the original run and ignore a replacement", () => {
+  const calls: string[] = [];
+  const fakeRunner = (runId: string) => Object.assign(Object.create(MomRunner.prototype), {
+    running: true,
+    activeHookContext: { runId },
+    abortRequested: false,
+    steer(text: string) { calls.push(text); return true; },
+    abort(source: string) { this.abortRequested = true; calls.push(source); }
+  });
+  const scheduled = fakeRunner("scheduled");
+  const foreground = fakeRunner("foreground");
+  const map = new Map([["archive", scheduled], ["active", foreground]]);
+  const base = Object.assign(Object.create(RunnerPool.prototype), { map });
+  const runners = Object.assign(Object.create(ProjectAwareRunnerPool.prototype), { base, touchedProjectPools: new Map() });
+  const channel = Object.assign(Object.create(BaseChannelRuntime.prototype), { runners }) as BaseChannelRuntime;
+
+  assert.equal(channel.controlScheduledRun("scheduled", { text: "Wrap up" }), true);
+  assert.equal(channel.controlScheduledRun("scheduled", { abort: true }), true);
+  map.set("archive", fakeRunner("replacement"));
+  assert.equal(channel.controlScheduledRun("scheduled", { abort: true }), false);
+  assert.equal(foreground.abortRequested, false);
+  assert.deepEqual(calls, ["Wrap up", "scheduled_task_timeout"]);
 });

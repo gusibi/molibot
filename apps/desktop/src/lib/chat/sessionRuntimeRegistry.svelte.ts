@@ -7,6 +7,7 @@ import {
   type UiMessage
 } from "./conversationController.svelte";
 import { SessionDraftStore, sessionDraftKey } from "./sessionDraftStore";
+import { inferAttachmentKind } from "./composerAttachments";
 import {
   deriveStatusDot,
   nextTurnStatus,
@@ -15,7 +16,7 @@ import {
   type SessionRuntimeKey,
   type SessionStatusDot
 } from "./sessionStatusDot";
-import type { DesktopMessageAttachment, DesktopSessionUsageSummary, DesktopThinkingSelection } from "@molibot/desktop-contract";
+import type { DesktopSessionUsageSummary, DesktopThinkingSelection } from "@molibot/desktop-contract";
 
 /**
  * Per-session runtime registry (plan §7.3 / §13). Replaces the old single
@@ -76,7 +77,6 @@ export interface SessionRuntimeEntry {
   readonly isActive: boolean;
   readonly statusDot: SessionStatusDot | null;
   beginTranscriptHydration(): TranscriptHydration;
-  appendUser(content: string, files: File[]): void;
   replaceMessages(messages: UiMessage[]): void;
   reloadFromServer(): Promise<void>;
   setError(message: string): void;
@@ -89,14 +89,6 @@ export interface TranscriptHydration {
    *  An optional usage summary rides the same commit so every transcript path
    *  (entry reload or host hydration lease) keeps the panel equally fresh. */
   commit(messages: UiMessage[], usage?: DesktopSessionUsageSummary | null): boolean;
-}
-
-function inferAttachmentKind(file: File): DesktopMessageAttachment["mediaType"] {
-  const type = file.type.toLowerCase();
-  if (type.startsWith("image/")) return "image";
-  if (type.startsWith("audio/")) return "audio";
-  if (type.startsWith("video/")) return "video";
-  return "file";
 }
 
 class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
@@ -173,27 +165,35 @@ class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
     return deriveStatusDot(this.status, this.isActive);
   }
 
-  appendUser(content: string, files: File[]): void {
+  private appendUser(content: string, files: File[]): () => void {
+    const id = `pending-${crypto.randomUUID()}`;
     this.messages = [
       ...this.messages,
       {
-        id: `pending-${Date.now()}`,
+        id,
         conversationId: this.sessionId,
         role: "user",
         content,
         createdAt: new Date().toISOString(),
         attachments:
           files.length > 0
-            ? files.map((file) => ({
-                original: file.name,
-                local: "",
-                mediaType: inferAttachmentKind(file),
-                mimeType: file.type || undefined,
-                size: file.size
-              }))
+            ? files.map((file) => {
+                const mediaType = inferAttachmentKind(file);
+                return {
+                  original: file.name,
+                  local: "",
+                  mediaType,
+                  mimeType: file.type || undefined,
+                  size: file.size,
+                  previewFile: mediaType === "image" ? file : undefined
+                };
+              })
             : undefined
       }
     ];
+    return () => {
+      this.messages = this.messages.filter((message) => message.id !== id);
+    };
   }
 
   beginTranscriptHydration(): TranscriptHydration {

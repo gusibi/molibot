@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
+  import AngleDown from "reicon-svelte/icons/AngleDown";
   import type { Translation } from "../i18n";
   import { renderMarkdown } from "../markdown";
   import { markdownBody } from "../markdownInteractions";
@@ -20,13 +21,12 @@
   let renderToken = 0;
   let observer: MutationObserver | undefined;
   let root: HTMLElement;
+  let headings: { level: string; label: string }[] = [];
+  const outlineHeadingSelector = ":is(h1, h2, h3)[data-answer-heading]";
   $: segments = splitDiagramBlocks(source);
   $: mermaidSegments = segments.filter((segment): segment is Extract<typeof segment, { kind: "mermaid" }> => segment.kind === "mermaid");
   $: diagramKey = `${dark}:${mermaidSegments.map((segment) => `${segment.id}:${segment.content}`).join("|")}`;
-  $: headings = source.split(/\r?\n/).flatMap((line) => {
-    const match = /^(#{1,3})\s+(.+?)\s*#*$/.exec(line.trim());
-    return match ? [{ level: match[1].length, label: match[2].replace(/[*_`]/g, "") }] : [];
-  });
+  $: void collectHeadings(root, source);
 
   function detectDark(): void {
     const explicit = document.documentElement.getAttribute("data-resolved-appearance");
@@ -79,18 +79,42 @@
     }, resolveImage: imageResolver, headingPrefix: `${contentKey}-${segmentIndex}` });
   }
 
+  async function collectHeadings(container: HTMLElement | undefined, markdown: string): Promise<void> {
+    if (!container || markdown.length < 1200) {
+      headings = [];
+      return;
+    }
+    await tick();
+    if (root !== container || source !== markdown) return;
+    headings = Array.from(container.querySelectorAll(outlineHeadingSelector), (heading) => ({
+      level: heading.tagName,
+      label: heading.textContent?.trim() ?? ""
+    }));
+  }
+
   function jumpToHeading(index: number): void {
-    root?.querySelectorAll<HTMLElement>("[data-answer-heading]")[index]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const heading = root?.querySelectorAll<HTMLElement>(outlineHeadingSelector)[index];
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      block: "start"
+    });
   }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={className} use:markdownBody={copy} oncontextmenu={onContextMenu} bind:this={root}>
-  {#if headings.length >= 4 && source.length >= 1200}
-    <nav class="answer-outline" aria-label={copy.answerOutline}>
-      <strong>{copy.answerOutline}</strong>
-      {#each headings as heading, index (index)}<button type="button" class:subheading={heading.level > 1} onclick={() => jumpToHeading(index)}>{heading.label}</button>{/each}
-    </nav>
+  {#if headings.length >= 4}
+    <details class="answer-outline">
+      <summary>{copy.answerOutline}<AngleDown size={14} aria-hidden="true" /></summary>
+      <nav aria-label={copy.answerOutline}>
+        {#each headings as heading, index (index)}
+          <button type="button" class:subheading={heading.level !== "H1"} onclick={() => jumpToHeading(index)}>{heading.label}</button>
+        {/each}
+      </nav>
+    </details>
   {/if}
   {#each segments as segment, index (`${segment.kind}-${index}`)}
     {#if segment.kind === "markdown"}

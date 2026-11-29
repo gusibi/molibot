@@ -3,17 +3,15 @@
   import BotAvatar from "./BotAvatar.svelte";
 
   let {
-    mode,
     bots,
     selectedId,
     onSelect,
     labels
   }: {
-    mode: "select" | "locked";
     bots: Array<{ id: string; name: string; subtitle?: string }>;
     selectedId: string;
     onSelect: (id: string) => void;
-    labels: { chooseHint: string; lockedHint: string };
+    labels: { chooseHint: string };
   } = $props();
 
   let open = $state(false);
@@ -28,7 +26,7 @@
   let multiple = $derived(bots.length > 1);
 
   function toggle() {
-    if (mode === "select") open = !open;
+    open = !open;
   }
   function pick(id: string) {
     onSelect(id);
@@ -53,8 +51,8 @@
   });
 </script>
 
-<div class="bot-mention" bind:this={root} data-mode={mode}>
-  {#if mode === "select" && multiple}
+<div class="bot-mention" bind:this={root}>
+  {#if multiple}
     <button
       type="button"
       class="mention-token"
@@ -91,13 +89,9 @@
         {/each}
       </div>
     {/if}
-  {:else if mode === "select"}
+  {:else}
     <span class="mention-token static" role="img" aria-label={selected.name} title={selected.name}>
       <BotAvatar botId={selected.id} name={selected.name} size={20} colorIndex={selectedIndex} />
-    </span>
-  {:else}
-    <span class="mention-token locked" role="img" aria-label={`${selected.name}: ${labels.lockedHint}`} title={`${selected.name} · ${labels.lockedHint}`}>
-      <BotAvatar botId={selected.id} name={selected.name} size={20} readOnly colorIndex={selectedIndex} />
     </span>
   {/if}
 </div>
@@ -132,14 +126,9 @@
     background: var(--fill);
     color: var(--label-primary);
   }
-  .mention-token.static,
-  .mention-token.locked {
+  .mention-token.static {
     background: transparent;
     cursor: default;
-  }
-  .mention-token.locked:hover {
-    background: transparent;
-    color: var(--label-secondary);
   }
   .mention-menu {
     position: absolute;

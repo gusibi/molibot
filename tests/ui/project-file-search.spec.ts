@@ -124,7 +124,7 @@ test('project chat header opens the context monitor for the selected project ses
   await group.getByRole('button', { name: `Context project ${key}`, exact: true }).click();
   await group.locator('.conversation-row').first().click();
 
-  const trigger = page.locator('.chat-header').getByRole('button', { name: 'Context window', exact: true });
+  const trigger = page.locator('.chat-session-head').getByRole('button', { name: 'Context window', exact: true });
   await expect(trigger).toBeVisible();
   const sessionRefresh = page.waitForResponse(response => response.url().includes(`/api/settings/projects/${project.id}/sessions/${sessionId}`)
     && response.request().method() === 'GET');

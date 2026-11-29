@@ -62,6 +62,11 @@ test('both answer styles render the same Markdown through the real Desktop rende
   // stylesheet in a stripped-down page, so assert them before capturing.
   await expect(page.locator('#showcase .katex').first()).toBeVisible();
   await expect(page.locator('#showcase .markdown-table-wrap').first()).toBeVisible();
+  // The code card's header and its icon controls are sanitized output, not
+  // component markup: a DOMPurify profile that drops inline SVG leaves the
+  // buttons present but blank, which no screenshot diff would explain.
+  await expect(page.locator('#showcase .code-block-lang').first()).toHaveText('ts');
+  await expect(page.locator('#showcase .code-block-head button .reicon').first()).toBeVisible();
 
   for (const style of styles) {
     await page.evaluate(next => {
@@ -74,12 +79,11 @@ test('both answer styles render the same Markdown through the real Desktop rende
     // The attribute must actually change the rendered document: Feishu draws
     // a rule under H1, Notion deliberately does not.
     const h1 = page.locator('#showcase h1');
+    await expect(h1).toHaveCSS('font-weight', '600');
     if (style === 'notion') {
       await expect(h1).toHaveCSS('border-bottom-style', 'none');
-      await expect(h1).toHaveCSS('font-weight', '600');
     } else {
       await expect(h1).toHaveCSS('border-bottom-width', '1px');
-      await expect(h1).toHaveCSS('font-weight', '500');
     }
 
     await page.screenshot({ path: `${outDir}/molibot-showcase-${style}-top-light.png` });
@@ -92,12 +96,11 @@ test('both answer styles render the same Markdown through the real Desktop rende
         target?.scrollIntoView({ block: 'start' });
       }, heading);
       if (name === 'code') {
-        // The code-block toolbar is hover/focus revealed by design; put the
-        // pointer on the first block so the screenshot shows its real chrome.
+        // The code card keeps its language label and actions visible at rest;
+        // put the pointer on the first block's copy control so the screenshot
+        // captures its hover state too.
         const box = await page.locator('#showcase .code-block').first().boundingBox();
-        if (box) await page.mouse.move(box.x + box.width - 40, box.y + 16);
-        // The toolbar fades in; capture after the transition so the icons are
-        // actually visible in the baseline image.
+        if (box) await page.mouse.move(box.x + box.width - 24, box.y + 17);
         await page.waitForTimeout(250);
       }
       await page.screenshot({ path: `${outDir}/molibot-showcase-${style}-${name}-light.png` });

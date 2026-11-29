@@ -169,6 +169,16 @@ export class ProjectAwareRunnerPool implements ChannelRunnerPoolLike {
     }
   }
 
+  findActiveRun(runId: string): MomRunner | undefined {
+    const baseRunner = this.base.findActiveRun(runId);
+    if (baseRunner) return baseRunner;
+    for (const pool of this.touchedProjectPools.values()) {
+      const runner = pool.findActiveRun(runId);
+      if (runner) return runner;
+    }
+    return undefined;
+  }
+
   snapshotRunning(): Array<{ chatId: string; sessionId: string }> {
     const snapshots = this.base.snapshotRunning();
     for (const pool of this.touchedProjectPools.values()) {

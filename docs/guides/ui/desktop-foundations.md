@@ -10,7 +10,7 @@
 - **双色与线性图标体系 (Reicon Hybrid System)**：
   - 20px 及以上装饰性展示位（空状态、欢迎面板、面板级空文件列表）与桌面聊天主框架图标（侧栏导航、顶栏与输入区控件、行操作、分区标题、搜索栏、面板工具栏）使用 **duotone** 字重。展示位通过 `DuotoneIcon` 渲染；聊天主框架直接导入由 `scripts/generate-duotone-icons.mjs` 生成的图标组件（`apps/desktop/src/lib/icons/duotone/components/`）。新增双色图标必须扩展脚本清单并重新生成，严禁手改生成模块。无官方 duotone 的图标回退到同概念 Outline，或按清单显式映射同概念官方 duotone（如 `Timer` → `stopwatch-duotone`、`Grid` → `squares-duotone`）。
   - **审定专有槽位**：技能 → `ruler-pen-duotone`，Agent → `users2-duotone`，Agent Team（分区头与折叠栏）→ `dialog-duotone`，发送 → `plane2-duotone`，计划模式 → `circle-arrows-down-duotone`，手动模式 → `handshake-duotone`，全部小程序入口 → `list-duotone`，Agent 顶栏设置 → `Tuning3` duotone；主导航 Filled 例外：项目 → Filled `Package`、自动任务 → Filled `SendClock`、计划 → Filled `Bulb2`、设置入口（侧栏底栏与项目顶栏）→ Filled `Settings2`、Agent 顶栏文件与附件 → Filled `Library`；搜索与新建会话 Outline 例外：全局会话搜索 → Outline `Search4`、会话内搜索 → Outline `MessageSearch`、新建会话行操作 → Outline `ChatPlus`；设置侧栏底栏返回默认 Agent 首页使用 duotone `Users2`。
-  - **保持线性 Outline 的场景**：旋转加载、完成/失败/警告状态标记、已读回执、工具活动类型图标、基础 `Check` / `X` / `Plus` / `Minus` / 箭头，以及跨聊天与设置保持一致的搜索清除 `XCircle`。
+  - **保持线性 Outline 的场景**：旋转加载、完成/失败/警告状态标记、工具活动类型图标、基础 `Check` / `X` / `Plus` / `Minus` / 箭头，以及跨聊天与设置保持一致的搜索清除 `XCircle`。
   - **着色规则**：duotone 图层使用 `currentColor` 与内置 50% 次级透明度，随主题与亮度自动继承颜色，严禁单独覆写子图层颜色。
 
 ## 2. 毛玻璃材质系统 (Glass Materials)
@@ -25,11 +25,11 @@
 ### 2.2 聊天瞬态表面与浮动框架 (Chat Glass & Floating Chrome)
 
 - **核心 Token**：`--glass-surface-bg`（大表面 66% 密度）与 `--glass-popover-bg`（小字号菜单/胶囊 72% 密度，均基于 `--card-bg` 向透明混合）、`--glass-surface-filter`（32px 模糊）/ `--glass-popover-filter`（28px 模糊）/ `--glass-chrome-filter`（40px 模糊）、`--glass-edge`（基于 `--glass-border-light` 的顶部高光内边）、`--glass-surface-shadow`（浮层阴影）与 `--glass-chip-shadow`（轻阴影，在 `:root[data-resolved-appearance="dark"]` 下统一加深）。半透明背景与 `backdrop-filter` 必须成对使用；模糊与不透明度上下限（65%–92%）由测试守卫。
-- **适用边界**：审批/决定卡、计划卡、进行中思考卡、回合文件卡、运行中状态胶囊、浮动顶栏与输入区（及其上方堆叠条）、聊天弹出菜单（斜杠建议、模型/权限/上下文用量菜单、更多菜单、文件菜单、行菜单、命令面板、小程序快捷菜单、提问预览）及时间线底部跳转胶囊使用毛玻璃；已完成的思考折叠区（`.turn-process`）保持无边框透明，静态消息正文、气泡、侧栏与设置页保持不透明。严禁在毛玻璃表面上直接堆叠第二层毛玻璃。
+- **适用边界**：审批/决定卡、计划卡、进行中思考卡、回合文件卡、聊天弹出菜单（斜杠建议、模型/权限/上下文用量菜单、更多菜单、文件菜单、行菜单、命令面板、小程序快捷菜单、提问预览）及时间线底部跳转胶囊使用毛玻璃；已完成的思考折叠区（`.turn-process`）保持无边框透明，静态消息正文、气泡、侧栏、会话身份栏与设置页保持不透明。严禁在毛玻璃表面上直接堆叠第二层毛玻璃。
 - **弹窗遮罩与全屏检视**：所有弹窗共享 `desktop-dialog-overlay`（`--modal-scrim` + `--glass-modal-filter`），背景微模糊而弹窗面板保持不透明（默认尺寸使用 `:where()` 零特异性声明）。图片、HTML/CSV Artifact 与 Mermaid/D2 图表放大检视统一铺满深色遮罩视口（近全屏 Lightbox）。
 - **禁用折射位移**：禁止在材质层使用 `filter` 或在 `backdrop-filter` 中引用 SVG `feDisplacementMap`（详见 [Pitfalls #48](../../pitfalls.md)）。
 - **宿主防 Backdrop Root 铁律**：凡包含子弹出层的宿主（如输入区、顶栏、侧栏）严禁在宿主元素自身设置 `backdrop-filter`、`isolation: isolate`、`< 1` 的 `opacity`、`filter` 或 `mask`；必须将背景、模糊与阴影统一放在 `z-index: -1`、`inset: -1px` 并继承圆角的 `::before` 伪元素上，宿主自身保持 `z-index: 0; background: transparent`，确保子菜单能正常模糊底层时间线。
-- **浮动顶栏与输入区布局**：`.chat-header` 与 `.composer-wrap.is-floating` 在 `.chat-content` 内脱离文档流浮动，分别通过 `--glass-chrome-opacity` 混合 `--chrome-header-bg` 与 `--composer-bg`（保留非激活窗口外观投影）。时间线通过实时测量的 `--chat-header-h` 与 `--composer-h` 预留内边距与底部浮件偏移。在非浮动的 `ProjectChat` 中，输入区上方的堆叠条保持实色表面。
+- **内容卡片与输入区布局**：右侧内容卡片（`.workspace-main`）跨越窗口的整列（`grid-row: 1 / 3`），从窗口顶边一直到底边，只保留上、右、下 `--workspace-inset`（8px）内边距与圆角；卡片第一行是单行会话身份栏 `.chat-session-head`（`--session-head-h: 52px`：头像 +「Agent 名 / 标题」+ 渠道 + 页面动作），窗口导航带只保留侧栏列的控制簇，不再横跨内容列。导航带行高 `--chat-header-h = --workspace-inset + --session-head-h`，内容盒就是身份栏那一行，所以按钮簇与卡片头像同线；原生红绿灯的 `trafficLightPosition.y` 按该行中线设置（当前 36，对应身份栏中线 34px）。折叠侧栏或窄窗时卡片几何不变（同样从窗口顶边开始），控制簇横跨两列、身份栏用 `--session-head-lead` 让出其宽度；窗口拖拽遮罩收窄到侧栏列且高度等于该带，会话身份栏自带 `data-tauri-drag-region`。输入区保持卡片内的最后一行布局：时间线在输入区上方结束，不使用浮动输入区，也不存在 `--composer-h` 测量。
 - **入场与强制无障碍降级**：毛玻璃入场允许 `opacity` + `transform` 伴随 `filter: blur(6px) -> blur(0)`（结束帧不留 `forwards`），退场瞬时完成。在 `data-reduced-transparency="true"`、`data-performance="low"` 与 `prefers-contrast: more` 下，必须同时移除模糊并将 `--glass-surface-bg` 设为 `var(--card-bg)`、`--glass-chrome-opacity` 设为 `100%`、侧栏切换为 `--chrome-sidebar-bg`。
 
 ## 3. macOS 语义角色与主题体系 (Themes & Recipes)
@@ -53,7 +53,7 @@ DOM 根节点独立维护 `data-appearance`（用户偏好 `light`/`dark`/`syste
 | Hook | 对应元素 | 区域说明 |
 |---|---|---|
 | `window` | `.chat-layout` | 整窗容器 |
-| `header` | `.chat-header` | 全局窗口顶栏（仅限修饰内部按钮色，严禁给顶栏元素自身加背景、底边框或阴影） |
+| `header` | `.chat-header` / `.chat-session-head` | 窗口导航按钮带与会话身份栏。主题只修饰内部按钮色。身份栏默认用 `--separator` 绘制底部分隔线，Agent 首页由核心样式应用 `--desk-cloth` 底色并隐藏分隔线。 |
 | `sidebar` | `.chat-sidebar` | 左侧导航列 |
 | `session-list` | `.sidebar-channels` | 会话与项目树（行与分区头静息态保持透明，仅 `:hover` / `.active` 可上色） |
 | `chat` | `.chat-content` | 聊天时间线画布 |

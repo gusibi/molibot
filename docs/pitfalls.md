@@ -489,6 +489,8 @@ Pi 1.4 的 Chord `Context.telemetry` 由原型 getter 和内部上下文链提�
 
 Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观察器终态需等已接收的更新处理完再交给执行等待者。异常结束应传播原错误，投影失败应解除订阅。守卫：`piConversationEvents.test.ts` 用可控回调覆盖排队更新、异常断开和显式停止。
 
+普通 Runner 的模型流掌握同一次生成的传输重试预算。原生 Harness 再发起生成会重置预算，曾把 App 的 11 次请求放大到 22 次，把渠道 429 的 6 次请求放大到 12 次。定时任务的收尾和中止按原执行的 `runId` 查找存活 Runner。聊天切换或同一会话启动新运行后，旧回调仍只能命中原执行。守卫由 `runner.test.ts` 和 `idleCompaction.test.ts` 覆盖。
+
 ## 86. Markdown 渲染器结构变更会同时污染缓存、消毒白名单与跨端排版
 
 （2026-11-12，把聊天 AI 回复的 Markdown 排版对齐飞书文档。数值参考 `imageslr/mweb-themes` 的 `lark` 主题——679★、README 明确其灵感来自飞书文档——只复制样式思路，不引入依赖包。）
@@ -504,6 +506,8 @@ Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观�
 (e) **图片 `max-height` 要跟浏览器用例对齐。** 飞书式大图允许 `max-width: 100%`，但聊天时间线不能让竖图无限高；`tests/ui/markdown-images.spec.ts` 要求预览高度 ≤ 360px 且保持比例，所以上限取 `360px` 而不是 `none`。
 
 (f) **「两套文档样式」不能变成第二套渲染器。** 要飞书/Notion 可切换时，直觉写法是给 `renderMarkdown()` 加 style 参数、按皮肤输出不同 HTML；这会让完整渲染缓存和流式 sealed block 缓存各多一维、流式与终态骨架分叉，双端还要维护两份实现。正确做法：皮肤只由根节点 `data-doc-style` 驱动，在 `:root[data-doc-style="notion"]` 里覆盖同一组 `--md-*` 变量和少量结构规则，渲染器与 sanitizer 完全不感知，两套共用同一份 HTML。守卫：`chat-ui.test.mjs` 断言两个 `markdown.ts` 都不含 docStyle、`.markdown-body` 基础规则只有一份、主题族文件不含皮肤；`src/lib/ui/markdown.test.ts` 断言两端 Notion 的 h1 档位一致。另外 Web 端若只在 `onMount` 写属性，刷新会先闪一下默认皮肤，必须在 `app.html` 首屏前内联初始化。
+
+(g) **消毒白名单必须覆盖渲染器自己发出的每一种标签。** `DOMPurify` 的 `USE_PROFILES: { html: true }` 不含 SVG，代码块的复制 / 折行 / 产物预览按钮和表头查看器图标全是 `reiconSvg()` 生成的 `<svg>`，于是图标被整段剥掉：按钮还在、能点、有 hover 底色，但永远是空白方块，截图对比也看不出原因。KaTeX 的 MathML 当年同样需要显式 `mathMl`。规则：渲染器注入 `figure`、`svg` 或任何自定义标签时，同步 profile / `ADD_TAGS`，并用浏览器用例断言元素**真的渲染出来**（`toBeVisible()`），不能只断言 HTML 字符串里有。守卫：`tests/ui/markdown-showcase.spec.ts` 断言语言标签与 `.code-block-head .reicon` 可见；`chat-ui.test.mjs` 锁定 `USE_PROFILES` 含 `svg`。
 
 ## 87. 同一实体的两个界面各自维护作用域词表必然漂移
 

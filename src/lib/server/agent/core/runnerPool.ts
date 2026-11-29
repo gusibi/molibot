@@ -95,6 +95,13 @@ export class RunnerPool implements ChannelRunnerPoolLike {
     return true;
   }
 
+  findActiveRun(runId: string): MomRunner | undefined {
+    for (const runner of this.map.values()) {
+      if (runner.ownsActiveRun(runId)) return runner;
+    }
+    return undefined;
+  }
+
   snapshotRunning(): Array<{ chatId: string; sessionId: string }> {
     return [...this.map.values()].flatMap((runner) => {
       const snapshot = runner.snapshotActiveRun();

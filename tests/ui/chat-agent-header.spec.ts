@@ -2,17 +2,21 @@ import type { Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { importedThemeCss } from '../../apps/desktop/src/lib/theme/themeStyle';
+import { hydrateImportedTheme, toStoredImportedTheme } from '../../apps/desktop/src/lib/theme/vscodeTheme';
 import { test, expect } from './support/fixtures';
 import { composer, openChat, sendText, expectReply, replyTo } from './support/actions';
 
 
-async function expectHeaderLayout(page: Page, aligned = true) {
-  const header = page.locator('.chat-header');
+async function expectHeaderLayout(page: Page) {
+  // The identity row lives inside the content card: avatar + title on the left,
+  // the page's actions on the right, one surface from the window's top edge.
+  const header = page.locator('.chat-session-head');
   await expect.poll(() => header.evaluate(element => {
-    const title = element.querySelector('.chat-title-block')!.getBoundingClientRect();
-    const actions = element.querySelector('.header-actions')!.getBoundingClientRect();
-    const labels = [...element.querySelectorAll('.chat-title-name, .chat-agent-label, .chat-source-label')];
-    const buttons = [...element.querySelectorAll('.header-actions .icon-button')];
+    const title = element.querySelector('.chat-session-head-text')!.getBoundingClientRect();
+    const actions = element.querySelector('.chat-session-head-actions')!.getBoundingClientRect();
+    const labels = [...element.querySelectorAll('.chat-session-head-title, .chat-session-head-agent, .chat-session-head-source')];
+    const buttons = [...element.querySelectorAll('.chat-session-head-actions .icon-button')];
     const right = element.getBoundingClientRect().right;
     return {
       titleFits: title.right <= actions.left,
@@ -23,15 +27,101 @@ async function expectHeaderLayout(page: Page, aligned = true) {
       })
     };
   })).toEqual({ titleFits: true, labelsFit: true, buttonsFit: true });
-  if (aligned) {
-    await expect.poll(() => header.evaluate(element => {
-      const page = element.querySelector('.window-header-page')!.getBoundingClientRect();
-      const content = document.querySelector('.workspace-main')!.getBoundingClientRect();
-      return Math.abs(page.left - content.left);
-    })).toBeLessThan(1);
-  }
+  await expect.poll(() => header.evaluate(element => {
+    const head = element.getBoundingClientRect();
+    const content = document.querySelector('.workspace-main')!.getBoundingClientRect();
+    const layout = document.querySelector('.chat-layout')!.getBoundingClientRect();
+    const cluster = document.querySelector('.titlebar-cluster')!.getBoundingClientRect();
+    // The head is the card's first row: same left/right edges, and the card
+    // starts at the window's top inset rather than below a header band. The
+    // window controls keep their band but sit on that same line, so a collapsed
+    // or narrow window shows one row of controls and identity, not two.
+    return {
+      left: Math.round(head.left - content.left),
+      right: Math.round(content.right - head.right),
+      top: Math.round(head.top - layout.top),
+      clusterRowOffset: Math.round(cluster.top + cluster.height / 2) - Math.round(head.top + head.height / 2)
+    };
+  })).toEqual({ left: 0, right: 0, top: 8, clusterRowOffset: 0 });
   expect(await header.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
 }
+
+test('collapsed navigation shares the workspace background across themes @chat @navigation', async ({ page, instance }) => {
+  await openChat(page);
+  await expect(page.locator('.agent-home')).toBeVisible();
+  const sampleBackground = async () => {
+    const screenshot = await page.screenshot({ clip: { x: 0, y: 0, width: 82, height: 100 }, scale: 'css' });
+    return page.evaluate(async data => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      // Sample clear areas on both sides of the 48px rail, away from controls.
+      return [[4, 4], [4, 34], [45, 34], [52, 34], [78, 34], [2, 94], [78, 94]]
+        .map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data));
+    }, screenshot.toString('base64'));
+  };
+  const expectUnifiedBackground = async (label: string) => {
+    const pixels = await sampleBackground();
+    expect(pixels.every(pixel => pixel[3] === 255 && pixel.every((channel, index) => channel === pixels[0][index])), label).toBe(true);
+  };
+
+  const material = page.locator('.chat-layout > .window-material');
+  await expect(material).toBeVisible();
+  await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await expect(material).toBeHidden();
+
+  for (const [family, appearance, recipe, reducedTransparency] of [
+    ['macos', 'light', '', false],
+    ['macos', 'dark', '', false],
+    ['macos', 'light', '', true],
+    ['google', 'dark', 'material', false],
+    ['win98', 'light', 'retro', false]
+  ] as const) {
+    await page.evaluate(({ family, appearance, recipe, reducedTransparency }) => {
+      const { dataset } = document.documentElement;
+      dataset.themeFamily = family;
+      dataset.resolvedAppearance = appearance;
+      dataset.themeRecipe = recipe;
+      dataset.reducedTransparency = String(reducedTransparency);
+      delete dataset.performance;
+    }, { family, appearance, recipe, reducedTransparency });
+
+    await expectUnifiedBackground(`${family} ${appearance} (reduced transparency: ${reducedTransparency})`);
+  }
+
+  const imported = hydrateImportedTheme(toStoredImportedTheme(JSON.stringify({
+    name: 'Sidebar Test', type: 'dark', colors: {
+      'editor.background': '#201a26', 'editor.foreground': '#f5ecff', 'sideBar.background': '#363040'
+    }
+  }), { idSuffix: 'sidebar-test' }))!;
+  await page.addStyleTag({ content: importedThemeCss(imported) });
+  await page.evaluate(id => {
+    const { dataset } = document.documentElement;
+    dataset.themeFamily = `imported-${id}`;
+    dataset.resolvedAppearance = 'dark';
+    delete dataset.themeRecipe;
+  }, imported.id);
+  await expectUnifiedBackground('imported theme');
+
+  const prompt = `Collapsed navigation ${randomUUID()}`;
+  const reply = `Reply to ${prompt}`;
+  replyTo(instance.model, prompt, { type: 'text', text: reply });
+  await sendText(page, prompt);
+  await expectReply(page, reply);
+  await expectUnifiedBackground('conversation');
+  await instance.restartService();
+  await page.reload();
+  await expectReply(page, reply);
+  await expectUnifiedBackground('conversation after service restart');
+
+  await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
+  await expect(material).toBeVisible();
+});
 
 test('chat header identifies the Agent, monitors context, and opens scoped history; external refresh stays in the footer @chat @navigation', async ({ page, request, instance }, testInfo) => {
   const key = randomUUID().slice(0, 8);
@@ -52,23 +142,32 @@ test('chat header identifies the Agent, monitors context, and opens scoped histo
   replyTo(instance.model, webTitle, { type: 'text', text: `REPLY:${webTitle}` });
   await sendText(page, webTitle);
   await expectReply(page, `REPLY:${webTitle}`);
-  const header = page.locator('.chat-header');
-  await expect(header.locator('.chat-agent-label')).toHaveText('Momo');
+  const header = page.locator('.chat-session-head');
+  await expect(header.locator('.chat-session-head-agent')).toHaveText('Momo');
   await expect(page.getByRole('button', { name: 'Refresh conversations', exact: true })).toHaveCount(0);
-  const contextTrigger = header.getByRole('button', { name: 'Context window', exact: true });
-  await contextTrigger.click();
-  const contextPanel = page.locator('.context-window-popover');
-  await expect(contextPanel.getByRole('heading', { level: 3, name: 'Context Window' })).toBeVisible();
-  await expect(contextPanel).toContainText('Used context');
-  await expect(contextPanel).toContainText('Remaining space');
-  await expect(contextPanel.locator('.context-window-block[data-key="remaining"]')).toBeVisible();
-  await expect(contextPanel).toContainText('Tools');
+  // The header gauge is a tab between the conversation and its statistics: the
+  // statistics open as a page (no popover), and 返回对话 comes back.
+  const statsTrigger = header.getByRole('button', { name: 'Statistics', exact: true });
+  await expect(statsTrigger).toHaveAttribute('aria-pressed', 'false');
+  await statsTrigger.click();
+  // While the statistics are open the same header control reads 返回对话.
+  const statsToggle = header.getByRole('button', { name: 'Back to conversation', exact: true });
+  await expect(statsToggle).toHaveAttribute('aria-pressed', 'true');
+  const statsPage = page.locator('.chat-stats-page');
+  await expect(statsPage.getByRole('heading', { level: 2, name: 'Statistics' })).toBeVisible();
+  await expect(statsPage.getByRole('heading', { level: 3, name: 'Context Window' })).toBeVisible();
+  await expect(statsPage).toContainText('Used context');
+  await expect(statsPage).toContainText('Remaining space');
+  await expect(statsPage.locator('.context-window-block[data-key="remaining"]')).toBeVisible();
+  await expect(statsPage).toContainText('Tools');
+  await expect(composer(page)).toHaveCount(0);
   const contextScreenshot = testInfo.outputPath('context-window.png');
   await page.screenshot({ path: contextScreenshot });
   await testInfo.attach('context-window', { path: contextScreenshot, contentType: 'image/png' });
-  await page.keyboard.press('Escape');
-  await expect(contextPanel).toHaveCount(0);
-  await header.getByRole('button', { name: 'Agent conversations', exact: true }).click();
+  await statsPage.getByRole('button', { name: 'Back to conversation', exact: true }).click();
+  await expect(statsPage).toHaveCount(0);
+  await expect(statsTrigger).toHaveAttribute('aria-pressed', 'false');
+  await expect(composer(page)).toBeVisible();  await header.getByRole('button', { name: 'Agent conversations', exact: true }).click();
   const history = page.getByRole('region', { name: 'Search conversations', exact: true });
   await expect(history.getByRole('button', { name: new RegExp(webTitle) })).toBeVisible();
   await expect(history.getByRole('button', { name: new RegExp(externalTitle) })).toHaveCount(0);
@@ -76,8 +175,8 @@ test('chat header identifies the Agent, monitors context, and opens scoped histo
   await expect(history).toHaveCount(0);
   await page.getByRole('button', { name: 'UI Second', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(externalTitle) }).click();
-  await expect(header.locator('.chat-agent-label')).toHaveText('UI Second');
-  await expect(header.locator('.chat-source-label')).toHaveText('Feishu');
+  await expect(header.locator('.chat-session-head-agent')).toHaveText('UI Second');
+  await expect(header.locator('.chat-session-head-source')).toHaveText('Feishu');
   await expect(composer(page)).toHaveCount(0);
   const refresh = page.getByRole('button', { name: 'Refresh conversations', exact: true });
   await expect(header.getByRole('button', { name: 'Refresh conversations', exact: true })).toHaveCount(0);
@@ -115,11 +214,14 @@ test('chat header identifies the Agent, monitors context, and opens scoped histo
     await page.setViewportSize({ width: 820, height: 760 });
     await expectHeaderLayout(page);
     await files.click();
-    await header.getByRole('button', { name: locale === 'zh-CN' ? '折叠侧边栏' : 'Collapse sidebar', exact: true }).click();
+    await page.getByRole('button', { name: locale === 'zh-CN' ? '折叠侧边栏' : 'Collapse sidebar', exact: true }).click();
     await page.setViewportSize({ width: 560, height: 760 });
-    await expectHeaderLayout(page, false);
-    await header.getByRole('button', { name: locale === 'zh-CN' ? '展开侧边栏' : 'Expand sidebar', exact: true }).click();
-    await expect(header.getByRole('button', { name: locale === 'zh-CN' ? '上下文窗口' : 'Context window', exact: true })).toBeVisible();
+    // Collapsed keeps the card at the window's top edge too: the control
+    // cluster moves onto the identity row instead of the card dropping below a
+    // band.
+    await expectHeaderLayout(page);
+    await page.getByRole('button', { name: locale === 'zh-CN' ? '展开侧边栏' : 'Expand sidebar', exact: true }).click();
+    await expect(header.getByRole('button', { name: locale === 'zh-CN' ? '统计' : 'Statistics', exact: true })).toBeVisible();
     await expect(header.getByRole('button', { name: locale === 'zh-CN' ? 'Agent 全部对话' : 'Agent conversations', exact: true })).toBeVisible();
     await expect(page.locator('.external-readonly-notice').getByRole('button', { name: locale === 'zh-CN' ? '刷新对话' : 'Refresh conversations', exact: true })).toBeVisible();
     expect(await header.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
@@ -127,7 +229,7 @@ test('chat header identifies the Agent, monitors context, and opens scoped histo
   await page.screenshot({ path: testInfo.outputPath('external-footer-refresh.png') });
   await instance.restartService();
   await page.reload();
-  await expect(header.locator('.chat-agent-label')).toHaveText('UI Second');
+  await expect(header.locator('.chat-session-head-agent')).toHaveText('UI Second');
   await expect(page.locator('.external-readonly-notice').getByRole('button', { name: 'Refresh conversations', exact: true })).toBeVisible();
   await expectHeaderLayout(page);
   expect((await request.get(instance.endpoint + '/api/desktop/conversations?channel=feishu&agentId=ui-second&includeArchived=true')).ok()).toBe(true);
@@ -142,7 +244,7 @@ test('history drawer overlays the conversation and supports repeated session swi
     replyTo(instance.model, title, { type: 'text', text: `REPLY:${title}` });
     await sendText(page, title);
     await expectReply(page, `REPLY:${title}`);
-    if (title === titles[0]) await page.locator('.chat-header .chat-agent-label').click();
+    if (title === titles[0]) await page.locator('.chat-session-head .chat-session-head-agent').click();
   }
   const directory = join(instance.dataDir, 'sessions', 'default', 'contexts');
   await mkdir(directory, { recursive: true });
@@ -156,7 +258,7 @@ test('history drawer overlays the conversation and supports repeated session swi
     ].map(entry => JSON.stringify(entry)).join('\n') + '\n');
     await writeFile(join(directory, `${sessionId}.meta.json`), JSON.stringify({ agentId: 'default', source: { channel: 'feishu', botId: 'panel-bot', chatId: 'panel-chat', sessionId }, display: { title, createdAt: timestamp, updatedAt: timestamp, hasMessages: true, eventPrompt: false } }));
   }
-  const header = page.locator('.chat-header');
+  const header = page.locator('.chat-session-head');
   const trigger = header.getByRole('button', { name: 'Agent conversations', exact: true, includeHidden: true });
   await composer(page).fill('Keep my unsent draft');
   const beforeHistory = await page.locator('.workspace-main').boundingBox();
@@ -263,7 +365,7 @@ test('history drawer overlays the conversation and supports repeated session swi
   await expect(history).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(history).toHaveCount(0);
-  await page.locator('.chat-header .chat-agent-label').click();
+  await page.locator('.chat-session-head .chat-session-head-agent').click();
   await expect(page.locator('.agent-home')).toBeVisible();
   await expect(history).toHaveCount(0);
 });

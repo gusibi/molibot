@@ -1,5 +1,7 @@
 # Agent Community modular asset contract
 
+> Historical reference for the retired 3D Studio. The desktop overview now opens Atelier or Team Workbench.
+
 Phase 4 splits the visual scene into two layers:
 
 1. **Static art assets** — Momo HQ, regular Studio shells/decor, and Community Hub come from the bundled GLB kit.

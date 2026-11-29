@@ -1,7 +1,9 @@
 <script lang="ts">
   import Plane2 from "../icons/duotone/components/Plane2.svelte";
   import Stop from "../icons/duotone/components/Stop.svelte";
-  import { onDestroy, tick } from "svelte";
+  import Expand from "reicon-svelte/icons/Expand";
+  import ExitFullscreen from "reicon-svelte/icons/ExitFullscreen";
+  import { onDestroy, onMount, tick } from "svelte";
   import type { Translation } from "../i18n";
   import { segmentComposerValue } from "./composerSuggestions.svelte";
   import { clipboardImageFiles } from "./clipboardFiles";
@@ -16,6 +18,9 @@
   export let onStop: (() => void) | undefined = undefined;
   export let onKeydown: (event: KeyboardEvent) => void;
   export let onPasteFiles: (files: File[]) => void;
+  export let onPasteText: ((text: string) => boolean) | undefined = undefined;
+  export let enhanceDraftEditor = false;
+  export let editorKey = "";
   /** Reports the caret position so suggestion triggers work at any offset, not just index 0. */
   export let onCaretMove: ((caret: number) => void) | undefined = undefined;
 
@@ -24,7 +29,22 @@
   let inputVisualScrollFrom: number | null = null;
   let pendingVisualSource: number | null = null;
   let flowFrame = 0;
+  let expanded = false;
+  let canExpand = false;
+  let renderedEditorKey = editorKey;
   const FLOW_MS = 160;
+
+  $: if (editorKey !== renderedEditorKey) {
+    renderedEditorKey = editorKey;
+    expanded = false;
+  }
+  $: if (!value && expanded) expanded = false;
+
+  function toggleEditor(): void {
+    cancelScrollFlow();
+    expanded = !expanded;
+    textarea.focus({ preventScroll: true });
+  }
 
   /** Places the caret after a programmatic token replacement, keeping focus in the textarea. */
   export function setSelection(position: number): void {
@@ -53,9 +73,15 @@
 
   function syncHeight(): void {
     if (!textarea) return;
+    // The bounds live in CSS: the conversation starts at one line, a host may
+    // ask for more (the Agent home keeps its two-line note).
+    const style = getComputedStyle(textarea);
+    const min = Number.parseFloat(style.minHeight) || 0;
+    const max = Number.parseFloat(style.maxHeight) || Number.POSITIVE_INFINITY;
     textarea.style.height = "auto";
-    const nextHeight = Math.min(180, Math.max(46, textarea.scrollHeight));
+    const nextHeight = Math.min(max, Math.max(min, textarea.scrollHeight));
     textarea.style.height = `${nextHeight}px`;
+    if (enhanceDraftEditor && !expanded) canExpand = textarea.scrollHeight > textarea.clientHeight;
   }
 
   function currentTranslateY(): number {
@@ -137,20 +163,38 @@
   function handlePaste(event: ClipboardEvent): void {
     if (sending || disabled) return;
     const files = clipboardImageFiles(event.clipboardData?.items ?? []);
-    if (files.length === 0) return;
-    event.preventDefault();
-    onPasteFiles(files);
+    if (files.length > 0) {
+      event.preventDefault();
+      onPasteFiles(files);
+    } else if (onPasteText?.(event.clipboardData?.getData("text/plain") ?? "")) {
+      event.preventDefault();
+    }
   }
 
-  $: value, tick().then(() => {
+  $: value, editorKey, expanded, tick().then(() => {
     syncHeight();
     syncScroll();
+  });
+
+  onMount(() => {
+    if (!enhanceDraftEditor) return;
+    let lastWidth = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      syncHeight();
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
   });
 
   onDestroy(cancelScrollFlow);
 </script>
 
-<div class="composer">
+<svelte:window onresize={syncHeight} />
+
+<div class="composer" class:editor-expanded={expanded}>
   <slot name="status" />
   <slot name="context" />
   <slot />
@@ -162,7 +206,7 @@
       data-testid="chat-composer"
       bind:this={textarea}
       bind:value
-      rows="2"
+      rows="1"
       {placeholder}
       {disabled}
       onkeydown={onKeydown}
@@ -182,6 +226,12 @@
     <slot name="tools"><div class="composer-tools"></div></slot>
     <slot name="selectors"><div class="composer-selectors"></div></slot>
     <slot name="action" />
+    {#if enhanceDraftEditor && (canExpand || expanded)}
+      {@const label = expanded ? copy.collapseDraftEditor : copy.expandDraftEditor}
+      <button type="button" class="composer-tool" aria-expanded={expanded} aria-label={label} title={label} onclick={toggleEditor}>
+        {#if expanded}<ExitFullscreen size={16} aria-hidden="true" />{:else}<Expand size={16} aria-hidden="true" />{/if}
+      </button>
+    {/if}
     {#if sending && onStop}
       <button class="send-button beam" type="button" aria-label={copy.stop} title={copy.stop} onclick={onStop}><BeamRing /><Stop weight="Filled" size={16} aria-hidden="true" /></button>
     {:else}

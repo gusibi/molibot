@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { resolveSettingsTarget } from "./lib/settings/settingsNavigation.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -10,9 +11,10 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
  * or it silently disappears from the sidebar.
  */
 test("every settings section is declared once and grouped exactly once", () => {
+  const navSource = read("./lib/settings/settingsNavigation.ts");
   const app = read("./App.svelte");
 
-  const union = app.match(/type SettingsSection =([^;]+);/);
+  const union = navSource.match(/export type SettingsSection =([^;]+);/);
   assert.ok(union, "SettingsSection union not found");
   const declared = [...union[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
 
@@ -36,4 +38,19 @@ test("every settings section is declared once and grouped exactly once", () => {
   for (const group of groupsBlock.split(/\},\s*\{/)) {
     assert.match(group, /sections:\s*\[\s*"/, `Empty settings group: ${group.slice(0, 40)}`);
   }
+});
+
+test("legacy deep links resolve to merged settings tabs or promoted workspaces", () => {
+  assert.deepEqual(resolveSettingsTarget("embeddingModels"), { kind: "settings", section: "models", tab: "embedding" });
+  assert.deepEqual(resolveSettingsTarget("decisionModels"), { kind: "settings", section: "models", tab: "decision" });
+  assert.deepEqual(resolveSettingsTarget("webSearch"), { kind: "settings", section: "media", tab: "search" });
+  assert.deepEqual(resolveSettingsTarget("ttsGenerate"), { kind: "settings", section: "media", tab: "speech" });
+  assert.deepEqual(resolveSettingsTarget("plugins"), { kind: "settings", section: "extensions", tab: "plugins" });
+  assert.deepEqual(resolveSettingsTarget("hostBash"), { kind: "settings", section: "permissions", tab: "approvals" });
+  assert.deepEqual(resolveSettingsTarget("sessionManagement"), { kind: "settings", section: "data", tab: "sessions" });
+  assert.deepEqual(resolveSettingsTarget("logs"), { kind: "settings", section: "observability", tab: "logs" });
+  assert.deepEqual(resolveSettingsTarget("diagnostics"), { kind: "settings", section: "system", tab: "diagnostics" });
+  assert.deepEqual(resolveSettingsTarget("runtimeEnv"), { kind: "settings", section: "system", tab: "service" });
+  assert.deepEqual(resolveSettingsTarget("memory"), { kind: "workspace", pane: "memory" });
+  assert.deepEqual(resolveSettingsTarget("skills"), { kind: "workspace", pane: "skills", openSettings: true });
 });

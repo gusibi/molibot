@@ -100,6 +100,8 @@ export async function startIsolatedInstance() {
 
   const port = await freePort();
   const endpoint = `http://127.0.0.1:${port}`;
+  const frontendPort = await freePort();
+  const frontend = `http://127.0.0.1:${frontendPort}`;
 
   function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     return buildIsolatedEnv({ home, dataDir, port, modelUrl: model.url, forbiddenDir: forbiddenRealDir, extra });
@@ -126,7 +128,8 @@ export async function startIsolatedInstance() {
   async function startService(): Promise<void> {
     service = spawn(process.execPath, [join(repoRoot, 'scripts', 'start-server.mjs')], {
       cwd: repoRoot,
-      env: childEnv(),
+      // The browser reaches the isolated service through the frontend proxy.
+      env: childEnv({ ORIGIN: frontend }),
       stdio: ['ignore', 'pipe', 'pipe']
     });
     for (const stream of [service.stdout, service.stderr]) stream?.on('data', chunk => logs.push(String(chunk)));
@@ -162,20 +165,18 @@ export async function startIsolatedInstance() {
     if (code !== 0) throw new Error(`UI seed failed (${code}): ${output}`);
   }
 
-  async function startFrontend(): Promise<string> {
-    const frontendPort = await freePort();
+  async function startFrontend(): Promise<void> {
     vite = spawn(process.execPath, [resolve(repoRoot, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(frontendPort)], {
       cwd: desktopRoot,
       env: childEnv({ VITE_MOLIBOT_PREVIEW: '1', MOLIBOT_DESKTOP_PREVIEW_TARGET: endpoint }),
       stdio: ['ignore', 'pipe', 'pipe']
     });
     for (const stream of [vite.stdout, vite.stderr]) stream?.on('data', chunk => logs.push(String(chunk)));
-    const frontend = `http://127.0.0.1:${frontendPort}`;
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       if (vite.exitCode !== null) throw new Error(`UI frontend exited: ${logs.join('').slice(-4000)}`);
       try {
-        if ((await fetch(frontend)).ok) return frontend;
+        if ((await fetch(frontend)).ok) return;
       } catch {
         // Vite has not bound the port yet.
       }
@@ -195,7 +196,7 @@ export async function startIsolatedInstance() {
   try {
     await runSeed();
     await startService();
-    const frontend = await startFrontend();
+    await startFrontend();
     return {
       home,
       dataDir,

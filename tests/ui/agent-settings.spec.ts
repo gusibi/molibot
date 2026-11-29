@@ -73,3 +73,48 @@ test('Agent save retains a selected file in Chinese dark mode at mobile width @s
   await expect(page.getByRole('button', { name: '配置文件', exact: true })).toContainText('SOUL.md');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('the six Atelier avatars render, preview and persist as Agent presets @settings', async ({ page, instance }) => {
+  if (test.info().project.name === 'webkit') {
+    // WebKit cancels these background reads and acknowledgements on restart/reload.
+    for (const endpoint of ['handover', 'handover/ack', 'durable-executions']) {
+      test.info().annotations.push({
+        type: 'expected-page-error',
+        description: `/molibot-api/api/desktop/${endpoint} due to access control checks`
+      });
+    }
+  }
+  await openChat(page);
+  const settings = page.getByRole('button', { name: 'Agent settings', exact: true });
+  const picker = page.getByRole('button', { name: 'Choose a built-in avatar', exact: true });
+  const headerAvatar = page.locator('.agent-settings-head [data-avatar-image]');
+  const options = [
+    ['Amber robot', 'robot-amber'],
+    ['Jade robot', 'robot-jade'],
+    ['Rose robot', 'robot-rose'],
+    ['Lavender alien', 'alien-lavender'],
+    ['Sky blue alien', 'alien-sky'],
+    ['Rose alien', 'alien-rose']
+  ];
+
+  await settings.click();
+  await picker.click();
+  for (const [label, filename] of options) {
+    const option = page.getByRole('button', { name: label, exact: true });
+    await expect.poll(() => option.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(256);
+    await option.click();
+    await expect(option).toHaveAttribute('aria-pressed', 'true');
+    await expect(headerAvatar).toHaveAttribute('src', `/agent-avatars/atelier-${filename}.webp`);
+  }
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Agent saved.');
+  await page.getByRole('button', { name: 'Back to Agent', exact: true }).click();
+  await expect(page.getByTestId('chat-composer')).toBeEnabled();
+  await instance.restartService();
+  await openChat(page);
+  await settings.click();
+  await expect(headerAvatar).toHaveAttribute('src', '/agent-avatars/atelier-alien-rose.webp');
+  await picker.click();
+  await expect(page.getByRole('button', { name: 'Rose alien', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});

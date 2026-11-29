@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ModelErrorsSection from "./ModelErrorsSection.svelte";
   import AngleDown from "reicon-svelte/icons/AngleDown";
   import Check from "reicon-svelte/icons/Check";
   import Copy from "reicon-svelte/icons/Copy";
@@ -254,6 +255,7 @@
   </div>
 {/if}
 
+{#if session.serviceReady}<ModelErrorsSection />{/if}
 <Dialog open={Boolean(selectedLog)} contentClass="service-log-detail-dialog" labelledBy="service-log-detail-title" describedBy="service-log-detail-description" onOpenChange={(next) => { if (!next) closeLogDetail(); }}>
   {#if selectedLog}
     <header class="service-log-detail-head">

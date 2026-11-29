@@ -21,6 +21,8 @@ const listSvelteSources = (dir = new URL("./", import.meta.url)) => readdirSync(
   return entry.name.endsWith(".svelte") ? [readFileSync(url, "utf8")] : [];
 });
 const view = read("./ChatView.svelte");
+const sessionHead = read("./lib/chat/ChatSessionHead.svelte");
+const headerStore = read("./lib/chat/windowHeader.ts");
 const app = read("./App.svelte");
 const appFooterMark = read("./lib/components/AppFooterMark.svelte");
 const i18n = read("./lib/i18n.ts");
@@ -80,19 +82,15 @@ const turnProcess = read("./lib/chat/TurnProcess.svelte");
 const processTimeline = read("./lib/chat/ProcessTimeline.svelte");
 const processActivityItem = read("./lib/chat/ProcessActivityItem.svelte");
 const contextWindowPanel = read("./lib/chat/ContextWindowPanel.svelte");
+const contextWindowReport = read("./lib/chat/ContextWindowReport.svelte");
+const conversationStatsPage = read("./lib/chat/ConversationStatsPage.svelte");
 const conversationLiveView = read("./lib/chat/ConversationLiveView.svelte");
 const emptyQuickStarts = read("./lib/chat/emptyQuickStarts.ts");
 const conversationTurnSource = read("./lib/chat/conversationTurn.ts");
 const streamRouteSource = read("../../../src/routes/api/stream/+server.ts");
 const markdownArtifactOverlay = read("./lib/chat/MarkdownArtifactOverlay.svelte");
 const agentStudio = read("./lib/chat/AgentStudioPane.svelte");
-const agentCityCanvas = read("./lib/chat/AgentCityCanvas.svelte");
-const agentCityFallback = read("./lib/chat/AgentCityFallback.svelte");
 const agentCityInspector = read("./lib/chat/AgentCityInspector.svelte");
-const agentCityScene = read("./lib/chat/agentCityScene.ts");
-const agentCityMomoAsset = read("./lib/chat/agentCityMomoAsset.ts");
-const agentCityCommunityAssets = read("./lib/chat/agentCityCommunityAssets.ts");
-const agentCityTheme = read("./lib/chat/agentCityTheme.ts");
 const chatSidebar = read("./lib/chat/ChatSidebar.svelte");
 const sidebarLists = read("./lib/chat/SidebarLists.svelte");
 const projectTree = read("./lib/projects/ProjectTree.svelte");
@@ -1180,23 +1178,24 @@ test("discovered Skills are manageable: status facet, card actions, locations an
 const formSectionKey = { mcp: "mcp", channel: "channels", task: "tasks", memory: "memory" };
 
 test("chat composer keeps keyboard guidance in the textarea placeholder", () => {
-  assert.match(view, /placeholder=\{sending \? copy\.queueHint : copy\.enterHint\}/);
+  assert.match(view, /placeholder=\{sending\s*\? copy\.queueHint\s*: isDefaultAgentHome\s*\? copy\.handoverNewTask\s*: copy\.enterHint\}/);
   assert.match(chatComposerShell, /<textarea[^>]*bind:value[^>]*\{placeholder\}[^>]*onkeydown=\{onKeydown\}/);
-  assert.match(chatComposerShell, /<textarea[^>]*rows="2"/);
+  // One line while empty; it grows with the content, not ahead of it.
+  assert.match(chatComposerShell, /<textarea[^>]*rows="1"/);
   assert.match(chatComposerShell, /function syncHeight/);
-  assert.match(chatComposerShell, /onbeforeinput=\{handleBeforeInput\}/);
-  assert.match(chatComposerShell, /translateY\(\$\{offset\}px\)/);
-  assert.match(chatComposerShell, /transform \$\{FLOW_MS\}ms var\(--ease-standard\)/);
-  assert.match(styles, /\.composer textarea \{[^}]*height: calc\(var\(--lh-body\) \* 2 \+ 2px\)/);
+  // The bounds are read from CSS, so a host can keep its own line count.
+  assert.match(chatComposerShell, /Number\.parseFloat\(style\.minHeight\)[\s\S]*?Math\.min\(max, Math\.max\(min, textarea\.scrollHeight\)\)/);
+  assert.match(styles, /\.composer textarea \{[^}]*height: calc\(var\(--lh-body\) \+ 2px\)/);
+  assert.match(styles, /\.agent-home \.composer textarea \{[^}]*height: calc\(var\(--lh-body\) \* 2 \+ 2px\)[^}]*min-height: 46px/s);
   assert.doesNotMatch(view, /class="composer-hint"/);
 });
 
 test("Chat Header search stays in normal flow and keeps its active result index valid", () => {
   // The chat page registers its header content (including the search control)
-  // through `ChatHeader`; the window layout renders that action row in the one
-  // global header, in normal flex flow.
+  // through `ChatHeader`; the content card renders that action row in its own
+  // identity row, in normal flex flow.
   assert.match(view, /\{#snippet actions\(\)\}[\s\S]*<TranscriptSearch[\s\S]*\{\/snippet\}/);
-  assert.match(view, /<div class="header-actions">[\s\S]*\{@render \$windowHeader\.actions\(\)\}[\s\S]*<\/div>\s*<\/header>/);
+  assert.match(sessionHead, /<div class="chat-session-head-actions">\s*\{@render \$windowHeader\.actions\(\)\}\s*<\/div>/);
   assert.match(transcriptSearch, /class:open class="search-bar"/);
   assert.match(transcriptSearch, /aria-live="polite"/);
   assert.match(transcriptSearch, /event\.key !== "Enter"/);
@@ -1310,22 +1309,21 @@ test("issue 13 automation uses a fixed list-detail template with separated statu
 });
 
 test("issue 13 Chat renders an Agent message unit and a compact 720px composer", () => {
-  assert.match(transcript, /class="assistant-identity"/);
+  assert.doesNotMatch(transcript, /assistant-identity/);
   assert.match(transcript, /copy\.appName/);
   // All rows share one centered reading column matching the composer width.
   assert.match(styles, /\.message-row\s*\{[^}]*max-width:\s*var\(--message-content-width\)[^}]*margin:[^}]*auto/s);
-  // The avatar is inline at the head of the identity row, not in a left gutter:
-  // a gutter indented the whole reply by the avatar's width, so the message body
-  // stopped lining up with the composer's left edge.
-  assert.match(transcript, /class="assistant-identity">[\s\S]*?<img class="assistant-avatar"/);
+  // The state icon is inline in the head row, not in a left gutter: a gutter
+  // indented the whole reply by the icon's width, so the message body stopped
+  // lining up with the composer's left edge.
+  assert.match(transcript, /class="turn-head-icon"[\s\S]*?<img class="assistant-avatar"/);
   assert.match(styles, /\.assistant-avatar\s*\{[^}]*width:\s*22px/s);
   assert.match(styles, /\.assistant-layout\s*\{[^}]*display:\s*flex/s);
   // The Agent label is the channel's binding, not a static role word. A channel
   // that selects an Agent shows it beside the Bot; a Project passes none.
   assert.match(transcript, /export let agentName = ""/);
-  assert.match(transcript, /\{#if agentName\}<span>\{agentName\}<\/span>\{\/if\}/);
-  assert.match(transcript, /data-same-agent=\{agentName === \(message\.authorName \?\? assistantName\) \|\| undefined\}/);
-  assert.match(styles, /\.assistant-identity\[data-same-agent="true"\] > span \{ display: none; \}/);
+  assert.match(transcript, /\{#if agentName\}<span class="turn-head-agent" class:same-agent=\{agentName === \(message\.authorName \?\? assistantName\)\}>\{agentName\}<\/span>\{\/if\}/);
+  assert.match(styles, /\.turn-head-agent\.same-agent \{\s*display: none;\s*\}/);
   assert.doesNotMatch(transcript, /copy\.agentRole/);
   assert.match(view, /agentName=\{activeAgentName\}/);
   assert.match(view, /agentName=\{activeExternalAgentName\}/);
@@ -1340,20 +1338,53 @@ test("issue 13 Chat renders an Agent message unit and a compact 720px composer",
   // kept its full 56px after the file panel narrowed the column and pushed the
   // composer's own controls past the pane edge.
   assert.match(styles, /\.composer-wrap\s*\{[^}]*max-width:\s*calc\(var\(--message-content-width\)[^}]*padding:[^}]*clamp\(20px, 5%, 56px\)/s);
-  // The top and bottom insets are *reservations* for the two floating chrome
-  // surfaces — the toolbar the transcript scrolls under and the composer it
-  // scrolls behind — so both ends read a budget rather than a fixed gutter.
-  assert.match(styles, /\.messages \{[^}]*padding: 24px clamp\(20px, 5%, 56px\) calc\(var\(--composer-h\) \+ 24px\)/);
+  // The composer is a layout row under the transcript, so the scroll box ends
+  // above it and uses one plain gutter instead of a reserved composer budget.
+  assert.match(styles, /\.messages \{[^}]*padding: 24px clamp\(20px, 5%, 56px\);/);
   // The transcript scrolls and the composer does not, so a right-only scrollbar
   // would shift every message left of the input. A symmetric gutter keeps the
   // reading column and the composer on one center.
   assert.match(styles, /\.messages \{[^}]*scrollbar-gutter:\s*stable both-edges/);
-  assert.doesNotMatch(styles, /\.(messages|composer-wrap|chat-title-name) \{[^}]*\dvw/);
-  assert.match(styles, /\.composer textarea\s*\{[^}]*min-height:\s*42px;[^}]*max-height:\s*180px/s);
+  assert.doesNotMatch(styles, /\.(messages|composer-wrap|chat-session-head-title) \{[^}]*\dvw/);
+  assert.match(styles, /\.composer textarea\s*\{[^}]*min-height:\s*24px;[^}]*max-height:\s*180px/s);
   assert.match(transcript, /humanizeModelOption\(message\.model, message\.model\)\.label/);
-  assert.match(view, /activeAgentName = selectedAgent\?\.name \|\| selectedAgentId \|\| \(locale === "zh-CN" \? "未归属" : "Unassigned"\)/);
+  assert.match(view, /activeAgentName =\s*selectedAgent\?\.name \|\|\s*selectedAgentId \|\|\s*\(locale === "zh-CN" \? "未归属" : "Unassigned"\)/);
   assert.match(view, /<TranscriptSearch[\s\S]*open=\{searchOpen\}/);
   assert.match(styles, /\.composer\s*\{[^}]*flex-direction:\s*column/s);
+});
+
+test("a reply keeps at most one head row and carries its information under the body", () => {
+  const macosSheet = read("./themes/macos.css");
+  // No per-reply speaker row and no read receipt: in a 1:1 desk conversation the
+  // speaker is never in doubt, and a tick that is always on says nothing.
+  assert.doesNotMatch(transcript, /assistant-identity|CheckRead|showReadReceipt/);
+  assert.doesNotMatch(chatMessagesPane, /showReadReceipt/);
+  assert.doesNotMatch(view, /showReadReceipt/);
+  assert.doesNotMatch(styles, /assistant-identity|\.message-read\b/);
+  // Head: the turn's state icon and the process entry, only when the turn ran
+  // something or has a state worth showing. A plain answer has no head at all.
+  assert.match(transcript, /showHead = turnSections\.process\.length > 0 \|\| hasHeadIcon/);
+  assert.match(transcript, /\{#if showHead\}\s*<div class="turn-head">/);
+  assert.match(styles, /\.turn-head \{[^}]*display: flex/s);
+  // The information row sits under the body — stamp and time first, then the
+  // hover-revealed actions and the menu at the right edge.
+  assert.match(transcript, /<div class="turn-foot">\s*\{#if hasDeskStamp\}[\s\S]*?class="desk-turn-stamp"[\s\S]*?\{#if message\.createdAt\}<time class="message-time">/);
+  assert.match(styles, /\.turn-foot \{[^}]*display: flex;[^}]*flex-wrap: wrap/s);
+  assert.match(styles, /\.turn-foot-tools \{[^}]*margin-left: auto/s);
+  // Only a turn that produced something is stamped.
+  assert.match(transcript, /transcriptTurnHasOutput\(turnSections\.process, turnFiles, inlineMediaAttachments\)/);
+  // Meta text is one readable step derived from the primary label — never the
+  // tertiary label dimmed a second time — at the `label` size.
+  assert.match(styles, /\.messages \{[^}]*--transcript-meta: color-mix\(in srgb, var\(--label-primary\) 68%, transparent\)/);
+  for (const selector of [".message-time", ".message-meta", ".turn-head", ".turn-foot"]) {
+    assert.match(styles, new RegExp(`\\n${selector} \\{[^}]*font-size: var\\(--fs-label\\);\\s*line-height: var\\(--lh-label\\);`), `${selector} takes the label size`);
+  }
+  assert.doesNotMatch(styles, /\.message-meta \{[^}]*opacity:/);
+  // The user's note takes the system surface with a folded corner, never a warm tint.
+  for (const sheet of [styles, macosSheet]) {
+    assert.doesNotMatch(sheet, /desk-note-bg|desk-note-text|desk-note-border|desk-note-fold/);
+  }
+  assert.match(styles, /\.message-row\.mine \.desk-user-note \{[^}]*border-start-end-radius: var\(--desk-note-corner/s);
 });
 
 test("Desktop Chat keeps structural sidebars separate from one unified workspace surface", () => {
@@ -1393,7 +1424,7 @@ test("Chat floating surfaces share one glass material, background and blur toget
   const glassSurfaces = [
     ".approval-card", ".plan-card", ".composer-model-popover", ".slash-suggestions",
     ".overflow-menu-popover", ".command-palette", ".transcript-dock", ".miniapps-quick-menu",
-    ".prompt-navigation-preview", ".chat-action-toast", ".message-status"
+    ".prompt-navigation-preview", ".chat-action-toast"
   ];
   const material = (selector) =>
     styles.includes(`\n${selector}::before {`) ? cssRule(`${selector}::before`) : cssRule(selector);
@@ -1420,19 +1451,17 @@ test("Chat floating surfaces share one glass material, background and blur toget
   for (const selector of [".approval-card", ".plan-card", ".composer", ".command-palette"]) {
     assert.match(material(selector), /box-shadow:\s*var\(--glass-surface-shadow\), var\(--glass-edge\)/, `${selector} must take the heavier float tier`);
   }
-  for (const selector of [".composer-model-popover", ".slash-suggestions", ".overflow-menu-popover", ".transcript-dock", ".message-status"]) {
+  for (const selector of [".composer-model-popover", ".slash-suggestions", ".overflow-menu-popover", ".transcript-dock"]) {
     assert.match(cssRule(selector), /box-shadow:\s*var\(--glass-chip-shadow\), var\(--glass-edge\)/, `${selector} must take the lighter chip tier`);
   }
   // The rim rides the per-family, per-brightness token — a baked white would
   // paint a hard line across every dark family.
   assert.match(styles, /--glass-edge:\s*inset 0 1px 0 var\(--glass-border-light\);/);
   assert.doesNotMatch(styles, /--glass-edge:[^;]*rgb\(255 255 255/);
-  // Glass never stacks on glass: the strips above the card take the material
-  // only where the composer floats over the transcript. ProjectChat renders the
-  // same component in the flow over an opaque pane, where the solid surfaces are
-  // right, and the host-scoped selector is what keeps one component's two hosts
-  // from fighting (pitfall 7).
-  assert.match(styles, /\.composer-wrap\.is-floating \.queued-messages,[\s\S]*?background: var\(--glass-surface-bg\);/, "composer strips take the material only under a floating host");
+  // The strips above the composer card are layout rows now — the composer no
+  // longer overlaps the transcript — so they keep their solid surfaces and never
+  // reach for the floating-pane material.
+  assert.doesNotMatch(styles, /\.composer-wrap\.is-floating/);
   assert.doesNotMatch(styles, /(^|\n)\.queued-messages \{[^}]*--glass-/);
 });
 
@@ -1502,7 +1531,7 @@ test("Chat glass density stays inside the band where it reads as glass", () => {
     assert.notEqual(start, -1, `${selector} must keep its own rule`);
     return styles.slice(start, styles.indexOf("}", start));
   };
-  for (const selector of [".composer-model-popover", ".slash-suggestions", ".overflow-menu-popover", ".transcript-dock", ".message-status", ".miniapps-quick-menu"]) {
+  for (const selector of [".composer-model-popover", ".slash-suggestions", ".overflow-menu-popover", ".transcript-dock", ".miniapps-quick-menu"]) {
     assert.match(ruleOf(selector), /background:\s*var\(--glass-popover-bg\);/, `${selector} carries text and must use the denser tier`);
   }
   // ...and it must actually be the denser one, not a copy of the large tier.
@@ -1528,39 +1557,67 @@ test("Every glass degradation tier flattens every glass tier", () => {
   }
 });
 
-test("Window header owns its grid row and the transcript is not reserved beneath it", () => {
-  // The single header is the window's top grid row, spanning the sidebar and the
-  // chat column (the Inspector column keeps its own header); it no longer floats
-  // over the transcript, so the transcript reserves only the composer.
+test("Content card owns the window's full height and its own identity row", () => {
+  // The right side is one surface from the window's top edge to its bottom: the
+  // old header band no longer spans the content column — its first row is only
+  // the traffic-light/control strip over the sidebar.
   assert.match(styles, /\.chat-layout \{[^}]*grid-template-rows:\s*var\(--chat-header-h\) minmax\(0, 1fr\)/s);
-  assert.match(styles, /\.chat-header \{[^}]*grid-row:\s*1;[^}]*grid-column:\s*1 \/ 3;/s);
+  assert.match(styles, /\.chat-header \{[^}]*grid-row:\s*1;[^}]*grid-column:\s*1;/s);
   assert.doesNotMatch(styles, /\.chat-header \{[^}]*position:\s*absolute/);
-  // Expanded, the header mirrors the window columns so the title lines up with
-  // the chat content's left edge; collapsed, it falls back to one flex row.
   assert.match(styles, /\.chat-header \{[^}]*grid-template-columns:\s*subgrid;/s);
-  assert.match(styles, /\.window-header-page \{[^}]*grid-column:\s*2;[^}]*display:\s*flex;/s);
-  assert.match(styles, /\.window-header-page::before,\s*\.workspace-inspector \.file-panel-head::before \{[^}]*top:\s*50%;[^}]*transform:\s*translateY\(-50%\);[^}]*width:\s*1px;[^}]*height:\s*var\(--fs-label\);[^}]*background:\s*var\(--content-frame-edge\);[^}]*opacity:\s*\.65;/s);
-  assert.match(styles, /\.workspace-inspector \.file-panel \{[^}]*border-left-color:\s*transparent;/s);
-  assert.match(styles, /\.workspace-inspector \.file-panel::before \{[^}]*top:\s*var\(--chat-header-h\);[^}]*bottom:\s*0;/s);
-  assert.match(styles, /--content-frame-edge:/);
+  // The card spans both rows with only the shared inset in every mode: collapsed
+  // and narrow layouts keep the same card and instead give the identity row the
+  // width of the control cluster that now shares it.
+  assert.match(styles, /--workspace-inset:\s*8px;/);
+  assert.match(styles, /\.workspace-main,\s*\.workspace-inspector \{[^}]*grid-row:\s*1 \/ 3;[^}]*margin:\s*var\(--workspace-inset\) var\(--workspace-inset\) var\(--workspace-inset\) 0;/s);
+  assert.doesNotMatch(styles, /\.chat-layout:is\(\.sidebar-collapsed, \.home-narrow\) \.workspace-main/);
+  assert.match(styles, /\.chat-layout \{[^}]*--session-head-lead:\s*16px;/s);
+  assert.match(styles, /\.chat-layout\.sidebar-collapsed \{[^}]*--session-head-lead:\s*132px;/s);
+  assert.match(styles, /\.chat-layout\.home-narrow \{[^}]*--session-head-lead:\s*180px;/s);
+  // The identity row lives inside the card: avatar + Agent name / title + the
+  // channel + the page actions, published by pages through `ChatHeader`.
+  assert.match(styles, /\.chat-session-head \{[^}]*display:\s*flex;[^}]*border-bottom:\s*1px solid var\(--separator\)/s);
+  // The home's desk field owns the identity row too: the head carries the same
+  // `--desk-cloth` color as the start page and drops the divider there, so the
+  // warm sheet starts at the card's top edge instead of a full-width seam. The
+  // contrast/reduced-transparency fallbacks strip the wash and restore the line.
+  assert.match(styles, /\.chat-start-page:has\(> \.agent-home\),\s*\.workspace-main:has\(\.chat-start-page > \.agent-home\) \.chat-session-head,\s*\.chat-layout\.sidebar-collapsed:has\(\.workspace-main \.chat-start-page > \.agent-home\) \{[^}]*background-color:\s*var\(--workspace-desk-bg\);/s);
+  assert.match(styles, /\.workspace-main:has\(\.chat-start-page > \.agent-home\) \.chat-session-head \{[^}]*border-bottom-color:\s*transparent;/s);
+  assert.match(
+    styles,
+    /html\[data-increased-contrast="true"\] \.workspace-main:has\(\.chat-start-page > \.agent-home\) \.chat-session-head,\s*html\[data-reduced-transparency="true"\] \.workspace-main:has\(\.chat-start-page > \.agent-home\) \.chat-session-head \{[^}]*border-bottom-color:\s*var\(--separator\);/s,
+  );
+  assert.match(styles, /\.chat-session-head-title \{[^}]*font-weight:\s*500;/s);
+  assert.match(styles, /\.chat-session-head-agent \{[^}]*font-weight:\s*600;/s);
+  assert.match(view, /<div class="workspace-main"[^>]*>\s*(?:<!--[\s\S]*?-->\s*)?<ChatSessionHead \{locale\} \/>/);
+  assert.match(sessionHead, /class="chat-session-head"/);
+  assert.match(sessionHead, /data-theme-region="header"/);
+  assert.match(sessionHead, /<AgentAvatar[\s\S]*windowHeader\.agentAvatar/);
+  assert.match(sessionHead, /\{@render \$windowHeader\.actions\(\)\}/);
+  assert.match(headerStore, /agentAvatar:\s*string;/);
+  assert.match(headerStore, /agentAvatar:\s*""/);
+  // The drag mask keeps to the sidebar column so it cannot swallow the card's
+  // head; the head declares its own drag region instead.
+  assert.match(styles, /\.chat-layout>\.window-drag-mask \{[^}]*right:\s*auto;[^}]*width:\s*var\(--sidebar-w/s);
+  assert.match(sessionHead, /data-tauri-drag-region/);
+  // Row 1 is exactly the card's inset plus its identity row, and the header's
+  // content box is that row, so centring the buttons puts them on the identity
+  // line in every layout mode.
+  assert.match(styles, /--session-head-h:\s*52px;/);
+  assert.match(styles, /--chat-header-h:\s*calc\(var\(--workspace-inset\) \+ var\(--session-head-h\)\);/);
+  assert.match(styles, /\.chat-header \{[^}]*height:\s*var\(--chat-header-h\);[^}]*padding:\s*var\(--workspace-inset\) 8px 0 0;/s);
   assert.match(styles, /\.titlebar-cluster \{[^}]*grid-column:\s*1;[^}]*padding-left:\s*84px;/s);
-  assert.match(styles, /\.chat-layout:is\(\.sidebar-collapsed, \.home-narrow\) \.chat-header \{[^}]*display:\s*flex;/s);
-  assert.match(styles, /\.chat-layout:is\(\.sidebar-collapsed, \.home-narrow\) \.window-header-page::before \{[^}]*display:\s*none;/s);
-  assert.match(view, /<div class="window-header-page">[\s\S]*class="chat-title-block"[\s\S]*class="header-actions"/);
-  assert.match(styles, /\.composer-wrap\.is-floating \{[^}]*position:\s*absolute;[^}]*bottom:\s*0;/s);
-  assert.match(styles, /--chat-header-h:\s*42px;/);
-  assert.match(styles, /--composer-h:\s*0px;/);
-  assert.match(styles, /\.messages \{[^}]*padding: 24px clamp\(20px, 5%, 56px\) calc\(var\(--composer-h\) \+ 24px\)/);
-  assert.match(styles, /\.transcript-dock \{[^}]*bottom: calc\(var\(--composer-h\) \+ 14px\)/s);
-  assert.match(styles, /\.conversation-prompt-navigator \{[^}]*top: 14px;[^}]*bottom: calc\(var\(--composer-h\) \+ 14px\);/s);
-  // The height is a measurement, not a constant: the stack grows with every
-  // line of input, queued chip and banner, and the observer has to publish it
-  // and clean it up (a stale value would leave the transcript short of its tail).
-  assert.match(chatInputArea, /new ResizeObserver/);
-  assert.match(chatInputArea, /setProperty\("--composer-h"/);
-  assert.match(chatInputArea, /removeProperty\("--composer-h"\)/);
-  assert.match(chatInputArea, /class:is-floating=\{floating\}/);
-  assert.match(view, /<ChatInputArea[\s\S]{0,200}?floating/);
+  assert.doesNotMatch(styles, /\.titlebar-cluster \{[^}]*margin-top/);
+  assert.match(styles, /\.chat-layout:is\(\.sidebar-collapsed, \.home-narrow\) \.chat-header \{[^}]*display:\s*flex;[^}]*grid-column:\s*1 \/ 3;/s);
+  // The composer is the card's last layout row: nothing floats over the
+  // transcript and nothing has to reserve a measured height for it.
+  assert.doesNotMatch(styles, /--composer-h:/);
+  assert.doesNotMatch(styles, /\.composer-wrap\.is-floating/);
+  assert.match(styles, /\.messages \{[^}]*padding: 24px clamp\(20px, 5%, 56px\);/);
+  assert.match(styles, /\.transcript-dock \{[^}]*bottom: 14px;/s);
+  assert.match(styles, /\.conversation-prompt-navigator \{[^}]*top: 14px;[^}]*bottom: 14px;/s);
+  assert.doesNotMatch(chatInputArea, /ResizeObserver|is-floating|floating/);
+  assert.doesNotMatch(view, /<ChatInputArea[\s\S]{0,200}?floating/);
 });
 
 test("Glass materializes on entry and degrades to opaque, never to a wash", () => {
@@ -1581,11 +1638,10 @@ test("Glass materializes on entry and degrades to opaque, never to a wash", () =
   // Reduced motion is a gentler equivalent, not no feedback: the wave holds a
   // still crest so the running state stays legible without the oscillation.
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.timeline-wave-bar \{ transform: scaleY\(\.8\); opacity: \.85; \}/);
-  // One live indicator, one rhythm: the running pill wears the border beam
-  // instead of pairing its own pulse with the process card's wave.
-  assert.match(conversationLiveView, /class="message-status beam"/);
-  assert.match(conversationLiveView, /<BeamRing \/>/);
-  assert.doesNotMatch(styles, /message-status-sheen|message-status-pulse/);
+  // One live status, one place: the transcript carries no running pill beside
+  // the composer's pinned row, and no text shimmers.
+  assert.doesNotMatch(conversationLiveView, /message-status|BeamRing/);
+  assert.doesNotMatch(styles, /message-status|status-text-flow/);
 });
 
 test("Desktop Settings uses a secondary canvas with quiet primary-surface cards", () => {
@@ -1827,12 +1883,10 @@ test("composer bottom bar owns the agent mention and keeps selectors quiet", () 
   // The @Agent picker lives in the bottom tool row next to attachments and the
   // model selector instead of occupying its own row above the textarea.
   assert.match(chatInputArea, /<slot name="mention" \/>/);
-  assert.match(view, /slot="mention"/);
-  // Agent homes sit next to the sidebar's agent list, so the composer must not
-  // duplicate agent switching: sessions keep only the read-only bot badge.
-  assert.doesNotMatch(view, /mode=\{draftMode \? "select" : "locked"\}/);
-  assert.match(view, /\{#if !draftMode && onboardingAgents\.length > 0 && activeSessionId\}/);
-  assert.match(view, /mode="locked"/);
+  // Agent homes and sessions sit next to the sidebar's agent list, so the
+  // composer duplicates neither agent switching nor a read-only letter badge.
+  assert.doesNotMatch(view, /slot="mention"|<BotMention/);
+  assert.doesNotMatch(view, /botOptions/);
   // The model/thinking trigger and the mention pill rest without a background
   // or border; only hover (or open) paints one — like the neighbouring icons.
   assert.match(styles, /\.composer-model-trigger \{[^}]*border: 0;[^}]*background: transparent/s);
@@ -1880,7 +1934,9 @@ test("chat markdown keeps KaTeX on standard delimiters and scopes style to .kate
   // and its .katex-scoped inline styles, while raw HTML still cannot style.
   assert.match(markdown, /nonStandard:\s*false/);
   assert.doesNotMatch(markdown, /nonStandard:\s*true/);
-  assert.match(markdown, /USE_PROFILES:\s*\{\s*html:\s*true,\s*mathMl:\s*true\s*\}/);
+  // `svg` keeps the renderer's own control icons (copy, wrap, artifact, table)
+  // from being stripped into invisible blank buttons.
+  assert.match(markdown, /USE_PROFILES:\s*\{\s*html:\s*true,\s*svg:\s*true,\s*mathMl:\s*true\s*\}/);
   assert.match(markdown, /uponSanitizeAttribute/);
   assert.match(markdown, /closest\("\.katex"\)/);
   assert.match(markdown, /FORBID_TAGS:\s*\["style"\]/);
@@ -2026,86 +2082,27 @@ test("a streaming reply renders as keyed per-block fragments, not one swapped tr
   assert.match(styles, /\.chat-markdown-segment:last-child > :last-child[^{]*\{[^}]*margin-bottom:\s*0/s);
 });
 
-// The status pill and the process card used to say the same thing one line
-// apart: a literal "Thinking..." pill sitting directly over the streaming
-// thinking text. The pill now only covers the void between sending and the
-// first streamed content (process card or result text); once either has
-// content, the card plus the tail status row are the running indicators. The
-// SSE bridge stopped shipping textual status frames for the
-// same reason - tool/subagent labels arrive as structured activities and
-// reasoning arrives as thinking_delta, so a "Thinking..."/"_→ label_" frame
-// could only ever duplicate the card.
-test("the status pill yields to the process card and the turn stream ships no status frames", () => {
-  assert.match(conversationLiveView, /\{#if !liveSections\.process\.length && !hasResultText\}[\s\S]*?class="message-status[\s"]/);
+// The transcript entry and the composer's pinned status row used to narrate the
+// same phase twice ("Thinking…" with wave bars one above the other). The entry
+// is now a disclosure for every routine phase; only a model-connection recovery
+// names itself, because the owner has to find and expand it from the transcript.
+// The pre-card pill is gone for the same reason — before the first thinking or
+// tool arrives, the reply is its head row alone. The SSE bridge stopped shipping
+// textual status frames long ago: tool labels arrive as structured activities
+// and reasoning as thinking_delta.
+test("the running turn shows an inline thinking indicator before output arrives and live status inside TurnProcess", () => {
+  assert.doesNotMatch(conversationLiveView, /message-status|BeamRing/);
+  assert.doesNotMatch(styles, /\.message-status|status-text-flow/);
+  assert.match(conversationLiveView, /class="turn-head-thinking" role="status"/);
+  assert.match(conversationLiveView, /copy\.progressThinking/);
+  assert.match(turnProcess, /isThinkingPhase = live && !responding/);
+  assert.match(turnProcess, /<span role=\{isThinkingPhase \? "status" : undefined\}>\{isThinkingPhase \? presentation\.status : copy\.viewProcess\}<\/span>/);
+  assert.match(turnProcess, /timeline-wave-node/);
+  assert.match(chatInputArea, /<RunStatusBar\s+slot="status"/);
   assert.doesNotMatch(conversationTurnSource, /"status"/);
   assert.doesNotMatch(streamRouteSource, /writeEvent\(controller, encoder, "status"/);
 });
 
-// A turn that produced six images used to render six full-width cards stacked
-// vertically, which pushed the rest of the conversation off screen.
-test("consecutive images render as a gallery and open one shared viewer", () => {
-  // Grouping and column count are tested pure functions, not template logic.
-  assert.match(transcriptAttachmentsSource, /groupTranscriptAttachments/);
-  assert.match(transcriptAttachmentsSource, /galleryColumns/);
-  // The column count is a real layout switch: a lone result keeps its
-  // full-width card, a pair splits the width, three or more grid.
-  for (const columns of ["1", "2", "3"]) {
-    assert.match(styles, new RegExp(`\\.transcript-gallery\\[data-columns="${columns}"\\]`));
-  }
-  // `cover` inside a fixed ratio is what makes a row of thumbnails read as a
-  // row; with `contain` a portrait and a landscape produce different heights.
-  assert.match(styles, /\.transcript-gallery\[data-columns="3"\] \.transcript-image img\s*\{[^}]*object-fit:\s*cover/s);
-  assert.match(styles, /\.transcript-image img\s*\{[^}]*max-height:\s*180px/s);
-  // Inline Markdown images are document content, not thumbnails: they keep
-  // their aspect ratio up to the reading column. Attachment cards keep their
-  // own 180px thumbnail cap above.
-  assert.match(styles, /\.markdown-body img\s*\{[^}]*max-width:\s*100%[^}]*max-height:\s*360px/s);
-  assert.doesNotMatch(styles, /\.markdown-body img\s*\{[^}]*240px/s);
-
-  // Both image surfaces open the same viewer rather than each growing its own.
-  assert.match(transcriptAttachmentsSource, /from "\.\.\/imageLightbox"/);
-  assert.match(markdownInteractions, /from "\.\/imageLightbox"/);
-  // Inline media streams directly over the loopback route instead of copying
-  // bytes chunk-by-chunk across the Tauri HTTP plugin IPC bridge.
-  assert.match(view, /resolvedMessageMediaUrls[\s\S]*?desktopFileContentUrl/);
-  assert.match(projectChat, /resolvedMessageMediaUrls[\s\S]*?desktopFileContentUrl/);
-  // A single image is not a gallery: arrows and a "1 / 1" readout would be
-  // controls that do nothing.
-  assert.match(imageLightbox, /const multiple = gallery\.length > 1/);
-  assert.match(imageLightbox, /ArrowLeft/);
-  assert.match(imageLightbox, /ArrowRight/);
-  // A placeholder has no src; including it would give the arrows a blank slide.
-  assert.match(transcriptAttachmentsSource, /items\.filter\(\(item\) => item\.mediaUrl\)/);
-  // Grouping is by consecutive run, so attachment order is never rearranged.
-  assert.match(attachmentGroups, /consecutive/i);
-});
-
-// Shipped bug: every image in a gallery stayed a name-only chip forever. Two
-// independent causes, both of which have to stay fixed.
-test("an attachment's file record reaches the transcript after it arrives", () => {
-  // (a) `{#each}` iterates groups derived from `attachments` alone, so looking
-  // a file up through a bare helper called from a `{@const}` reads `actions`
-  // where the compiler cannot see it and the cells never re-render. The `$:`
-  // must name `actions` explicitly (docs/pitfalls.md pitfall #2).
-  assert.match(transcriptAttachmentsSource, /\$:\s*groups = resolveGroups\(actions, attachments\)/);
-  assert.doesNotMatch(transcriptAttachmentsSource, /\{@const file = fileOf\(/);
-  assert.doesNotMatch(transcriptAttachmentsSource, /\{@const mediaUrl = mediaUrlOf\(/);
-
-  // (b) Nothing refetched the Session file list after a turn, so a file the run
-  // had just produced had no record until the next session switch. The shared
-  // controller already calls `afterMutate` for exactly this.
-  assert.match(conversationController, /afterMutate\?\(\): void/);
-  assert.match(view, /afterMutate: \(\) => \{[\s\S]*?refreshFiles\(activeProfileId, activeSessionId\)/);
-
-  // A record that never arrives must not spin forever; the name is the useful part.
-  assert.match(transcriptAttachmentsSource, /No file record for this attachment/);
-});
-
-// A turn can be *blocked* on a card at the end of the transcript while
-// `stickToBottom` has correctly handed scroll ownership to a reader who paged
-// up. Multiplied together that is a run that hangs with the decision off screen
-// and nothing anywhere saying so — the failure the pitfalls file records as an
-// approval wait masquerading as a crash.
 test("a blocked turn is visible from anywhere in the transcript", () => {
   // The action owns `pinned`; a consumer recomputing it would disagree with the
   // action across its own programmatic jumps.
@@ -2258,9 +2255,9 @@ test("running affordances wear the rotating border beam", () => {
   assert.match(beam, /animation:\s*beam-spin 2\.8s linear infinite/);
   assert.match(beam, /@keyframes beam-spin/);
 
-  // Three running surfaces: the pre-card pill, the jump-to-latest dock, and the
-  // composer stop button (never the idle send button).
-  assert.match(conversationLiveView, /class="message-status beam"[\s\S]*?<BeamRing \/>/);
+  // Two running surfaces: the jump-to-latest dock and the composer stop button
+  // (never the idle send button). The transcript's running reply wears no beam.
+  assert.doesNotMatch(conversationLiveView, /BeamRing/);
   assert.match(chatMessagesPane, /running=\{sending\}/);
   assert.match(transcriptDock, /class:beam=\{running\}/);
   assert.match(transcriptDock, /\{#if running\}<BeamRing \/>\{\/if\}/);
@@ -2321,102 +2318,19 @@ test("conversation and project titles share a clean section header layout", () =
   assert.match(sidebarLists, /<section class="sidebar-tree-section">[\s\S]*<ProjectTree/);
 });
 
-test("Agent Studio projects real activity into an accessible Three.js city", () => {
-  assert.doesNotMatch(chatSidebar, /key: "agents"/);
-  assert.match(read("./lib/chat/AgentNavigation.svelte"), /label=\{copy.agentOverview\}/);
-  assert.match(app, /requestedChatPane: "chat" \| "automations" \| "skills" \| "agents"/);
-  assert.match(app, /searchParams\.get\("pane"\)/);
-  assert.ok(app.indexOf('const runningInTauri = "__TAURI_INTERNALS__" in window') < app.indexOf('searchParams.get("pane")'));
+test("Agent Studio keeps activity in the Atelier and Team Workbench", () => {
   assert.match(chatWorkspace, /import\("\.\/AgentStudioPane\.svelte"\)/);
-  assert.match(chatWorkspace, /<AgentStudioComponent/);
-  assert.doesNotMatch(agentStudio, /<h2>\{copy\.agentStudio\}<\/h2>/);
-  assert.match(styles, /\.agent-studio\s*\{[^}]*padding:\s*12px 0 40px/s);
-  assert.match(agentStudio, /id: "default"/);
-  assert.match(view, /loadDesktopAgents\(endpoint\)/);
-  assert.match(view, /loadDesktopAgentActivity\(endpoint\)/);
-  assert.match(view, /new ActivityScheduler\(agentActivityPolicy, refreshAgentActivity, documentActivityVisibility\)/);
-  assert.doesNotMatch(agentStudio, /setInterval\(/);
-  assert.match(view, /generation !== connectionGeneration/);
-  assert.match(agentStudio, /SLOT_STORAGE_KEY = "molibot-agent-city-slots-v1"/);
   assert.match(agentStudio, /projectAgentCity/);
-  assert.match(agentStudio, /<AgentCityCanvas/);
-  assert.match(agentStudio, /onHover=\{handleHover\}/);
-  assert.match(agentStudio, /let hoveredFloorKey: string \| null = null/);
-  assert.match(agentStudio, /hoveredFloorKey \? cityFloors\.find/);
-  assert.match(agentStudio, /\{#if hoveredFloor && hoveredFloor\.key !== selectedFloorKey\}/);
-  assert.match(agentStudio, /class="agent-city-hover-card"/);
-  assert.match(agentStudio, /style=\{hudNodeStyle\(nodeLayout\.x, nodeLayout\.y, nodeLayout\.zIndex\)\}/);
-  assert.doesNotMatch(agentStudio, /style=\{hudNodeStyle\(floor\.key\)\}/);
-  assert.doesNotMatch(agentStudio, /agent-city-label-layer|agent-city-agent-label|agent-city-status-dot|agent-city-tooltip|agent-city-working-frame/);
-  assert.match(agentStudio, /hoveredFloor\.activity\.taskPreview/);
-  assert.match(agentStudio, /hoveredFloor\.subagents\.instances/);
-  assert.match(agentStudio, /<AgentCityFallback/);
-  assert.match(agentStudio, /<AgentCityInspector/);
-  // tablist is an interactive role; its host must not be a landmark element
-  // like <nav> (a11y_no_noninteractive_element_to_interactive_role).
-  assert.doesNotMatch(agentCityInspector, /<nav[^>]*role="tablist"/);
-  assert.match(agentCityInspector, /role="tablist"/);
-  assert.match(agentStudio, /onOpenChat=\{onOpenAgentChat\}/);
-  assert.match(agentStudio, /canFocus=\{!fallback\}/);
-  // Data/theme syncs must re-validate the hover instead of blanking it, or the
-  // card blinks on every 2.5s poll while the pointer rests on a room.
-  assert.match(agentCityCanvas, /function refreshHover\(\): void/);
-  assert.match(agentCityCanvas, /let lastPointer: \{ x: number; y: number \} \| null = null/);
-  assert.doesNotMatch(agentCityCanvas, /controller\.update\(projection\);\s*\r?\n\s*clearHover\(\);/);
-  assert.doesNotMatch(agentCityCanvas, /controller\.setTheme\(theme\);\s*\r?\n\s*clearHover\(\);/);
-  assert.match(agentCityCanvas, /onpointerleave=\{clearHover\}/);
-  // Zero-bias shadow maps made the GLTF rooms self-shadow into black roofs and
-  // the per-frame shadow re-render crawl like flicker; bias is not optional.
-  assert.match(agentCityScene, /sun\.shadow\.bias = -0\.0004/);
-  assert.match(agentCityScene, /sun\.shadow\.normalBias = 0\.35/);
-  assert.match(agentStudio, /floor\.subagents\.groups\.some/);
-  assert.match(agentStudio, /floor\.activity\?\.taskPreview/);
-  assert.match(agentCityFallback, /onSelect: \(key: string\) => void/);
-  assert.match(agentCityFallback, /onclick=\{\(\) => onSelect\(floor\.key\)\}/);
-  assert.match(agentCityInspector, /tab === "overview"/);
-  assert.match(agentCityInspector, /tab === "workers"/);
-  assert.match(agentCityInspector, /tab === "runtime"/);
-  assert.match(agentCityInspector, /floor\.subagents\.groups/);
-  assert.match(agentCityInspector, /floor\.activity\.runId/);
-  assert.match(agentCityInspector, /floor\.agent\.modelRouting\.textModelKey/);
-  assert.match(agentCityInspector, /onOpenChat\(floor\.agent\.id\)/);
-  assert.match(agentCityInspector, /floor\.runs\.length/);
-  assert.match(agentCityInspector, /agentCityInspectorRecentRuns/);
-  assert.match(agentCityInspector, /onOpenSettings\(floor\.agent\.id\)/);
-  assert.match(view, /async function openAgentSettings\(agentId\?: string\)/);
-  assert.match(view, /await beginAgentEdit\(agentId\)/);
-  assert.match(chatWorkspace, /onOpenAgentChat: \(agentId: string\) => void/);
-  assert.match(chatWorkspace, /\{onOpenAgentChat\}/);
-  assert.match(view, /function openAgentChat\(agentId: string\)/);
-  assert.match(view, /newConversationWithBot\(onboardingProfileId \|\| activeProfileId \|\| "personal", agentId\)/);
-  assert.match(view, /chatStore\.newConversationDraft\(botId, agentId\)/);
-  assert.match(view, /agentDraftKey\(agentId\)/);
-  // Identity is explicit: no pseudo profile that gets parsed back into an Agent.
-  assert.doesNotMatch(view, /startsWith\("agent-"\)/);
-  assert.doesNotMatch(view, /slice\(6\)/);
-  assert.doesNotMatch(styles, /\.agent-city-detail\s*\{/);
-  assert.match(agentStudio, /projection\.hiddenAgentCount/);
-  assert.match(view, /documentActivityVisibility/);
-  assert.doesNotMatch(agentStudio, /visibilitychange/);
-  assert.match(agentCityFallback, /agent-city-fallback-building/);
-  assert.match(agentCityFallback, /floor\.activity\.botName/);
-  assert.match(agentCityFallback, /floor\.activity\.channel/);
-  assert.match(agentCityFallback, /floor\.activity\.startedAt/);
-  assert.match(agentCityFallback, /floor\.activity\.taskPreview/);
-  assert.match(agentCityFallback, /floor\.agent\.modelOverrides/);
-  assert.match(agentCityFallback, /floor\.subagents\.instances/);
-  assert.doesNotMatch(agentCityFallback, /agent-city-fallback-working-frame/);
-  assert.match(agentCityFallback, /role="tooltip"/);
-  assert.match(agentCityFallback, /aria-describedby/);
-  assert.match(styles, /\.agent-city-hover-card\s*\{[^}]*pointer-events:\s*none/s);
-  assert.doesNotMatch(styles, /agent-city-agent-label|agent-city-status-dot|agent-city-tooltip|agent-city-working-frame|agent-city-working-marquee/);
+  assert.match(agentStudio, /<AgentAtelier/);
+  assert.match(agentStudio, /class="agent-studio-card-grid"/);
+  assert.match(agentStudio, /recentRunsFeed/);
+  assert.doesNotMatch(agentStudio, /AgentCityCanvas|agentStudioView3D|setInterval\(/);
 });
 
 test("Agent City Inspector is a live, keyboard-operable workbench", () => {
   assert.match(agentStudio, /<AgentCityInspector/);
   assert.match(agentStudio, /onOpenChat=\{onOpenAgentChat\}/);
   assert.match(agentStudio, /onOpenSettings=\{onOpenAgentSettings\}/);
-  assert.match(agentStudio, /floor\.subagents\.groups\.some/);
   assert.match(agentStudio, /floor\.activity\?\.taskPreview/);
   assert.match(agentCityInspector, /type InspectorTab = "overview" \| "workers" \| "runs" \| "runtime"/);
   assert.match(agentCityInspector, /role="tablist"/);
@@ -2430,271 +2344,6 @@ test("Agent City Inspector is a live, keyboard-operable workbench", () => {
   assert.match(agentCityInspector, /floor\.activity\.runId/);
   assert.match(agentCityInspector, /onOpenChat\(floor\.agent\.id\)/);
   assert.doesNotMatch(styles, /\.agent-city-detail(?:\s|\{|,)/);
-});
-
-test("Agent City owns WebGL lifecycle, quality fallback, and GPU cleanup", () => {
-  assert.match(agentCityCanvas, /supportsAgentCityWebGL2\(\)/);
-  assert.match(agentCityCanvas, /new ResizeObserver/);
-  assert.match(agentCityCanvas, /new IntersectionObserver/);
-  assert.match(agentCityCanvas, /function updateHover\(event: PointerEvent\)/);
-  assert.match(agentCityCanvas, /onpointermove=\{updateHover\}/);
-  assert.match(agentCityCanvas, /onpointerleave=\{clearHover\}/);
-  assert.match(agentCityCanvas, /clearHover\(\);/);
-  assert.match(agentCityCanvas, /prefers-reduced-motion: reduce/);
-  assert.match(agentCityCanvas, /controller\?\.setQuality\("low"\)/);
-  assert.match(agentCityCanvas, /controller\?\.dispose\(\)/);
-  assert.match(agentCityCanvas, /selectedKey: string \| null/);
-  assert.match(agentCityCanvas, /controller\.setSelectedFloor\(selectedKey\)/);
-  assert.match(agentStudio, /selectedKey=\{selectedFloorKey\}/);
-  assert.match(agentCityScene, /setSelectedFloor\(key: string \| null\): void/);
-  assert.match(agentCityScene, /selection: THREE\.LineSegments/);
-  assert.match(agentCityScene, /new THREE\.EdgesGeometry/);
-  assert.match(agentCityScene, /node\.selection\.visible = node\.key === selectedKey/);
-  assert.match(agentStudio, /root\.dataset\.themeFamily/);
-  assert.match(agentStudio, /function resolvedThemeColor\(/);
-  assert.match(agentStudio, /color:var\(\$\{name\}, \$\{fallback\}\)/);
-  assert.match(agentStudio, /root\.dataset\.themeRecipe/);
-  assert.match(agentStudio, /--accent/);
-  assert.match(agentStudio, /--skill-accent/);
-  assert.match(agentCityCanvas, /controller\.setVisualTheme\(visualTheme\)/);
-  assert.match(agentCityScene, /agentCityRecipeProfile\(visualTheme\.recipe\)/);
-  assert.match(agentCityScene, /floorPalette\(variant, dark, visualTheme\)/);
-  assert.match(agentCityScene, /createWorkstation\(accent, visualTheme\)/);
-  assert.match(agentCityScene, /createWorkerStation\(accent, subagent\.name, visualTheme\)/);
-  assert.match(agentCityScene, /createRoomDecor\([\s\S]*visualTheme\)/);
-  assert.match(agentCityScene, /visualTheme\.recipe === "technical"/);
-  assert.match(agentCityScene, /new THREE\.GridHelper/);
-  assert.match(agentCityScene, /visualTheme\.recipe === "retro" \|\| visualTheme\.recipe === "editorial"/);
-  assert.match(agentCityScene, /visualTheme\.recipe === "expressive"/);
-  assert.match(agentCityScene, /function applyMomoTheme/);
-  assert.match(agentCityScene, /name\.includes\("momovest"\)/);
-  assert.match(agentCityScene, /const steadyCloseUp = detailed \|\| focusedKey === node\.key/);
-  assert.match(agentCityScene, /const stateChanged = previous !== floor\.state/);
-  assert.match(agentCityScene, /if \(stateChanged\) node\.deskScreen\.emissiveIntensity/);
-  assert.match(agentCityScene, /if \(stateChanged\) applyWindowGlow\(node, floor\.state\)/);
-  assert.match(agentCityScene, /workerStatusChanged \|\| stateChanged/);
-  assert.match(agentCityScene, /steadyCloseUp\s*\?\s*node\.windowBase/);
-  assert.doesNotMatch(agentCityScene, /windowFlicker = night \? 0\.22/);
-  assert.match(agentCityCommunityAssets, /visualTheme\?: AgentCityVisualTheme/);
-  assert.match(agentCityCommunityAssets, /agentCityRecipeProfile\(visualTheme\.recipe\)/);
-  assert.match(agentCityTheme, /"technical"/);
-  assert.match(agentCityTheme, /"expressive"/);
-  assert.match(agentCityTheme, /"retro"/);
-  assert.match(agentCityScene, /portalPosition: THREE\.Vector3 \| null/);
-  assert.match(agentCityScene, /workerExitStartedAt/);
-  assert.match(agentCityScene, /Temporary Workers enter through the room portal/);
-  assert.match(agentCityScene, /shared plaza meetup/);
-  assert.match(agentCityScene, /ambientTarget/);
-  assert.match(agentCityScene, /new THREE\.PerspectiveCamera/);
-  assert.match(agentCityScene, /new THREE\.Raycaster\(\)/);
-  assert.match(agentCityScene, /function attachFloorTarget/);
-  assert.match(agentCityScene, /target\.userData\.floorKey = key/);
-  assert.match(agentCityScene, /raycaster\.intersectObjects\(targets, false\)/);
-  assert.match(agentCityScene, /hitTest\(clientX, clientY\)/);
-  assert.match(agentCityScene, /new THREE\.LineSegments/);
-  assert.match(agentCityScene, /SUBAGENT_RENDER_LIMIT = 12/);
-  assert.match(agentCityScene, /floor\.subagents\.instances\.slice\(0, SUBAGENT_RENDER_LIMIT\)/);
-  assert.match(agentCityScene, /createRoomDecor/);
-  assert.match(agentCityScene, /createWorkerStation/);
-  assert.match(agentCityScene, /createPug\(true, subagent\.name\)/);
-  assert.match(agentCityScene, /attachMomoAsset\(assistant\)/);
-  assert.match(agentCityScene, /quality === "low" && rig\.isWorker/);
-  assert.match(agentCityScene, /detachMomoAsset\(rig\)/);
-  assert.match(agentCityScene, /assetHead\.add\(rig\.headAccessory\)/);
-  assert.match(agentCityScene, /RoundedBoxGeometry/);
-  assert.match(agentCityScene, /assetWindowMaterials/);
-  assert.match(agentCityScene, /node\.celebration\.rotation\.y/);
-  assert.match(agentCityScene, /clipsForStatus\(rig\.status, rig\.role\)/);
-  assert.match(agentCityScene, /loadMomoAssetTemplate\(\)/);
-  assert.match(agentCityScene, /createMomoAssetInstance\(momoTemplate\)/);
-  assert.match(agentCityScene, /rig\.pose\.visible = false/);
-  assert.match(agentCityScene, /playMomoAnimation\(rig\.asset, momoAnimationName\(motion\.clip\)/);
-  assert.match(agentCityMomoAsset, /GLTFLoader/);
-  assert.match(agentCityMomoAsset, /new THREE\.AnimationMixer/);
-  assert.match(agentCityMomoAsset, /MOMO_GLTF_URL = "\/agent-community\/momo\.glb"/);
-  assert.match(agentCityMomoAsset, /catch\(\(\) => loader\.loadAsync\(MOMO_PROTOTYPE_URL\)\)/);
-  assert.match(agentCityScene, /hydrateCommunityAssets\(\)/);
-  assert.match(agentCityScene, /cloneCommunityComponent\(communityKit/);
-  assert.match(agentCityCommunityAssets, /COMMUNITY_KIT_URL = "\/agent-community\/community-kit\.glb"/);
-  assert.match(agentCityCommunityAssets, /COMMUNITY_KIT_FALLBACK_URL = "\/agent-community\/community-kit\.gltf"/);
-  assert.match(agentCityCommunityAssets, /StudioArchitecture/);
-  assert.match(agentCityCommunityAssets, /HQArchitecture/);
-  assert.match(agentCityCommunityAssets, /CommunityHub/);
-  assert.match(agentCityScene, /new THREE\.LineDashedMaterial/);
-  assert.match(agentCityScene, /marqueeLine\.computeLineDistances\(\)/);
-  assert.match(agentCityScene, /function moveMarquee/);
-  assert.match(agentCityScene, /moveMarquee\(perimeter, -\(\(time \* 0\.0028/);
-  assert.match(agentCityScene, /moveMarquee\(perimeter, 0\)/);
-  assert.match(agentCityScene, /blending: THREE\.AdditiveBlending/);
-  assert.match(agentCityScene, /depthWrite: false/);
-  assert.match(agentCityScene, /toneMapped: false/);
-  assert.match(agentCityScene, /if \(delta > 0\) frameSamples\.push\(delta\)/);
-  assert.match(agentCityScene, /webglcontextlost/);
-  assert.match(agentCityScene, /renderer\.renderLists\.dispose\(\)/);
-  assert.match(agentCityScene, /renderer\.dispose\(\)/);
-  assert.match(agentCityScene, /renderer\.forceContextLoss\(\)/);
-  assert.match(agentCityScene, /controls\.dispose\(\)/);
-  assert.doesNotMatch(agentCityScene, /TrackballControls|MapControls|ArcballControls/);
-});
-
-// The activity poll fires every 2.5s. Rebuilding the whole scene on each poll
-// is what made the city feel static: it reset the camera and restarted every
-// animation, so no interaction could survive longer than one poll.
-test("Agent City syncs the activity poll incrementally instead of rebuilding the scene", () => {
-  assert.match(agentCityScene, /function syncProjection/);
-  assert.match(agentCityScene, /floorNodes = new Map<string, FloorNode>/);
-  assert.match(agentCityScene, /agentCityFloorSignature/);
-  assert.match(agentCityScene, /node\.signature !== signature/);
-  assert.match(agentCityScene, /applyFloorState\(node, floor\)/);
-  // update() must touch projection state only — never the camera.
-  const update = agentCityScene.match(/update\(nextProjection\) \{[\s\S]*?\n {4}\},/);
-  assert.ok(update, "controller.update was not found");
-  assert.doesNotMatch(update[0], /camera\.position|controls\.target|applyOverview|rebuild\(\)/);
-  assert.doesNotMatch(agentCityScene, /function rebuild\(/);
-  // A user who has framed their own shot keeps it when the roster changes.
-  assert.match(agentCityScene, /if \(!userAdjusted && projection\.sceneFloors !== lastSceneFloors\)/);
-});
-
-test("Agent City camera is orbitable, bounded, and resettable", () => {
-  assert.match(agentCityScene, /new OrbitControls\(camera, options\.canvas\)/);
-  assert.match(agentCityScene, /controls\.minDistance = AGENT_CITY_MIN_DISTANCE/);
-  assert.match(agentCityScene, /controls\.maxDistance = AGENT_CITY_MAX_DISTANCE/);
-  assert.match(agentCityScene, /controls\.maxPolarAngle/);
-  // Panning must stay inside the city or the user ends up staring at fog.
-  assert.match(agentCityScene, /function handleControlChange[\s\S]*clampCameraTarget/);
-  assert.match(agentCityScene, /controls\.addEventListener\("change", handleControlChange\)/);
-  assert.match(agentCityScene, /resetView\(\) \{/);
-  assert.match(agentCityScene, /zoom\(direction\) \{/);
-  assert.match(agentCityScene, /focusFloor\(key\) \{/);
-  // Damping would fight a scripted fly-to and leave it short of its framing.
-  assert.match(agentCityScene, /if \(tween\) \{[\s\S]*camera\.lookAt\(controls\.target\)/);
-  assert.match(agentCityCanvas, /export function zoom/);
-  assert.match(agentCityCanvas, /export function resetView/);
-  assert.match(agentStudio, /cityCanvas\?\.zoom\("in"\)/);
-  assert.match(agentStudio, /cityCanvas\?\.resetView\(\)/);
-  assert.match(styles, /\.agent-city-controls\s*\{[^}]*pointer-events:\s*auto/s);
-});
-
-test("Agent City pugs are rigged and clip-driven, and clicking one greets back", () => {
-  // Front paws are what make typing / phone-scrolling / waving readable; the
-  // original model had only hind legs and a sine bob on position.y.
-  assert.match(agentCityScene, /pawLeft: THREE\.Group/);
-  assert.match(agentCityScene, /pawRight: THREE\.Group/);
-  assert.match(agentCityScene, /function applyPugPose/);
-  assert.match(agentCityScene, /clipsForStatus\(rig\.status, rig\.role\)/);
-  assert.match(agentCityScene, /transitionClip\(previous, floor\.state\)/);
-  assert.match(agentCityScene, /oneShot = \{ clip: "greet", startedAt: performance\.now\(\) \}/);
-  assert.match(agentCityScene, /reducedMotion && !rig\.oneShot/);
-  // Props are hidden when the camera is too far away for them to read.
-  assert.match(agentCityScene, /const detailed = distance <= AGENT_CITY_DETAIL_DISTANCE/);
-  // A click must not fire at the end of an orbit drag.
-  assert.match(agentCityCanvas, /CLICK_SLOP_PX/);
-  assert.match(agentCityCanvas, /function movedTooFar/);
-  assert.match(agentCityCanvas, /controller\?\.greetAt/);
-  assert.match(agentCityCanvas, /ondblclick=\{handleDoubleClick\}/);
-  assert.match(agentStudio, /<AgentCityInspector/);
-  assert.match(agentStudio, /function handleWindowKeydown/);
-});
-
-test("Agent City can be searched, followed, and lights its windows at night", () => {
-  // 10 buildings x 10 floors is unnavigable without a way to jump to a name.
-  assert.match(agentStudio, /function searchFloors/);
-  assert.match(agentStudio, /class="agent-city-search"/);
-  assert.match(agentStudio, /function handleSearchKeydown/);
-  assert.match(agentStudio, /event\.key === "ArrowDown"/);
-  assert.match(agentStudio, /jumpToFloor\(match\.key\)/);
-  assert.match(agentStudio, /cityCanvas\?\.focusFloor\(key\)/);
-  assert.match(agentStudio, /agentCitySearchEmpty/);
-
-  assert.match(agentStudio, /function toggleFollow/);
-  assert.match(agentStudio, /cityCanvas\?\.setFollowWorking\(followWorking\)/);
-  assert.match(agentCityCanvas, /export function setFollowWorking/);
-  assert.match(agentCityScene, /setFollowWorking\(enabled\) \{/);
-  assert.match(agentCityScene, /function syncFollowTarget/);
-  // Re-framing every poll would fight a user panning while follow is on.
-  assert.match(agentCityScene, /if \(!next \|\| next === followKey\) return;/);
-  assert.match(agentCityScene, /selectFollowFloorKey\(projection, followKey\)/);
-
-  assert.match(agentCityScene, /function createWindowPanes/);
-  assert.match(agentCityScene, /function applyWindowGlow/);
-  assert.match(agentCityScene, /applyWindowGlow\(node, floor\.state\)/);
-  // Night glow is status-driven, so it must repaint on the poll, not rebuild.
-  assert.doesNotMatch(agentCityScene, /windowMaterial: THREE\.MeshStandardMaterial \| null/);
-  assert.match(agentCityScene, /node\.windowMaterial\.emissiveIntensity = node\.windowBase;/);
-  assert.match(styles, /\.agent-city-search\s*\{/s);
-});
-
-// Agent City floats its chrome over a WebGL canvas, so its surfaces must use the
-// shared semantic tokens and the resolved appearance rather than a brittle list
-// of per-family selectors.
-test("Agent City chrome themes through tokens, not a data-attribute-only override list", () => {
-  // Comments are stripped first: prose in this file legitimately mentions
-  // theme attributes, and it would otherwise be read as part of the next selector.
-  const source = styles.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = [...source.matchAll(/([^{}]*\.agent-city[^{}]*)\{([^{}]*)\}/g)];
-  assert.ok(rules.length > 30, `expected the Agent City block, found ${rules.length} rules`);
-
-  const themeScoped = rules
-    .map(([, selector]) => selector.trim())
-    .filter((selector) => selector.includes("data-theme"));
-  assert.deepEqual(themeScoped, [], "Agent City must not carry per-theme override rules");
-
-  // Pug artwork keeps its coat colours in every theme; everything else must
-  // resolve through a token so every family and brightness choice follows automatically.
-  const violations = [];
-  for (const [, selector, body] of rules) {
-    if (/agent-city-fallback-pug/.test(selector)) continue;
-    for (const declaration of body.split(";")) {
-      const match = declaration.match(/^\s*(background|background-color|color|border-color)\s*:\s*(.+)$/s);
-      if (!match) continue;
-      const value = match[2];
-      const literal =
-        /#[0-9a-f]{3,8}\b/i.test(value) ||
-        /\brgba?\(\s*255/.test(value) ||
-        /\brgba?\(\s*0\s*,\s*0\s*,\s*0/.test(value);
-      if (literal) violations.push(`${selector.trim()} { ${declaration.trim()} }`);
-    }
-  }
-  assert.deepEqual(violations, []);
-
-  // The shell and the WebGL canvas both paint the family's `--agent-city-sky`
-  // token: the shell through CSS, the canvas through the value the pane reads
-  // off `document.documentElement` and hands to `createAgentCityScene`. One
-  // source of truth means the two cannot drift and leave a seam at the edge.
-  const scene = agentCityScene;
-  assert.match(scene, /sky: string;/);
-  assert.match(scene, /new THREE\.Color\(options\.sky\)/);
-  assert.match(scene, /scene\.background = skyColor/);
-  assert.match(scene, /new THREE\.Fog\(skyColor/);
-  assert.doesNotMatch(scene, /DAY_SKY|NIGHT_SKY/, "the sky must come from the family token, not a scene constant");
-  assert.match(agentCityCanvas, /export let sky: string;/);
-  assert.match(agentCityCanvas, /controller\.setSky\(sky\)/);
-  // The shell paints `--agent-city-sky` through the resolved-token helper, and
-  // the canvas must read the same token, so the two cannot drift into a seam.
-  assert.match(agentStudio, /resolvedThemeColor\("--agent-city-sky"/);
-  assert.match(agentStudio, /getComputedStyle\(probe\)\.color/);
-  assert.match(agentStudio, /\{sky\}/);
-  assert.match(agentStudio, /attributeFilter: \["data-resolved-appearance", "data-theme-family"/);
-  const baseRoot = source.match(/^:root \{([\s\S]*?)\n\}/)?.[1] ?? "";
-  assert.match(baseRoot, /--agent-city-sky:\s*var\(--header-bg\)/, "base :root must carry the family-canvas sky");
-  for (const family of ["macos", "rose-pine", "catppuccin", "midnight", "win98", "terminal", "brutalism", "raft", "blueprint", "system6", "cyberpunk", "ios", "android", "office", "wps", "whatsapp", "wechat", "telegram", "discord", "qq", "candy", "cartoon", "facebook", "google", "feishu"]) {
-    for (const appearance of ["light", "dark"]) {
-      if (family === "macos" && appearance === "light") continue; // base :root owns macOS light
-      const selector = `:root[data-theme-family="${family}"][data-resolved-appearance="${appearance}"]`;
-      const offset = source.indexOf(`${selector} {`);
-      assert.ok(offset >= 0, `missing Agent City sky context for ${selector}`);
-      assert.match(
-        source.slice(offset, offset + 4000),
-        /--agent-city-sky:\s*var\(--header-bg\)/,
-        `${selector} sky must follow the family canvas so the Agent City panel blends`
-      );
-    }
-  }
-  // 49 family blocks + base :root + the system-dark macOS mirror = 51.
-  const skyDeclarations = [...source.matchAll(/--agent-city-sky\s*:/g)];
-  assert.equal(skyDeclarations.length, 51, "--agent-city-sky must cover every family and resolved variant");
-  // Imported themes have no family file; their mapper points the sky at their canvas.
-  assert.match(read("./lib/theme/vscodeTheme.ts"), /set\("--agent-city-sky", hex\(surface\)\)/);
 });
 
 // A family may recolour through tokens and, for the form tokens cannot express,
@@ -2776,13 +2425,13 @@ test("chat header is single-line and service status lives on the sidebar logo", 
   const chatSidebar = read("./lib/chat/ChatSidebar.svelte");
   assert.doesNotMatch(view, /activeHeaderSourceInitial/);
   assert.match(view, /activeHeaderTitle/);
-  assert.match(view, /sourceLabel=\{!agentFilesActive && !agentHistoryActive && activeHeaderChannel !== "web" \? activeHeaderSourceLabel : ""\}/);
+  assert.match(view, /sourceLabel=\{!agentFilesActive &&\s*!agentHistoryActive &&\s*!agentNotificationsActive &&\s*activeHeaderChannel !== "web"\s*\? activeHeaderSourceLabel\s*:\s*""\}/);
   // The title takes the row's slack and ellipsizes inside the CHAT COLUMN. A
   // viewport-relative `max-width` let it run underneath the action buttons as
   // soon as the file panel narrowed the column.
-  assert.match(styles, /\.chat-title-block \{[^}]*flex: 1 1 0%/);
-  assert.match(styles, /\.chat-header \.header-actions \{ flex: 0 1 auto/);
-  assert.match(styles, /\.chat-title-name \{[^}]*max-width: 100%[^}]*text-overflow: ellipsis/);
+  assert.match(styles, /\.chat-session-head-text \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;/s);
+  assert.match(styles, /\.chat-session-head-actions \{[^}]*flex: 0 0 auto;/s);
+  assert.match(styles, /\.chat-session-head-title \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/s);
   assert.doesNotMatch(view, /activeHeaderAvatar|activeSessionTitle|activeExternalTitleWithSource/);
   assert.match(view, /openExternalTranscript\(item\.sessionId, item\.channel, item\.title, item\.botName\)/);
   assert.doesNotMatch(view, /activeExternalTitle\?\.replace/);
@@ -2796,31 +2445,54 @@ test("chat header is single-line and service status lives on the sidebar logo", 
   assert.match(chatSidebar, /<AppFooterMark copy=\{copy\} serviceState=\{serviceState\} \/>/);
 });
 
-test("context window monitor and history launch side by side from the header", () => {
-  assert.match(view, /<ContextWindowPanel[\s\S]*?usage=\{composerContextUsage\}[\s\S]*?sending=\{viewMode === "external" \? false : sending\}[\s\S]*?messages=\{contextSessionMessages\}/);
-  // External (read-only mirror) sessions read their own transcript: the panel
+test("the header gauge switches the conversation to its statistics page", () => {
+  // The gauge is a tab, not a popover: the conversation is one type, the
+  // statistics page is the other, and 返回对话 returns to the transcript.
+  assert.match(
+    view,
+    /title=\{statsOpen \? copy\.statsBackToChat : copy\.statsTitle\}\s+aria-pressed=\{statsOpen\}\s+onclick=\{\(\) => \(statsOpen = !statsOpen\)\}\s+><Gauge size=\{16\} aria-hidden="true" \/>/,
+  );
+  assert.match(
+    view,
+    /<ConversationStatsPage[\s\S]*?usage=\{composerContextUsage\}[\s\S]*?messages=\{contextSessionMessages\}[\s\S]*?onBack=\{\(\) => \(statsOpen = false\)\}/,
+  );
+  // The gauge sits in the same header action row as the history drawer.
+  assert.match(view, /<Gauge size=\{16\} aria-hidden="true" \/>[\s\S]*?Agent 全部对话/);
+  // A conversation switch (session, agent profile, channel) closes the page
+  // rather than leaving the previous conversation's numbers under a new title.
+  assert.match(
+    view,
+    /\$: \{\s*const statsKey = `\$\{viewMode\}:\$\{contextProfileId\}:\$\{contextSessionId\}`;[\s\S]*?statsOpen = false;/,
+  );
+  // External (read-only mirror) sessions read their own transcript: the report
   // polls the read-only endpoint and the fallback usage derives from the
   // mirrored rows, so switching sessions can never show the previous one's data.
-  assert.match(view, /viewMode === "external" \? externalTranscript\?\.messages \?\? \[\] : messages/);
+  assert.match(view, /viewMode === "external" \? \(?externalTranscript\?\.messages \?\? \[\]\)? : messages/);
   assert.match(view, /external=\{viewMode === "external"\}/);
-  assert.match(contextWindowPanel, /loadDesktopExternalTranscript\(endpoint, sessionId\)/);
+  assert.match(contextWindowReport, /loadDesktopExternalTranscript\(endpoint, sessionId\)/);
   assert.match(view, /from "reicon-svelte\/icons\/History"/);
+  assert.match(contextWindowReport, /const interval = sending \? 1_000 : 3_000/);
+  assert.match(contextWindowReport, /loadDesktopProjectSession\(endpoint, projectId, sessionId\)/);
+  assert.match(contextWindowReport, /loadDesktopSession\(endpoint, profileId, sessionId\)/);
+  assert.match(contextWindowReport, /estimateContextTextTokens\(streamingText\)/);
+  assert.doesNotMatch(contextWindowReport, /\bfetch\(/);
+  assert.doesNotMatch(contextWindowPanel, /\bfetch\(/);
+  assert.match(contextWindowReport, /context-window-live" data-state=\{sending \? "live" : counted \? "counted" : "estimate"\}/);
+  assert.match(contextWindowReport, /contextRoundUsageSummary/);
+  assert.match(contextWindowReport, /contextRoundUsageHint/);
+  assert.match(contextWindowReport, /reportedTokens/);
+  // One body, two hosts: Project detail keeps the popover wrapper, and both
+  // hosts render the shared report instead of forking the sections.
   assert.match(contextWindowPanel, /from "reicon-svelte\/icons\/Gauge"/);
   assert.match(contextWindowPanel, /<Popover\.Portal>/);
-  assert.match(contextWindowPanel, /const interval = sending \? 1_000 : 3_000/);
-  assert.match(contextWindowPanel, /loadDesktopProjectSession\(endpoint, projectId, sessionId\)/);
-  assert.match(contextWindowPanel, /loadDesktopSession\(endpoint, profileId, sessionId\)/);
-  assert.match(contextWindowPanel, /estimateContextTextTokens\(streamingText\)/);
-  assert.doesNotMatch(contextWindowPanel, /\bfetch\(/);
-  assert.match(contextWindowPanel, /context-window-live" data-state=\{sending \? "live" : counted \? "counted" : "estimate"\}/);
-  assert.match(contextWindowPanel, /contextRoundUsageSummary/);
-  assert.match(contextWindowPanel, /contextRoundUsageHint/);
-  assert.match(contextWindowPanel, /reportedTokens/);
-  assert.match(view, /messages=\{contextSessionMessages\}\s*\/>\s*<Button variant="icon" title=\{locale === "zh-CN" \? "Agent 全部对话" : "Agent conversations"\}[\s\S]*?<History size=\{16\} aria-hidden="true" \/>/);
+  assert.match(contextWindowPanel, /<ContextWindowReport/);
   assert.match(projectDetail, /<ContextWindowPanel[\s\S]*?projectId=\{projectsStore\.selectedProjectId\}[\s\S]*?messages=\{contextRuntime\.messages\}/);
   assert.match(projectChat, /onContextRuntimeChange\(\{/);
-  assert.doesNotMatch(contextWindowPanel, /context-window-footer/);
+  assert.doesNotMatch(contextWindowReport, /context-window-footer/);
   assert.match(styles, /\.context-window-popover \{[^}]*z-index:\s*95/s);
+  assert.match(styles, /\.context-window-report \{[^}]*display: grid;[^}]*gap: 14px;/s);
+  assert.match(styles, /\.chat-stats-page \{[^}]*overflow-y: auto;[^}]*padding: 28px 24px 40px;/s);
+  assert.match(conversationStatsPage, /copy\.statsTitle[\s\S]*?copy\.statsBackToChat/);
   assert.match(styles, /\.context-window-block\[data-key="remaining"\][^}]*repeating-linear-gradient/s);
   const meterRule = styles.match(/\.context-window-meter \{[^}]+\}/)?.[0] ?? "";
   assert.doesNotMatch(meterRule, /transition/);
@@ -2878,13 +2550,14 @@ test("desktop top chrome exposes draggable Tauri regions without covering contro
   assert.match(app, /<WindowDragMask \/>/);
   assert.match(windowDragMask, /getCurrentWindow\(\)\.startDragging\(\)/);
   assert.match(styles, /\.window-drag-mask\s*\{[^}]*position:\s*absolute;[^}]*height:\s*var\(--toolbar-height\);[^}]*z-index:\s*30;/s);
-  assert.match(styles, /\.chat-layout > \.window-drag-mask\s*\{[^}]*height:\s*42px;[^}]*pointer-events:\s*auto;/s);
+  assert.match(styles, /\.chat-layout>\.window-drag-mask\s*\{[^}]*height:\s*var\(--chat-header-h\);[^}]*pointer-events:\s*auto;/s);
   assert.match(styles, /\.chat-sidebar, \.settings-sidebar\s*\{[^}]*padding:\s*8px 12px 8px;/s);
-  // The window header is the drag band. It spans the top row above the sidebar
-  // and the content container, so the sidebar needs no title-bar drag strip.
+  // The control band is still a drag surface, but it covers the sidebar column
+  // only; the content card's own head is the drag region for its half.
   assert.match(view, /class="chat-header window-header"[\s\S]{0,140}data-tauri-drag-region/);
-  assert.match(styles, /\.chat-header \{[^}]*padding: 0 8px 0 84px;/s);
-  assert.match(view, /class="chat-source-label" data-tauri-drag-region/);
+  assert.match(styles, /\.chat-header \{[^}]*padding:\s*var\(--workspace-inset\) 8px 0 84px;/s);
+  assert.match(sessionHead, /class="chat-session-head"[\s\S]{0,120}data-tauri-drag-region/);
+  assert.match(sessionHead, /class="chat-session-head-source"/);
   const pageHeader = read("./lib/components/ui/PageHeader.svelte");
   assert.match(pageHeader, /class="page-header settings-page-header" data-tauri-drag-region/);
   // Workspace destinations publish their title to the shared window header.
@@ -2918,7 +2591,18 @@ test("Room chrome publishes its identity and actions to the shared window header
 
 test("Chat window aligns native macOS traffic lights with the edge-to-edge sidebar", () => {
   const windows = Object.fromEntries(tauriConfig.app.windows.map((window) => [window.label, window]));
-  assert.deepEqual(windows.chat.trafficLightPosition, { x: 18, y: 22 });
+  // The lights sit on the card's identity line, not on a band of their own:
+  // card inset + half the identity row. tao anchors the button group's top edge
+  // at `y - <macOS button inset>`, and macOS insets the group 2.25px, so the
+  // configured `y` is the centre plus that inset.
+  const inset = Number(styles.match(/--workspace-inset:\s*(\d+)px/)?.[1]);
+  const head = Number(styles.match(/--session-head-h:\s*(\d+)px/)?.[1]);
+  assert.ok(inset > 0 && head > 0, "the card inset and identity row height must be numeric tokens");
+  const centre = inset + head / 2;
+  const { x, y } = windows.chat.trafficLightPosition;
+  assert.equal(x, 18);
+  assert.ok(Math.abs(y - 2.25 - centre) <= 0.5, `traffic light y ${y} must centre the lights on ${centre}px`);
+  assert.deepEqual(windows.chat.trafficLightPosition, { x: 18, y: 36 });
   // Settings render as an in-window overlay, so there is only one native window.
   assert.equal(windows.settings, undefined);
 });
@@ -3429,10 +3113,6 @@ test("answer style is one orthogonal skin axis, not a second renderer or theme",
   for (const key of ["docStyle:", "docStyleDescription:", "docStyleFeishu:", "docStyleNotion:"]) {
     assert.equal((i18n.match(new RegExp(`^\\s*${key}`, "gm")) ?? []).length, 2, key);
   }
-  // Web mirrors the same skin and sets the attribute before first paint.
-  assert.match(read("../../../src/styles/markdown.css"), /:root\[data-doc-style="notion"\] \.markdown-body/);
-  assert.match(read("../../../src/routes/+layout.svelte"), /DOC_STYLE_STORAGE_KEY/);
-  assert.match(read("../../../src/app.html"), /dataset\.docStyle/);
 });
 
 test("every Desktop audio surface uses the one shared player", () => {
@@ -3498,7 +3178,7 @@ test("turn process uses one disclosure with an ordered timeline", () => {
   assert.match(processActivityItem, /process-tool-icon/);
   assert.match(processActivityItem, /process-tool-row/);
   assert.match(processActivityItem, /activityToolIcon/);
-  assert.match(turnProcess, /timeline-wave-node/);
+  assert.doesNotMatch(turnProcess, /timeline-wave-node/);
   assert.match(styles, /\.process-timeline-entry \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
 });
 
@@ -3520,7 +3200,7 @@ test("shared composer turns pasted clipboard images into attachments", () => {
   assert.match(chatInputArea, /\{onPasteFiles\}/);
   assert.match(view, /onPasteFiles=\{addPastedFiles\}/);
   assert.match(projectChat, /onPasteFiles=\{addPastedFiles\}/);
-  assert.match(conversationController, /onUploadComplete: hasFiles \? \(\) => \(this\.activity = labels\.recognizingImage\)/);
+  assert.match(conversationController, /onUploadComplete: hasFiles \? \(\) => \(this\.activity = hasImages \? labels\.recognizingImage : labels\.working\)/);
   // Tokens must be buffered and flushed per animation frame, never written to
   // the reactive field directly (per-token writes rebuild the whole {@html}
   // bubble and make streaming look like a page refresh).
@@ -3571,7 +3251,7 @@ test("local Chat and Project Chat share the live conversation, composer, and tur
   assert.doesNotMatch(conversationLiveView, /forceOpen=/);
   assert.match(turnProcess, /let opened = false/);
   assert.doesNotMatch(turnProcess, /turn-process-overview|turn-progress-current/);
-  assert.match(turnProcess, /live && !responding \? presentation\.status : copy\.viewProcess/);
+  assert.match(turnProcess, /isThinkingPhase \? presentation\.status : copy\.viewProcess/);
   assert.match(turnProcess, /copy\.viewProcess/);
 });
 
@@ -3764,9 +3444,9 @@ test("project detail reuses the chat header chrome for a single visual language"
   assert.match(projectDetail, /class="icon-button"[\s\S]*aria-label=\{copy\.files\}/);
   assert.doesNotMatch(projectDetail, /aria-label=\{copy\.delete\}/);
   // Project publishes its title/source and actions through the shared header,
-  // which renders them in the one window header.
+  // which renders them in the card's own identity row.
   assert.match(chatHeader, /windowHeader\.set\(/);
-  assert.match(view, /class="chat-title-name"[\s\S]*class="chat-source-label"/);
+  assert.match(sessionHead, /class="chat-session-head-title"[\s\S]*class="chat-session-head-source"/);
   assert.doesNotMatch(chatHeader, /chat-title-separator|sourceInitial/);
 });
 
@@ -4568,7 +4248,7 @@ test("settings navigation keeps shared resources and uses a dedicated Agent sett
   assert.match(app, /<AgentSettingsPage backLabel=\{locale === "zh-CN" \? "返回 Agent 列表" : "Back to Agent list"\}/);
   assert.match(app, /<WindowDragMask \/>\s*<aside class="settings-sidebar">/);
   assert.doesNotMatch(styles, /\.settings-layout\.agent-editor\s*\{[^}]*grid-template-columns/);
-  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>\s*\{#if agentSettingsActive\}/);
+  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} \/>\s*\{#if agentSettingsActive\}/);
   assert.match(view, /<AgentSettingsPage onClose=\{closeAgentSettings\}/);
   const openSettingsBody = view.slice(view.indexOf("async function openAgentSettings("), view.indexOf("function openAgentChat("));
   assert.doesNotMatch(openSettingsBody, /openSettings\("agents"\)/);
@@ -4814,7 +4494,7 @@ test("Chat and sidebar typography goes through the type scale, never raw px", ()
 
   // Anything that never set a size was inheriting the UA's 16px — a rank the
   // design does not contain. The Chat shell anchors the default on `label`.
-  assert.match(styles, /\.chat-layout \{ font-size: var\(--fs-label\); line-height: var\(--lh-label\); \}/);
+  assert.match(styles, /\.chat-layout \{[^}]*font-size:\s*var\(--fs-label\);[^}]*line-height:\s*var\(--lh-label\);/s);
 
   const scopePrefixes = [
     "chat-title", "chat-source-label", "chat-header", "chat-layout",
@@ -4833,7 +4513,8 @@ test("Chat and sidebar typography goes through the type scale, never raw px", ()
     // sat at 18px — a rank the scale does not contain.
     "automation", "one-shot", "task-", "execution-state", "row-outcome",
     "system-task", "workspace-page-title", "workspace-empty",
-    "agent-home", "agent-history", "turn-process", "process-"
+    "agent-home", "agent-history", "turn-process", "turn-head", "turn-foot",
+    "desk-", "process-"
   ];
   const inScope = (selector) => [...selector.matchAll(/\.([a-z][\w-]*)/gi)]
     .some((match) => scopePrefixes.some((prefix) => match[1] === prefix || match[1].startsWith(prefix)));
@@ -5860,8 +5541,8 @@ test("Chat Markdown and the Artifact Inspector share one theme-aware syntax pale
     assert.match(styles, new RegExp(`--artifact-code-${token}: var\\(--syntax-code-${token}\\)`));
   }
   assert.match(styles, /\.markdown-body pre \{[^}]*background: var\(--syntax-code-bg\)[^}]*color: var\(--syntax-code-fg\)/s);
-  assert.match(styles, /:root\[data-theme-family="macos"\]\[data-resolved-appearance="dark"\][\s\S]*?--syntax-code-bg: #0d1117/);
-  assert.match(styles, /@media \(prefers-color-scheme: dark\)[\s\S]*:root\[data-theme-family="macos"\]\[data-resolved-appearance="dark"\][\s\S]*?--syntax-code-bg: #0d1117/);
+  assert.match(styles, /:root\[data-theme-family="macos"\]\[data-resolved-appearance="dark"\][\s\S]*?--syntax-code-bg: #282c34/);
+  assert.match(styles, /@media \(prefers-color-scheme: dark\)[\s\S]*:root\[data-theme-family="macos"\]\[data-resolved-appearance="dark"\][\s\S]*?--syntax-code-bg: #282c34/);
   assert.match(styles, /:root\[data-theme-family="midnight"\]\[data-resolved-appearance="dark"\][\s\S]*?--syntax-code-bg: #111827/);
   assert.match(styles, /:root\[data-theme-family="rose-pine"\]\[data-resolved-appearance="dark"\][\s\S]*?--syntax-code-bg: #1f1d2e/);
   assert.match(styles, /:root\[data-theme-family="catppuccin"\]\[data-resolved-appearance="dark"\][\s\S]*?--syntax-code-bg: #1e2030/);
@@ -5896,14 +5577,16 @@ test("Artifact Inspector chrome follows the shared family tokens", () => {
   assert.doesNotMatch(styles, /:root\[data-(?:resolved-appearance|theme-family)[^\]]*\][^{]*\.artifact-panel\s*\{/);
 });
 
-test("assistant technical metadata folds only in a narrow message column and shares one menu", () => {
+test("assistant technical metadata lives only in the row menu, shared with Mini App actions", () => {
   assert.match(transcript, /hasTechnicalDetails = Boolean\(message\.model\) \|\| hasMemoryMeta/);
-  assert.match(transcript, /class="message-meta-inline"/);
+  // No model label under every reply, so there is nothing left to fold when the
+  // message column narrows.
+  assert.doesNotMatch(transcript, /message-meta-inline|assistant-overflow-details-only|modelShortLabel/);
+  assert.doesNotMatch(styles, /message-meta-inline|assistant-overflow-details-only|@container assistant-message/);
+  assert.doesNotMatch(styles, /\.assistant-layout \{[^}]*container:/);
   assert.match(transcript, /<OverflowMenu label=\{copy\.conversationMenu\} placement="up" popoverRole="dialog" closeOnPointerLeave=\{true\}>/);
   assert.match(transcript, /class="message-meta-details"[\s\S]*class="message-model"[\s\S]*class="message-memory-trace"/);
-  assert.match(styles, /\.assistant-layout \{[^}]*container: assistant-message \/ inline-size/s);
-  assert.match(styles, /@container assistant-message \(max-width: 620px\) \{[\s\S]*?\.message-meta-inline \{ display: none; \}[\s\S]*?\.message-meta-details \{ display: grid; \}/);
-  assert.match(styles, /\.assistant-overflow-details-only \{ display: none; \}/);
+  assert.match(styles, /\.message-meta-details \{\s*display: grid;/);
   assert.equal(transcript.match(/class="assistant-overflow"/g)?.length, 1);
   assert.doesNotMatch(transcript, /<details class="message-model technical-detail">/);
   assert.match(overflowMenu, /export let popoverRole: "menu" \| "dialog" = "menu"/);
@@ -5922,9 +5605,10 @@ test("the call trace entry is an icon-only action shown first, and the per-turn 
   assert.match(transcript, /import UsbSquare from "\.\.\/icons\/duotone\/components\/UsbSquare\.svelte"/);
   assert.doesNotMatch(transcript, /BranchUp/);
   // Trace action precedes copy/fork in the message action row.
-  assert.match(transcript, /class="message-actions">\s*\{#if traceEnabled && message\.traceRunIds\?\.length\}[\s\S]*?AlignLeft[\s\S]*?copy\.copyMessage/);
-  // Visible even for a reply without other actionable content.
-  assert.match(transcript, /\(canShowActions \|\| \(traceEnabled && message\.traceRunIds\?\.length\)\) && messageActions/);
+  assert.match(transcript, /class="message-actions">\s*\{#if canTrace\}[\s\S]*?AlignLeft[\s\S]*?copy\.copyMessage/);
+  // Reachable even for a reply without other actionable content.
+  assert.match(transcript, /canTrace = Boolean\(traceEnabled && message\.traceRunIds\?\.length\)/);
+  assert.match(transcript, /canShowActions \|\| canTrace \|\| hasTechnicalDetails/);
   // The duration/tool/token summary moved into the trace report.
   assert.doesNotMatch(transcript, /turnSummary/);
   assert.doesNotMatch(transcript, /turn-summary/);
@@ -6008,6 +5692,64 @@ test("permission mode is an independent control immediately after Attach", () =>
   assert.match(composerPermissionMenu, /document\.addEventListener\("pointerdown"/);
   assert.doesNotMatch(composerPermissionMenu, /composer-model-caret/);
   assert.doesNotMatch(styles, /\.composer-permission-trigger \.composer-model-caret/);
+});
+
+test("user message actions wait for hover, 思考 states the turn's own duration, and the composer ledger sums the session", () => {
+  // A sent message's time and its actions are tools for later, not a caption:
+  // hidden until the row is hovered or focused, and never clickable while gone.
+  assert.match(styles, /\.message-row\.mine \.message-meta \{[^}]*opacity: 0;[^}]*pointer-events: none;/s);
+  assert.match(
+    styles,
+    /\.message-row\.mine:hover \.message-meta,\s*\.message-row\.mine:focus-within \.message-meta \{\s*opacity: 1;\s*pointer-events: auto;/
+  );
+
+  // 思考 states how long the reply took: the turn's own recorded duration
+  // first, the activity window only when nothing was recorded, and the live
+  // clock only while the reply text has not started.
+  assert.match(turnProcess, /import \{ formatTurnDuration \} from "\.\.\/presentation";/);
+  assert.match(turnProcess, /export let durationMs = 0;/);
+  assert.match(turnProcess, /export let locale = "en";/);
+  assert.match(turnProcess, /\$: shownMs = live && !responding \? liveDuration : durationMs > 0 \? durationMs : summary\.durationMs;/);
+  assert.match(turnProcess, /\$: durationLabel = formatTurnDuration\(shownMs, locale\);/);
+  assert.match(turnProcess, /<small class="turn-process-duration">\{durationLabel\}<\/small>/);
+  assert.match(transcript, /durationMs=\{message\.durationMs \?\? 0\}\s*locale=\{session\.locale\}/);
+  assert.match(conversationLiveView, /<TurnProcess[\s\S]*?locale=\{session\.locale\}/);
+
+  // The chip outside the menu names the mode alone — 全自动, not
+  // 全自动（完全访问）. The sentence explaining the mode stays in the menu.
+  assert.match(i18n, /permissionModeAuto: "全自动",/);
+  assert.match(i18n, /permissionModeAuto: "Auto",/);
+  assert.doesNotMatch(i18n, /permissionModeAuto: "[^"\n]*[（(]/);
+  assert.match(composerPermissionMenu, /<span>\{label\}<\/span>/);
+
+  // The ledger under the composer states the conversation's rounds, total
+  // spend and cache hit rate, and keeps the context ring at its right edge so
+  // the detail is one click away without crowding the input.
+  assert.match(chatInputArea, /export let turnCount = 0;/);
+  assert.match(chatInputArea, /class="composer-meta"/);
+  assert.match(chatInputArea, /turnCount === 1 \? copy\.composerStatsTurn : copy\.composerStatsTurns/);
+  assert.match(chatInputArea, /copy\.composerStatsTokens\.replace\("\{tokens\}"/);
+  assert.match(chatInputArea, /copy\.composerStatsCacheHit\.replace\("\{share\}"/);
+  assert.match(chatInputArea, /<ComposerContextMenu[^>]*usage=\{contextUsage\} \{sessionUsage\}/);
+  const composerSelectors = chatInputArea.match(/<div class="composer-selectors"[\s\S]*?<\/div>/)?.[0] ?? "";
+  assert.doesNotMatch(composerSelectors, /ComposerContextMenu/);
+  assert.match(styles, /\.composer-meta \{[^}]*display: flex;[^}]*justify-content: center;/s);
+  assert.match(styles, /\.composer-meta-facts>span\+span::before \{/);
+  // One centred sentence: session totals, then the ring, then how full the
+  // current context window is — the answer to "how much room is left".
+  assert.doesNotMatch(styles, /\.composer-meta \.composer-context-menu \{\s*margin-left: auto;/);
+  // The line sits lower without moving the composer: the wrap gives back the
+  // gap the ledger adds, so only the ledger travels down.
+  assert.match(styles, /\.composer-meta \{[^}]*margin-top: 8px;/s);
+  assert.match(styles, /\.composer-wrap:has\(> \.composer-meta\) \{\s*padding-bottom: 8px;/);
+  assert.match(styles, /\.composer-meta-context \{[^}]*font-variant-numeric: tabular-nums;/s);
+  assert.match(chatInputArea, /<span class="composer-meta-window">\s*<ComposerContextMenu[^>]*\/>\s*\{#if contextLabel\}<span class="composer-meta-context" title=\{contextExact\}>\{contextLabel\}<\/span>/);
+  assert.match(chatInputArea, /composerStatsContext\s*\.replace\("\{used\}"/);
+  assert.match(view, /turnCount=\{sessionTurnCount\}/);
+  assert.match(projectChat, /turnCount=\{sessionTurnCount\}/);
+  for (const key of ["composerStatsTurn", "composerStatsTurns", "composerStatsTokens", "composerStatsCacheHit", "composerStatsContext", "statsTitle", "statsBackToChat"]) {
+    assert.equal((i18n.match(new RegExp(`${key}:`, "g")) ?? []).length, 2, `${key} must exist in both locales`);
+  }
 });
 
 test("composer selector pills still have no inline-size containment", () => {
@@ -6127,14 +5869,13 @@ test("conversation menus and their dismiss layer escape sidebar stacking and cli
 });
 
 test("header source follows the title as bounded secondary text without a badge", () => {
-  assert.ok(view.indexOf('class="chat-title-name"') < view.indexOf('class="chat-source-label"'));
-  assert.doesNotMatch(view, /chat-source-tag|chat-title-separator|sourceInitial/);
+  assert.ok(sessionHead.indexOf('class="chat-session-head-title"') < sessionHead.indexOf('class="chat-session-head-source"'));
+  assert.doesNotMatch(sessionHead, /chat-source-tag|chat-title-separator|sourceInitial/);
   // ChatHeader is the publishing component now, not a second title bar.
   const shared = read("./lib/chat/ChatHeader.svelte");
   assert.doesNotMatch(shared, /class="chat-title-name"|class="chat-source-label"|chat-source-tag|chat-title-separator|sourceInitial/);
-  const sourceRule = styles.match(/\.chat-source-label \{([^}]+)\}/)?.[1] ?? "";
-  assert.match(sourceRule, /max-width: 30%/);
-  assert.match(sourceRule, /color: var\(--label-secondary\)/);
+  const sourceRule = styles.match(/\.chat-session-head-source \{([^}]+)\}/)?.[1] ?? "";
+  assert.match(sourceRule, /min-width: 0;/);
   assert.match(sourceRule, /text-overflow: ellipsis/);
   assert.doesNotMatch(sourceRule, /background:|border:/);
 });
@@ -6411,22 +6152,22 @@ test("window chrome shares one material and hosts all panes in the content frame
   assert.doesNotMatch(view, /window-toolbar-surface/);
   assert.match(styles, /\.window-material\s*\{[^}]*inset: 0;[^}]*background: var\(--sidebar-material-tint\);[^}]*backdrop-filter: var\(--sidebar-material-filter\);[^}]*pointer-events: none;/s);
   assert.match(styles, /\.chat-layout \.chat-sidebar::before\s*\{\s*display: none;/s);
-  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>\s*\{#if agentSettingsActive\}/);
+  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} \/>\s*\{#if agentSettingsActive\}/);
   assert.match(view, /<div class="workspace-inspector">/);
-  // The chat content sits in the window's body row, below the header band, and
-  // floats above the window material with the shared content shadow.
-  assert.match(styles, /\.workspace-main, \.workspace-inspector\s*\{[^}]*grid-row: 2;[^}]*margin: 0 8px 8px 0;[^}]*border-radius: var\(--rounded-md\)/s);
+  // The chat content owns the window's full right side, from its top edge to its
+  // bottom, floating above the window material with the shared content shadow.
+  assert.match(styles, /\.workspace-main, \.workspace-inspector\s*\{[^}]*grid-row: 1 \/ 3;[^}]*margin: 8px 8px 8px 0;[^}]*border-radius: var\(--rounded-md\)/s);
   // One shared shadow on a frame overlay covers chat + Inspector as one surface.
   assert.match(styles, /\.chat-layout::after \{[^}]*box-shadow: var\(--content-shadow\)/s);
   assert.match(styles, /--content-shadow:/);
-  // The Inspector is a full-height independent column whose header strip stays
-  // transparent (the window material) and whose body carries the surface.
-  assert.match(styles, /\.workspace-inspector \{[^}]*grid-row: 1 \/ 3;[^}]*z-index: 31;[^}]*background: transparent;/s);
-  assert.match(styles, /\.file-panel::after\s*\{[^}]*border-radius: 0 var\(--rounded-md\) var\(--rounded-md\) 0;/s);
-  // One global header spans the top row over the sidebar and chat column
-  // (columns 1-2); the Inspector column keeps its own header.
+  // The Inspector is an independent column that shares the card's top edge; its
+  // surface is the panel itself now that there is no transparent header strip.
+  assert.match(styles, /\.workspace-inspector \{[^}]*grid-column: 3;[^}]*z-index: 31;[^}]*background: transparent;/s);
+  assert.match(styles, /\.file-panel::after\s*\{[^}]*inset: 0;[^}]*border-radius: 0 var\(--rounded-md\) var\(--rounded-md\) 0;/s);
+  // The control band covers the sidebar column only; the card's identity row
+  // lives inside the surface, not in a window-wide header.
   assert.match(view, /class="chat-header window-header"[\s\S]{0,120}data-theme-region="header"/);
-  assert.match(styles, /\.chat-header \{[^}]*grid-row: 1;[^}]*grid-column: 1 \/ 3;/s);
+  assert.match(styles, /\.chat-header \{[^}]*grid-row: 1;[^}]*grid-column: 1;/s);
   assert.match(styles, /html\[data-reduced-transparency="true"\] \.window-material,[^}]*background: var\(--sidebar-material-bg\);[^}]*backdrop-filter: none;/s);
   assert.doesNotMatch(styles, /sidebar-collapsed \.chat-header\s*\{[^}]*padding-left: 102px/);
 });
@@ -6502,14 +6243,6 @@ test("channel settings use a concrete Momo identity instead of an empty global o
   {
     const store = "channels";
     assert.match(read(`./lib/stores/${store}.svelte.ts`), /agentId: "default"/);
-  }
-  for (const channel of ["telegram", "feishu", "qq", "weixin", "web"]) {
-    const page = read(`../../../src/routes/settings/${channel}/+page.svelte`);
-    assert.doesNotMatch(page, /noAgentFallback/);
-    const selector = page.match(/<NativeSelect[^>]*value=\{[^}]*agentId\}[\s\S]*?<\/NativeSelect>/)?.[0];
-    assert.ok(selector, `Missing Agent selector for ${channel}`);
-    assert.doesNotMatch(selector, /<NativeSelectOption value="">/);
-    assert.match(page, /agentId: "default"/);
   }
 });
 

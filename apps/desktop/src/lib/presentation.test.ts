@@ -5,6 +5,7 @@ import {
   deriveSessionUsageView,
   formatContextTokens,
   formatNaturalDateTime,
+  formatTurnDuration,
   formatNaturalSchedule,
   humanizeModelOption,
   groupModelOptions,
@@ -313,4 +314,19 @@ test("session usage view is null when the ledger is unavailable, zero only when 
     empty && [empty.requests, empty.totalTokens, empty.inputTokens, empty.hitRate],
     [0, 0, 0, null]
   );
+});
+
+test("a turn's elapsed time reads in seconds under a minute and in minutes above it", () => {
+  assert.equal(formatTurnDuration(0), "");
+  assert.equal(formatTurnDuration(Number.NaN), "");
+  // Sub-second turns still say one second: "0s" reads like no work happened.
+  assert.equal(formatTurnDuration(400), "1s");
+  assert.equal(formatTurnDuration(50_000), "50s");
+  assert.equal(formatTurnDuration(60_000), "1m");
+  assert.equal(formatTurnDuration(120_000), "2m");
+  assert.equal(formatTurnDuration(119_400), "1m 59s");
+  assert.equal(formatTurnDuration(125_000), "2m 5s");
+  assert.equal(formatTurnDuration(50_000, "zh-CN"), "50 秒");
+  assert.equal(formatTurnDuration(60_000, "zh-CN"), "1 分钟");
+  assert.equal(formatTurnDuration(125_000, "zh-CN"), "2 分 5 秒");
 });

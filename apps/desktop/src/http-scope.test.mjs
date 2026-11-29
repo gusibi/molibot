@@ -91,3 +91,11 @@ test("desktop HTTP scope grants only the two plugin settings API families", () =
     assert.equal(allowedUrls.has(`http://${host}:*/api/settings/plugins*`), false);
   }
 });
+
+test("desktop can request a conversation prompt preview with its query parameters", () => {
+  for (const host of ["127.0.0.1", "localhost"]) {
+    assert.ok(scopePatterns(host).some((pattern) =>
+      patternMatches("/api/web/system-prompt?profileId=default&sessionId=example&query=draft", pattern)
+    ));
+  }
+});

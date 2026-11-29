@@ -57,6 +57,7 @@ import {
   getFileMutationReceipt,
   getFileOutputReceipt,
   type FileMutationReceipt,
+  isFirstTokenTimeoutError,
   isMiniAppInstallReceipt,
   isProviderCapacityError,
   isRetryableModelError,
@@ -94,10 +95,12 @@ import {
   buildRepeatedToolFailureNotice,
   POST_TOOL_OVERFLOW_CONTINUATION_NOTICE,
   SUBAGENT_DELEGATION_RUNTIME_NOTICE,
+  THINKING_ONLY_EMPTY_RETRY_NOTICE,
   stripTransientRuntimeNoticesFromMessages,
   TOOL_BUDGET_RUNTIME_NOTICE,
   TOOL_FAILURE_BUDGET_RUNTIME_NOTICE
 } from "$lib/server/agent/core/runtimeNotices.js";
+import { modelHealthIdentity, sharedModelHealthCircuit } from "$lib/server/agent/core/modelHealthCircuit.js";
 import { getHostBashStore, type HostBashApprovalPrompt } from "$lib/server/hostBash/index.js";
 import { APPROVAL_WAITING_METADATA_STATUS } from "$lib/server/approval/suspendedResult.js";
 import { getTurnOrchestrator, resolveTurnDecisionPolicy, resolveTurnAdaptiveSettings } from "$lib/server/agent/core/turnOrchestrator.js";
@@ -119,7 +122,8 @@ import {
   type ModelAttemptFailure,
   getCustomModelRoles
 } from "$lib/server/agent/routing/modelRouting.js";
-import { resolveProviderApiKey } from "$lib/server/agent/identity/auth.js";
+import { FileCredentialStore } from "$lib/server/agent/identity/credentialStore.js";
+import { resolveAuthFilePath, resolveProviderApiKey } from "$lib/server/agent/identity/auth.js";
 import {
   buildAnthropicBaseUrl,
   buildOpenAIBaseUrl,
@@ -153,6 +157,9 @@ import {
   prepareMessagesForModelContext,
   formatPayloadReasoningSummary,
   removeOrphanToolResultsFromContext,
+  enforceContextPayloadByteBudget,
+  assertProviderPayloadSize,
+  envVarForProvider,
   injectExplicitSkillInvocationContext,
   buildPromptRefreshKey,
   validateRuntimeSettings,
@@ -431,6 +438,7 @@ export class MomRunner implements RunnerLike {
       maxRetryDelayMs: DEFAULT_AGENT_MAX_RETRY_DELAY_MS,
       toolExecution: getPreferredToolExecutionMode(),
       onPayload: async (payload) => {
+        assertProviderPayloadSize(payload);
         if (this.activeRunnerEventSink && this.activePayloadContext) {
           await this.activeRunnerEventSink({
             type: "payload",
@@ -629,10 +637,23 @@ export class MomRunner implements RunnerLike {
         const contextWithoutOrphanTools = removeOrphanToolResultsFromContext(
           rolePatchedContext,
         );
-        const patchedContext = stripImagePartsForTextOnlyModel(
+        const textOnlyPatchedContext = stripImagePartsForTextOnlyModel(
           selectedModel as Model<any>,
           contextWithoutOrphanTools,
         );
+        const payloadBudgetResult = enforceContextPayloadByteBudget(textOnlyPatchedContext);
+        if (payloadBudgetResult.strippedImageMessages > 0) {
+          momWarn("runner", "context_payload_images_stripped", {
+            runId: this.activeHookContext?.runId,
+            chatId: this.chatId,
+            sessionId: this.sessionId,
+            provider: selectedModel.provider,
+            modelId: selectedModel.id,
+            strippedImageMessages: payloadBudgetResult.strippedImageMessages,
+            estimatedBytes: payloadBudgetResult.estimatedBytes
+          });
+        }
+        const patchedContext = payloadBudgetResult.context;
         const contextWindow = selectedModel.contextWindow || settingsNow.compaction.defaultContextWindow;
         const transcript = normalizeContext(patchedContext);
         const contextAssessment = assertModelContextFits({
@@ -804,6 +825,10 @@ export class MomRunner implements RunnerLike {
       chatId: this.chatId,
       sessionId: this.sessionId
     };
+  }
+
+  ownsActiveRun(runId: string): boolean {
+    return this.running && this.activeHookContext?.runId === runId && !this.abortRequested;
   }
 
   /** Automatic transport recovery may cancel only the foreground run it observed. */
@@ -1089,7 +1114,8 @@ export class MomRunner implements RunnerLike {
       sessionId: uiSessionId ?? this.sessionId,
       workspaceId,
       actorId: this.runtimeIdentity?.agentId ?? ctx.message.userId,
-      agentId: this.runtimeIdentity?.agentId,
+      agentId: this.usageAgentId,
+      projectId: this.activeProject?.id,
       roomId: this.runtimeIdentity?.roomId,
       signal: undefined
     };
@@ -1130,6 +1156,12 @@ export class MomRunner implements RunnerLike {
         workspaceId
       });
     };
+    const chineseReply = /[\u3400-\u9fff]/.test(ctx.message.text);
+    const summarizeFailure = (message: string) => appModelErrorSummary(message, chineseReply);
+    const stoppedSubagentReport = (tasks: Parameters<typeof formatStoppedSubagentReport>[0], error?: string) =>
+      formatStoppedSubagentReport(tasks.map(task => ({
+        ...task, errorMessage: task.errorMessage ? summarizeFailure(task.errorMessage) : undefined
+      })), error ? summarizeFailure(error) : undefined);
     const sideEffectPreflight = ctx.onToolSideEffectPreflight;
     const appendRunContextMessage = (message: AgentMessage, contextBreakdown?: SessionContextSnapshot): string =>
       this.store.appendContextMessage(this.chatId, message, this.sessionId, {
@@ -1289,10 +1321,41 @@ export class MomRunner implements RunnerLike {
       sessionId: this.sessionId
     });
     if (nativeRecovery) {
-      modelCandidates = await Promise.all(nativeRecovery.models.map(async model => ({ ...activeSelection, model, providerId: model.provider, modelId: model.id, apiKey: await resolveApiKeyForModel(model, settings) })));
+      modelCandidates = nativeRecovery.models.map(model => ({ ...activeSelection, model, providerId: model.provider, modelId: model.id }));
       activeSelection = modelCandidates[0];
     }
+    const primaryModel = modelCandidates[0]?.model;
     if (this.activeRetryPolicy === "app") modelCandidates = modelCandidates.slice(0, 1);
+    const credentialStore = new FileCredentialStore(resolveAuthFilePath());
+    const credentials = new Map<string, Promise<string | undefined>>();
+    const healthIdentities = new Map(await Promise.all(modelCandidates.map(async ({ model }) => {
+      let credential = credentials.get(model.provider);
+      if (!credential) {
+        const custom = settings.customProviders.find(provider => provider.id === model.provider);
+        const envVar = envVarForProvider(model.provider);
+        credential = custom
+          ? Promise.resolve(custom.apiKey?.trim())
+          : credentialStore.read(model.provider).catch(() => undefined)
+              .then(stored => stored ? JSON.stringify(stored) : envVar ? process.env[envVar] : undefined);
+        credentials.set(model.provider, credential);
+      }
+      return [model, modelHealthIdentity(model, await credential)] as const;
+    })));
+    if (!nativeRecovery && modelCandidates.length > 1) {
+      const circuitSelection = sharedModelHealthCircuit.selectCandidates(modelCandidates.map(candidate => ({ ...candidate, healthIdentity: healthIdentities.get(candidate.model) })));
+      if (circuitSelection.skippedCount > 0) {
+        momWarn("runner", "model_candidates_filtered_by_health_circuit", {
+          runId,
+          chatId: this.chatId,
+          sessionId: this.sessionId,
+          beforeCount: modelCandidates.length,
+          afterCount: circuitSelection.ordered.length,
+          skippedCount: circuitSelection.skippedCount
+        });
+      }
+      modelCandidates = circuitSelection.ordered;
+      activeSelection = modelCandidates[0];
+    }
     if (this.activeHookContext) {
       const transformed = await this.hookManager.transform("input.enrich.after", this.activeHookContext, {
         text: enrichedText,
@@ -2025,7 +2088,6 @@ export class MomRunner implements RunnerLike {
           result: event.result,
           executionTarget: this.getExecutionTarget()
         });
-        const status = event.isError ? "✗" : "✓";
         const budgetBlocked = this.budgetBlockedToolCallIds.has(event.toolCallId);
         const suspendedBeforeIntent = (event.result as { metadata?: { status?: string } }).metadata?.status === APPROVAL_WAITING_METADATA_STATUS;
         const countsAsFailure = !suspendedBeforeIntent && shouldCountToolResultAsFailure(event.isError, budgetBlocked);
@@ -2112,7 +2174,6 @@ export class MomRunner implements RunnerLike {
             hostBashApproval: forwardHostBashApproval ? hostBashApproval : undefined
           }));
         }
-        const text = `*${status} ${displayName}*\n\`\`\`\n${body}\n\`\`\``;
         logRunDetail({
           type: "tool_end",
           toolName: event.toolName,
@@ -2120,10 +2181,6 @@ export class MomRunner implements RunnerLike {
           summary: body,
           isError: event.isError
         });
-        if (countsAsFailure) {
-          enqueue(() => respondInThread(text));
-          enqueue(() => ctx.respond(`_Error: ${body.slice(0, 200)}_`, false));
-        }
         if (!budgetResult.ok) {
           // The failure budget ends the tool loop, not the turn. Aborting here
           // killed the in-flight model request, so the run died with a bare
@@ -2650,8 +2707,8 @@ export class MomRunner implements RunnerLike {
 
       let finalText = "";
       let finalSupplements: string[] = [];
-      let finalAttemptCount = 0;
       let successfulCandidateIndex = -1;
+      let usedFallbackModel = false;
       let runAborted = false;
       const pendingModelErrorEvents: Array<{
         selection: ResolvedModelSelection;
@@ -2661,6 +2718,7 @@ export class MomRunner implements RunnerLike {
 
       for (let candidateIndex = 0; candidateIndex < modelCandidates.length; candidateIndex += 1) {
         const selection = modelCandidates[candidateIndex];
+        const healthIdentity = healthIdentities.get(selection.model) ?? selection.model.id;
         if (this.activeHookContext) {
           this.hookManager.emit("model.select.before", this.activeHookContext, {
             candidateIndex,
@@ -3355,6 +3413,7 @@ export class MomRunner implements RunnerLike {
 
             if (decision.kind === "retryable_error" || decision.kind === "terminal_error") {
               candidateHadAttemptError = true;
+              sharedModelHealthCircuit.recordFailure(selectedModel.provider, healthIdentity, decision.message);
               const failure = toModelAttemptFailure(selection, decision.message, "request_error");
               modelFailures.push(failure);
               pendingModelErrorEvents.push({ selection, failure, candidateIndex });
@@ -3376,10 +3435,13 @@ export class MomRunner implements RunnerLike {
               // run may still deliver without replaying side effects.
               if (!attemptExecutedTools) candidateFinalText = "";
               if (decision.kind === "retryable_error") {
-                // A provider-wide capacity/cooldown response cannot recover on
-                // the same credential inside its own retry window; try the next
-                // candidate instead of burning the failure budget on 1s retries.
-                if (candidateIndex < modelCandidates.length - 1 && isProviderCapacityError(decision.message)) {
+                // A provider-wide capacity/cooldown response or repeated first-token
+                // timeout cannot recover quickly on the same candidate; fail over to
+                // the next healthy candidate instead of burning minutes per turn.
+                const shouldFastFailover =
+                  candidateIndex < modelCandidates.length - 1 &&
+                  (isProviderCapacityError(decision.message) || (isFirstTokenTimeoutError(decision.message) && attemptCount >= 1));
+                if (shouldFastFailover) {
                   momWarn("runner", "model_capacity_failover", {
                     runId,
                     chatId: this.chatId,
@@ -3561,6 +3623,7 @@ export class MomRunner implements RunnerLike {
             if (decision.kind === "terminal_empty") break;
 
             if (candidateFinalText || structuredPlanCompleted) {
+              sharedModelHealthCircuit.recordSuccess(selectedModel.provider, healthIdentity);
               const sessionContextFile = this.store.getSessionEntriesPath(this.chatId, this.sessionId);
               const currentMessages = this.agent.state.messages as AgentMessage[];
               const boundaryMessage = currentMessages[beforeAttempt.length];
@@ -3581,6 +3644,16 @@ export class MomRunner implements RunnerLike {
               });
               break;
             }
+            if (decision.kind === "retry_empty" && !attemptExecutedTools) {
+              const lastContent = (lastAssistant as { content?: unknown } | undefined)?.content;
+              const hadThinkingOnly = Array.isArray(lastContent) && lastContent.some(
+                (part) => Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "thinking")
+              );
+              if (hadThinkingOnly && !activeUserMessage.includes(THINKING_ONLY_EMPTY_RETRY_NOTICE)) {
+                activeUserMessage = `${userMessage}\n\n${THINKING_ONLY_EMPTY_RETRY_NOTICE}`;
+                currentModelPromptMessage = activeUserMessage;
+              }
+            }
             attemptCount += 1;
           }
         } catch (error) {
@@ -3589,6 +3662,7 @@ export class MomRunner implements RunnerLike {
           if (!overflowRetryUsed && isContextOverflowError(message)) {
             if (await compactForOverflow("thrown_error", message)) continue;
           }
+          sharedModelHealthCircuit.recordFailure(selectedModel.provider, healthIdentity, message);
           const failure = toModelAttemptFailure(selection, message, "request_error");
           modelFailures.push(failure);
           pendingModelErrorEvents.push({ selection, failure, candidateIndex });
@@ -3623,7 +3697,6 @@ export class MomRunner implements RunnerLike {
           );
         }
 
-        finalAttemptCount = attemptCount;
         if (runAborted) {
           break;
         }
@@ -3637,6 +3710,7 @@ export class MomRunner implements RunnerLike {
         if (candidateFinalText || structuredPlanCompleted) {
           finalText = candidateFinalText;
           successfulCandidateIndex = candidateIndex;
+          usedFallbackModel = selection.model !== primaryModel;
           break;
         }
 
@@ -3674,7 +3748,7 @@ export class MomRunner implements RunnerLike {
             failure: item.failure,
             candidateIndex: item.candidateIndex,
             recovered: true,
-            fallbackUsed: successfulCandidateIndex > 0,
+            fallbackUsed: usedFallbackModel,
             finalSelection
           });
         }
@@ -3697,11 +3771,13 @@ export class MomRunner implements RunnerLike {
         }
       }
 
+      let preservedStream = false;
       if (!finalText && streamedAssistantText.trim() && streamedAssistantStopReason !== "toolUse" && stopReason !== "waiting_for_approval") {
         finalText = streamedAssistantText.trim();
+        preservedStream = true;
         if (stopReason !== "aborted") {
           stopReason = "error";
-          errorMessage = errorMessage ?? budget.getExceededReason();
+          errorMessage ??= budget.getExceededReason() ?? "Agent stopped without a final conclusion.";
           momWarn("runner", "partial_stream_preserved_after_error", {
             runId,
             chatId: this.chatId,
@@ -3719,7 +3795,7 @@ export class MomRunner implements RunnerLike {
       }
 
       if (!finalText.trim() || finalText.startsWith("[SILENT]")) {
-        const report = formatStoppedSubagentReport(subagentTaskRecords, this.activeRetryPolicy === "app" ? appModelErrorSummary(errorMessage ?? "") : errorMessage);
+        const report = stoppedSubagentReport(subagentTaskRecords, errorMessage);
         if (report && stopReason !== "aborted" && stopReason !== "waiting_for_approval") {
           finalText = report;
           stopReason = "error";
@@ -3729,10 +3805,13 @@ export class MomRunner implements RunnerLike {
         }
       }
 
-      if (!finalText.trim() && stopReason === "error") {
-        errorMessage ??= "Agent stopped without a final conclusion.";
-        const failureSummary = this.activeRetryPolicy === "app" ? appModelErrorSummary(errorMessage, /[\u3400-\u9fff]/.test(ctx.message.text)) : errorMessage;
-        finalText = this.activeRetryPolicy === "app" && !lastAssistantProgressText.trim() && toolProgress.size === 0 ? failureSummary : formatInterruptedRunReport({
+      if (!finalText.trim() && !structuredPlanCompleted && stopReason !== "aborted" && stopReason !== "waiting_for_approval") {
+        stopReason = "error";
+        errorMessage ??= "Model returned an empty response.";
+        const failureSummary = budgetExhaustedNotice
+          ? buildBudgetStopUserMessage({ kind: budget.getExceededKind(), snapshot: budget.snapshot(), limits: budget.limitsSnapshot(), failedToolNames })
+          : summarizeFailure(errorMessage);
+        finalText = !lastAssistantProgressText.trim() && toolProgress.size === 0 ? failureSummary : formatInterruptedRunReport({
           progressText: stripMemoryCitations(lastAssistantProgressText).text,
           tools: [...toolProgress.values()],
           error: failureSummary
@@ -3741,6 +3820,9 @@ export class MomRunner implements RunnerLike {
         assistantMessagePersisted = true;
       }
 
+      if (preservedStream && stopReason === "error" && errorMessage) {
+        finalText = [finalText, summarizeFailure(errorMessage)].join("\n\n");
+      }
       collectCitationFilter();
       if (finalText) {
         const strippedFinal = stripMemoryCitations(finalText);
@@ -3752,18 +3834,6 @@ export class MomRunner implements RunnerLike {
         momLog("runner", "final_silent", { runId, chatId: this.chatId });
         await ctx.deleteMessage();
       } else if (finalText) {
-        if (successfulCandidateIndex > 0 && modelFailures.length > 0) {
-          const recoveredFailureTitle = modelUseCase === "vision"
-            ? "图片识别模型请求失败，已自动切换到备用模型继续处理。"
-            : "主模型请求失败，已自动切换到备用模型。";
-          await respondInThread(
-            [
-              recoveredFailureTitle,
-              ...modelFailures.map((failure, index) => `${index + 1}. ${formatModelAttemptFailure(failure)}`),
-              `active=provider=${activeSelection.model.provider}, model=${activeSelection.model.id}`
-            ].join("\n")
-          );
-        }
         momLog("runner", "final_replace", {
           runId,
           chatId: this.chatId,
@@ -3801,23 +3871,8 @@ export class MomRunner implements RunnerLike {
           approvalRequestId: this.approvalSuspensionRequestId()
         });
       } else {
-        const modelInfo = [
-          `provider: ${activeSelection.model.provider}`,
-          `model: ${activeSelection.model.id}`,
-          activeSelection.model.baseUrl ? `baseUrl: ${redactBaseUrl(activeSelection.model.baseUrl)}` : null,
-        ].filter(Boolean).join(", ");
-        const emptyResponseMessage =
-          `All model attempts failed. Last model returned empty response after ${finalAttemptCount} attempt(s). ` +
-          `(${modelInfo}) — ${modelFailures.map(formatModelAttemptFailure).join(" | ")}`;
-        await ctx.replaceMessage(emptyResponseMessage);
-        await respondInThread(
-          [
-            `All model attempts failed. Last model info — ${modelInfo}`,
-            ...modelFailures.map((failure, index) => `${index + 1}. ${formatModelAttemptFailure(failure)}`)
-          ].join("\n")
-        );
         stopReason = "error";
-        if (!errorMessage) errorMessage = emptyResponseMessage;
+        errorMessage ||= "Model returned an empty response.";
       }
 
       await ctx.setWorking(false);
@@ -3844,10 +3899,9 @@ export class MomRunner implements RunnerLike {
                 limits: budget.limitsSnapshot(),
                 failedToolNames
               })
-            : this.activeRetryPolicy === "app" ? appModelErrorSummary(errorMessage ?? "", /[\u3400-\u9fff]/.test(ctx.message.text))
-            : finalErrorUserMessage({aborted: stopReason === "aborted", errorMessage, userText: ctx.message.text})
+            : stopReason === "aborted" ? finalErrorUserMessage({ aborted: true, userText: ctx.message.text })
+            : summarizeFailure(errorMessage ?? "")
         );
-        await respondInThread(`Error: ${errorMessage}`);
       } else if (finalErrorAction.kind === "preserve_partial") {
         // Keep the partial answer the user already saw; append a concise note
         // instead of wiping the whole message with the generic error.
@@ -3857,8 +3911,7 @@ export class MomRunner implements RunnerLike {
           errorMessage,
           partialLength: streamedAssistantText.trim().length
         });
-        await sendSupplement(this.activeRetryPolicy === "app" ? "" : `⚠️ 本次回复在生成过程中中断，上面是已生成的部分。错误：${errorMessage}`);
-        await respondInThread(`Error: ${errorMessage}`);
+        await sendSupplement(summarizeFailure(errorMessage ?? ""));
       }
 
       if (stopReason === "error" && errorMessage && !assistantMessagePersisted) {
@@ -3943,7 +3996,7 @@ export class MomRunner implements RunnerLike {
         toolNames: usedToolNames,
         failedToolNames,
         explicitSkillNames: explicitlyInvokedSkills.map((skill) => skill.name),
-        usedFallbackModel: successfulCandidateIndex > 0,
+        usedFallbackModel,
         modelFailureSummaries: modelFailures.map(formatModelAttemptFailure),
         budget: budget.snapshot(),
         budgetLimits: budget.limitsSnapshot(),
@@ -3962,7 +4015,7 @@ export class MomRunner implements RunnerLike {
           stopReason,
           finalText,
           failedToolNames,
-          usedFallbackModel: successfulCandidateIndex > 0,
+          usedFallbackModel,
           errorMessage,
           skillDraftSaved: Boolean(savedSkillDraft)
         }) : undefined,
@@ -4028,8 +4081,8 @@ export class MomRunner implements RunnerLike {
       const partialText = formatInterruptedRunReport({
         progressText: stripMemoryCitations(streamedAssistantText.trim() || lastAssistantProgressText.trim()).text,
         tools: [...toolProgress.values()],
-        error: this.activeRetryPolicy === "app" ? appModelErrorSummary(message, /[\u3400-\u9fff]/.test(ctx.message.text)) : message,
-        subagentReport: formatStoppedSubagentReport(subagentTaskRecords, this.activeRetryPolicy === "app" ? appModelErrorSummary(message) : message)
+        error: summarizeFailure(message),
+        subagentReport: stoppedSubagentReport(subagentTaskRecords, message)
       });
       // Earlier assistant entries may be progress/tool calls, not a closing answer.
       const exceptionEntryId = appendRunContextMessage(createAssistantErrorMessage({ text: partialText, errorMessage: message, model: activeSelection.model }));

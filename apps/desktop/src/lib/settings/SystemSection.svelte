@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import ChevronDown from "reicon-svelte/icons/ChevronDown";
   import type { DesktopSystemConfig } from "@molibot/desktop-contract";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
@@ -94,31 +95,6 @@ import { timezoneOptions } from "./timezones";
           <SelectControl value={draft.timezone} options={timezones} ariaLabel={session.text.systemTimezone} onChange={value => draft!.timezone = value} />
         </SettingRow>
       </SettingGroup>
-      <SettingGroup title={session.text.systemBudget} description={session.text.systemBudgetHint}>
-        {#each budgetFields as field (field.key)}
-          <SettingRow title={field.label}>
-            <input class="row-input model-number-input" type="number" min="1" max={field.max} step="1" required aria-label={field.label} bind:value={draft.budget[field.key]} />
-          </SettingRow>
-        {/each}
-      </SettingGroup>
-      <SettingGroup title={session.text.systemSubagent} description={session.text.systemSubagentHint}>
-        {#each childFields as field (field.key)}
-          <SettingRow title={field.label}>
-            <input class="row-input model-number-input" type="number" min={field.min} max={field.key === "maxConcurrency" ? Math.min(field.max, draft.subagentRuntime.maxTasks) : field.max} step="1" required aria-label={field.label} bind:value={draft.subagentRuntime[field.key]} />
-          </SettingRow>
-        {/each}
-        <SettingRow title={session.text.systemCompaction}>
-          <IosSwitch checked={draft.subagentRuntime.compactionEnabled} ariaLabel={session.text.systemCompaction} onCheckedChange={value => draft!.subagentRuntime.compactionEnabled = value} />
-        </SettingRow>
-        <SettingRow title={session.text.systemPersistSessions}>
-          <IosSwitch checked={draft.subagentRuntime.persistSessions} ariaLabel={session.text.systemPersistSessions} onCheckedChange={value => draft!.subagentRuntime.persistSessions = value} />
-        </SettingRow>
-      </SettingGroup>
-      <SettingGroup title={session.text.systemBrowser} description={session.text.systemBrowserHint}>
-        <SettingRow title={session.text.systemBrowserTimeout}>
-          <input class="row-input model-number-input" type="number" min="5000" max="300000" step="1" required aria-label={session.text.systemBrowserTimeout} bind:value={draft.browserAutomation.defaultTimeoutMs} />
-        </SettingRow>
-      </SettingGroup>
       <SettingGroup title={session.text.systemDisplay} description={session.text.systemDisplayHint}>
         <SettingRow title={session.text.systemToolProgress}>
           <SelectControl value={draft.display.toolProgress} options={progressOptions} ariaLabel={session.text.systemToolProgress} onChange={value => draft!.display.toolProgress = value as DesktopSystemConfig["display"]["toolProgress"]} />
@@ -133,6 +109,38 @@ import { timezoneOptions } from "./timezones";
           <IosSwitch checked={draft.display.runLogNotice} ariaLabel={session.text.systemRunLogNotice} onCheckedChange={value => draft!.display.runLogNotice = value} />
         </SettingRow>
       </SettingGroup>
+      <details class="settings-advanced-group">
+        <summary>
+          <ChevronDown class="settings-advanced-chevron" size={14} aria-hidden="true" />
+          {session.text.systemAdvancedRuntime}
+        </summary>
+        <p class="settings-section-hint">{session.text.systemAdvancedRuntimeHint}</p>
+        <SettingGroup title={session.text.systemBudget} description={session.text.systemBudgetHint}>
+          {#each budgetFields as field (field.key)}
+            <SettingRow title={field.label}>
+              <input class="row-input model-number-input" type="number" min="1" max={field.max} step="1" required aria-label={field.label} bind:value={draft.budget[field.key]} />
+            </SettingRow>
+          {/each}
+        </SettingGroup>
+        <SettingGroup title={session.text.systemSubagent} description={session.text.systemSubagentHint}>
+          {#each childFields as field (field.key)}
+            <SettingRow title={field.label}>
+              <input class="row-input model-number-input" type="number" min={field.min} max={field.key === "maxConcurrency" ? Math.min(field.max, draft.subagentRuntime.maxTasks) : field.max} step="1" required aria-label={field.label} bind:value={draft.subagentRuntime[field.key]} />
+            </SettingRow>
+          {/each}
+          <SettingRow title={session.text.systemCompaction}>
+            <IosSwitch checked={draft.subagentRuntime.compactionEnabled} ariaLabel={session.text.systemCompaction} onCheckedChange={value => draft!.subagentRuntime.compactionEnabled = value} />
+          </SettingRow>
+          <SettingRow title={session.text.systemPersistSessions}>
+            <IosSwitch checked={draft.subagentRuntime.persistSessions} ariaLabel={session.text.systemPersistSessions} onCheckedChange={value => draft!.subagentRuntime.persistSessions = value} />
+          </SettingRow>
+        </SettingGroup>
+        <SettingGroup title={session.text.systemBrowser} description={session.text.systemBrowserHint}>
+          <SettingRow title={session.text.systemBrowserTimeout}>
+            <input class="row-input model-number-input" type="number" min="5000" max="300000" step="1" required aria-label={session.text.systemBrowserTimeout} bind:value={draft.browserAutomation.defaultTimeoutMs} />
+          </SettingRow>
+        </SettingGroup>
+      </details>
     </fieldset>
   </form>
   <footer class="settings-footbar">

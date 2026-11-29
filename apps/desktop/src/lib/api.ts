@@ -4748,3 +4748,104 @@ export async function backfillDesktopEmbeddings(
     body: JSON.stringify({ action: "backfill", limit })
   });
 }
+
+export interface DesktopSkillDraftSettings {
+  autoSave: {
+    enabled: boolean;
+    minToolCalls: number;
+    allowRecoveredToolFailures: boolean;
+    allowModelRetries: boolean;
+  };
+  template: { skillPath: string };
+}
+
+type DraftScope = "chat" | "bot" | "global";
+
+export interface DesktopSkillDraft {
+  filePath: string;
+  workspaceDir: string;
+  botId: string;
+  chatId: string;
+  name: string;
+  description: string;
+  content: string;
+}
+
+const skillDraftsRoute = "/api/settings/skill-drafts";
+
+export function loadDesktopSkillDrafts(endpoint: string) {
+  return requestJson<{
+    items: DesktopSkillDraft[];
+    skillDrafts: DesktopSkillDraftSettings;
+    templateSkills: { name: string; filePath: string; scope: DraftScope }[];
+  }>(endpoint, skillDraftsRoute);
+}
+
+export async function saveDesktopSkillDraftSettings(endpoint: string, skillDrafts: DesktopSkillDraftSettings) {
+  return (await requestJson<{ skillDrafts: DesktopSkillDraftSettings }>(endpoint, skillDraftsRoute, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ skillDrafts })
+  })).skillDrafts;
+}
+
+type SkillDraftAction =
+  | { action: "save"; filePath: string; content: string }
+  | { action: "delete"; filePath: string }
+  | { action: "promote"; filePath: string; workspaceDir: string; chatId: string; scope: DraftScope; name: string };
+
+export function runDesktopSkillDraftAction(endpoint: string, action: SkillDraftAction) {
+  return requestJson<{ ok: true }>(endpoint, skillDraftsRoute, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(action)
+  });
+}
+
+export interface DesktopModelError {
+  ts: string;
+  channel: string;
+  botId: string;
+  chatId: string;
+  sessionId?: string;
+  runId?: string;
+  source: string;
+  route: string;
+  api?: string;
+  baseUrl?: string;
+  endpointUrl?: string;
+  provider: string;
+  model: string;
+  kind: "request_error" | "empty_response" | "missing_api_key";
+  message: string;
+  recovered: boolean;
+  fallbackUsed: boolean;
+  finalProvider?: string;
+  finalModel?: string;
+}
+
+export async function loadDesktopModelErrors(endpoint: string, signal?: AbortSignal) {
+  return (await requestJson<{ items: DesktopModelError[] }>(endpoint, "/api/settings/model-errors", { signal })).items;
+}
+
+export interface DesktopBuiltInSubagent {
+  name: string;
+  description: string;
+  tools: string[];
+  modelLevel?: string;
+  modelHint?: string;
+  activeModelLabel: string;
+  activeModelSource: string;
+}
+
+export async function loadDesktopBuiltInSubagents(endpoint: string, signal?: AbortSignal) {
+  return (await requestJson<{ subagents: DesktopBuiltInSubagent[] }>(endpoint, "/api/settings/subagents", { signal })).subagents;
+}
+
+export function loadDesktopSystemPrompt(endpoint: string, profileId: string, sessionId: string, query: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ profileId, sessionId, query });
+  return requestJson<{
+    prompt: string;
+    sources: { global: string[]; agent: string[]; bot: string[] };
+  }>(endpoint, `/api/web/system-prompt?${params}`, { signal });
+}

@@ -626,3 +626,81 @@ test("context compaction trace facts project triggers and token counts into summ
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("buildDesktopTraceSummary attributes project facts by payload projectId, session lookup, and channel", () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const ts = `${today}T08:00:00.000Z`;
+  const facts: TraceFactRecord[] = [
+    fact({
+      id: "proj-payload-run",
+      factType: "run",
+      runId: "run-proj-1",
+      sessionId: "sess-proj-1",
+      channel: "web",
+      botId: "default",
+      status: "success",
+      payload: { agentId: "project", projectId: "proj-alpha" },
+      createdAt: ts,
+      updatedAt: ts
+    }),
+    fact({
+      id: "proj-payload-model",
+      factType: "model_call",
+      runId: "run-proj-1",
+      sessionId: "sess-proj-1",
+      channel: "web",
+      botId: "default",
+      status: "success",
+      payload: { agentId: "project", projectId: "proj-alpha" },
+      createdAt: ts,
+      updatedAt: ts
+    }),
+    fact({
+      id: "proj-legacy-model",
+      factType: "model_call",
+      runId: "run-proj-legacy",
+      sessionId: "sess-proj-legacy",
+      channel: "web",
+      botId: "default",
+      status: "success",
+      payload: {},
+      createdAt: ts,
+      updatedAt: ts
+    }),
+    fact({
+      id: "proj-generic-model",
+      factType: "model_call",
+      runId: "run-proj-generic",
+      sessionId: "sess-proj-generic",
+      channel: "project",
+      botId: "default",
+      status: "success",
+      payload: {},
+      createdAt: ts,
+      updatedAt: ts
+    })
+  ];
+
+  const summary = buildDesktopTraceSummary("UTC", { range: "today" }, facts, {
+    getConversationProjectId: (sessionId) => sessionId === "sess-proj-legacy" ? "proj-beta" : null
+  });
+
+  assert.deepEqual(
+    summary.options.agents.map((item) => item.id),
+    ["project", "project:proj-alpha", "project:proj-beta"]
+  );
+  assert.deepEqual(
+    summary.rankings.agents.map((item) => ({ id: item.id, modelCalls: item.modelCalls })),
+    [
+      { id: "project:proj-alpha", modelCalls: 1 },
+      { id: "project:proj-beta", modelCalls: 1 },
+      { id: "project", modelCalls: 1 }
+    ]
+  );
+
+  const filtered = buildDesktopTraceSummary("UTC", { range: "today", agentId: "project:proj-beta" }, facts, {
+    getConversationProjectId: (sessionId) => sessionId === "sess-proj-legacy" ? "proj-beta" : null
+  });
+  assert.equal(filtered.totals.modelCalls, 1);
+  assert.deepEqual(filtered.rankings.agents.map((item) => item.id), ["project:proj-beta"]);
+});

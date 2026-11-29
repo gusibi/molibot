@@ -46,6 +46,7 @@ export interface HookContext {
   channel: string;
   botId?: string;
   agentId?: string;
+  projectId?: string;
   roomId?: string;
   chatId: string;
   sessionId: string;

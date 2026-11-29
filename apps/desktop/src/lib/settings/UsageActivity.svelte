@@ -3,7 +3,7 @@
   import type { DesktopUsageActivity, DesktopUsageScenario } from "@molibot/desktop-contract";
   import { session } from "../stores/session.svelte";
   import { formatTokenCount } from "../api";
-  import { compactCount } from "./analytics";
+  import { compactCount, formatAnalyticsActorLabel } from "./analytics";
   import AnalyticsRanking from "./AnalyticsRanking.svelte";
 
   let { activity, agentNames }: { activity: DesktopUsageActivity; agentNames: { id: string; label: string }[] } = $props();
@@ -30,7 +30,7 @@
     transcription: session.text.usageActivityTranscription, other: session.text.usageActivityOther
   });
   const dimensions = $derived([{ id: "scenarios" as const, label: session.text.usageActivityType }, { id: "agents" as const, label: session.text.analyticsAgent }, { id: "channels" as const, label: session.text.usageChannel }]);
-  const rows = $derived(activity[dimension].map(row => ({ id: row.id, label: dimension === "scenarios" ? scenarioLabels[row.id as DesktopUsageScenario] : dimension === "agents" ? (row.id === "unknown" ? session.text.analyticsUnattributed : agentNames.find(agent => agent.id === row.id)?.label ?? row.id) : row.id, secondary: `${compactCount(row.totalTokens)} ${session.text.usageTokens}`, value: row.requests })));
+  const rows = $derived(activity[dimension].map(row => ({ id: row.id, label: dimension === "scenarios" ? scenarioLabels[row.id as DesktopUsageScenario] : dimension === "agents" ? formatAnalyticsActorLabel(row.id, agentNames.find(agent => agent.id === row.id)?.label, session.text) : row.id, secondary: `${compactCount(row.totalTokens)} ${session.text.usageTokens}`, value: row.requests })));
   function fill(template: string, values: Record<string, string | number>): string {
     return Object.entries(values).reduce((text, [key, value]) => text.replace(`{${key}}`, String(value)), template);
   }

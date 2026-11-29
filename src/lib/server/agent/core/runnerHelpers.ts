@@ -266,45 +266,141 @@ export function removeOrphanToolResultsFromContext(context: any): any {
   if (!context || typeof context !== "object" || !Array.isArray(context.messages)) return context;
 
   const messages: unknown[] = [];
-  let pendingToolCallIds = new Set<string>();
+  let pendingToolCalls = new Map<string, string>();
+  let changed = false;
+
+  const flushDanglingToolCalls = () => {
+    if (pendingToolCalls.size === 0) return;
+    for (const [toolCallId, toolName] of pendingToolCalls.entries()) {
+      messages.push({
+        role: "toolResult",
+        toolCallId,
+        toolName,
+        content: [{ type: "text", text: "[Tool execution was interrupted before returning a result.]" }],
+        isError: true,
+        timestamp: Date.now()
+      });
+      changed = true;
+    }
+    pendingToolCalls = new Map();
+  };
 
   for (const message of context.messages) {
     if (!message || typeof message !== "object" || Array.isArray(message)) {
+      flushDanglingToolCalls();
       messages.push(message);
-      pendingToolCallIds = new Set();
       continue;
     }
 
     const row = message as { role?: unknown; toolCallId?: unknown; content?: unknown };
     if (row.role === "toolResult") {
       const toolCallId = String(row.toolCallId ?? "");
-      if (toolCallId && pendingToolCallIds.has(toolCallId)) {
+      if (toolCallId && pendingToolCalls.has(toolCallId)) {
         messages.push(message);
-        pendingToolCallIds.delete(toolCallId);
+        pendingToolCalls.delete(toolCallId);
+      } else {
+        changed = true;
       }
       continue;
     }
 
+    flushDanglingToolCalls();
     messages.push(message);
 
     if (row.role === "assistant" && Array.isArray(row.content)) {
-      pendingToolCallIds = new Set(
+      pendingToolCalls = new Map(
         row.content
-          .filter((part): part is { type?: unknown; id?: unknown } =>
+          .filter((part): part is { type?: unknown; id?: unknown; name?: unknown } =>
             Boolean(part && typeof part === "object" && !Array.isArray(part))
           )
           .filter((part) => part.type === "toolCall")
-          .map((part) => String(part.id ?? ""))
-          .filter(Boolean)
+          .map((part) => [String(part.id ?? ""), String(part.name ?? "tool")] as [string, string])
+          .filter(([id]) => Boolean(id))
       );
     } else {
-      pendingToolCallIds = new Set();
+      pendingToolCalls = new Map();
     }
   }
 
-  return messages.length === context.messages.length
+  flushDanglingToolCalls();
+
+  // Strip trailing failed/aborted assistant turn so providers that reject
+  // "Requests ending with a model turn are not supported" accept the next request.
+  while (messages.length > 0) {
+    const tail = messages[messages.length - 1] as { role?: unknown; stopReason?: unknown } | undefined;
+    if (tail && tail.role === "assistant" && (tail.stopReason === "error" || tail.stopReason === "aborted")) {
+      messages.pop();
+      changed = true;
+    } else {
+      break;
+    }
+  }
+
+  return !changed
     ? context
     : { ...context, messages };
+}
+
+export const DEFAULT_MAX_REQUEST_PAYLOAD_BYTES = 4 * 1024 * 1024;
+
+function messageContainsImage(message: unknown): boolean {
+  if (!message || typeof message !== "object") return false;
+  const content = (message as { content?: unknown }).content;
+  return Array.isArray(content) && content.some(
+    (part) => Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "image")
+  );
+}
+
+export function assertProviderPayloadSize(payload: unknown, maxBytes = DEFAULT_MAX_REQUEST_PAYLOAD_BYTES): void {
+  if (Buffer.byteLength(JSON.stringify(payload) ?? "", "utf8") > maxBytes) {
+    throw new Error("413 Request Entity Too Large: serialized model payload exceeds the local byte limit.");
+  }
+}
+
+function replaceImagesWithPlaceholder(message: unknown, placeholder: string): unknown {
+  if (!message || typeof message !== "object") return message;
+  const row = message as { content?: unknown };
+  if (!Array.isArray(row.content)) return message;
+  let replaced = false;
+  const nextContent = row.content.map((part) => {
+    if (part && typeof part === "object" && (part as { type?: unknown }).type === "image") {
+      replaced = true;
+      return { type: "text", text: placeholder };
+    }
+    return part;
+  });
+  return replaced ? { ...row, content: nextContent } : message;
+}
+
+/** Trim historical images in the provider copy and retain the current turn's input. */
+export function enforceContextPayloadByteBudget(
+  context: any,
+  maxBytes = DEFAULT_MAX_REQUEST_PAYLOAD_BYTES
+): { context: any; strippedImageMessages: number; estimatedBytes: number } {
+  if (!context || typeof context !== "object" || !Array.isArray(context.messages)) {
+    return { context, strippedImageMessages: 0, estimatedBytes: 0 };
+  }
+
+  let estimatedBytes = Buffer.byteLength(JSON.stringify(context), "utf8");
+  if (estimatedBytes <= maxBytes) return { context, strippedImageMessages: 0, estimatedBytes };
+
+  const currentTurn = context.messages.findLastIndex((message: AgentMessage | null) =>
+    message?.role === "user" && stripTransientRuntimeNoticesFromMessages([message]).length > 0);
+  const nextMessages = [...context.messages];
+  let strippedImageMessages = 0;
+  for (let index = 0; index < currentTurn && estimatedBytes > maxBytes; index += 1) {
+    const message = nextMessages[index];
+    if (!messageContainsImage(message)) continue;
+    const replacement = replaceImagesWithPlaceholder(message, "[Historical image omitted to reduce request size.]");
+    estimatedBytes -= Buffer.byteLength(JSON.stringify(message), "utf8") - Buffer.byteLength(JSON.stringify(replacement), "utf8");
+    nextMessages[index] = replacement;
+    strippedImageMessages += 1;
+  }
+  return {
+    context: strippedImageMessages ? { ...context, messages: nextMessages } : context,
+    strippedImageMessages,
+    estimatedBytes
+  };
 }
 
 export function injectExplicitSkillInvocationContext(
@@ -390,7 +486,11 @@ export async function validateRuntimeSettings(settings: RuntimeSettings): Promis
  * that exclusion, and custom OpenAI-compatible endpoints are exactly where the
  * unusual wording shows up.
  */
+const PAYLOAD_OVERFLOW_FALLBACK_PATTERN =
+  /\b413\b|request entity too large|total tokens of image and text exceed/i;
+
 export function isContextOverflowError(message: string): boolean {
+  if (PAYLOAD_OVERFLOW_FALLBACK_PATTERN.test(String(message ?? ""))) return true;
   return isContextOverflow(assistantErrorFromText(message));
 }
 

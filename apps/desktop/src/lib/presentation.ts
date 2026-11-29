@@ -401,3 +401,20 @@ export function formatDuration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}m ${new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(Math.round(seconds % 60))}s`;
 }
+
+/**
+ * How long one replied turn took, in the reader's own units: "50 秒",
+ * "1 分 20 秒", "2 分钟". The transcript is read, not measured, so this rounds to
+ * whole seconds and never shows the raw millisecond form `formatDuration` keeps
+ * for run diagnostics.
+ */
+export function formatTurnDuration(ms: number, locale: string = "en"): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const seconds = Math.max(1, Math.round(ms / 1_000));
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  const zh = locale === "zh-CN";
+  if (seconds < 60) return zh ? `${seconds} 秒` : `${seconds}s`;
+  if (!rest) return zh ? `${minutes} 分钟` : `${minutes}m`;
+  return zh ? `${minutes} 分 ${rest} 秒` : `${minutes}m ${rest}s`;
+}

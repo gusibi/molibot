@@ -35,3 +35,17 @@ export function formatCostUsd(value: number | undefined): string {
 export function costTitle(value: number | undefined): string | undefined {
   return value === undefined ? undefined : `$${value.toLocaleString("en", { maximumFractionDigits: 6 })}`;
 }
+
+export function formatAnalyticsActorLabel(
+  id: string,
+  label: string | undefined,
+  copy: { analyticsUnattributed: string; analyticsProject: string }
+): string {
+  if (id === "unknown" || !id) return copy.analyticsUnattributed;
+  if (id === "project") return copy.analyticsProject;
+  if (id.startsWith("project:")) {
+    const projectLabel = label && label !== id ? label : id.slice("project:".length);
+    return projectLabel ? `${copy.analyticsProject} · ${projectLabel}` : copy.analyticsProject;
+  }
+  return label || id;
+}

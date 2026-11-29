@@ -50,6 +50,21 @@ export const POST_TOOL_OVERFLOW_CONTINUATION_NOTICE = [
   "[/runtime notice]"
 ].join("\n");
 
+export const SOFT_TIMEOUT_RUNTIME_NOTICE = [
+  "[runtime notice]",
+  "This scheduled run is approaching its execution timeout.",
+  "Do not start new blocking waits, polling loops, or long-running tools.",
+  "Immediately summarize what has been completed, what is still pending, and any links or outputs so the user receives a complete status update before the deadline.",
+  "[/runtime notice]"
+].join("\n");
+
+export const THINKING_ONLY_EMPTY_RETRY_NOTICE = [
+  "[runtime notice]",
+  "Your previous response contained only internal reasoning with no visible reply text.",
+  "Write the final user-facing answer directly now.",
+  "[/runtime notice]"
+].join("\n");
+
 const LEGACY_SUBAGENT_DELEGATION_RUNTIME_NOTICE = [
   "[runtime notice]",
   "This run has already used many parent-run tool calls.",
@@ -63,6 +78,8 @@ const TRANSIENT_RUNTIME_NOTICES = new Set([
   TOOL_FAILURE_BUDGET_RUNTIME_NOTICE,
   SUBAGENT_DELEGATION_RUNTIME_NOTICE,
   POST_TOOL_OVERFLOW_CONTINUATION_NOTICE,
+  SOFT_TIMEOUT_RUNTIME_NOTICE,
+  THINKING_ONLY_EMPTY_RETRY_NOTICE,
   LEGACY_SUBAGENT_DELEGATION_RUNTIME_NOTICE
 ]);
 

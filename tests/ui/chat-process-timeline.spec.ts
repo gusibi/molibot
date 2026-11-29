@@ -40,7 +40,9 @@ test('thinking and tools form one flat chronological timeline @chat', async ({ p
   await expect(live).not.toHaveAttribute('open');
   await live.locator('summary').first().click();
   await expect(live.getByText(thoughts[2], { exact: true })).toBeVisible();
-  await expect(live.locator('.turn-process-summary')).toContainText('Thinking');
+  // The entry is a disclosure: the phase itself is narrated once, by the composer's pinned row.
+  await expect(live.locator('.turn-process-summary')).toContainText('View process');
+  await expect(live.locator('.turn-process-summary')).not.toContainText('Thinking');
   await expect(page.locator('.streaming-message .turn-process-overview')).toHaveCount(0);
   await expect(live.locator('.thinking-card')).toHaveCount(0);
   const expected = [thoughts[0], progress[0], labels[0], thoughts[1], progress[1], labels[1], thoughts[2]];
@@ -94,7 +96,8 @@ test('thinking and tools form one flat chronological timeline @chat', async ({ p
     type: 'thinking', thinking: `THINKING:${marker}`, text: `DONE:${marker}`, key: `thinking-${marker}`
   });
   await sendText(page, `timeline-thinking-${marker}`);
-  await expect(live.locator('.turn-process-summary')).toContainText('正在思考');
+  await expect(live.locator('.turn-process-summary')).toContainText('查看过程');
+  await expect(page.locator('.composer .run-status-label')).toContainText('正在思考');
   await expect(page.locator('.streaming-message .turn-process-overview')).toHaveCount(0);
   instance.model.release(`thinking-${marker}`);
   await expectReply(page, `DONE:${marker}`);

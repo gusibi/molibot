@@ -1,6 +1,7 @@
 <script lang="ts">
   import Download from "../icons/duotone/components/Download.svelte";
   import AudioPlayer from "../components/AudioPlayer.svelte";
+  import LocalImagePreview from "./LocalImagePreview.svelte";
   import Loader from "reicon-svelte/icons/Loader";
   import { contributionIcon } from "./activityIcons";
   import type { Translation } from "../i18n";
@@ -164,6 +165,10 @@
                 <figcaption><span title={entry.attachment.original}>{entry.attachment.original}</span><button type="button" aria-label={copy.download} title={copy.download} onclick={() => actions?.download(file)}><Download size={14} aria-hidden="true" /></button></figcaption>
               {/if}
             </figure>
+          {:else if entry.attachment.previewFile}
+            <div class="transcript-media transcript-image">
+              <LocalImagePreview file={entry.attachment.previewFile} />
+            </div>
           {:else}
             <!--
               No file record for this attachment. Deliberately the named chip and

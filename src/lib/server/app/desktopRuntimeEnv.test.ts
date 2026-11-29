@@ -101,3 +101,14 @@ test("DESKTOP_RUNTIME_DEPENDENCIES declares ffmpeg, git, and python3 with no sud
     assert.equal(cmd.includes("npm -g"), false);
   }
 });
+
+test("runtime env reports the adapter body limit in bytes when configured", () => {
+  const summary = (limit?: string) => buildDesktopRuntimeEnvSummary([], [], limit).requestBodyLimitBytes;
+  assert.equal(summary("12M"), 12 * 1024 ** 2);
+  assert.equal(summary("1.5k"), 1536);
+  assert.equal(summary("10000"), 10000);
+  assert.equal(summary("0"), 0);
+  assert.equal(summary("Infinity"), null);
+  assert.equal(summary("invalid"), undefined);
+  assert.equal(summary(), undefined);
+});

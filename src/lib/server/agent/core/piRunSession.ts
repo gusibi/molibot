@@ -256,6 +256,7 @@ export class PiRunSession {
         assertStorageOwnership: this.binding.assertStorageOwnership, assertAuthority: this.binding.assertAuthority,
         recoverTools: this.binding.recoverTools, models: this.createModels(),
         approvedRecoveryCallIds: this.binding.approvedRecoveryCallIds,
+        providerRetryEnabled: false,
         childTools: this.binding.childTools, childCompaction: this.binding.childCompaction, childBudgetLimits: this.binding.childBudgetLimits,
         registerModel: model => {
           const admitted = [...this.binding!.models, ...this.ownedModels].find(candidate => candidate.provider === model.provider && candidate.id === model.id);

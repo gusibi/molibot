@@ -310,6 +310,10 @@ export class AgentStorageMigration {
                     if (!lstatSync(file).isFile()) { conflicts.push(`Not a regular file: ${relative(this.root, file)}`); continue; }
                     files.push(...this.copyFile(file, join("sessions", agentId, "contexts", `${targetId}${suffix}`)));
                   }
+                  const images = join(contexts, `${sessionId}.images`);
+                  for (const image of this.listFiles(images)) {
+                    files.push(...this.copyFile(image, join("sessions", agentId, "contexts", `${targetId}.images`, relative(images, image))));
+                  }
                   const content = `${JSON.stringify({ ...metadata, agentId, source }, null, 2)}\n`;
                   files.push({
                     ...(existsSync(metaFile) ? { source: relative(this.root, metaFile), sourceDigest: hash(readFileSync(metaFile)) } : {}),

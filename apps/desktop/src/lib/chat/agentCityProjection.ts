@@ -71,6 +71,7 @@ export interface AgentCityBuilding {
 
 export interface AgentCityProjection {
   buildings: AgentCityBuilding[];
+  unplacedFloors: AgentCityFloor[];
   globalFloor: AgentCityFloor;
   owner: { kind: "owner"; position: AgentCityPoint; active: boolean };
   hiddenAgentCount: number;
@@ -260,9 +261,14 @@ export function projectAgentCity(input: AgentCityProjectionInput): AgentCityProj
     floors: []
   }));
 
+  const unplacedFloors: AgentCityFloor[] = [];
   for (const agent of regularAgents) {
     const slot = slotState.slots[agent.id];
-    if (slot === undefined) continue;
+    if (slot === undefined) {
+      const floor = makeFloor(agent, activityByAgent.get(agent.id), 0, 0, GLOBAL_POSITION);
+      unplacedFloors.push({ ...floor, key: `agent:${agent.id}`, route: null });
+      continue;
+    }
     const buildingIndex = slot % AGENT_CITY_BUILDING_COUNT;
     const floorIndex = Math.floor(slot / AGENT_CITY_BUILDING_COUNT);
     const building = buildings[buildingIndex];
@@ -278,6 +284,7 @@ export function projectAgentCity(input: AgentCityProjectionInput): AgentCityProj
 
   return {
     buildings,
+    unplacedFloors,
     globalFloor,
     owner: { kind: "owner", position: OWNER_POSITION, active: workingCount > 0 },
     hiddenAgentCount: slotState.hiddenAgentCount,

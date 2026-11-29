@@ -24,13 +24,13 @@ test('header Agent name returns to its home without creating a session @chat @na
   replyTo(instance.model, webTitle, { type: 'text', text: `REPLY:${webTitle}` });
   await sendText(page, webTitle);
   await expectReply(page, `REPLY:${webTitle}`);
-  const header = page.locator('.chat-header');
+  const header = page.locator('.chat-session-head');
   const momoHome = header.getByRole('button', { name: 'Open Momo home', exact: true });
   await expect(momoHome).toHaveText('Momo');
   await expect(momoHome).not.toHaveAttribute('data-tauri-drag-region');
   await momoHome.click();
   await expect(page.getByRole('region', { name: 'Momo', exact: true })).toBeVisible();
-  await expect(header.locator('.chat-agent-label')).toHaveCount(0);
+  await expect(header.locator('.chat-session-head-agent')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'UI Second', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(title) }).click();

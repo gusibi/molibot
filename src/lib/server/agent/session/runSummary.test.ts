@@ -77,3 +77,18 @@ test("parent fallback explains incomplete work, last progress and both stopping 
   for (const evidence of ["未完成", "Translate article", "Model retries exhausted", "source.md", "Parent model unavailable", "不能确认全部完成"]) assert.ok(report.includes(evidence));
   assert.equal(formatStoppedSubagentReport([{ mode: "single", taskCount: 1, stopReason: "stop" }]), "");
 });
+
+test("formatInterruptedRunReport redacts internal plumbing tools, tool schemas, HTML errors, and internal directives", () => {
+  const report = formatInterruptedRunReport({
+    progressText: "Pi extension failed: 413 <html><head><title>413 Request Entity Too Large</title></head></html>\nStop this task; do not replace it with scripts.",
+    tools: [
+      { label: "toolSearch", status: "success", result: "Loaded deferred tools: miniapp__prompt-box__save_prompt <functions><function>{\"name\":\"save\"}</function></functions>" },
+      { label: "modelsStream", status: "success", result: "Model stream completed." },
+      { label: "保存日报文件", status: "success", result: "Wrote content/blog/zh/daily.md" }
+    ],
+    error: "Run failed after model attempts: provider=cli-proxy-api, model=deepseek-v4.1-flash-oc, baseUrl=https://cpa.example.com/v1, endpoint=https://cpa.example.com/v1/chat/completions, type=request_error, error=413 <html><title>413 Request Entity Too Large</title></html>"
+  });
+  assert.match(report, /保存日报文件/);
+  assert.match(report, /请求内容过大/);
+  assert.doesNotMatch(report, /toolSearch|modelsStream|<functions>|<html>|baseUrl=|endpoint=|Stop this task|cpa\.example\.com/i);
+});

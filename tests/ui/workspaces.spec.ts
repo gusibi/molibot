@@ -23,7 +23,7 @@ test('independent task workspace keeps its split, filters, themes and cold recov
   await page.getByRole('button', { name: 'Auto tasks', exact: true }).click();
   const row = page.getByRole('button', { name: title, exact: true });
   await expect(row).toBeVisible();
-  const header = page.locator(".chat-header");
+  const header = page.locator(".chat-session-head");
   await expect(header.getByRole("button", { name: "Create automation", exact: true })).toHaveText("");
   const refresh = header.getByRole("button", { name: "Refresh", exact: true });
   await expect(refresh).toHaveText("");
@@ -43,7 +43,7 @@ test('independent task workspace keeps its split, filters, themes and cold recov
   const after = await row.boundingBox();
   expect(after!.width).toBeCloseTo(before!.width, 0);
   await expect(page.locator('.workspace-scroll').getByRole('tab')).toHaveCount(0);
-  await expect(page.locator('.chat-header').getByRole('button', { name: 'Task categories', exact: true })).toHaveCount(0);
+  await expect(page.locator('.chat-session-head').getByRole('button', { name: 'Task categories', exact: true })).toHaveCount(0);
   const categories = page.getByRole('group', { name: 'Task categories', exact: true });
   const periodic = categories.getByRole('button').nth(0);
   await expect(categories.getByRole('button')).toHaveCount(4);
@@ -55,7 +55,7 @@ test('independent task workspace keeps its split, filters, themes and cold recov
   await expect(periodic).toHaveAttribute('aria-pressed', 'true');
   await expect(row).toBeVisible();
   await expect(page.getByRole('searchbox')).toHaveCount(0);
-  await page.locator('.chat-header').getByRole('button', { name: 'Filter automations', exact: true }).click();
+  await page.locator('.chat-session-head').getByRole('button', { name: 'Filter automations', exact: true }).click();
   const search = page.getByRole('searchbox', { name: 'Filter automations', exact: true });
   await expect(search).toBeFocused();
   await search.fill('no-such-task');
@@ -145,7 +145,7 @@ test('skills, plans and launcher remain separate pages with real actions and emp
   await page.setViewportSize({ width: 1440, height: 940 });
   await openChat(page);
   await page.getByRole('button', { name: 'Skills', exact: true }).click();
-  await page.locator('.chat-header').getByRole('button', { name: 'Search skills', exact: true }).click();
+  await page.locator('.chat-session-head').getByRole('button', { name: 'Search skills', exact: true }).click();
   await page.getByRole('searchbox').fill(skillName);
   await expect(page.getByText(skillName, { exact: true })).toBeVisible();
   const toggle = page.getByRole('checkbox', { name: new RegExp(skillName) });
@@ -173,7 +173,7 @@ test('skills, plans and launcher remain separate pages with real actions and emp
   await page.getByRole('navigation', { name: 'Chat', exact: true }).getByRole('button', { name: 'Plans', exact: true }).click();
   await expect(page.locator('.kanban-card', { hasText: planTitle })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('plans-unselected.png') });
-  await page.locator('.chat-header').getByRole('button', { name: 'Search plans', exact: true }).click();
+  await page.locator('.chat-session-head').getByRole('button', { name: 'Search plans', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search plans', exact: true }).fill(planTitle);
   await page.locator('.kanban-card', { hasText: planTitle }).click();
   await expect(page.getByRole('heading', { name: planTitle, exact: true })).toBeVisible();
@@ -189,8 +189,8 @@ test('skills, plans and launcher remain separate pages with real actions and emp
 
   await page.getByRole('button', { name: 'Mini Apps', exact: true }).click();
   await expect(page.locator('.plans-shell')).toHaveCount(0);
-  await page.locator('.chat-header').getByRole('button', { name: 'Search Mini Apps', exact: true }).click();
-  await expect(page.locator('.chat-header').getByRole('searchbox')).toBeVisible();
+  await page.locator('.chat-session-head').getByRole('button', { name: 'Search Mini Apps', exact: true }).click();
+  await expect(page.locator('.chat-session-head').getByRole('searchbox')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Note', exact: true })).toBeVisible();
   await page.getByRole('searchbox').fill('no-such-miniapp');
   await expect(page.getByRole('button', { name: 'Note', exact: true })).toHaveCount(0);
@@ -200,7 +200,7 @@ test('skills, plans and launcher remain separate pages with real actions and emp
     await Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished));
   });
   await page.screenshot({ path: testInfo.outputPath('miniapps.png') });
-  await expect(page.locator('.chat-header').getByRole('button', { name: 'Manage Mini Apps', exact: true })).toHaveCount(0);
+  await expect(page.locator('.chat-session-head').getByRole('button', { name: 'Manage Mini Apps', exact: true })).toHaveCount(0);
   const toolbar = page.locator('.miniapps-launchpad-toolbar');
   const manage = toolbar.getByRole('button', { name: 'Manage Mini Apps', exact: true });
   await expect(manage).toHaveText('');
@@ -210,7 +210,7 @@ test('skills, plans and launcher remain separate pages with real actions and emp
   await manage.click();
   const back = toolbar.getByRole('button', { name: 'Back to Launchpad', exact: true });
   await expect(back).toBeVisible();
-  await expect(page.locator('.chat-header').getByRole('button', { name: 'Back to Launchpad', exact: true })).toHaveCount(0);
+  await expect(page.locator('.chat-session-head').getByRole('button', { name: 'Back to Launchpad', exact: true })).toHaveCount(0);
   const backBox = await back.boundingBox();
   expect(backBox!.x).toBeCloseTo(manageBox!.x, 0);
   expect(backBox!.y).toBeCloseTo(manageBox!.y, 0);
@@ -236,7 +236,7 @@ test('skills, plans and launcher remain separate pages with real actions and emp
   await page.screenshot({ path: testInfo.outputPath('miniapps-management-zh-dark.png') });
   await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'molibot-desktop-locale', newValue: 'en-US' })));
   await back.click();
-  await expect(page.locator('.chat-header').getByRole('button', { name: 'Search Mini Apps', exact: true })).toBeVisible();
+  await expect(page.locator('.chat-session-head').getByRole('button', { name: 'Search Mini Apps', exact: true })).toBeVisible();
 });
 
 test('plan revisions preserve drafts, reject conflicts and survive cold recovery @workspace @plans @recovery', async ({ page, request, instance }, testInfo) => {
@@ -353,7 +353,7 @@ test('workspace filters align and plans fill the content column @workspace @smok
     localStorage.setItem('molibot-desktop-locale', 'en-US');
     window.dispatchEvent(new StorageEvent('storage', { key: 'molibot-desktop-locale', newValue: 'en-US' }));
   });
-  await page.locator('.chat-header').getByRole('button', { name: 'Search plans', exact: true }).click();
+  await page.locator('.chat-session-head').getByRole('button', { name: 'Search plans', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search plans', exact: true }).fill('no-match-for-filter-counts');
   await expect(page.locator('.kanban-card')).toHaveCount(0);
   await page.getByRole('searchbox', { name: 'Search plans', exact: true }).press('Escape');

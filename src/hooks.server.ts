@@ -17,8 +17,15 @@ if (!globalWithGuard.__molibotRejectionGuard) {
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
-  if (!storageRuntimeReady() && event.url.pathname.startsWith("/api/")
-    && !["/api/desktop/storage-migration", "/api/desktop/health", "/api/desktop/handshake", "/api/desktop/bootstrap"].includes(event.url.pathname)) {
+  const pathname = event.url.pathname;
+  if (pathname === "/" || pathname === "/settings" || pathname.startsWith("/settings/")) {
+    return new Response("Open Molibot in the desktop app.", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
+  }
+  if (!storageRuntimeReady() && pathname.startsWith("/api/")
+    && !["/api/desktop/storage-migration", "/api/desktop/health", "/api/desktop/handshake", "/api/desktop/bootstrap"].includes(pathname)) {
     return Response.json({ ok: false, code: "storage_migration_required", error: "Agent storage migration requires confirmation" }, { status: 503 });
   }
   return resolve(event);

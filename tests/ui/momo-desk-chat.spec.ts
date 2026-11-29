@@ -1,28 +1,71 @@
 import { expect, test } from './support/fixtures';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { importedThemeCss } from '../../apps/desktop/src/lib/theme/themeStyle';
 import { hydrateImportedTheme, toStoredImportedTheme } from '../../apps/desktop/src/lib/theme/vscodeTheme';
 import { expectReply, openChat, replyTo, sendText, uniqueToken } from './support/actions';
+import { modelRequestMatchers, type ModelService } from './support/model-service';
 
-test('the Agent desk follows the live turn and stamps the saved reply across themes', async ({ page, instance }, info) => {
+/**
+ * Runs one plain turn to learn the conversation id, switches that conversation
+ * to auto so a scripted `write` runs without an approval card, then sends
+ * `prompt` as a turn that saves a file before it answers. The answer is held
+ * until `model.release(key)`; the key is returned with the answer text.
+ */
+async function sendDeliveringTurn(
+  page: Page,
+  request: APIRequestContext,
+  instance: { endpoint: string; model: ModelService },
+  prompt: string,
+  answer: string
+): Promise<string> {
+  const warm = `warm ${uniqueToken()}`;
+  replyTo(instance.model, warm, { type: 'text', text: `READY:${warm}` });
+  const first = page.waitForRequest(value => value.method() === 'POST' && value.url().endsWith('/api/stream'));
+  await sendText(page, warm);
+  const admitted = (await first).postDataJSON();
+  const permission = await request.post(instance.endpoint + '/api/desktop/session-permission', {
+    headers: { origin: instance.endpoint }, data: { profileId: 'default', conversationId: admitted.conversationId, mode: 'auto' }
+  });
+  expect(permission.ok(), await permission.text()).toBe(true);
+  await expectReply(page, `READY:${warm}`);
+  const key = uniqueToken();
+  instance.model.script({
+    name: `delivering-turn-${key}`,
+    when: value => modelRequestMatchers(value).lastUserText.includes(prompt),
+    reply: value => modelRequestMatchers(value).afterToolResults
+      ? { type: 'thinking', thinking: 'Working on the desk note', text: answer, key }
+      : { type: 'toolCalls', calls: [{ name: 'write', args: { label: 'Save desk note', path: `desk-${key}.txt`, content: 'saved' } }] }
+  });
+  await sendText(page, prompt);
+  return key;
+}
+
+test('the Agent desk follows the live turn and stamps only a reply that delivered something', async ({ page, instance, request }, info) => {
   await openChat(page);
   const marker = uniqueToken();
   const prompt = `Desk note ${marker}`;
   const answer = `Desk result ${marker}`;
-  replyTo(instance.model, prompt, { type: 'thinking', thinking: 'Working on the desk note', text: answer, key: marker });
-  await sendText(page, prompt);
+  const key = await sendDeliveringTurn(page, request, instance, prompt, answer);
   const note = page.locator('.desk-user-note').filter({ hasText: prompt });
   const live = page.locator('.streaming-message');
   const stamp = page.getByTestId('desk-turn-stamp');
   await expect(note).toBeVisible({ timeout: 4000 });
   await expect(live.locator('[data-desk-expression="thinking"]')).toBeVisible();
   await expect(stamp).toHaveCount(0);
-  instance.model.release(marker);
+  instance.model.release(key);
   await expectReply(page, answer);
   const reply = page.locator('.message-row.assistant').filter({ hasText: answer });
+  // The turn's information sits under its body: the stamp and the time share one row there.
   await expect(reply.getByTestId('desk-turn-stamp')).toHaveText('Done');
+  await expect(reply.locator('.turn-foot time')).toBeVisible();
+  await expect(reply.locator('.turn-head .desk-turn-stamp')).toHaveCount(0);
   await expect(stamp).toHaveClass(/desk-turn-stamp--arrived/);
   await expect(stamp).toHaveCSS('animation-name', 'none');
   await expect(reply.locator('[data-desk-expression="task-finisher"]')).toBeVisible();
+  // The warm-up turn only answered; it is not stamped and, having run nothing, has no head row.
+  const plain = page.locator('.message-row.assistant').filter({ hasText: 'READY:' });
+  await expect(plain.getByTestId('desk-turn-stamp')).toHaveCount(0);
+  await expect(plain.locator('.turn-head')).toHaveCount(0);
 
   for (const [family, appearance] of [['macos', 'light'], ['macos', 'dark'], ['feishu', 'dark'], ['brutalism', 'light'], ['terminal', 'dark'], ['win98', 'light']]) {
     await page.evaluate(([family, appearance]) => {
@@ -37,13 +80,14 @@ test('the Agent desk follows the live turn and stamps the saved reply across the
     await expect(stamp).not.toHaveClass(/desk-turn-stamp--arrived/);
     const colors = await note.evaluate(node => {
       const expected = document.createElement('div');
-      expected.style.backgroundColor = 'var(--desk-note-bg, var(--bubble-mine-bg))';
+      expected.style.backgroundColor = 'var(--bubble-mine-bg)';
       node.append(expected);
       const background = getComputedStyle(expected).backgroundColor;
       expected.remove();
       const list = node.closest('.messages')!;
       return { actual: getComputedStyle(node).backgroundColor, background, fits: list.scrollWidth <= list.clientWidth + 1 };
     });
+    // The note is the theme's own sent-message surface: no family paints it a tint of its own.
     expect(colors.actual).toBe(colors.background);
     expect(colors.fits).toBe(true);
     if (family === 'macos' || family === 'brutalism') {
@@ -65,11 +109,11 @@ test('the Agent desk follows the live turn and stamps the saved reply across the
   }, imported.id);
   await expect(stamp).toBeVisible();
   const importedNote = await note.evaluate(node => {
-    const originalBubble = document.createElement('div');
-    originalBubble.style.backgroundColor = 'var(--bubble-mine-bg)';
-    node.append(originalBubble);
-    const result = [getComputedStyle(node).backgroundColor, getComputedStyle(originalBubble).backgroundColor];
-    originalBubble.remove();
+    const plainBubble = document.createElement('div');
+    plainBubble.style.backgroundColor = 'var(--bubble-mine-bg)';
+    node.append(plainBubble);
+    const result = [getComputedStyle(node).backgroundColor, getComputedStyle(plainBubble).backgroundColor];
+    plainBubble.remove();
     return result;
   });
   expect(importedNote[0]).toBe(importedNote[1]);
@@ -101,17 +145,17 @@ test('a custom avatar keeps its own identity during a desk turn', async ({ page,
   try {
     await openChat(page);
     const prompt = `Custom desk ${uniqueToken()}`;
-    replyTo(instance.model, prompt, { type: 'thinking', thinking: 'Custom avatar working', text: 'Custom avatar finished', key: prompt });
-    await sendText(page, prompt);
+    const answer = 'Custom avatar finished';
+    const key = await sendDeliveringTurn(page, request, instance, prompt, answer);
     const live = page.locator('.streaming-message');
     const liveAvatar = live.locator('.desk-agent-avatar img[data-avatar-image]');
     await expect(liveAvatar).toHaveAttribute('src', avatar);
     await expect(liveAvatar).toBeVisible();
     await expect(live.locator('[data-desk-expression]')).toHaveCount(0);
-    instance.model.release(prompt);
-    await expectReply(page, 'Custom avatar finished');
+    instance.model.release(key);
+    await expectReply(page, answer);
 
-    const reply = page.locator('.message-row.assistant').filter({ hasText: 'Custom avatar finished' });
+    const reply = page.locator('.message-row.assistant').filter({ hasText: answer });
     await expect(reply.locator('.desk-agent-avatar img[data-avatar-image]')).toHaveAttribute('src', avatar);
     await expect(reply.getByTestId('desk-turn-stamp')).toBeVisible();
   } finally {

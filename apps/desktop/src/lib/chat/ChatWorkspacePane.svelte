@@ -4,6 +4,7 @@
   import type { Translation } from "../i18n";
   import ChatHeader from "./ChatHeader.svelte";
   import TasksSection from "../settings/TasksSection.svelte";
+  import MemorySection from "../settings/MemorySection.svelte";
   import InstalledSkillsPane from "./InstalledSkillsPane.svelte";
   import MiniAppsLaunchpad from "../miniapps/MiniAppsLaunchpad.svelte";
   import PlansWorkspace from "../plans/PlansWorkspace.svelte";
@@ -58,13 +59,13 @@
     });
   }
 
-  $: workspaceTitle = pane === "automations" ? copy.autoTasks : pane === "skills" ? copy.skillsSquare : pane === "miniapps" ? copy.miniAppsNav : pane === "plans" ? copy.planBoardTitle : `${copy.agentsNav} · ${copy.agentOverview}`;
+  $: workspaceTitle = pane === "automations" ? copy.autoTasks : pane === "skills" ? copy.skillsSquare : pane === "memory" ? copy.memory : pane === "miniapps" ? copy.miniAppsNav : pane === "plans" ? copy.planBoardTitle : `${copy.agentsNav} · ${copy.agentOverview}`;
   $: workspaceDescription = copy.agentStudioHint;
 </script>
 
 {#key pane}
   <div class="workspace-motion-stage" data-motion-surface="workspace">
-  {#if !serviceReady || pane === "agents"}<ChatHeader title={workspaceTitle} />{/if}
+  {#if !serviceReady || pane === "agents" || pane === "memory"}<ChatHeader title={workspaceTitle} />{/if}
   {#if pane === "agents"}<p class="workspace-description">{workspaceDescription}</p>{/if}
   
   <div
@@ -83,6 +84,10 @@
       <TasksSection presentation="workspace" onUnreadChange={onAutomationUnreadChange} />
     {:else if pane === "skills"}
       <InstalledSkillsPane {copy} {serviceEndpoint} {serviceReady} {onTrySkill} />
+    {:else if pane === "memory"}
+      <div class="workspace-memory-stage">
+        <MemorySection />
+      </div>
     {:else if pane === "miniapps"}
       <MiniAppsLaunchpad onOpenApp={onOpenMiniApp} onOpenAiSettings={onOpenMiniAppAiSettings} />
     {:else if pane === "plans"}

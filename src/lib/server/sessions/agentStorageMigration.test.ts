@@ -28,6 +28,7 @@ test("preparation preserves two same-name contexts and source bytes across chann
     const second = '{"type":"session","id":"same"}\n';
     f.put("moli-t/bots/one/chat/contexts/same.json", first);
     f.put("moli-q/bots/two/chat/contexts/same.jsonl", second);
+    f.put("moli-q/bots/two/chat/contexts/same.images/fixture", "image bytes");
     const service = f.migration();
     assert.equal(service.status().sessions, 2);
     const prepared = service.prepare();
@@ -39,6 +40,9 @@ test("preparation preserves two same-name contexts and source bytes across chann
       const extension = session.source.channel === "telegram" ? "json" : "jsonl";
       const actual = readFileSync(join(prepared.stagingDir, "sessions", "assistant", "contexts", `${session.targetId}.${extension}`), "utf8");
       assert.equal(actual, session.source.channel === "telegram" ? first : second);
+      if (session.source.channel === "qq") {
+        assert.equal(readFileSync(join(prepared.stagingDir, "sessions/assistant/contexts", `${session.targetId}.images/fixture`), "utf8"), "image bytes");
+      }
     }
     assert.equal(readFileSync(join(f.root, "moli-t/bots/one/chat/contexts/same.json"), "utf8"), first);
     assert.equal(readFileSync(join(f.root, "moli-q/bots/two/chat/contexts/same.jsonl"), "utf8"), second);

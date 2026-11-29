@@ -17,7 +17,6 @@
   import { groupModelOptions } from "../presentation";
   import { session } from "../stores/session.svelte";
   import { trackUnsaved } from "../unsavedGuard";
-  import { timezoneOptions } from "./timezones";
   import {
     modelsStore,
     MODEL_ROUTES,
@@ -197,17 +196,6 @@
           <strong>{session.text.modelCompactionPreview}</strong> — {session.text.modelCompactionPreviewWindow} <strong>{formatK(compactionTriggerPreview().window)}</strong>，{session.text.modelCompactionFires} <strong>{formatK(compactionTriggerPreview().trigger)}</strong>（{compactionTriggerPreview().reason}）
           <span class="routing-preview-note">{compactionTriggerPreview().fromModel ? session.text.modelCompactionWindowFromMetadata : session.text.modelCompactionWindowFromDefault}</span>
         </div>
-      </SettingGroup>
-
-      <SettingGroup title={session.text.modelRuntimeEnvironment}>
-        <SettingRow title={session.text.modelTimezone} description={session.text.modelTimezoneHint}>
-          <SelectControl
-            value={modelsStore.routing.timezone}
-            ariaLabel={session.text.modelTimezone}
-            options={(modelsStore.routing.timezone && !timezoneOptions().includes(modelsStore.routing.timezone) ? [modelsStore.routing.timezone, ...timezoneOptions()] : timezoneOptions()).map((timezone) => ({ value: timezone, label: timezone }))}
-            onChange={(value) => updateAdvancedModelRouting((draft) => ({ ...draft, timezone: value }))}
-          />
-        </SettingRow>
       </SettingGroup>
     {/if}
     {#if modelsStore.routingMessage}<p class="settings-action-message" role="status">{modelsStore.routingMessage}</p>{/if}

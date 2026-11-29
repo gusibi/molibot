@@ -1,6 +1,7 @@
 import type { SavedSkillDraft } from "$lib/server/agent/skills/skillDraft.js";
 import type { RunBudgetLimits, RunBudgetSnapshot } from "$lib/server/agent/core/runtimeBudget.js";
 import type { MemoryPromptSnapshot } from "$lib/server/memory/types.js";
+import { appModelErrorSummary } from "$lib/shared/appModelError.js";
 
 export interface RunReflection {
   outcome: "success" | "partial" | "failed";
@@ -231,6 +232,41 @@ export interface RunToolProgress {
   result?: string;
 }
 
+const INTERNAL_PLUMBING_TOOLS = new Set([
+  "toolsearch",
+  "loadmcp",
+  "modelsstream",
+  "memory",
+  "save_memory",
+  "runtimetask"
+]);
+
+const INTERNAL_PAYLOAD_PATTERN =
+  /<functions\b|<function\b|<\/?html\b|<head\b|<title>|Stop this task;\s*do not replace|Loaded deferred tools:|baseUrl=https?:\/\/|endpoint=https?:\/\/|type=request_error|Run failed after model attempts:|is not a function\b|Cannot read properties of\b/i;
+
+function isInternalPlumbingTool(label: string): boolean {
+  const normalized = label.trim().toLowerCase();
+  if (INTERNAL_PLUMBING_TOOLS.has(normalized)) return true;
+  return /^(?:toolsearch|loadmcp|modelsstream)\b/.test(normalized);
+}
+
+function sanitizeInterruptedToolResult(result: string | undefined): string {
+  if (!result) return "";
+  const trimmed = result.trim();
+  if (!trimmed) return "";
+  if (INTERNAL_PAYLOAD_PATTERN.test(trimmed)) return "";
+  return trimmed;
+}
+
+function sanitizeInterruptedError(error: string): string {
+  const cleaned = String(error ?? "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "未知原因";
+  if (INTERNAL_PAYLOAD_PATTERN.test(cleaned)) {
+    return appModelErrorSummary(cleaned, true);
+  }
+  return cleaned;
+}
+
 /** Tool success confirms only that step, not completion of the user's goal. */
 export function formatInterruptedRunReport(input: {
   progressText: string;
@@ -242,25 +278,34 @@ export function formatInterruptedRunReport(input: {
     const normalized = text.replace(/\s+/g, " ").trim();
     return normalized.length <= limit ? normalized : `${normalized.slice(0, limit)}…`;
   };
-  const completed = input.tools.filter(tool => tool.status === "success");
-  const pending = input.tools.filter(tool => tool.status === "running");
-  const failed = input.tools.filter(tool => tool.status === "error");
+  const visibleTools = input.tools.filter(tool => !isInternalPlumbingTool(tool.label));
+  const completed = visibleTools.filter(tool => tool.status === "success");
+  const pending = visibleTools.filter(tool => tool.status === "running");
+  const failed = visibleTools.filter(tool => tool.status === "error");
   const timedOut = /timed?\s*out|timeout|超时/i.test(input.error);
+  const progressText = input.progressText.trim();
+  const safeProgressText = progressText === "[SILENT]" || INTERNAL_PAYLOAD_PATTERN.test(progressText)
+    ? ""
+    : progressText;
+  const safeError = sanitizeInterruptedError(input.error);
   return [
-    input.progressText.trim() === "[SILENT]" ? "" : input.progressText.trim(),
+    safeProgressText,
     timedOut ? "本轮等待或执行超时，已返回的结果保留。" : "本轮执行已停止，已返回的结果保留。",
     completed.length ? [
       `已返回成功的步骤（${completed.length} 项，列出最近 ${Math.min(completed.length, 5)} 项）：`,
-      ...completed.slice(-5).map(tool => `- ${excerpt(tool.label, 120)}${tool.result ? `：${excerpt(tool.result, 400)}` : ""}`)
+      ...completed.slice(-5).map(tool => {
+        const safeResult = sanitizeInterruptedToolResult(tool.result);
+        return `- ${excerpt(tool.label, 120)}${safeResult ? `：${excerpt(safeResult, 240)}` : ""}`;
+      })
     ].join("\n") : "本轮没有可确认的成功工具结果。",
     pending.length ? [
       "停止位置／未确认的步骤：",
       ...pending.slice(-5).map(tool => `- ${excerpt(tool.label, 120)}：执行结果尚未返回`)
     ].join("\n") : "",
     failed.length ? ["本轮曾返回错误的步骤（可能已被后续步骤恢复）：", ...failed.slice(-3).map(tool => `- ${excerpt(tool.label, 120)}：返回错误`)].join("\n") : "",
-    `停止原因：${excerpt(input.error, 1200)}`,
+    `停止原因：${excerpt(safeError, 320)}`,
     input.subagentReport,
-    input.tools.length
+    visibleTools.length
       ? "整体完成情况：以上只确认已返回的步骤；尚未返回的外部任务结果需要查询确认，超时不等于外部任务失败。继续时先核对已有结果，只处理剩余事项。"
       : "整体完成情况：本轮未能生成最终结论，需要先检查停止原因。"
   ].filter(Boolean).join("\n\n");

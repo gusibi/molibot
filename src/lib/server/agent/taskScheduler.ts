@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { config } from "$lib/server/app/env.js";
 import { EventsWatcher } from "$lib/server/agent/events.js";
+import { SOFT_TIMEOUT_RUNTIME_NOTICE } from "$lib/server/agent/core/runtimeNotices.js";
 import { momLog, momWarn } from "$lib/server/agent/common/log.js";
 import { SYSTEM_TASK_BOTS_DIR, SYSTEM_TASK_CHANNEL, SYSTEM_TASK_OWNER_ID, TASK_CHANNEL_ROOTS } from "$lib/server/agent/commands/taskChannels.js";
 import type { ChannelManager } from "$lib/server/channels/registry.js";
@@ -464,6 +465,15 @@ export class TaskScheduler {
               maxAttempts: 3,
               retryDelayMs: 5000
             },
+            onSoftTimeout: ({ event, runId }) => {
+              const steered = projectTaskManager.steerProjectTaskRun?.(runId, SOFT_TIMEOUT_RUNTIME_NOTICE) ?? false;
+              momWarn("taskScheduler", "project_event_soft_timeout_wrapup_requested", {
+                projectId: project.id,
+                taskId: event.taskId,
+                runId,
+                steered
+              });
+            },
             onTimeout: ({ event, runId }) => {
               momWarn("taskScheduler", "project_event_timeout_abort_requested", {
                 projectId: project.id,
@@ -503,7 +513,17 @@ export class TaskScheduler {
           return managerFor(event) ? undefined : "delivery_target_missing";
         },
         getExecutionSettings: () => settings?.events ?? { executionTimeoutMs: 600_000, maxAttempts: 3, retryDelayMs: 5000 },
-        onTimeout: ({ event }) => { managerFor(event)?.abortTaskRun?.(event.deliveryTarget!.chatId, "Scheduled event attempt timed out."); },
+        onSoftTimeout: ({ event, runId }) => {
+          const steered = managerFor(event)?.controlScheduledRun?.(runId, { text: SOFT_TIMEOUT_RUNTIME_NOTICE }) ?? false;
+          momWarn("taskScheduler", "agent_event_soft_timeout_wrapup_requested", {
+            agentId: agent.id,
+            taskId: event.taskId,
+            steered
+          });
+        },
+        onTimeout: ({ event, runId }) => {
+          managerFor(event)?.controlScheduledRun?.(runId, { abort: true });
+        },
         onTaskTerminal: this.onTaskTerminal
       });
       watcher.start();

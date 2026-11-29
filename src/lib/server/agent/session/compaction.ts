@@ -276,8 +276,17 @@ export function capOversizedMessages(
   let cappedCount = 0;
 
   const capped = messages.map((message) => {
-    if (estimateMessageTokens(message) <= maxTokensPerMessage) return message;
     const content = (message as unknown as { content?: unknown }).content;
+    const hasOversizedImage = Array.isArray(content) && content.some((part) =>
+      Boolean(
+        part &&
+        typeof part === "object" &&
+        (part as { type?: unknown }).type === "image" &&
+        typeof (part as { data?: unknown }).data === "string" &&
+        Buffer.byteLength((part as { data: string }).data, "utf8") > maxBytes
+      )
+    );
+    if (!hasOversizedImage && estimateMessageTokens(message) <= maxTokensPerMessage) return message;
 
     if (typeof content === "string") {
       const next = capText(content, maxBytes);
@@ -292,9 +301,16 @@ export function capOversizedMessages(
     const nextContent = content.map((part) => {
       if (!part || typeof part !== "object") return part;
       const item = part as Record<string, unknown>;
-      // Only free-form text is capped. A `toolCall` block carries the arguments
-      // a later `toolResult` is matched against, and an image block is not text
-      // at all — mangling either breaks the transcript rather than shrinking it.
+      // Strip oversized image blobs during overflow/compaction capping so a
+      // single multi-megabyte screenshot cannot trap the session in 413 loops.
+      if (item.type === "image" && typeof item.data === "string" && Buffer.byteLength(item.data, "utf8") > maxBytes) {
+        changedBlock = true;
+        return {
+          type: "text",
+          text: `[Image omitted by compaction: original was ${formatSize(Buffer.byteLength(item.data, "utf8"))}]`
+        };
+      }
+      // A `toolCall` block carries the arguments a later `toolResult` is matched against.
       const field = item.type === "text" ? "text" : item.type === "thinking" ? "thinking" : null;
       if (!field || typeof item[field] !== "string") return part;
       const next = capText(item[field] as string, maxBytes);

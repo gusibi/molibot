@@ -4,7 +4,6 @@ use std::sync::Mutex;
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{App, AppHandle, Emitter, Manager, Runtime};
-use tauri_plugin_opener::OpenerExt;
 
 pub const COMMAND_EVENT: &str = "native-command";
 
@@ -32,7 +31,6 @@ pub fn command_id(menu_id: &str) -> Option<&'static str> {
         "app.check-update" => Some("app.check-update"),
         "app.open-chat" => Some("app.open-chat"),
         "app.open-settings" => Some("app.open-settings"),
-        "app.open-web" => Some("app.open-web"),
         "app.quit" => Some("app.quit"),
         "chat.new" => Some("chat.new"),
         "chat.search" => Some("chat.search"),
@@ -135,14 +133,13 @@ pub fn install(app: &App) -> tauri::Result<()> {
     app.set_menu(menu)?;
 
     let tray_open_chat = item(app, "app.open-chat", "Open Molibot", None)?;
-    let tray_open_web = item(app, "app.open-web", "Open Web", None)?;
     let tray_settings = item(app, "app.open-settings", "Open Settings", None)?;
     let tray_check_update = item(app, "app.check-update", "Check for Updates…", None)?;
     let tray_restart = item(app, "service.restart", "Restart Service", None)?;
     let tray_diagnostics = item(app, "diagnostics.open", "Diagnostics", None)?;
     let tray_quit = item(app, "app.quit", "Quit Molibot", None)?;
     let tray_menu = MenuBuilder::new(app)
-        .items(&[&tray_open_chat, &tray_open_web, &tray_settings])
+        .items(&[&tray_open_chat, &tray_settings])
         .separator()
         .items(&[&tray_check_update, &tray_restart, &tray_diagnostics])
         .separator()
@@ -169,7 +166,6 @@ pub fn install(app: &App) -> tauri::Result<()> {
             app_open_chat,
             app_diagnostics,
             tray_open_chat,
-            tray_open_web,
             tray_settings,
             tray_check_update,
             tray_restart,
@@ -207,17 +203,6 @@ pub fn execute(app: &AppHandle, menu_id: &str) -> Result<(), String> {
             // that window and let the front-end open the panel.
             show_window(app, "chat");
             app.emit_to("chat", COMMAND_EVENT, command)
-                .map_err(|error| error.to_string())?;
-        }
-        "app.open-web" => {
-            let endpoint = app
-                .state::<Mutex<DesktopState>>()
-                .lock()
-                .ok()
-                .and_then(|state| state.service.lock().ok()?.endpoint.clone())
-                .ok_or_else(|| "There is no service address to open.".to_string())?;
-            app.opener()
-                .open_url(endpoint, None::<&str>)
                 .map_err(|error| error.to_string())?;
         }
         "service.restart" => {
@@ -264,6 +249,7 @@ mod tests {
         assert_eq!(command_id("app.check-update"), Some("app.check-update"));
         assert_eq!(command_id("app.open-chat"), Some("app.open-chat"));
         assert_eq!(command_id("service.restart"), Some("service.restart"));
+        assert_eq!(command_id("app.open-web"), None);
         assert_eq!(command_id("open"), None);
         assert_eq!(command_id("quit"), None);
     }

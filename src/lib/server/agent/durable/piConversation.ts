@@ -40,6 +40,7 @@ const MAX_LENGTH_RETRIES = 2;
 export interface PiConversationOptions extends PiToolRegistryOptions {
   /** All authorized definitions are registered, including currently deferred tools. */
   visibleTools?: readonly string[];
+  providerRetryEnabled?: boolean;
   childCompaction?: { enabled: boolean; reserveTokens: number; keepRecentTokens: number };
   childBudgetLimits?: import("$lib/server/agent/core/runtimeBudget.js").RunBudgetLimits;
   childTools?: () => PiToolRegistryOptions["tools"];
@@ -144,9 +145,9 @@ export class PiConversationRuntime {
         }
         conversationsCursor = page.next;
       } while (conversationsCursor !== undefined);
-        // Pi applies retry policy to interrupted provider polls. Keep one attempt to recover the same handle.
+        // Runner-owned streams already apply their retry policy before returning an error.
         this.harness = await Harness.open(storage, { models: this.options.models, registry: this.registryTools.registry,
-          settings: { extensions: [], retry: { enabled: true, maxRetries: 1, baseDelayMs: 100 }, compaction: { ...this.options.childCompaction, enabled: this.options.childCompaction?.enabled ?? false, backgroundTokens: 0 } } }, BACKGROUND_CONTEXT);
+          settings: { extensions: [], retry: { enabled: this.options.providerRetryEnabled ?? true, maxRetries: 1, baseDelayMs: 100 }, compaction: { ...this.options.childCompaction, enabled: this.options.childCompaction?.enabled ?? false, backgroundTokens: 0 } } }, BACKGROUND_CONTEXT);
       } catch (cause) { await storage.close(BACKGROUND_CONTEXT); throw cause; }
       this.conversation = await this.harness.root(BACKGROUND_CONTEXT, {
         agent: { extensions: [this.registryTools.registry.snapshot().extension("molibot")!], model: this.options.model, instructions: this.options.instructions, tools: this.visible(this.options.visibleTools) },

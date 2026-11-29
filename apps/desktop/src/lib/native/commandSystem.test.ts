@@ -12,7 +12,7 @@ const context = (overrides: Partial<CommandContext> = {}): CommandContext => ({
   locale: "en",
   runtime: "browser",
   workspace: "chat",
-  service: { restartAvailable: true, webAvailable: true },
+  service: { restartAvailable: true },
   ...overrides
 });
 
@@ -59,7 +59,7 @@ test("CommandSystem exposes disabled actions with a readable reason", () => {
   const system = new CommandSystem(new MemoryCommandHostAdapter());
   const restart = system.snapshot(context({
     runtime: "desktop",
-    service: { restartAvailable: false, webAvailable: true }
+    service: { restartAvailable: false }
   }))
     .find((command) => command.id === "service.restart");
 
@@ -71,27 +71,25 @@ test("CommandSystem disables desktop-only actions in browser preview", () => {
   const system = new CommandSystem(new MemoryCommandHostAdapter());
   const snapshot = system.snapshot(context());
 
-  assert.equal(snapshot.find((command) => command.id === "app.open-web")?.enabled, false);
   assert.equal(snapshot.find((command) => command.id === "app.quit")?.enabled, false);
   assert.equal(snapshot.find((command) => command.id === "diagnostics.open")?.enabled, false);
   assert.equal(snapshot.find((command) => command.id === "service.restart")?.enabled, false);
   assert.equal(snapshot.find((command) => command.id === "app.open-chat")?.enabled, false);
   assert.equal(snapshot.find((command) => command.id === "app.open-chat")?.shortcut, undefined);
   assert.equal(
-    snapshot.find((command) => command.id === "app.open-web")?.disabledReason,
+    snapshot.find((command) => command.id === "app.open-chat")?.disabledReason,
     "This action is available only in the desktop app."
   );
 });
 
-test("CommandSystem requires a service address before opening Web", () => {
-  const system = new CommandSystem(new MemoryCommandHostAdapter());
-  const openWeb = system.snapshot(context({
-    runtime: "desktop",
-    service: { restartAvailable: true, webAvailable: false }
-  })).find((command) => command.id === "app.open-web");
+test("CommandSystem does not offer or execute the retired Web command", async () => {
+  const host = new MemoryCommandHostAdapter();
+  const system = new CommandSystem(host);
+  const desktop = context({ runtime: "desktop" });
 
-  assert.equal(openWeb?.enabled, false);
-  assert.equal(openWeb?.disabledReason, "There is no service address to open.");
+  assert.equal(system.snapshot(desktop).some((command) => String(command.id) === "app.open-web"), false);
+  assert.deepEqual(await system.execute("app.open-web", desktop), { id: "app.open-web", status: "unknown" });
+  assert.deepEqual(host.executed, []);
 });
 
 test("CommandSystem delegates execution to the configured host exactly once", async () => {
@@ -111,7 +109,7 @@ test("CommandSystem never executes disabled or unknown IDs", async () => {
   assert.deepEqual(
     await system.execute("service.restart", context({
       runtime: "desktop",
-      service: { restartAvailable: false, webAvailable: true }
+      service: { restartAvailable: false }
     })),
     {
       id: "service.restart",

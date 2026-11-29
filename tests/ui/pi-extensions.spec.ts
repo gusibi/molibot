@@ -171,40 +171,39 @@ test("Pi terminal renders ANSI, forwards human input, stops and reopens @pi-exte
   await expect(page.getByRole("button",{name:/Pi 扩展终端/})).toHaveCount(0);
 });
 
-test("Web extension runtime selection persists and rejected saves retain the stored mode @pi-extensions", async ({page,instance},testInfo) => {
+test("Desktop extension runtime selection persists and rejected saves retain the stored mode @pi-extensions", async ({page,instance},testInfo) => {
   const endpoint = `${instance.endpoint}/api/settings/plugins/extensions`;
   const configured = await page.request.post(endpoint,{data:{action:"setMode",mode:"native"}});
   expect(configured.ok()).toBe(true);
-  await page.goto(`${instance.endpoint}/settings/plugins`);
-  const mode = page.getByRole("button",{name:/运行方式|Runtime/});
-  await expect(mode).toContainText(/原生 Pi|Native Pi/);
+  await openChat(page);
+  await openSettings(page);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  const manager = page.getByRole("region", { name: "Pi Extensions", exact: true });
+  const mode = manager.getByRole("button", { name: "Runtime", exact: true });
+  await expect(mode).toContainText("Native Pi");
   await mode.click();
-  await page.getByRole("option",{name:/服务器兼容接口|Server compatibility/}).click();
-  await expect(mode).toContainText(/服务器兼容接口|Server compatibility/);
+  await page.getByRole("option", { name: "Server compatibility", exact: true }).click();
+  await expect(mode).toHaveText("Server compatibility");
   expect((await (await page.request.get(endpoint)).json()).mode).toBe("server");
-  await page.route("**/api/settings/plugins/extensions",async route=>{
-    if(route.request().method()==="POST"&&route.request().postDataJSON()?.action==="setMode") {
-      await route.fulfill({status:409,json:{ok:false,error:"Fixture rejected mode change"}});
+  await page.route("**/api/settings/plugins/extensions", async route => {
+    if (route.request().method() === "POST" && route.request().postDataJSON()?.action === "setMode") {
+      await route.fulfill({ status: 409, json: { ok: false, error: "Fixture rejected mode change" } });
       await page.unroute("**/api/settings/plugins/extensions");
     } else await route.continue();
   });
   await mode.click();
-  await page.getByRole("option",{name:/原生 Pi 与终端面板|Native Pi with terminal/}).click();
-  await expect(page.getByRole("alert")).toContainText("Fixture rejected mode change");
-  await expect(mode).toContainText(/服务器兼容接口|Server compatibility/);
+  await page.getByRole("option", { name: "Native Pi with terminal", exact: true }).click();
+  await expect(manager.getByRole("alert")).toContainText("Fixture rejected mode change");
+  await expect(mode).toHaveText("Server compatibility");
+  expect((await (await page.request.get(endpoint)).json()).mode).toBe("server");
   await instance.restartService();
-  await page.reload();
-  await expect(mode).toContainText(/服务器兼容接口|Server compatibility/);
-  await page.setViewportSize({width:390,height:844});
-  expect(await page.locator(".channel-page").evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
-  const extensionSettings = page.locator("section.channel-card").filter({has:mode});
-  await extensionSettings.screenshot({path:testInfo.outputPath("pi-web-runtime-mobile.png")});
-  await page.getByRole("combobox",{name:"语言",exact:true}).selectOption("en-US");
-  await expect(mode).toContainText("Server compatibility");
-  await page.getByText("Navigate Settings",{exact:true}).click();
-  await page.getByRole("button",{name:"Theme",exact:true}).click();
-  await page.getByText("Navigate Settings",{exact:true}).click();
-  await extensionSettings.screenshot({path:testInfo.outputPath("pi-web-runtime-en-dark-mobile.png")});
+  await openChat(page);
+  await openSettings(page);
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  await expect(mode).toHaveText("Server compatibility");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await manager.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await manager.screenshot({ path: testInfo.outputPath("pi-desktop-runtime-narrow.png") });
 });
 
 test("Pi dialogs accept human replies in the current chat and stay out of other pages @pi-extensions", async ({page,instance},testInfo) => {

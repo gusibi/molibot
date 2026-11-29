@@ -22,12 +22,14 @@
   import Refresh from "reicon-svelte/icons/Refresh";
   import FolderOpenIcon from "reicon-svelte/icons/FolderOpen";
   import Magnifier from "reicon-svelte/icons/Magnifier";
+  import Gear from "reicon-svelte/icons/Gear";
   import Trash from "reicon-svelte/icons/Trash";
   import Warning from "reicon-svelte/icons/Warning";
   import X from "reicon-svelte/icons/X";
   import type { Translation } from "../i18n";
   import ChatHeader from "./ChatHeader.svelte";
   import SkillMaintenance from "./SkillMaintenance.svelte";
+  import SkillsSection from "../settings/SkillsSection.svelte";
   import WorkspaceSearch from "../components/ui/WorkspaceSearch.svelte";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Button from "../components/ui/Button.svelte";
@@ -100,6 +102,7 @@
   let batchNotice = $state("");
 
   // ── Create / edit ───────────────────────────────────────────────────────
+  let skillSettingsOpen = $state(false);
   let createOpen = $state(false);
   let createName = $state("");
   let createDescription = $state("");
@@ -1455,6 +1458,9 @@
     <Button variant="icon" title={copy.skillInstallCta} onclick={() => openInstallFor()}>
       <AddSquare size={17} aria-hidden="true" />
     </Button>
+    <Button variant="icon" title={copy.skillsSettingsButton} ariaLabel={copy.skillsSettingsButton} onclick={() => (skillSettingsOpen = true)}>
+      <Gear size={17} aria-hidden="true" />
+    </Button>
   </div>
 {/snippet}
 <ChatHeader title={copy.skillsSquare} actions={headerActions} />
@@ -2797,4 +2803,16 @@
       </Button>
     </footer>
   </form>
+</Dialog>
+
+<Dialog open={skillSettingsOpen} contentClass="skills-settings-dialog" labelledBy="skills-settings-dialog-title" onOpenChange={(next) => (skillSettingsOpen = next)}>
+  <div class="skills-form">
+    <header class="skills-form-head">
+      <h2 id="skills-settings-dialog-title">{copy.skillsSettingsButton}</h2>
+      <button class="modal-close" type="button" aria-label={copy.dialogClose} onclick={() => (skillSettingsOpen = false)}><X size={16} aria-hidden="true" /></button>
+    </header>
+    <div class="skills-form-body skills-settings-dialog-body">
+      <SkillsSection />
+    </div>
+  </div>
 </Dialog>

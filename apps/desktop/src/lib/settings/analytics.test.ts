@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cacheHitRate, compactCount, estimatedUsd, modelSuccessRate, percentage } from "./analytics";
+import { cacheHitRate, compactCount, estimatedUsd, formatAnalyticsActorLabel, modelSuccessRate, percentage } from "./analytics";
 import { trendLinePath, trendY } from "./charts";
 
 test("trend curves stay within each pair of recorded values, including zero plateaus", () => {
@@ -41,4 +41,13 @@ test("recorded costs distinguish missing estimates from zero and preserve small 
   assert.equal(estimatedUsd(null), "—");
   assert.equal(estimatedUsd(0), "$0.00");
   assert.equal(estimatedUsd(0.000025), "$0.000025");
+});
+
+test("actor labels format projects, named projects, agents, and unattributed rows", () => {
+  const copy = { analyticsUnattributed: "未记录 Agent", analyticsProject: "项目" };
+  assert.equal(formatAnalyticsActorLabel("unknown", "unknown", copy), "未记录 Agent");
+  assert.equal(formatAnalyticsActorLabel("project", "project", copy), "项目");
+  assert.equal(formatAnalyticsActorLabel("project:p1", "molipibot", copy), "项目 · molipibot");
+  assert.equal(formatAnalyticsActorLabel("project:p1", "project:p1", copy), "项目 · p1");
+  assert.equal(formatAnalyticsActorLabel("default", "Momo", copy), "Momo");
 });

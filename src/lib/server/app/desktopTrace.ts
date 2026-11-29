@@ -241,12 +241,43 @@ function buildModelRows(facts: TraceFactRecord[]): DesktopTraceModelRow[] {
   return [...rows.values()].map(({ durationSum, durationCount, apis, ...row }) => ({ ...row, api: [...apis].sort().join(", "), avgDurationMs: durationCount ? Math.round(durationSum / durationCount) : 0 })).sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests || a.model.localeCompare(b.model));
 }
 
+export interface TraceAttributionContext {
+  settings?: RuntimeSettings;
+  getConversationProjectId?: (sessionId: string) => string | null;
+}
+
+type ActorResolver = (fact: TraceFactRecord) => string;
+
+function createActorResolver(context?: TraceAttributionContext): ActorResolver {
+  const sessionProjectCache = new Map<string, string | null>();
+  const lookupProjectId = (sessionId: string): string | null => {
+    if (!sessionId || !context?.getConversationProjectId) return null;
+    if (sessionProjectCache.has(sessionId)) return sessionProjectCache.get(sessionId) ?? null;
+    const found = context.getConversationProjectId(sessionId) ?? null;
+    sessionProjectCache.set(sessionId, found);
+    return found;
+  };
+  return (fact: TraceFactRecord): string => {
+    const rawAgentId = String(fact.payload?.agentId ?? "").trim();
+    if (rawAgentId && rawAgentId !== "project") return rawAgentId;
+    const payloadProjectId = String(fact.payload?.projectId ?? "").trim();
+    const projectId = payloadProjectId || lookupProjectId(fact.sessionId);
+    if (projectId) return `project:${projectId}`;
+    if (rawAgentId === "project" || fact.channel === "project") return "project";
+    if (context?.settings && fact.botId) {
+      const boundAgentId = botAgentId(context.settings, fact.channel, fact.botId);
+      if (boundAgentId) return boundAgentId;
+    }
+    return "unknown";
+  };
+}
+
 type EntityAccumulator = DesktopTraceEntityRow & { facts: TraceFactRecord[]; runIds: Set<string>; tools: Set<string> };
 
-function buildEntityRows(facts: TraceFactRecord[], kind: "agent" | "channel" | "bot" | "chat" | "session" | "run"): DesktopTraceEntityRow[] {
+function buildEntityRows(facts: TraceFactRecord[], kind: "agent" | "channel" | "bot" | "chat" | "session" | "run", resolveActor: ActorResolver): DesktopTraceEntityRow[] {
   const rows = new Map<string, EntityAccumulator>();
   for (const fact of facts) {
-    const id = kind === "agent" ? safeString(String(fact.payload?.agentId ?? "")) : kind === "channel" ? fact.channel : kind === "bot" ? safeString(fact.botId) : kind === "chat" ? `${fact.channel}:${fact.chatId}` : kind === "session" ? fact.sessionId : fact.runId;
+    const id = kind === "agent" ? resolveActor(fact) : kind === "channel" ? fact.channel : kind === "bot" ? safeString(fact.botId) : kind === "chat" ? `${fact.channel}:${fact.chatId}` : kind === "session" ? fact.sessionId : fact.runId;
     const label = kind === "chat" ? fact.chatId : id;
     const secondary = kind === "bot" ? fact.channel : kind === "chat" ? fact.channel : kind === "run" ? fact.sessionId : "";
     const row = rows.get(id) ?? { ...tracePerformance([]), facts: [], id, label, secondary, outcomes: modelOutcomes([]), runs: 0, toolCalls: 0, modelCalls: 0, distinctTools: 0, totalTokens: 0, lastAt: fact.updatedAt, runIds: new Set(), tools: new Set() };
@@ -280,8 +311,8 @@ function compactionTriggerOf(fact: TraceFactRecord): string | undefined {
   return raw || undefined;
 }
 
-function matchesScopeFilters(fact: TraceFactRecord, query: DesktopTraceQuery): boolean {
-  if (query.agentId && safeString(String(fact.payload?.agentId ?? "")) !== query.agentId) return false;
+function matchesScopeFilters(fact: TraceFactRecord, query: DesktopTraceQuery, resolveActor: ActorResolver): boolean {
+  if (query.agentId && resolveActor(fact) !== query.agentId) return false;
   if (query.modelId && `${safeString(fact.provider)}::${safeString(fact.model)}` !== query.modelId) return false;
   if (query.botId && fact.botId !== query.botId) return false;
   if (query.channel && fact.channel !== query.channel) return false;
@@ -340,8 +371,9 @@ function projectFact(fact: TraceFactRecord): DesktopTraceFact {
   };
 }
 
-export function buildDesktopTraceSummary(timeZone: string, rawQuery: Partial<DesktopTraceQuery>, sourceFacts: TraceFactRecord[]): DesktopTraceSummary {
+export function buildDesktopTraceSummary(timeZone: string, rawQuery: Partial<DesktopTraceQuery>, sourceFacts: TraceFactRecord[], attribution?: TraceAttributionContext): DesktopTraceSummary {
   const query = sanitizeDesktopTraceQuery(rawQuery);
+  const resolveActor = createActorResolver(attribution);
   const window = resolveDesktopTraceWindow(query.range, timeZone);
   const localDateKey = dateKeys(timeZone);
   const windowFacts = sourceFacts.filter((fact) => {
@@ -349,7 +381,7 @@ export function buildDesktopTraceSummary(timeZone: string, rawQuery: Partial<Des
     return day >= window.startDate && day <= window.endDate;
   });
   const scopedFacts = windowFacts
-    .filter((fact) => matchesScopeFilters(fact, query))
+    .filter((fact) => matchesScopeFilters(fact, query, resolveActor))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const filtered = query.factType === "all"
     ? scopedFacts
@@ -371,7 +403,7 @@ export function buildDesktopTraceSummary(timeZone: string, rawQuery: Partial<Des
     filters: { factType: query.factType, agentId: query.agentId, modelId: query.modelId, botId: query.botId, channel: query.channel, chatId: query.chatId, sessionId: query.sessionId, runId: query.runId },
     options: {
       models: [...new Map(windowFacts.filter(fact => fact.factType === "model_call").map(fact => [`${safeString(fact.provider)}::${safeString(fact.model)}`, `${safeString(fact.provider)} / ${safeString(fact.model)}`])).entries()].map(([value, label]) => ({ value, label })),
-      agents: [...new Set(windowFacts.map(fact => safeString(String(fact.payload?.agentId ?? ""))))].sort().map(id => ({ id, label: id })),
+      agents: [...new Set(windowFacts.map(fact => resolveActor(fact)))].sort().map(id => ({ id, label: id })),
       bots: [...new Set(windowFacts.map((fact) => safeString(fact.botId)))].sort(),
       channels: [...new Set(windowFacts.map((fact) => fact.channel))].sort()
     },
@@ -381,12 +413,12 @@ export function buildDesktopTraceSummary(timeZone: string, rawQuery: Partial<Des
       tools: buildToolRows(filtered),
       skills: buildSkillRows(filtered),
       models: buildModelRows(filtered),
-      agents: buildEntityRows(filtered, "agent"),
-      channels: buildEntityRows(filtered, "channel"),
-      bots: buildEntityRows(filtered, "bot"),
-      chats: buildEntityRows(filtered, "chat"),
-      sessions: buildEntityRows(filtered, "session"),
-      runs: buildEntityRows(filtered, "run")
+      agents: buildEntityRows(filtered, "agent", resolveActor),
+      channels: buildEntityRows(filtered, "channel", resolveActor),
+      bots: buildEntityRows(filtered, "bot", resolveActor),
+      chats: buildEntityRows(filtered, "chat", resolveActor),
+      sessions: buildEntityRows(filtered, "session", resolveActor),
+      runs: buildEntityRows(filtered, "run", resolveActor)
     },
     facts: { items: filtered.slice(start, start + query.pageSize).map(projectFact), total: filtered.length, page: query.page, pageSize: query.pageSize },
     memoryExtractions,

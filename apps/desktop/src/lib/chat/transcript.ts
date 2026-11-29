@@ -6,6 +6,8 @@ export type TranscriptAttachment = {
   mediaType: DesktopFileMediaType;
   mimeType?: string;
   size?: number;
+  /** Local image bytes used by the optimistic turn until reload supplies the stored attachment. */
+  previewFile?: File;
 };
 
 export type TranscriptMessage = {
@@ -31,7 +33,9 @@ export type TranscriptMessage = {
   memoryTrace?: DesktopMessageMemoryTraceMeta;
 };
 
-export type { TurnFileItem } from "./turnFiles";
+import type { TurnFileItem } from "./turnFiles";
+
+export type { TurnFileItem };
 
 export type TranscriptRenderBlock =
   | { id: string; kind: "text"; content: string }
@@ -100,6 +104,19 @@ export function transcriptProcessSummary(blocks: TranscriptProcessBlock[]): {
     hasError: activities.some((activity) => activity.state === "error"),
     interrupted: activities.some((activity) => activity.state === "running")
   };
+}
+
+/**
+ * Whether a finished turn left something behind: a file it created or changed,
+ * or media it generated. A reply that only explains, answers or asks earns no
+ * delivery stamp — stamping every turn made the mark mean nothing.
+ */
+export function transcriptTurnHasOutput(
+  processBlocks: TranscriptProcessBlock[],
+  turnFiles: readonly TurnFileItem[],
+  inlineMedia: readonly TranscriptAttachment[]
+): boolean {
+  return transcriptProcessSummary(processBlocks).fileCount > 0 || turnFiles.length > 0 || inlineMedia.length > 0;
 }
 
 /** Groups only adjacent activities, preserving every text/thinking boundary. */

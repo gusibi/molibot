@@ -9,7 +9,7 @@ import { applyAssistantStreamEvent } from "$lib/server/agent/core/assistantStrea
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import type { RuntimeSettings } from "$lib/server/settings/schema.js";
 import { MomRunner, resolveSessionWorkingDir } from "$lib/server/agent/core/runner.js";
-import { resolveModelSelection } from "$lib/server/agent/routing/modelRouting.js";
+import { resolveApiKeyForModel, resolveModelSelection } from "$lib/server/agent/routing/modelRouting.js";
 import { decideVisionRouting } from "$lib/server/agent/routing/mediaFallback.js";
 import { RunnerPool, snapshotAllRuntimeRuns } from "$lib/server/agent/core/runnerPool.js";
 import { PiPreparationRecoveryError } from "$lib/server/agent/durable/piPreparationEffects.js";
@@ -17,7 +17,7 @@ import { SqliteTraceStore } from "$lib/server/agent/hooks/traceStore.js";
 
 const nativeTestLifecycle = {
   messagesAddedSince: function(this: { state: { messages: unknown[] } }, checkpoint: unknown[]) { return this.state.messages.slice(checkpoint.length); },
-  startTurn: () => {}, bindRun: () => {}, close: async () => {}, sourceIdFor: () => undefined, steer: () => true,
+  startTurn: () => {}, bindRun: () => {}, close: async () => {}, sourceIdFor: () => undefined, toolOriginFor: () => undefined, steer: () => true,
   replaceContext: async function(this: { state: { messages: unknown[] } }, messages: unknown[]) { this.state.messages = messages; }
 };
 
@@ -648,6 +648,7 @@ test("host bash approval is forwarded to runner event sink but does not abort ex
     appendContextMessage: (_chatId: string, message: any) => {
       appendedMessages.push(message);
     },
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -811,6 +812,7 @@ test("runner persists user and partial assistant error when a run throws after s
     appendContextMessage: (_chatId: string, message: any) => {
       appendedMessages.push(message);
     },
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -894,6 +896,7 @@ test("runner persists user and assistant error when a run throws before output",
     appendContextMessage: (_chatId: string, message: any) => {
       appendedMessages.push(message);
     },
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -958,6 +961,7 @@ test("runner delivers and persists progress when a monitoring tool throws after 
     getBotProfileDir: () => runnerTestWorkspace, getScratchDir: () => runnerTestWorkspace,
     getSessionEntriesPath: () => "entries.jsonl",
     appendContextMessage: (_chatId: string, message: any) => { entries.push(message); return `entry-${entries.length}`; },
+    markSessionMessageDelivery: () => {},
     appendRunSummary: (_chatId: string, summary: any) => summaries.push(summary),
     appendRunDetail: () => {}, appendRuntimeEvent: () => {}, loadContext: () => entries,
     getSessionSandboxOverride: () => null
@@ -991,7 +995,7 @@ test("runner delivers and persists progress when a monitoring tool throws after 
   assert.equal(result.stopReason, "error", "a receipt must not manufacture overall success");
   assert.ok(replies.includes(progress), "progress reaches the channel before the wait fails");
   const report = replacements.at(-1)!;
-  for (const evidence of [progress, "abc123", "watch-actions", "300 seconds", "超时不等于外部任务失败"]) assert.ok(report.includes(evidence), evidence);
+  for (const evidence of [progress, "abc123", "watch-actions", "工具执行等待超时", "超时不等于外部任务失败"]) assert.ok(report.includes(evidence), evidence);
   assert.match(JSON.stringify(entries.at(-1)), /watch-actions/);
   assert.equal(entries.at(-1).stopReason, "error");
   assert.equal(summaries.at(-1).stopReason, "error");
@@ -1613,6 +1617,7 @@ test("runner hook bridge emits model call pairing fields", async () => {
   };
 
   const agent = (runner as any).agent;
+  await assert.rejects(() => agent.onPayload({ tools: [{ description: "图".repeat(1_500_000) }] }), /413 Request Entity Too Large/);
   await agent.onPayload?.({});
   await agent.onResponse?.({ usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, totalTokens: 10 }, stopReason: "stop" } as any);
   await agent.onPayload?.({});
@@ -2569,8 +2574,12 @@ test("real Runner exhausts only the 429 transport retries before switching model
   }
 });
 
-for (const fallbackSucceeds of [false, true]) {
-  test(`real Runner never resends historical replies when fallback ${fallbackSucceeds ? "succeeds" : "fails"}`, { timeout: 20000 }, async () => {
+for (const scenario of ["fails", "succeeds", "takes over after a circuit opens"] as const) {
+  const fallbackSucceeds = scenario !== "fails";
+  const circuitOpen = scenario === "takes over after a circuit opens";
+  test(`real Runner never resends historical replies when fallback ${scenario}`, { timeout: 20000 }, async () => {
+    const { modelHealthIdentity, sharedModelHealthCircuit } = await import("./modelHealthCircuit.js");
+    sharedModelHealthCircuit.reset();
     const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-runner-history-boundary-"));
     let runner: MomRunner | undefined;
     try {
@@ -2580,6 +2589,11 @@ for (const fallbackSucceeds of [false, true]) {
       settings.customProviders[0]!.models.push({ ...settings.customProviders[0]!.models[0]!, id: "fallback-model" });
       (runner as any).getSettings = () => settings;
       const agent = (runner as any).agent;
+      if (circuitOpen) {
+        const model = agent.state.model;
+        sharedModelHealthCircuit.recordFailure(model.provider,
+          modelHealthIdentity(model, await resolveApiKeyForModel(model, settings)), "401: API key expired");
+      }
       const store = (runner as any).store;
       const sessionId = (runner as any).sessionId;
       const history = Array.from({ length: 7 }, (_, index) => ({
@@ -2595,7 +2609,7 @@ for (const fallbackSucceeds of [false, true]) {
         const success = fallbackSucceeds && model.id === "fallback-model";
         const message = { ...history[0], model: model.id, timestamp: Date.now(),
           content: success ? [{ type: "text", text: "CURRENT TURN ANSWER" }] : [],
-          stopReason: success ? "stop" : "error", errorMessage: success ? undefined : model.id === "fake-model" ? "401: API key expired" : "402: Insufficient Balance" };
+          stopReason: success ? "stop" : "error", errorMessage: success ? undefined : model.id === "fake-model" ? "401: API key expired" : "413 <html><title>Request Entity Too Large</title></html>" };
         const stream = createAssistantMessageEventStream();
         stream.push(success ? { type: "done", reason: "stop", message } as any : { type: "error", reason: "error", error: message } as any);
         stream.end(); return stream;
@@ -2604,11 +2618,12 @@ for (const fallbackSucceeds of [false, true]) {
       const context = createRunnerContext("A new question");
       context.respond = context.respondInThread = context.replaceMessage = async (text: string) => { sent.push(text); };
       const result = await runner.run(context);
-      assert.deepEqual(requested, ["fake-model", "fallback-model"]);
+      assert.deepEqual(requested, circuitOpen ? ["fallback-model"] : ["fake-model", "fallback-model"]);
       assert.equal(result.stopReason, fallbackSucceeds ? "stop" : "error");
-      assert.doesNotMatch(sent.join("\n"), /HISTORICAL ANSWER/);
+      assert.doesNotMatch(sent.join("\n"), /HISTORICAL ANSWER|baseUrl=|endpoint=|type=request_error|401:|413:|<html>/);
       const summaries = readFileSync(store.getRunSummaryLogPath(chatId), "utf8").trim().split("\n").map(line => JSON.parse(line));
       assert.doesNotMatch(summaries.at(-1).finalText, /HISTORICAL ANSWER/);
+      assert.equal(summaries.at(-1).usedFallbackModel, fallbackSucceeds);
       const appended = store.loadContext(chatId, sessionId).slice(history.length);
       if (fallbackSucceeds) {
         assert.ok(sent.includes("CURRENT TURN ANSWER"));
@@ -2618,6 +2633,6 @@ for (const fallbackSucceeds of [false, true]) {
         assert.equal(summaries.at(-1).stopReason, "error");
         assert.ok(appended.some((message: any) => message.role === "assistant" && message.stopReason === "error"));
       }
-    } finally { await (runner as any)?.agent.close(); rmSync(workspaceDir, { recursive: true, force: true }); }
+    } finally { sharedModelHealthCircuit.reset(); await (runner as any)?.agent.close(); rmSync(workspaceDir, { recursive: true, force: true }); }
   });
 }

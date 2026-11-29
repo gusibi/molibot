@@ -15,6 +15,19 @@ export type ContextWindowTone =
 
 export type ContextWindowBlockKey = ContextWindowTone | "olderRounds" | `round:${number}`;
 
+/**
+ * Minimal transcript row the context report reads; web and external
+ * transcripts both satisfy it, so the report never depends on either shape.
+ */
+export type ContextSourceMessage = {
+  role: string;
+  content: string;
+  thinking?: string;
+  activities?: DesktopConversationActivity[];
+  usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+};
+
+
 export interface ContextWindowBlock {
   key: ContextWindowBlockKey;
   tokens: number;

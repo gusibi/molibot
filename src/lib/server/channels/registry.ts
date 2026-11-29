@@ -19,12 +19,14 @@ export interface ChannelManager {
   stop(): void;
   stopTask?(scopeId: string): { aborted: boolean; clearedStale?: boolean };
   abortTaskRun?(scopeId: string, reason?: string): { aborted: boolean; clearedStale?: boolean };
+  controlScheduledRun?(runId: string, control: { text: string } | { abort: true }): boolean;
   snapshotRuns?(): Array<{ chatId: string; sessionId: string }>;
   abortRun?(chatId: string, sessionId: string, reason?: string): { aborted: boolean };
   triggerTask?(event: unknown, filename: string): Promise<void>;
   /** Resolves to the runner's RunResult so the lease can record a suspension instead of a fake completion. */
   triggerProjectTask?(event: unknown, filename: string): Promise<unknown>;
   abortProjectTaskRun?(runId: string, reason?: string): { aborted: boolean };
+  steerProjectTaskRun?(runId: string, text: string): boolean;
   runDurableAttempt?(event: ChannelInboundMessage, hooks?: DurableAttemptHooks): Promise<DurableAttemptResult>;
   readDurableRunDetail?(input: { chatId: string; runId: string; sessionId?: string; projectId?: string }): RunDetailEntry[];
   sendInternalNotice?(

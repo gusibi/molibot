@@ -21,6 +21,7 @@
   import AudioPlayer from "../components/AudioPlayer.svelte";
   import ApprovalCard from "../chat/ApprovalCard.svelte";
   import ChatInputArea from "../chat/ChatInputArea.svelte";
+  import { inferAttachmentKind } from "../chat/composerAttachments";
   import ChatMessagesPane from "../chat/ChatMessagesPane.svelte";
   import { emptyQuickStarts } from "../chat/emptyQuickStarts";
   import Dialog from "../components/ui/Dialog.svelte";
@@ -411,6 +412,9 @@
   $: chatState = $chatStateStore;
   $: sending = chatState.sending;
   $: messages = chatState.messages;
+  // Rounds, not model calls: the ledger line under the composer counts sent
+  // messages, so a multi-step reply still reads as one round.
+  $: sessionTurnCount = messages.filter((message) => message.role === "user").length;
   // Composer context-usage panel: snapshot when present, otherwise reported
   // usage against the selected model's window; null only without any usage.
   $: composerContextUsage = deriveComposerContextUsage(messages, resolveModelContextWindow(modelOptions, activeModelKey));
@@ -461,14 +465,6 @@
     message = insertComposerText(message, request.text, request.mode);
     showMiniAppFeedback(copy.miniAppComposerInserted);
     focusComposerAtEnd();
-  }
-
-  function inferAttachmentKind(file: File): "image" | "audio" | "video" | "file" {
-    const type = file.type.toLowerCase();
-    if (type.startsWith("image/")) return "image";
-    if (type.startsWith("audio/")) return "audio";
-    if (type.startsWith("video/")) return "video";
-    return "file";
   }
 
   function onFilesPicked(event: Event): void {
@@ -1117,7 +1113,6 @@
     {sending}
     {streamingText}
     streamingThinking={projectShowReasoning === "off" ? "" : streamingThinking}
-    {activity}
     activities={projectToolProgress === "off" ? [] : activityEntries}
     liveSteps={projectToolProgress === "off" ? liveSteps.filter((step) => step.kind !== "activity") : liveSteps}
     emptyTitle={copy.projectEmptyChat}
@@ -1186,6 +1181,7 @@
     locale={session.locale}
     contextUsage={composerContextUsage}
     {sessionUsage}
+    turnCount={sessionTurnCount}
     {sending}
     {streamingText}
     {streamingThinking}

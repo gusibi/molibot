@@ -328,6 +328,8 @@ export interface EventsWatcherOptions {
   leaseScope?: string;
   getExecutionSettings?: () => EventExecutionSettings;
   onTimeout?: (context: EventDispatchTimeoutContext) => Promise<void> | void;
+  /** Optional soft-timeout hook fired before the hard deadline to let the agent wrap up cleanly. */
+  onSoftTimeout?: (context: EventDispatchTimeoutContext) => Promise<void> | void;
   leaseStore?: EventExecutionLeaseStore;
   timeoutSettleGraceMs?: number;
   /**
@@ -758,9 +760,17 @@ export class EventsWatcher {
       .then((result) => result === undefined ? { status: "success" as const } : { status: "success" as const, result })
       .catch((error) => ({ status: "error" as const, error }));
 
+    const softTimeoutMs =
+      this.options.onSoftTimeout && lease.timeoutMs >= 120_000
+        ? lease.timeoutMs - 60_000
+        : undefined;
     const result = await settleWithCooperativeTimeout(runPromise, {
       timeoutMs: lease.timeoutMs,
       settleGraceMs: this.options.timeoutSettleGraceMs,
+      softTimeoutMs,
+      onSoftTimeout: softTimeoutMs !== undefined
+        ? () => this.options.onSoftTimeout?.({ event, filename, runId: lease.runId, lease })
+        : undefined,
       onTimeout: () => this.options.onTimeout?.({ event, filename, runId: lease.runId, lease })
     });
     return result.status === "settled" ? result.value : { status: "timeout" };

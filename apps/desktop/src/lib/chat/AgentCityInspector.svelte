@@ -10,8 +10,6 @@
   export let channelLabel: (channel: string) => string;
   export let activityTime: (value: string) => string;
   export let onClose: () => void;
-  export let onFocus: () => void;
-  export let canFocus = true;
   export let onOpenChat: (agentId: string) => void;
   export let onOpenSettings: (agentId: string) => void;
 
@@ -293,8 +291,7 @@
 
   <footer class="agent-city-inspector-actions">
     <button type="button" class="primary" onclick={() => onOpenChat(floor.agent.id)}>{copy.agentCityInspectorOpenChat}</button>
-    {#if canFocus}<button type="button" onclick={onFocus}>{copy.agentCityFocusFloor}</button>{/if}
-    <button type="button" class:wide={!canFocus} onclick={() => onOpenSettings(floor.agent.id)}>{copy.agentCityOpenAgentSettings}</button>
+    <button type="button" class="wide" onclick={() => onOpenSettings(floor.agent.id)}>{copy.agentCityOpenAgentSettings}</button>
   </footer>
 </aside>
 

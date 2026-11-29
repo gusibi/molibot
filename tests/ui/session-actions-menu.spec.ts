@@ -24,7 +24,7 @@ test('session more menu reuses session actions and survives reconnect @chat @nav
   await page.getByRole('button', { name: 'UI Second', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(title) }).click();
   await expect(page.getByText(`REPLY:${title}`, { exact: true })).toBeVisible();
-  const header = page.locator('.chat-header');
+  const header = page.locator('.chat-session-head');
   const more = header.getByRole('button', { name: 'More conversation actions', exact: true });
   await expect(more).toBeVisible();
   await expect(header.getByRole('button', { name: 'Search', exact: true })).toHaveCount(0);

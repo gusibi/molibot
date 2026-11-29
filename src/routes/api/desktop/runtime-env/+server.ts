@@ -19,7 +19,7 @@ export const GET: RequestHandler = async () => {
 
   const payload: DesktopRuntimeEnvResponse = {
     ok: true,
-    summary: buildDesktopRuntimeEnvSummary(DESKTOP_RUNTIME_DEPENDENCIES, detections)
+    summary: buildDesktopRuntimeEnvSummary(DESKTOP_RUNTIME_DEPENDENCIES, detections, process.env.BODY_SIZE_LIMIT)
   };
   return json(payload, { headers: { "Cache-Control": "no-store" } });
 };

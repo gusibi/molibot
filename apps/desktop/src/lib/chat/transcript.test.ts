@@ -7,6 +7,7 @@ import {
   transcriptProcessSummary,
   transcriptResultUnrecorded,
   transcriptRenderBlocks,
+  transcriptTurnHasOutput,
   transcriptTurnSections
 } from "./transcript";
 import { formatCompactTokens, modelShortLabel } from "../presentation";
@@ -235,4 +236,21 @@ test("modelShortLabel strips provider prefix and returns only the model display 
   assert.equal(modelShortLabel("custom::gemini-3.7-flash-high"), "Gemini 3.7 Flash High");
   assert.equal(modelShortLabel("anthropic/claude-3-5-sonnet"), "Claude 3 5 Sonnet");
   assert.equal(modelShortLabel("gemini-3.7-flash-high"), "Gemini 3.7 Flash High");
+});
+
+test("only a turn that produced something earns the delivery stamp", () => {
+  const mutation = (paths?: string[]) => ({ key: "write", kind: "tool" as const, tool: "write", label: "Save", state: "success" as const, mutates: true, ...(paths ? { paths } : {}) });
+  const read = { key: "read", kind: "tool" as const, tool: "read", label: "Read", state: "success" as const, mutates: false };
+  const file = (name: string) => ({ key: `session:${name}`, name, path: name, action: "created" as const, source: "session" as const });
+  const blocks = (activities: unknown[]) => [{ id: "tools", kind: "activities" as const, activities }] as never[];
+  const media = [{ original: "poster.png", mediaType: "image" as never }];
+
+  // Explaining, answering and asking are replies, not deliveries.
+  assert.equal(transcriptTurnHasOutput([], [], []), false);
+  assert.equal(transcriptTurnHasOutput(blocks([read]), [], []), false);
+  // A file the turn created or changed.
+  assert.equal(transcriptTurnHasOutput(blocks([mutation(["src/a.ts"])]), [], []), true);
+  assert.equal(transcriptTurnHasOutput([], [file("report.md")], []), true);
+  // Generated media that never shows up as a tool activity.
+  assert.equal(transcriptTurnHasOutput(blocks([read]), [], media), true);
 });

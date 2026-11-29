@@ -1,32 +1,19 @@
 <script lang="ts">
-  import AddCircle from "reicon-svelte/icons/AddCircle";
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
   import Chart from "reicon-svelte/icons/Chart";
   import Cpu from "reicon-svelte/icons/Cpu";
-  import Database from "reicon-svelte/icons/Database";
-  import Box from "reicon-svelte/icons/Box";
-  import Film from "reicon-svelte/icons/Film";
   import Gear from "reicon-svelte/icons/Gear";
-  import Archive2 from "reicon-svelte/icons/Archive2";
   import Globe from "reicon-svelte/icons/Globe";
   import History from "reicon-svelte/icons/History";
-  import Image from "reicon-svelte/icons/Image";
-  import MagicWand from "reicon-svelte/icons/MagicWand";
   import Magnifier from "reicon-svelte/icons/Magnifier";
+  import Palette from "reicon-svelte/icons/Palette";
   import Plug from "reicon-svelte/icons/Plug";
-  import PlugCircle from "reicon-svelte/icons/PlugCircle";
   import PuzzlePiece from "reicon-svelte/icons/PuzzlePiece";
   import Radio from "reicon-svelte/icons/Radio";
   import Check from "reicon-svelte/icons/Check";
   import ShieldCheck from "reicon-svelte/icons/ShieldCheck";
-  import Soundwave from "reicon-svelte/icons/Soundwave";
-  import Stethoscope from "reicon-svelte/icons/Stethoscope";
-  import Verified from "reicon-svelte/icons/Verified";
   import XCircle from "reicon-svelte/icons/XCircle";
   import Gear2 from "reicon-svelte/icons/Gear2";
-  import CodeSquare from "./lib/icons/duotone/components/CodeSquare.svelte";
-  import Reorder from "./lib/icons/duotone/components/Reorder.svelte";
-  import Routing3 from "./lib/icons/duotone/components/Routing3.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
   import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
@@ -35,32 +22,25 @@
   import AppFooterMark from "./lib/components/AppFooterMark.svelte";
   import Users2 from "./lib/icons/duotone/components/Users2.svelte";
   import { tablist } from "./lib/a11y/tablist";
-  import ExecutionPermissionsSection from "./lib/settings/ExecutionPermissionsSection.svelte";
-  import HostBashSection from "./lib/settings/HostBashSection.svelte";
-  import RuntimeEnvSection from "./lib/settings/RuntimeEnvSection.svelte";
-  import SystemSection from "./lib/settings/SystemSection.svelte";
-  import ModelsSection from "./lib/settings/ModelsSection.svelte";
-  import DecisionModelsSection from "./lib/settings/DecisionModelsSection.svelte";
   import AgentSettingsPage from "./lib/settings/AgentSettingsPage.svelte";
   import { agentsStore } from "./lib/stores/agents.svelte";
   import AgentsSection from "./lib/settings/AgentsSection.svelte";
-  import McpSection from "./lib/settings/McpSection.svelte";
-  import OpenConnectorSection from "./lib/settings/OpenConnectorSection.svelte";
-  import SkillsSection from "./lib/settings/SkillsSection.svelte";
-  import MemorySection from "./lib/settings/MemorySection.svelte";
-  import EmbeddingModelsSection from "./lib/settings/EmbeddingModelsSection.svelte";
-  import SessionManagementSection from "./lib/settings/SessionManagementSection.svelte";
   import ChannelsSection from "./lib/settings/ChannelsSection.svelte";
-  import PluginsSection from "./lib/settings/PluginsSection.svelte";
   import ProvidersSection from "./lib/settings/ProvidersSection.svelte";
-  import UsageSection from "./lib/settings/UsageSection.svelte";
-  import RunHistorySection from "./lib/settings/RunHistorySection.svelte";
-  import LogsSection from "./lib/settings/LogsSection.svelte";
-  import TraceSection from "./lib/settings/TraceSection.svelte";
-  import WebSearchSection from "./lib/settings/WebSearchSection.svelte";
-  import ImageSettingsSection from "./lib/settings/ImageSettingsSection.svelte";
-  import VideoGenerateSection from "./lib/settings/VideoGenerateSection.svelte";
-  import TtsGenerateSection from "./lib/settings/TtsGenerateSection.svelte";
+  import ModelsHubSection from "./lib/settings/ModelsHubSection.svelte";
+  import MediaToolsSection from "./lib/settings/MediaToolsSection.svelte";
+  import ExtensionsHubSection from "./lib/settings/ExtensionsHubSection.svelte";
+  import PermissionsHubSection from "./lib/settings/PermissionsHubSection.svelte";
+  import DataHubSection from "./lib/settings/DataHubSection.svelte";
+  import ObservabilityHubSection from "./lib/settings/ObservabilityHubSection.svelte";
+  import SystemHubSection from "./lib/settings/SystemHubSection.svelte";
+  import {
+    SETTINGS_SEARCH_KEYWORDS,
+    resolveSettingsTarget,
+    type SettingsGroupId,
+    type SettingsSection,
+    type SettingsTabMap
+  } from "./lib/settings/settingsNavigation";
   import WindowDragMask from "./lib/WindowDragMask.svelte";
   import { APP_LOGOS, appLogo, appLogoLabel, initializeAppLogo, setAppLogo } from "./lib/stores/appLogo.svelte";
   import AgentStorageMigration from "./lib/components/AgentStorageMigration.svelte";
@@ -150,7 +130,15 @@
     hapticPreference: HapticPreference;
   };
 
-  type SettingsSection = "system" | "general" | "models" | "decisionModels" | "providers" | "agents" | "mcp" | "openConnector" | "skills" | "memory" | "embeddingModels" | "sessionManagement" | "channels" | "plugins" | "webSearch" | "imageGenerate" | "videoGenerate" | "ttsGenerate" | "usage" | "runHistory" | "logs" | "trace" | "executionPermissions" | "hostBash" | "diagnostics" | "runtimeEnv";
+  let activeTabs: SettingsTabMap = {
+    models: "routing",
+    media: "search",
+    extensions: "mcp",
+    permissions: "execution",
+    data: "usage",
+    observability: "history",
+    system: "runtime"
+  };
   let locale: Locale =((stored) => stored ? normalizeLocale(stored) : initialLocale())(localStorage.getItem("molibot-desktop-locale"));
   let text = translator(locale);
   let status: DesktopStatus | null = null;
@@ -586,55 +574,40 @@
 
   const SETTINGS_NAV: { id: SettingsSection; icon: ReiconComponent }[] = [
     { id: "general", icon: Gear },
-    { id: "models", icon: Cpu },
-    { id: "decisionModels", icon: Cpu },
+    { id: "appearance", icon: Palette },
     { id: "providers", icon: Plug },
-    { id: "agents", icon: Cpu },
-    { id: "mcp", icon: PlugCircle },
-    { id: "openConnector", icon: AddCircle },
-    { id: "skills", icon: MagicWand },
-    { id: "memory", icon: Database },
-    { id: "embeddingModels", icon: Box },
-    { id: "sessionManagement", icon: Archive2 },
+    { id: "models", icon: Cpu },
+    { id: "agents", icon: Users2 },
     { id: "channels", icon: Radio },
-    { id: "plugins", icon: PuzzlePiece },
-    { id: "webSearch", icon: Globe },
-    { id: "imageGenerate", icon: Image },
-    { id: "videoGenerate", icon: Film },
-    { id: "ttsGenerate", icon: Soundwave },
-    { id: "usage", icon: Chart },
-    { id: "runHistory", icon: History },
-    { id: "logs", icon: Reorder },
-    { id: "trace", icon: Routing3 },
-    { id: "executionPermissions", icon: ShieldCheck },
-    { id: "hostBash", icon: Verified },
-    { id: "diagnostics", icon: Stethoscope },
-    { id: "system", icon: Gear2 },
-    { id: "runtimeEnv", icon: CodeSquare }
+    { id: "media", icon: Globe },
+    { id: "extensions", icon: PuzzlePiece },
+    { id: "permissions", icon: ShieldCheck },
+    { id: "data", icon: Chart },
+    { id: "observability", icon: History },
+    { id: "system", icon: Gear2 }
   ];
 
   // Groups follow one axis: what the pages in them configure. Every section belongs to
   // exactly one group, and the group answers a single question (see DESIGN.md, settings
   // navigation taxonomy). A guard test keeps the coverage total and exclusive.
-  const SETTINGS_GROUPS: { id: "general" | "models" | "assistant" | "capabilities" | "data" | "permissions" | "system"; sections: SettingsSection[] }[] = [
-    { id: "general", sections: ["general"] },
-    { id: "models", sections: ["models", "providers", "decisionModels"] },
-    { id: "assistant", sections: ["agents", "channels", "skills", "memory", "embeddingModels"] },
-    { id: "capabilities", sections: ["webSearch", "imageGenerate", "videoGenerate", "ttsGenerate", "mcp", "openConnector", "plugins"] },
-    { id: "data", sections: ["sessionManagement", "runHistory", "usage", "trace", "logs"] },
-    { id: "permissions", sections: ["executionPermissions", "hostBash"] },
-    { id: "system", sections: ["system", "runtimeEnv", "diagnostics"] }
+  const SETTINGS_GROUPS: { id: SettingsGroupId; sections: SettingsSection[] }[] = [
+    { id: "general", sections: ["general", "appearance"] },
+    { id: "models", sections: ["providers", "models"] },
+    { id: "assistant", sections: ["agents", "channels"] },
+    { id: "capabilities", sections: ["media", "extensions"] },
+    { id: "system", sections: ["permissions", "data", "observability", "system"] }
   ];
 
   let settingsFilter = "";
   $: localizedSettingsNav = SETTINGS_NAV.map((item) => ({
     ...item,
     label: sectionLabel(item.id, text),
+    keywords: SETTINGS_SEARCH_KEYWORDS[item.id],
     locale
   }));
   $: filteredSettingsNav = localizedSettingsNav.filter((item) => {
     const query = settingsFilter.trim().toLocaleLowerCase(locale);
-    return !query || `${item.label} ${item.id}`.toLocaleLowerCase(locale).includes(query);
+    return !query || `${item.label} ${item.id} ${item.keywords}`.toLocaleLowerCase(locale).includes(query);
   });
   $: localizedSettingsGroups = SETTINGS_GROUPS.map((group) => ({
     ...group,
@@ -642,75 +615,45 @@
     items: group.sections.map((section) => filteredSettingsNav.find((item) => item.id === section)).filter((item): item is (typeof localizedSettingsNav)[number] => Boolean(item))
   })).filter((group) => group.items.length > 0);
 
-  function settingsGroupLabel(group: (typeof SETTINGS_GROUPS)[number]["id"], currentLocale: Locale): string {
+  function settingsGroupLabel(group: SettingsGroupId, currentLocale: Locale): string {
     const zh = currentLocale === "zh-CN";
     if (group === "models") return zh ? "模型" : "Models";
     if (group === "assistant") return zh ? "助手" : "Assistant";
     if (group === "capabilities") return zh ? "能力" : "Capabilities";
-    if (group === "data") return zh ? "数据与历史" : "Data & History";
-    if (group === "permissions") return zh ? "安全与权限" : "Security & Permissions";
-    if (group === "system") return zh ? "系统" : "System";
-    return zh ? "通用" : "General";
+    if (group === "system") return zh ? "安全与系统" : "Security & System";
+    return zh ? "常规" : "General";
   }
 
   function sectionLabel(section: SettingsSection, copy: typeof text): string {
     switch (section) {
-      case "models": return copy.models;
-      case "decisionModels": return copy.decisionModels;
+      case "appearance": return copy.appearance;
       case "providers": return copy.providers;
+      case "models": return copy.models;
       case "agents": return copy.agents;
-      case "mcp": return copy.mcp;
-      case "openConnector": return copy.openConnector;
-      case "skills": return copy.skills;
-      case "memory": return copy.memory;
-      case "embeddingModels": return copy.embeddingModels;
-      case "sessionManagement": return copy.sessionMgmt;
       case "channels": return copy.channels;
-      case "plugins": return copy.plugins;
-      case "webSearch": return copy.webSearch;
-      case "imageGenerate": return copy.imageGenerate;
-      case "videoGenerate": return copy.videoGenerate;
-      case "ttsGenerate": return copy.ttsGenerate;
-      case "usage": return copy.usage;
-      case "runHistory": return copy.runHistory;
-      case "logs": return copy.logs;
-      case "trace": return copy.trace;
-      case "executionPermissions": return copy.executionPermissions;
-      case "hostBash": return copy.hostBash;
-      case "diagnostics": return copy.diagnostics;
+      case "media": return copy.mediaTools;
+      case "extensions": return copy.extensions;
+      case "permissions": return copy.permissionsHub;
+      case "data": return copy.dataHub;
+      case "observability": return copy.observabilityHub;
       case "system": return copy.systemSettings;
-      case "runtimeEnv": return copy.runtimeEnv;
       default: return copy.general;
     }
   }
 
   function sectionDescription(section: SettingsSection, copy: typeof text): string {
     switch (section) {
-      case "models": return copy.modelsHint;
-      case "decisionModels": return copy.decisionModelsHint;
+      case "appearance": return copy.appearanceHint;
       case "providers": return copy.providersHint;
+      case "models": return copy.modelsHint;
       case "agents": return copy.agentsHint;
-      case "mcp": return copy.mcpHint;
-      case "openConnector": return copy.openConnectorHint;
-      case "skills": return copy.skillsHint;
-      case "memory": return copy.memoryHint;
-      case "embeddingModels": return copy.embeddingModelsHint;
-      case "sessionManagement": return copy.sessionMgmtHint;
       case "channels": return copy.channelsHint;
-      case "plugins": return copy.pluginsHint;
-      case "webSearch": return copy.webSearchHint;
-      case "imageGenerate": return copy.imageGenerateHint;
-      case "videoGenerate": return copy.videoGenerateHint;
-      case "ttsGenerate": return copy.ttsGenerateHint;
-      case "usage": return copy.usageHint;
-      case "runHistory": return copy.runHistoryHint;
-      case "logs": return copy.logsHint;
-      case "trace": return copy.traceHint;
-      case "executionPermissions": return copy.executionPermissionsHint;
-      case "hostBash": return copy.hostBashHint;
-      case "diagnostics": return copy.diagnosticsHint;
+      case "media": return copy.mediaToolsHint;
+      case "extensions": return copy.extensionsHint;
+      case "permissions": return copy.permissionsHubHint;
+      case "data": return copy.dataHubHint;
+      case "observability": return copy.observabilityHubHint;
       case "system": return copy.systemSettingsHint;
-      case "runtimeEnv": return copy.runtimeEnvHint;
       default: return copy.generalHint;
     }
   }
@@ -1058,8 +1001,27 @@
     void setLoginStart(!status.launchAtLogin).catch(() => {});
   }
 
+  function applySettingsNavigation(rawSection?: string, requestedTab?: string): void {
+    const target = resolveSettingsTarget(rawSection, requestedTab);
+    if (target.kind === "workspace") {
+      settingsOpen = false;
+      settingsClosing = false;
+      chatView?.openWorkspace(target.pane);
+      return;
+    }
+    selectSettingsSection(target.section);
+    if (target.tab && target.section in activeTabs) {
+      activeTabs = { ...activeTabs, [target.section]: target.tab };
+    }
+    settingsClosing = false;
+    settingsOpen = true;
+  }
+
   function openSettings(section?: string): void {
-    if (section) activeSection = section as SettingsSection;
+    if (section) {
+      applySettingsNavigation(section);
+      return;
+    }
     settingsClosing = false;
     settingsOpen = true;
   }
@@ -1142,11 +1104,9 @@
       if (status?.service.endpoint) void loadReadiness(status.service.endpoint);
     };
     const onNavigateSettings = (event: Event) => {
-      const custom = event as CustomEvent<{ section?: SettingsSection }>;
+      const custom = event as CustomEvent<{ section?: string; tab?: string }>;
       if (custom.detail?.section) {
-        selectSettingsSection(custom.detail.section);
-        settingsClosing = false;
-        settingsOpen = true;
+        applySettingsNavigation(custom.detail.section, custom.detail.tab);
       }
     };
     window.addEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
@@ -1276,7 +1236,7 @@
       {:else}
       {#key activeSection}
         <div class="settings-motion-stage" data-motion-surface="settings">
-      <PageHeader title={sectionLabel(activeSection, text)} description={sectionDescription(activeSection, text)} dataPage={activeSection === "memory"} scrolled={settingsScrolled} />
+      <PageHeader title={sectionLabel(activeSection, text)} description={sectionDescription(activeSection, text)} dataPage={false} scrolled={settingsScrolled} />
 
       <div class="settings-scroll" data-section={activeSection} onscroll={(event) => (settingsScrolled = event.currentTarget.scrollTop > 2)}>
 
@@ -1322,6 +1282,48 @@
           </SettingRow>
         </SettingGroup>
 
+        <SettingGroup title={text.softwareUpdate} description={text.softwareUpdateHint}>
+          <SettingRow
+            title={text.softwareUpdate}
+            description={updaterStore.available
+              ? `${text.updateAvailable}: v${updaterStore.newVersion}`
+              : updaterStore.readyToRestart
+                ? `${text.updateReady}: v${updaterStore.newVersion}`
+                : `${text.currentVersion}: v${appVersion ?? updaterStore.currentVersion ?? "..."}`}
+          >
+            {#if updaterStore.readyToRestart}
+              <button
+                class="primary-button"
+                type="button"
+                onclick={relaunchApp}
+              >
+                {text.restartToUpdate}
+              </button>
+            {:else if updaterStore.downloading}
+              <button class="secondary-button" type="button" disabled>
+                {updaterStore.downloadProgress}%
+              </button>
+            {:else if updaterStore.available}
+              <button
+                class="primary-button"
+                type="button"
+                onclick={downloadAndInstallUpdate}
+              >
+                {text.downloadAndInstall}
+              </button>
+            {:else}
+              <button
+                class="secondary-button"
+                type="button"
+                disabled={updaterStore.checking}
+                onclick={() => checkForUpdates(true)}
+              >
+                {updaterStore.checking ? text.checkingUpdates : text.checkUpdates}
+              </button>
+            {/if}
+          </SettingRow>
+        </SettingGroup>
+      {:else if activeSection === "appearance"}
         <SettingGroup title={text.theme} contentClass="appearance-card">
           <div class="appearance-block">
             <p class="appearance-label">{text.appearanceMode}</p>
@@ -1479,144 +1481,42 @@
             </div>
           </div>
         </SettingGroup>
-
-        <SettingGroup title={text.softwareUpdate} description={text.softwareUpdateHint}>
-          <SettingRow
-            title={text.softwareUpdate}
-            description={updaterStore.available
-              ? `${text.updateAvailable}: v${updaterStore.newVersion}`
-              : updaterStore.readyToRestart
-                ? `${text.updateReady}: v${updaterStore.newVersion}`
-                : `${text.currentVersion}: v${appVersion ?? updaterStore.currentVersion ?? "..."}`}
-          >
-            {#if updaterStore.readyToRestart}
-              <button
-                class="primary-button"
-                type="button"
-                onclick={relaunchApp}
-              >
-                {text.restartToUpdate}
-              </button>
-            {:else if updaterStore.downloading}
-              <button class="secondary-button" type="button" disabled>
-                {updaterStore.downloadProgress}%
-              </button>
-            {:else if updaterStore.available}
-              <button
-                class="primary-button"
-                type="button"
-                onclick={downloadAndInstallUpdate}
-              >
-                {text.downloadAndInstall}
-              </button>
-            {:else}
-              <button
-                class="secondary-button"
-                type="button"
-                disabled={updaterStore.checking}
-                onclick={() => checkForUpdates(true)}
-              >
-                {updaterStore.checking ? text.checkingUpdates : text.checkUpdates}
-              </button>
-            {/if}
-          </SettingRow>
-        </SettingGroup>
-
-        <SettingGroup title={text.service}>
-          <SettingRow title={text.service} description={serviceEndpointText}>
-            <StatusBadge label={ownershipText} state={status?.service.state ?? "disconnected"} />
-          </SettingRow>
-          <SettingRow title={text.servicePort} description={text.servicePortDescription}>
-            <input class="row-input" type="number" min="1024" max="65535" step="1" autocomplete="off" aria-label={text.servicePort} bind:value={servicePort} disabled={!serviceReady || servicePortBusy} />
-          </SettingRow>
-          <SettingRow title={text.restartService} description={text.restartServiceDescription}>
-            <button class="secondary-button" type="button" onclick={restartManagedService} disabled={!serviceReady || status?.service.ownership !== "managed" || servicePortBusy}>
-              {servicePortBusy ? text.restartingService : text.saveAndRestart}
-            </button>
-          </SettingRow>
-        </SettingGroup>
-
-        {#if serviceReady && readiness}
-          <SettingGroup title={text.readiness}>
-            <SettingRow title={text.readinessModel} description={readiness.hasModel ? "" : text.readinessModelMissingHint}>
-              <StatusBadge label={readiness.hasModel ? (readiness.modelLabel ? humanizeModelOption(readiness.modelLabel, readiness.modelLabel).label : text.readinessReady) : text.readinessMissing} state={readiness.hasModel ? "ready" : "error"} />
-            </SettingRow>
-            <SettingRow title={text.readinessProfile} description={readiness.hasProfile ? "" : text.readinessProfileMissingHint}>
-              <StatusBadge label={readiness.hasProfile ? `${readiness.profileCount} ${text.profilesUnit}`.trim() : text.readinessMissing} state={readiness.hasProfile ? "ready" : "error"} />
-            </SettingRow>
-          </SettingGroup>
-        {/if}
-      {:else if activeSection === "models"}
-        <ModelsSection />
-      {:else if activeSection === "decisionModels"}
-        <DecisionModelsSection />
       {:else if activeSection === "providers"}
         <ProvidersSection />
-      {:else if activeSection === "skills"}
-        <SkillsSection />
+      {:else if activeSection === "models"}
+        <ModelsHubSection bind:activeTab={activeTabs.models} />
       {:else if activeSection === "agents"}
         <AgentsSection />
       {:else if activeSection === "channels"}
         <ChannelsSection />
-      {:else if activeSection === "mcp"}
-        <McpSection />
-      {:else if activeSection === "plugins"}
-        <PluginsSection />
-      {:else if activeSection === "openConnector"}
-        <OpenConnectorSection />
-      {:else if activeSection === "memory"}
-        <MemorySection />
-      {:else if activeSection === "embeddingModels"}
-        <EmbeddingModelsSection />
-      {:else if activeSection === "sessionManagement"}
-        <SessionManagementSection />
-      {:else if activeSection === "logs"}
-        <LogsSection />
-      {:else if activeSection === "trace"}
-        <TraceSection />
-      {:else if activeSection === "usage"}
-        <UsageSection />
-      {:else if activeSection === "runHistory"}
-        <RunHistorySection />
-      {:else if activeSection === "webSearch"}
-        <WebSearchSection />
-      {:else if activeSection === "imageGenerate"}
-        <ImageSettingsSection />
-      {:else if activeSection === "videoGenerate"}
-        <VideoGenerateSection />
-      {:else if activeSection === "ttsGenerate"}
-        <TtsGenerateSection />
-      {:else if activeSection === "executionPermissions"}
-        <ExecutionPermissionsSection />
-      {:else if activeSection === "hostBash"}
-        <HostBashSection />
-      {:else if activeSection === "system"}
-        <SystemSection />
-      {:else if activeSection === "runtimeEnv"}
-        <RuntimeEnvSection />
+      {:else if activeSection === "media"}
+        <MediaToolsSection bind:activeTab={activeTabs.media} />
+      {:else if activeSection === "extensions"}
+        <ExtensionsHubSection bind:activeTab={activeTabs.extensions} />
+      {:else if activeSection === "permissions"}
+        <PermissionsHubSection bind:activeTab={activeTabs.permissions} />
+      {:else if activeSection === "data"}
+        <DataHubSection bind:activeTab={activeTabs.data} />
+      {:else if activeSection === "observability"}
+        <ObservabilityHubSection bind:activeTab={activeTabs.observability} />
       {:else}
-        <SettingGroup title={text.diagnostics} description={text.diagnosticsHint}>
-          <SettingRow title={text.diagAppVersion}>
-            <span class="diag-value">{appVersion ?? text.unknownValue}</span>
-          </SettingRow>
-          <SettingRow title={text.diagServiceVersion}>
-            <span class="diag-value">{status?.service.version ?? text.unknownValue}</span>
-          </SettingRow>
-          <SettingRow title={text.diagOwnership}>
-            <span class="diag-value">{ownershipText}</span>
-          </SettingRow>
-          <SettingRow title={text.diagEndpoint}>
-            <span class="diag-value">{status?.service.endpoint ?? text.unavailable}</span>
-          </SettingRow>
-          <SettingRow title={text.diagState}>
-            <StatusBadge label={serviceStateLabel(status?.service.state, text)} state={status?.service.state ?? "disconnected"} />
-          </SettingRow>
-          <SettingRow title={text.copyDiagnostics} description={diagnosticsCopied ? text.copied : ""}>
-            <button class="secondary-button" class:motion-success={diagnosticsCopied} type="button" onclick={copyDiagnostics}>
-              {diagnosticsCopied ? text.copied : text.copyDiagnostics}
-            </button>
-          </SettingRow>
-        </SettingGroup>
+        <SystemHubSection
+          bind:activeTab={activeTabs.system}
+          {appVersion}
+          serviceVersion={status?.service.version ?? null}
+          serviceState={status?.service.state ?? "disconnected"}
+          serviceStateText={serviceStateLabel(status?.service.state, text)}
+          ownership={status?.service.ownership ?? null}
+          {ownershipText}
+          serviceEndpoint={status?.service.endpoint ?? null}
+          {serviceEndpointText}
+          {serviceReady}
+          bind:servicePort
+          {servicePortBusy}
+          {diagnosticsCopied}
+          onRestartService={restartManagedService}
+          onCopyDiagnostics={copyDiagnostics}
+        />
       {/if}
 
       {#if error || session.error}<p class="error-message" role="alert">{error || session.error}</p>{/if}

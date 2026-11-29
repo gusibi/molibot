@@ -23,7 +23,13 @@ export function activityPresentation(activities: DesktopConversationActivity[], 
   const label = current?.label?.trim();
   const detail = label && label !== tool && !label.startsWith("Tool started:") && current?.kind === "tool" ? label : "";
   const starts = activities.flatMap(activity => activity.startedAt ? [Date.parse(activity.startedAt)] : []).filter(Number.isFinite);
-  return { status, detail, startedAt: starts.length ? Math.min(...starts) : undefined };
+  return {
+    status,
+    detail,
+    startedAt: starts.length ? Math.min(...starts) : undefined,
+    /** A model connection recovery is the one live state the transcript entry must name itself. */
+    retrying: current?.kind === "retry" || tool === "retry"
+  };
 }
 
 /** A short live status; the process disclosure owns all model-authored text. */

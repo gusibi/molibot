@@ -209,7 +209,16 @@ export abstract class BaseChannelRuntime {
 
   abortProjectTaskRun(runId: string): { aborted: boolean } {
     const target = this.projectTaskRuns.get(String(runId ?? "").trim());
-    return { aborted: target ? target.pool.abort(target.chatId, target.sessionId) : false };
+    const runner = target?.pool.get(target.chatId, target.sessionId);
+    if (!runner?.ownsActiveRun(runId)) return { aborted: false };
+    runner.abort("scheduled_task_timeout");
+    return { aborted: true };
+  }
+
+  steerProjectTaskRun(runId: string, text: string): boolean {
+    const target = this.projectTaskRuns.get(String(runId ?? "").trim());
+    const runner = target?.pool.get(target.chatId, target.sessionId);
+    return runner?.ownsActiveRun(runId) ? runner.steer(text) : false;
   }
 
   protected markInboundMessageSeen(chatId: string, rawMessageId: string): boolean {
@@ -346,6 +355,17 @@ export abstract class BaseChannelRuntime {
     }
 
     return { aborted: false };
+  }
+
+  public controlScheduledRun(
+    runId: string,
+    control: { text: string } | { abort: true }
+  ): boolean {
+    const runner = this.runners.findActiveRun(runId);
+    if (!runner) return false;
+    if ("text" in control) return runner.steer(control.text);
+    runner.abort("scheduled_task_timeout");
+    return true;
   }
 
   public snapshotRuns(): Array<{ chatId: string; sessionId: string }> {

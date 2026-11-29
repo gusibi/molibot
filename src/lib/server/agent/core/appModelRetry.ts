@@ -14,7 +14,7 @@ interface AppModelRetryOptions extends ModelRetryOptions {
 }
 
 function retryable(error: string): boolean {
-  if (/\b(?:400|401|402|403|404|422)\b|model_not_found|unauthori[sz]ed|insufficient|quota exceeded|billing|usage limit|available balance|abort|cancel/i.test(error)) return false;
+  if (/\b(?:400|401|402|403|404|413|422)\b|request entity too large|model_not_found|unknown provider for model|api_key_expired|auth_unavailable|unauthori[sz]ed|insufficient|quota exceeded|billing|usage limit|available balance|abort|cancel/i.test(error)) return false;
   return isRetryableModelError(error) || /terminated|econnrefused|enetunreach|ehostunreach|etimedout|eai_again|enotfound/i.test(error);
 }
 

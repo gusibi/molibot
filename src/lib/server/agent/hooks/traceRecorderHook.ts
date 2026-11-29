@@ -333,7 +333,7 @@ export class TraceRecorderHook implements RuntimeHook {
     payload: Record<string, unknown>,
     status: TraceFactRecord["status"]
   ): void {
-    this.recordGenericFact(event, { ...payload, agentId: event.context.agentId }, "run", event.context.runId, event.context.sessionId, status, {
+    this.recordGenericFact(event, { ...payload, agentId: event.context.agentId, ...(event.context.projectId ? { projectId: event.context.projectId } : {}) }, "run", event.context.runId, event.context.sessionId, status, {
       startedAt: status === "started" ? event.timestamp : this.runStates.get(event.context.runId)?.startedAt,
       finishedAt: status === "started" ? undefined : event.timestamp,
       durationMs: numberField(payload, "durationMs")
@@ -449,7 +449,7 @@ export class TraceRecorderHook implements RuntimeHook {
       durationMs: timing.durationMs ?? durationMs(startedAt, finishedAt),
       errorPreview: status === "error" ? stringField(payload, "errorMessage") ?? stringField(payload, "message") : undefined,
       resultPreview: stringField(payload, "resultPreview") ?? stringField(payload, "message"),
-      payload: sanitizePayload({ ...payload, agentId: event.context.agentId }),
+      payload: sanitizePayload({ ...payload, agentId: event.context.agentId, ...(event.context.projectId ? { projectId: event.context.projectId } : {}) }),
       createdAt: startedAt ?? event.timestamp,
       updatedAt: event.timestamp
     });
@@ -493,7 +493,7 @@ export class TraceRecorderHook implements RuntimeHook {
       errorPreview: status === "error" ? stringField(payload, "resultPreview") : undefined,
       argsPreview: stringField(payload, "argsPreview"),
       resultPreview: stringField(payload, "resultPreview"),
-      payload: sanitizePayload({ ...payload, agentId: event.context.agentId }),
+      payload: sanitizePayload({ ...payload, agentId: event.context.agentId, ...(event.context.projectId ? { projectId: event.context.projectId } : {}) }),
       createdAt: startedAt ?? event.timestamp,
       updatedAt: event.timestamp
     });
@@ -544,7 +544,7 @@ export class TraceRecorderHook implements RuntimeHook {
       cacheReadTokens: tokens.cacheReadTokens,
       cacheWriteTokens: tokens.cacheWriteTokens,
       totalTokens: tokens.totalTokens,
-      payload: sanitizePayload({ ...payload, agentId: event.context.agentId, estimatedCostUsd: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined }),
+      payload: sanitizePayload({ ...payload, agentId: event.context.agentId, ...(event.context.projectId ? { projectId: event.context.projectId } : {}), estimatedCostUsd: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined }),
       createdAt: startedAt ?? event.timestamp,
       updatedAt: event.timestamp
     });

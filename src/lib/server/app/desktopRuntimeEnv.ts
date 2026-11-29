@@ -177,7 +177,8 @@ export function buildDesktopRuntimeDependency(
  */
 export function buildDesktopRuntimeEnvSummary(
   specs: readonly RuntimeDependencySpec[],
-  detections: readonly RuntimeDependencyDetection[]
+  detections: readonly RuntimeDependencyDetection[],
+  bodySizeLimit?: string
 ): DesktopRuntimeEnvSummary {
   const byId = new Map(detections.map((d) => [d.id, d]));
   const dependencies = specs.map((spec) =>
@@ -185,8 +186,20 @@ export function buildDesktopRuntimeEnvSummary(
   );
   const installed = dependencies.filter((d) => d.status === "installed").length;
   const missing = dependencies.filter((d) => d.status === "missing").length;
+  const requestBodyLimitBytes = parseRequestBodyLimit(bodySizeLimit);
   return {
     dependencies,
-    counts: { total: dependencies.length, installed, missing }
+    counts: { total: dependencies.length, installed, missing },
+    ...(requestBodyLimitBytes === undefined ? {} : { requestBodyLimitBytes })
   };
+}
+
+function parseRequestBodyLimit(value?: string): number | null | undefined {
+  if (!value?.trim()) return undefined;
+  // Match adapter-node's BODY_SIZE_LIMIT units and Infinity notation.
+  const multipliers: Record<string, number> = { K: 1024, M: 1024 ** 2, G: 1024 ** 3 };
+  const multiplier = multipliers[value.slice(-1).toUpperCase()];
+  const bytes = multiplier ? Number(value.slice(0, -1)) * multiplier : Number(value);
+  if (Number.isNaN(bytes) || bytes < 0) return undefined;
+  return Number.isFinite(bytes) ? bytes : null;
 }

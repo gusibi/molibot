@@ -15,6 +15,8 @@ import {
   DesktopChatRejectedError
 } from "../api";
 import { runDesktopConversationTurn } from "./conversationTurn";
+import { inferAttachmentKind } from "./composerAttachments";
+import type { TranscriptAttachment } from "./transcript";
 import { isAbortCause } from "./turnAbort";
 import type {
   DesktopApprovalDecision,
@@ -23,11 +25,13 @@ import type {
   DesktopConversationMessage,
   DesktopConversationPlan,
   DesktopConversationStep,
+  DesktopMessageAttachment,
   DesktopThinkingSelection
 } from "@molibot/desktop-contract";
 
-/** A transcript message plus the optional collapsed reasoning trace. */
-export type UiMessage = DesktopConversationMessage & { thinking?: string };
+export type UiMessage = DesktopConversationMessage & {
+  attachments?: Array<DesktopMessageAttachment & Pick<TranscriptAttachment, "previewFile">>;
+};
 
 /**
  * How long Stop waits for the server's stop endpoint before detaching the
@@ -91,8 +95,8 @@ export interface ConversationHost {
   /** Guard for readiness (e.g. a configured model); a turn is skipped when false. */
   canSend?(): boolean;
   labels(): ConversationLabels;
-  /** Optimistically append the outgoing user message to the host transcript. */
-  appendUserMessage(content: string, files: File[]): void;
+  /** Optimistically append the outgoing user message and optionally return its rollback. */
+  appendUserMessage(content: string, files: File[]): void | (() => void);
   /** Re-fetch the session transcript into the host after a turn settles. */
   reload(sessionId: string): Promise<void>;
   /** Refresh the session list (titles/order) after a turn. */
@@ -377,6 +381,7 @@ export class ConversationController {
   async send({ message, files = [], sessionId: sessionIdOverride, resumePlanId }: { message: string; files?: File[]; sessionId?: string; resumePlanId?: string }): Promise<void> {
     const content = message.trim();
     const hasFiles = files.length > 0;
+    const hasImages = files.some((file) => inferAttachmentKind(file) === "image");
     const endpoint = this.host.endpoint();
     const sessionId = sessionIdOverride ?? this.host.sessionId();
     // None of these guards may swallow the message: the composer is cleared by
@@ -424,7 +429,7 @@ export class ConversationController {
     this.nextLiveStep = 0;
     this.pendingApprovals = [];
     this.host.clearComposer?.();
-    if (!resumePlanId) this.host.appendUserMessage(content, files);
+    const rollbackUserMessage = resumePlanId ? undefined : this.host.appendUserMessage(content, files);
     this.host.afterMutate?.();
 
     const abort = new AbortController();
@@ -444,7 +449,7 @@ export class ConversationController {
         signal: abort.signal
         ,resumePlanId
       }, {
-        onUploadComplete: hasFiles ? () => (this.activity = labels.recognizingImage) : undefined,
+        onUploadComplete: hasFiles ? () => (this.activity = hasImages ? labels.recognizingImage : labels.working) : undefined,
         onToken: (delta) => {
           this.activity = "";
           this.bufferLiveText("text", delta);
@@ -501,6 +506,7 @@ export class ConversationController {
       // so the intent flag — not the error shape — decides whether to alarm.
       // Without a response, submission is ambiguous; reject so the caller restores the input instead of silently losing it.
       if ((cause instanceof DesktopChatRejectedError || cause instanceof DesktopStreamInterruptedError && !cause.accepted) && !this.stopRequested && !abort.signal.aborted) {
+        if (cause instanceof DesktopChatRejectedError) rollbackUserMessage?.();
         if (cause instanceof DesktopStreamInterruptedError) cause.message = labels.submissionUnconfirmed ?? cause.message;
         this.host.setError(cause.message);
         throw cause;

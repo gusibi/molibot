@@ -134,8 +134,6 @@
   --chrome-footbar-bg: var(--footbar-bg);
   --chrome-popover-bg: var(--card-bg);
   --chrome-border: var(--separator);
-  /* Backdrop behind the Agent City canvas. Must match DAY_SKY / NIGHT_SKY in
-     agentCityScene.ts, or the shell edges show a seam against the render. */
   --agent-city-sky: var(--header-bg);
 
   /* WKWebView composites this translucent sheet against the native sidebar
@@ -162,19 +160,8 @@
   --rounded-lg: var(--radius-panel);
   --rounded-full: var(--radius-full);
   --toolbar-height: 52px;
-  /* The chat toolbar floats over the transcript, so its height is a budget the
-     transcript has to reserve rather than a strip it sits below. Declared once
-     because three rules read it: the toolbar's own height, the transcript's
-     top padding, and the empty states that are not inside the scroller. */
-  --chat-header-h: 42px;
-  /* Height of the floating composer, measured on the live element by
-     ChatInputArea (which owns the footer) and written back as an inline custom
-     property on the host column. It is a *measurement*, not a design value: the
-     composer grows with every line of input, queue chip and attachment, so
-     anything that has to stay clear of it (the transcript's bottom padding, the
-     dock, the navigator) reads this instead of guessing. Defaults to 0 for
-     hosts that render a composer in the flow, or none at all. */
-  --composer-h: 0px;
+  /* `--chat-header-h` (the chat band that holds the card's identity row) is
+     derived in `.chat-layout`, the only place that reads it. */
   /* The transcript column never yields below this: the composer's tool row and
      the header's title/actions stop fitting under it, so the file panel and the
      sidebar give up their width first (and the panel becomes an overlay drawer
@@ -276,21 +263,26 @@
   --md-lh-h4: 23px;
   --md-fs-h5: 15px;
   --md-lh-h5: 22px;
-  --md-fs-code: 14px;
-  --md-lh-code: 22px;
+  /* Code reads one step below prose: a block whose mono glyphs are as large as
+     the paragraph around it turns into a wall of text, while 13/21 keeps the
+     indentation legible without competing with the answer itself. */
+  --md-fs-code: 13px;
+  --md-lh-code: 21px;
   --md-fs-table: 14px;
   --md-lh-table: 22px;
   --md-fs-caption: 12px;
   --md-lh-caption: 18px;
-  /* A heading opens a group above it: the gap equals its own font size, and
-     the line that follows stays 8px away. Peers share one 8px gap. */
-  --md-gap-block: 8px;
-  --md-gap-heading: 8px;
-  --md-gap-rule: 16px;
-  --md-gap-tight: 4px;
-  --md-pad-block: 12px 14px;
-  --md-radius: 4px;
-  --md-radius-panel: 6px;
+  /* A document breathes between blocks and opens a larger gap above a heading:
+     peers share 14px, the line after a heading stays 10px away, and each heading
+     pushes its own section down by ~1.4 heading-heights. The earlier 8px grid
+     made a long answer read as one dense slab rather than sections. */
+  --md-gap-block: 14px;
+  --md-gap-heading: 10px;
+  --md-gap-rule: 22px;
+  --md-gap-tight: 6px;
+  --md-pad-block: 14px 16px;
+  --md-radius: 6px;
+  --md-radius-panel: 10px;
   --md-border: var(--separator);
   --md-border-strong: color-mix(in srgb, var(--separator) 60%, var(--label-tertiary));
   --md-surface: color-mix(in srgb, var(--fill) 55%, var(--card-bg));
@@ -401,20 +393,20 @@
   --code-bg: #171717;
   --code-text: #ededed;
 
-  /* Shared GitHub/Primer syntax palette. Chat Markdown and the Artifact
+  /* Shared Atom One Light syntax palette. Chat Markdown and the Artifact
      Inspector must read from this one source so theme changes cannot drift. */
-  --syntax-code-bg: #ffffff;
-  --syntax-code-gutter: #f6f8fa;
-  --syntax-code-border: #d1d9e0;
-  --syntax-code-fg: #1f2328;
-  --syntax-code-keyword: #cf222e;
-  --syntax-code-string: #0a3069;
-  --syntax-code-title: #8250df;
-  --syntax-code-number: #0550ae;
-  --syntax-code-comment: #6e7781;
-  --syntax-code-variable: #953800;
-  --syntax-code-attr: #116329;
-  --syntax-code-built-in: #6639ba;
+  --syntax-code-bg: #f5f5f7;
+  --syntax-code-gutter: #eceef1;
+  --syntax-code-border: rgb(0 0 0 / 6%);
+  --syntax-code-fg: #383a42;
+  --syntax-code-keyword: #a626a4;
+  --syntax-code-string: #407d3f;
+  --syntax-code-title: #3b6ea5;
+  --syntax-code-number: #986801;
+  --syntax-code-comment: #767a84;
+  --syntax-code-variable: #c94035;
+  --syntax-code-attr: #a65e00;
+  --syntax-code-built-in: #2a7b88;
 
   /* Git diff palette — GitHub (Primer) values, used ONLY by .project-diff-preview.
      macOS system green/red mixed down to 14% produced muddy tints that matched
@@ -676,9 +668,9 @@ a:focus-visible {
   height: 100%;
 }
 
-/* The window is a header band plus one body row. The header spans every column
-   so the native controls, the window-level entries and the current page's title
-   all live in one row; the sidebar and the content container sit below it. */
+/* The window is one content surface plus the sidebar column. The content card
+   spans both rows (the whole right side, top to bottom) and owns its own head;
+   the first row is only the traffic-light/control band over the sidebar. */
 .chat-layout {
   grid-template-columns: minmax(var(--sidebar-min-w), var(--sidebar-w, var(--sidebar-nav-w))) minmax(0, 1fr);
   grid-template-rows: var(--chat-header-h) minmax(0, 1fr);
@@ -693,6 +685,35 @@ a:focus-visible {
 .chat-layout {
   font-size: var(--fs-label);
   line-height: var(--lh-label);
+  /* The card keeps this inset from the window's top, right and bottom edges. */
+  --workspace-inset: 8px;
+  /* The card's identity row, and the window band that must hold it: row 1 of the
+     layout is exactly "card inset + identity row", so the control cluster can be
+     centred in that row and land on the identity line rather than in a band of
+     its own. `--chat-header-h` also sets where the narrow drawer and its scrim
+     start, which is the identity row's bottom edge. */
+  --session-head-h: 52px;
+  --chat-header-h: calc(var(--workspace-inset) + var(--session-head-h));
+  /* Space the card's identity row leaves for the window controls. They sit over
+     the sidebar when it is expanded, so the row starts at its own padding; when
+     the sidebar is collapsed (or hidden in a narrow window) the control cluster
+     shares the row and the identity row starts after it: traffic-light
+     reservation 84px + three 28px buttons and their gaps (88px) + 8px. */
+  --session-head-lead: 16px;
+}
+
+.chat-layout.sidebar-collapsed {
+  --session-head-lead: 132px;
+  background: var(--header-bg);
+}
+
+.chat-layout.sidebar-collapsed > .window-material,
+.chat-layout.sidebar-collapsed::after {
+  display: none;
+}
+
+.chat-layout.home-narrow {
+  --session-head-lead: 180px;
 }
 
 /* `minmax(min, fixed)` shrinks a track back to its floor when the window cannot
@@ -783,8 +804,12 @@ a:focus-visible {
   z-index: 1;
   min-width: 0;
   min-height: 0;
-  grid-row: 2;
-  margin: 0 8px 8px 0;
+  /* The content surface runs the full height of the window: it swallows the old
+     header band, so the pane's identity row lives inside the card. Only the
+     top/right/bottom insets remain, and the left edge stays flush with the
+     sidebar. */
+  grid-row: 1 / 3;
+  margin: var(--workspace-inset) var(--workspace-inset) var(--workspace-inset) 0;
   overflow: hidden;
   border-radius: var(--rounded-md);
   background: var(--header-bg);
@@ -792,24 +817,23 @@ a:focus-visible {
   flex-direction: column;
 }
 
+/* Collapsed and narrow layouts put the window controls on the card's own row
+   (the identity row reserves their width), so the geometry stays identical. */
+
 .workspace-main {
   grid-column: 2;
 }
 
-.workspace-main>*,
+.workspace-main>*:not(.chat-session-head),
 .workspace-inspector>* {
   flex: 1;
   min-height: 0;
 }
 
-/* The Inspector is a full-height independent column: its header sits in the
-   window header row (transparent, over the shared material) and its body joins
-   the chat content below. It paints above the window drag mask so its header
-   buttons stay clickable; the surface itself is painted by the panel's body
-   layer so the header strip reads as background. */
+/* The Inspector is an independent column that shares the card's top edge, so
+   both panes read as one surface split by a seam. */
 .workspace-inspector {
   grid-column: 3;
-  grid-row: 1 / 3;
   z-index: 31;
   background: transparent;
 }
@@ -829,7 +853,7 @@ a:focus-visible {
 
 .workspace-inspector.is-maximized .file-panel::after {
   border-radius: 0;
-  inset: var(--chat-header-h) 0 0 0;
+  inset: 0;
 }
 
 .workspace-inspector.is-maximized .file-panel-head::before,
@@ -854,9 +878,9 @@ a:focus-visible {
    would double or seam). It sits above the sidebar and below the content. */
 .chat-layout::after {
   content: "";
-  grid-row: 2;
+  grid-row: 1 / 3;
   grid-column: 2 / -1;
-  margin: 0 8px 8px 0;
+  margin: var(--workspace-inset) var(--workspace-inset) var(--workspace-inset) 0;
   border-radius: var(--rounded-md);
   box-shadow: var(--content-shadow);
   pointer-events: none;
@@ -865,8 +889,8 @@ a:focus-visible {
 
 .chat-layout>.sidebar-resizer,
 .chat-layout>.files-resizer {
-  top: var(--chat-header-h);
-  bottom: 8px;
+  top: var(--workspace-inset);
+  bottom: var(--workspace-inset);
 }
 
 /* The title-bar control cluster is the first group inside the single window
@@ -882,6 +906,9 @@ a:focus-visible {
   flex: 0 0 auto;
   gap: 2px;
   padding-left: 84px;
+  /* The header's content box is exactly the card's identity row (see
+     `--chat-header-h`), so centring the buttons in it puts them on the same line
+     as the card's avatar and title instead of in a band of their own. */
   pointer-events: none;
 }
 
@@ -1040,7 +1067,10 @@ a:focus-visible {
 }
 
 .chat-layout>.window-drag-mask {
-  height: 42px;
+  /* The band is exactly the card's identity row plus its top inset; the sidebar
+     starts below it, so the mask covers the whole band without eating the
+     sidebar's first row. */
+  height: var(--chat-header-h);
   pointer-events: auto;
 }
 
@@ -1859,14 +1889,12 @@ textarea:disabled {
   box-sizing: border-box;
 }
 
-/* The one global window header. It is the top grid row, spanning every column,
-   above the sidebar and the content container. It stays transparent so the
-   shared window material shows through — top and left read as one frame — and
-   it carries no blur or edge of its own (a second material would double the
-   frost and leave a seam). Native traffic lights keep a fixed left
-   reservation; the window-level cluster follows; then the current page's title
-   and its actions. Pages publish those through `ChatHeader`; the content
-   container below never repeats a title bar. */
+/* The navigation band. It covers the sidebar column and carries no painting of
+   its own — the window material shows through, so the top-left reads as one frame
+   with the sidebar. Its content box is exactly the card's identity row (the card
+   starts one `--workspace-inset` lower), which is what keeps the buttons and the
+   card's head on one line. The pane's title and actions live inside the content
+   card (`ChatSessionHead`), not in this band. */
 .chat-header {
   display: grid;
   grid-template-columns: subgrid;
@@ -1874,10 +1902,10 @@ textarea:disabled {
   gap: 0;
   box-sizing: border-box;
   grid-row: 1;
-  grid-column: 1 / 3;
+  grid-column: 1;
   height: var(--chat-header-h);
   min-height: var(--chat-header-h);
-  padding: 0 8px 0 0;
+  padding: var(--workspace-inset) 8px 0 0;
   border-bottom: 0;
   position: relative;
   z-index: 31;
@@ -1885,40 +1913,18 @@ textarea:disabled {
   background: transparent;
 }
 
-/* The header mirrors the window's columns: the control cluster sits over the
-   sidebar and the page's title/actions start at the chat column's left edge, so
-   the title lines up with the content below it. */
-.window-header-page {
-  position: relative;
-  grid-column: 2;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-  padding-left: 12px;
+/* The content card shares the window's top edge, so a full-width drag mask would
+   swallow its head; the mask keeps only the sidebar column and the card head
+   declares its own `data-tauri-drag-region`. */
+.chat-layout>.window-drag-mask {
+  right: auto;
+  width: var(--sidebar-w, var(--sidebar-nav-w));
 }
 
-.window-header-page::before,
-.workspace-inspector .file-panel-head::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 1px;
-  height: var(--fs-label);
-  background: var(--content-frame-edge);
-  opacity: .65;
-  pointer-events: none;
-}
-
-.workspace-inspector .file-panel-head {
-  position: relative;
-}
-
-.workspace-inspector .file-panel-head::before {
-  left: -1px;
+/* The narrow window's sidebar is an off-canvas drawer, so the mask has no column
+   of its own; the identity row carries the drag region. */
+.chat-layout.home-narrow>.window-drag-mask {
+  display: none;
 }
 
 .workspace-inspector .file-panel {
@@ -1929,32 +1935,27 @@ textarea:disabled {
   content: "";
   position: absolute;
   left: -1px;
-  top: var(--chat-header-h);
+  top: 0;
   bottom: 0;
   width: 1px;
   background: var(--artifact-border, var(--separator));
   pointer-events: none;
 }
 
-/* Compact navigation shares one header row: controls, then title/actions. */
+/* Compact navigation puts the control cluster over the card's head, so the header
+   spans both columns and the identity row starts after the cluster; only the
+   buttons remain interactive. */
 .chat-layout:is(.sidebar-collapsed, .home-narrow) .chat-header {
   display: flex;
+  grid-column: 1 / 3;
   gap: 8px;
-  padding: 0 8px 0 84px;
+  padding: var(--workspace-inset) 8px 0 84px;
 }
 
 .chat-layout:is(.sidebar-collapsed, .home-narrow) .titlebar-cluster {
   padding-left: 0;
 }
 
-.chat-layout:is(.sidebar-collapsed, .home-narrow) .window-header-page {
-  flex: 1 1 auto;
-  padding-left: 0;
-}
-
-.chat-layout:is(.sidebar-collapsed, .home-narrow) .window-header-page::before {
-  display: none;
-}
 
 .page-header {
   min-height: 82px;
@@ -2022,15 +2023,101 @@ textarea:disabled {
   scrollbar-gutter: stable both-edges;
 }
 
-/* A zero flex basis gives actions their width before allocating the remaining
-   space to the title. Secondary labels must shrink within that title budget. */
-.chat-title-block {
+/* The content card's identity row: one line of Agent avatar, Agent name, the
+   conversation title, the channel, and the page's action row. It belongs to the
+   card — the window has no title band above the pane — so the content reads as
+   one document. Its height is `--session-head-h` (see `.chat-layout`), which is
+   also the height the window's control band reserves for it.
+   `--session-head-lead` is the space this row owes the window controls: nothing
+   when they live over the sidebar, the whole control cluster when the sidebar is
+   collapsed or narrow and the cluster shares this row. */
+.chat-session-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  flex: 1 1 0%;
-  gap: 6px;
-  min-width: 0;
+  gap: 8px;
+  min-height: var(--session-head-h);
+  padding: 0 10px 0 var(--session-head-lead, 16px);
+  border-bottom: 1px solid var(--separator);
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+}
+
+/* One 28px glyph keeps the row quiet at its 52px height; the 30px default is the
+   navigation size. */
+.chat-session-head .agent-avatar {
+  width: 28px;
   height: 28px;
+  flex-basis: 28px;
+  border-radius: 8px;
+}
+
+.chat-session-head-text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-primary);
+  font-size: var(--fs-label);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.chat-session-head-title {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.chat-session-head-agent,
+.chat-session-head-sub,
+.chat-session-head-source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-session-head-agent {
+  flex: 0 1 auto;
+  max-width: 40%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+button.chat-session-head-agent:hover {
+  color: var(--accent);
+}
+
+.chat-session-head-sep {
+  flex: 0 0 auto;
+  color: var(--label-tertiary, var(--label-secondary));
+}
+
+.chat-session-head-sub,
+.chat-session-head-source {
+  flex: 0 1 auto;
+  color: var(--label-tertiary, var(--label-secondary));
+  font-size: var(--fs-meta);
+}
+
+.chat-session-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
 }
 
 .text-button {
@@ -2062,50 +2149,6 @@ textarea:disabled {
 .text-button:disabled {
   opacity: .45;
   cursor: default;
-}
-
-.chat-agent-label,
-.chat-source-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 30%;
-  margin-left: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.chat-title-text {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  min-width: 0;
-  height: 28px;
-}
-
-.chat-title-name {
-  min-width: 0;
-  max-width: 100%;
-  font-size: var(--fs-label);
-  font-weight: 500;
-  line-height: 28px;
-  height: 28px;
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chat-title-sub {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--fs-meta);
-  color: var(--label-secondary);
-  line-height: var(--lh-meta);
 }
 
 .chat-header h1,
@@ -3651,9 +3694,8 @@ textarea:disabled {
   position: absolute;
   z-index: 12;
   right: 16px;
-  /* Anchored to the composer's live height — the old fixed 88px was a guess
-     that only held for a single-line input. */
-  bottom: calc(var(--composer-h) + 16px);
+  /* The composer sits in the flow, so the toast only has to clear its own edge. */
+  bottom: 16px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3729,14 +3771,12 @@ textarea:disabled {
   border-left: 1px solid var(--separator);
 }
 
-/* The panel's header is part of the window background band; only the body is
-   the floating surface. The surface is painted on this layer so the 42px header
-   strip stays transparent over the shared window material and the body joins
-   the chat content with a matching rounded outer corner. */
+/* The panel is a full-height surface that shares the content card's top edge;
+   the head is part of it, so there is no transparent band above the body. */
 .file-panel::after {
   content: "";
   position: absolute;
-  inset: var(--chat-header-h) 0 0 0;
+  inset: 0;
   z-index: -1;
   border-radius: 0 var(--rounded-md) var(--rounded-md) 0;
   background: var(--sidebar-bg);
@@ -7049,12 +7089,9 @@ textarea:disabled {
 /* The gutter is a share of the CHAT COLUMN, not of the window: a `vw` gutter
    kept its full 56px after the file panel narrowed the column, which left the
    composer's tool row with less width than its own controls needed. */
-/* The top and bottom insets are reservations for the two floating chrome
-   surfaces, not decorative gutters: the scroll box now spans the full height of
-   `.chat-content` so content genuinely travels under the toolbar and behind the
-   composer, and these paddings are what keep the first and last message
-   reachable. `stickToBottom` measures `scrollHeight`, which includes padding, so
-   the bottom reservation keeps the "am I at the bottom" math correct.
+/* The composer is a layout row, not a floating pane: the scroll box ends above
+   it, so content never passes behind the input. The padding is a plain gutter on
+   all sides.
    `scrollbar-gutter: stable both-edges` keeps the centered message column
    aligned with the composer: the transcript scrolls and the composer does not,
    so a right-only scrollbar would shift every message ~3px left of the input.
@@ -7064,14 +7101,20 @@ textarea:disabled {
    directly (a session switch must land on the tail instantly) and owns its own
    rAF spring for the live follow, so CSS smooth here would animate every instant
    jump into a visible glide — most obviously when opening a transcript. */
+/* Timestamps and process counts are the quietest text in the transcript, but
+   they still have to be read. They used to take `--label-tertiary` and then
+   dim the whole meta row again with `opacity`, which landed near 1.9:1 on the
+   macOS light ramp; deriving the step from the primary label keeps them at
+   4.5:1 or better in both appearances without touching the family ramps. */
 .messages {
+  --transcript-meta: color-mix(in srgb, var(--label-primary) 68%, transparent);
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
-  padding: 24px clamp(20px, 5%, 56px) calc(var(--composer-h) + 24px);
+  padding: 24px clamp(20px, 5%, 56px);
 }
 
 .chat-messages-frame.has-prompt-navigator .messages {
@@ -7081,10 +7124,8 @@ textarea:disabled {
 .conversation-prompt-navigator {
   position: absolute;
   z-index: 4;
-  /* The composer floats over the transcript, so the rail's tail clears it.
-     The window header lives in its own grid row now, not over this pane. */
   top: 14px;
-  bottom: calc(var(--composer-h) + 14px);
+  bottom: 14px;
   left: 12px;
   width: 54px;
   pointer-events: auto;
@@ -7109,8 +7150,8 @@ textarea:disabled {
 .transcript-dock {
   position: absolute;
   z-index: 6;
-  /* Rides above the floating composer, not above the pane's bottom edge. */
-  bottom: calc(var(--composer-h) + 14px);
+  /* Centred over the transcript's bottom edge; the composer is a layout row now. */
+  bottom: 14px;
   left: 50%;
   display: flex;
   align-items: center;
@@ -7500,7 +7541,6 @@ textarea:disabled {
   gap: 10px;
   width: 100%;
   min-width: 0;
-  container: assistant-message / inline-size;
 }
 
 .assistant-avatar {
@@ -7524,30 +7564,75 @@ textarea:disabled {
   max-width: 100%;
 }
 
-.assistant-identity {
+/* Above a reply's body sits at most one row: the turn's state icon and the
+   collapsible process entry. The icon stays inside the row, never in a gutter
+   — a gutter indented the whole reply, so the body stopped lining up with the
+   composer. A reply that ran nothing has no head at all. */
+.turn-head {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 24px;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  color: var(--transcript-meta);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
 }
 
-.assistant-identity strong {
+.turn-head-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  color: var(--online);
+}
+
+.turn-head-icon.is-error {
+  color: var(--danger);
+}
+
+.turn-head-name,
+.turn-head-agent {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  white-space: nowrap;
+}
+
+.turn-head-name {
   color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
   font-weight: 600;
 }
 
-.assistant-identity span::before {
+.turn-head-agent::before {
   content: "·";
   margin-right: 7px;
 }
 
-.assistant-identity[data-same-agent="true"]>span {
+.turn-head-agent.same-agent {
   display: none;
+}
+
+.turn-head-stop {
+  flex: none;
+  margin: 2px 0 0 auto;
+}
+
+.turn-head-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: 500;
+}
+
+.turn-head-thinking .timeline-wave-node,
+.turn-process-summary .timeline-wave-node {
+  background: transparent;
 }
 
 .message-row.message-error .message-bubble {
@@ -7690,13 +7775,12 @@ textarea:disabled {
 }
 
 .message-time {
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  color: var(--label-tertiary);
-  padding: 0 2px;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  color: var(--transcript-meta);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-variant-numeric: tabular-nums;
 }
 
 .message-meta {
@@ -7704,104 +7788,75 @@ textarea:disabled {
   align-items: center;
   gap: 7px;
   min-height: 24px;
-  color: var(--label-tertiary);
-  opacity: .74;
-  transition: opacity var(--duration-fast) var(--ease-standard);
-}
-
-.message-row:hover .message-meta,
-.message-row:focus-within .message-meta {
-  opacity: 1;
+  color: var(--transcript-meta);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
 }
 
 .message-row.mine .message-meta {
   justify-self: end;
+  /* A sent message's time and its actions belong to the pointer, not the
+     record: the bubble is what the reader came for, and a permanent timestamp
+     under every sent line made the column noisy. The row keeps its height, so
+     nothing moves when they appear; `focus-within` keeps them reachable from
+     the keyboard, and the hidden row must not be clickable while invisible. */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
-.message-row.assistant .message-meta {
-  padding: 0 2px;
-}
-
-.turn-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-}
-
-.turn-summary>span {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.turn-summary>span+span::before {
-  content: "·";
-  margin-right: 3px;
-}
-
-/* Technical metadata remains readable in the normal 720px column and folds
-   only when the actual assistant column is narrow (for example, when an
-   Inspector is open). The container is the message row, not the viewport. */
-.assistant-meta {
-  width: 100%;
-  min-width: 0;
-}
-
-.message-meta-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.message-model-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.message-model-inline>.reicon {
-  flex: none;
-  width: var(--icon-xs);
-  height: var(--icon-xs);
+.message-row.mine:hover .message-meta,
+.message-row.mine:focus-within .message-meta {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .assistant-overflow {
   flex: none;
+}
+
+.turn-foot {
+  display: flex;
+  /* In a narrow column the actions drop to their own line instead of pushing
+     the row past the transcript's right edge. */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  min-height: 24px;
+  color: var(--transcript-meta);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+}
+
+.turn-foot-tools {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
 }
 
-.assistant-overflow-details-only {
-  display: none;
-}
-
-.assistant-meta .overflow-menu-popover {
+.turn-foot .overflow-menu-popover {
   width: max-content;
   min-width: 200px;
   max-width: min(320px, calc(100vw - 32px));
 }
 
+/* Model and memory live only in this menu. Repeated under every reply they
+   were three more labels per turn for details almost nobody opens. */
 .message-meta-details {
-  display: none;
+  display: grid;
   gap: 2px;
   padding: 2px;
   color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
 }
 
-.message-meta-details .turn-summary {
-  flex-wrap: wrap;
-  padding: 6px 7px;
+.message-meta-details+.assistant-overflow-actions {
+  border-top: 1px solid var(--separator);
+  padding-top: 4px;
 }
 
 .message-model {
@@ -7811,8 +7866,8 @@ textarea:disabled {
   gap: 3px 6px;
   min-width: 0;
   padding: 6px 7px;
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
   text-align: left;
 }
 
@@ -7840,26 +7895,6 @@ textarea:disabled {
 .assistant-overflow-actions {
   display: grid;
 }
-
-@container assistant-message (max-width: 620px) {
-  .message-meta-inline {
-    display: none;
-  }
-
-  .assistant-overflow-details-only {
-    display: block;
-  }
-
-  .message-meta-details {
-    display: grid;
-  }
-
-  .message-meta-details+.assistant-overflow-actions {
-    border-top: 1px solid var(--separator);
-    padding-top: 4px;
-  }
-}
-
 /* Must span the full reading column: the shell is a non-stretched grid item
    (justify-items: end on .message-row), so without an explicit width it
    shrinks to the bubble's max-content — and the bubble's `max-width: 88%`
@@ -7896,11 +7931,6 @@ textarea:disabled {
   background: var(--accent-soft);
 }
 
-.message-read {
-  font-size: var(--fs-label);
-  color: var(--accent);
-}
-
 .transcript-divider {
   align-self: center;
   display: inline-flex;
@@ -7922,53 +7952,6 @@ textarea:disabled {
 
 .message-row.mine .message-time {
   justify-self: end;
-}
-
-/* The running turn's status. It used to be a flat 11px text row with a pulsing
-   dot, sitting *next to* a separately animated wave in the process card below —
-   two rhythms for one fact, which is most of what made a running turn read as
-   busy rather than alive. The wave now belongs to the steps it describes; this
-   pill carries the phase text and a single travelling sheen.
-   It is also the one shape on the transcript that exists only while a turn is
-   running, which is exactly what the glass material is for.
-   `overflow: hidden` is what clips the sheen below. */
-.message-status {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  width: fit-content;
-  max-width: 100%;
-  min-height: 28px;
-  padding: 0 12px;
-  overflow: hidden;
-  border: 1px solid var(--separator);
-  border-radius: var(--radius-full);
-  background: var(--glass-popover-bg);
-  backdrop-filter: var(--glass-popover-filter);
-  -webkit-backdrop-filter: var(--glass-popover-filter);
-  box-shadow: var(--glass-chip-shadow), var(--glass-edge);
-  color: var(--label-secondary);
-  font-size: var(--fs-label);
-  line-height: var(--lh-label);
-  font-weight: 500;
-}
-
-.message-status-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.message-status-text,
-.turn-process[data-state="live"] .turn-process-summary>span[role="status"] {
-  background: linear-gradient(90deg, var(--label-secondary) 0%, var(--label-secondary) 32%, var(--label-primary) 46%, var(--accent) 52%, var(--label-primary) 58%, var(--label-secondary) 72%, var(--label-secondary) 100%);
-  background-size: 240% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: status-text-flow 2.2s linear infinite;
 }
 
 /* The pinned run-status row inside the composer card. It sits above the
@@ -8049,16 +8032,6 @@ textarea:disabled {
   opacity: .6;
 }
 
-@keyframes status-text-flow {
-  0% {
-    background-position: 120% 50%;
-  }
-
-  100% {
-    background-position: -120% 50%;
-  }
-}
-
 .message-actions {
   display: inline-flex;
   align-items: center;
@@ -8086,10 +8059,6 @@ textarea:disabled {
   justify-self: end;
 }
 
-.message-row.assistant .message-actions {
-  padding: 0 2px;
-}
-
 .message-action {
   display: inline-flex;
   align-items: center;
@@ -8099,7 +8068,7 @@ textarea:disabled {
   border: 0;
   border-radius: var(--rounded-sm);
   background: transparent;
-  color: var(--label-tertiary);
+  color: var(--label-secondary);
   cursor: pointer;
   padding: 0;
   transition: background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard);
@@ -8211,11 +8180,12 @@ textarea:disabled {
   box-shadow: var(--soft-shadow);
 }
 
+/* The user's note keeps the paper's folded corner but takes the same neutral
+   surface as any sent turn. On the macOS family it used to be the one warm
+   block in a grey reading column, which pulled the eye from the replies to
+   the owner's own prompts. */
 .message-row.mine .desk-user-note {
   position: relative;
-  color: var(--desk-note-text, var(--bubble-mine-text));
-  background: var(--desk-note-bg, var(--bubble-mine-bg));
-  border-color: var(--desk-note-border, var(--bubble-mine-border));
   border-start-end-radius: var(--desk-note-corner, var(--rounded-md));
 }
 
@@ -8227,7 +8197,7 @@ textarea:disabled {
   width: 10px;
   height: 10px;
   border-start-end-radius: inherit;
-  background: var(--desk-note-fold, color-mix(in srgb, var(--bubble-mine-text) 17%, transparent));
+  background: color-mix(in srgb, var(--bubble-mine-text) 17%, transparent);
   clip-path: polygon(0 0, 100% 0, 100% 100%);
   pointer-events: none;
 }
@@ -8235,18 +8205,13 @@ textarea:disabled {
 .desk-turn-avatar,
 .desk-agent-avatar .agent-avatar {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
 }
 
 .desk-turn-avatar {
   border-radius: 0;
   object-fit: contain;
-}
-
-.message-row.assistant .desk-turn-meta {
-  flex-wrap: wrap;
-  opacity: 1;
 }
 
 .desk-turn-stamp {
@@ -8768,6 +8733,7 @@ textarea:disabled {
 
 .markdown-body> :first-child,
 .markdown-body>.chat-markdown-segment:first-child> :first-child,
+.markdown-body>.answer-outline+.chat-markdown-segment> :first-child,
 .markdown-body>.md-stream-block:first-child> :first-child {
   margin-top: 0;
 }
@@ -8800,45 +8766,47 @@ textarea:disabled {
 .markdown-body h5,
 .markdown-body h6 {
   margin: 0 0 var(--md-gap-heading);
-  font-weight: 500;
-  line-height: 1.4;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
   text-wrap: balance;
   color: var(--label-primary);
 }
 
-/* Feishu opens a section by one heading-height of space: the gap above a
-   heading equals its own size, so the hierarchy is felt, not just measured. */
+/* A section is opened by space, not by size alone: the gap above a heading is
+   ~1.4 of its own height, so scrolling a long answer shows where one part ends
+   and the next begins. */
 .markdown-body h1 {
   font-size: var(--md-fs-h1);
   line-height: var(--md-lh-h1);
-  margin-top: var(--md-fs-h1);
-  padding-bottom: 8px;
+  margin-top: 30px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--md-border);
 }
 
 .markdown-body h2 {
   font-size: var(--md-fs-h2);
   line-height: var(--md-lh-h2);
-  margin-top: var(--md-fs-h2);
+  margin-top: 28px;
 }
 
 .markdown-body h3 {
   font-size: var(--md-fs-h3);
   line-height: var(--md-lh-h3);
-  margin-top: var(--md-fs-h3);
+  margin-top: 24px;
 }
 
 .markdown-body h4 {
   font-size: var(--md-fs-h4);
   line-height: var(--md-lh-h4);
-  margin-top: var(--md-fs-h4);
+  margin-top: 20px;
 }
 
 .markdown-body h5,
 .markdown-body h6 {
   font-size: var(--md-fs-h5);
   line-height: var(--md-lh-h5);
-  margin-top: var(--md-fs-h5);
+  margin-top: 18px;
   color: var(--label-secondary);
 }
 
@@ -8858,9 +8826,9 @@ textarea:disabled {
   margin-top: var(--md-gap-tight);
 }
 
-/* Feishu's blue bullet ladder: filled, hollow, square at three levels. */
+/* Neutral editorial bullet ladder: filled, hollow, square at three levels. */
 .markdown-body li::marker {
-  color: var(--accent);
+  color: var(--label-tertiary);
 }
 
 .markdown-body ul ul>li::marker {
@@ -8912,16 +8880,16 @@ textarea:disabled {
 }
 
 .markdown-body input[type="checkbox"]:checked {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--label-primary);
+  background: var(--label-primary);
 }
 
 .markdown-body input[type="checkbox"]:checked::before {
   content: "";
   width: 7px;
   height: 4px;
-  border-left: 1.5px solid var(--on-accent);
-  border-bottom: 1.5px solid var(--on-accent);
+  border-left: 1.5px solid var(--card-bg);
+  border-bottom: 1.5px solid var(--card-bg);
   transform: translateY(-1px) rotate(-45deg);
 }
 
@@ -8934,11 +8902,13 @@ textarea:disabled {
   text-decoration: none;
 }
 
+/* Inline code is a fill, not a box: a hairline border around a 20px-tall chip
+   reads as a button and clutters a paragraph full of identifiers. */
 .markdown-body code {
-  padding: 1px 5px;
-  border-radius: var(--md-radius);
+  padding: 1px 6px;
+  border-radius: 5px;
   background: var(--md-surface);
-  border: 1px solid var(--md-border);
+  border: 0;
   font-family: var(--font-mono);
   font-size: .88em;
   line-height: 1.6;
@@ -8960,9 +8930,6 @@ textarea:disabled {
    the indentation that carries its structure, and a long log line or minified
    payload becomes an unreadable brick. The per-block wrap toggle in
    `.code-block-head` is the way back for the cases that want it. */
-/* A fenced block is one quiet surface, not a miniature editor: no toolbar
-   strip, no shadow, just a hairline card with the language and icon actions
-   floating at the top-right on hover/focus. */
 .markdown-body pre {
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -9004,45 +8971,42 @@ textarea:disabled {
   position: relative;
   max-width: 100%;
   margin: 0 0 var(--md-gap-block);
+  overflow: hidden;
   border: 1px solid var(--syntax-code-border);
-  border-radius: var(--md-radius-panel);
+  border-radius: 12px;
   background: var(--syntax-code-bg);
 }
 
+/* A fenced block is one unified, seamless code surface: the language label and
+   actions sit quietly at the top of the same surface with no heavy grey header
+   band or dividing rule cutting the card in two. */
 .code-block-head {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--syntax-code-bg) 90%, transparent);
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 8px 10px 0 16px;
+  border-bottom: 0;
+  background: transparent;
   color: var(--syntax-code-comment);
-  font: var(--fs-meta)/1 var(--font-mono);
-  opacity: 0;
-  transition: opacity var(--duration-instant) var(--ease-standard);
-}
-
-.code-block:hover .code-block-head,
-.code-block:focus-within .code-block-head {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .code-block-head {
-    opacity: 1;
-  }
-}
-
-.code-block-head span {
-  margin-right: 4px;
-  padding: 0 4px;
-  text-transform: lowercase;
-  font-weight: 500;
+  font: 500 11px/1 var(--font-mono);
   letter-spacing: 0.02em;
+}
+
+.code-block-lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.code-block-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
 }
 
 .code-block-head button {
@@ -9052,11 +9016,14 @@ textarea:disabled {
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
+  opacity: 0.72;
   cursor: pointer;
-  transition: background var(--duration-instant) var(--ease-standard);
+  transition: background var(--duration-instant) var(--ease-standard),
+    color var(--duration-instant) var(--ease-standard),
+    opacity var(--duration-instant) var(--ease-standard);
 }
 
 .code-block-head button>.reicon {
@@ -9065,22 +9032,26 @@ textarea:disabled {
 }
 
 .code-block-head button[data-wrap-code][aria-pressed="true"] {
-  background: color-mix(in srgb, var(--syntax-code-fg) 12%, transparent);
+  background: color-mix(in srgb, var(--syntax-code-fg) 10%, transparent);
   color: var(--syntax-code-fg);
+  opacity: 1;
 }
 
 .code-block-head button:hover {
-  background: color-mix(in srgb, var(--syntax-code-fg) 10%, transparent);
+  background: color-mix(in srgb, var(--syntax-code-fg) 8%, transparent);
   color: var(--syntax-code-fg);
+  opacity: 1;
 }
 
 .code-block-head button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+  opacity: 1;
 }
 
 .code-block-head button[data-copy-code][data-copied="true"] {
   color: var(--online);
+  opacity: 1;
 }
 
 .code-block-head button[data-copy-code][data-copied="true"]>.reicon {
@@ -9098,12 +9069,20 @@ textarea:disabled {
 
 .markdown-body .code-block pre {
   margin: 0;
+  padding: 10px 16px 14px;
   border-radius: 0;
 }
 
+/* highlight.js roles. The mapping is deliberately coarser than an editor
+   theme: an answer is read, not edited, so only the roles that change how a
+   line is understood get colour — structure (keywords, strings, numbers),
+   named things (functions, classes, tags) and the grey editorial layer.
+   Everything else stays body-coloured. That last rule is load-bearing:
+   highlight.js tags every identifier, object key and parameter as `attr` /
+   `property`, so the old mapping painted `body`, `scale`, `n` and every TS
+   field green, which is what made typed code read like markup. */
 .hljs-keyword,
 .hljs-selector-tag,
-.hljs-literal,
 .hljs-section,
 .hljs-link {
   color: var(--syntax-code-keyword);
@@ -9116,31 +9095,46 @@ textarea:disabled {
   color: var(--syntax-code-string);
 }
 
-.hljs-title {
+.hljs-title,
+.hljs-title.function_,
+.hljs-title.class_ {
   color: var(--syntax-code-title);
 }
 
+/* Tag and type names are what a reader scans in markup; attribute names and
+   object keys stay body-coloured for the same reason as identifiers. */
 .hljs-name,
 .hljs-type,
-.hljs-attribute,
-.hljs-attr {
+.hljs-attribute {
   color: var(--syntax-code-attr);
 }
 
+/* Constants read as values, not as control flow: `true` / `None` / `null`
+   belong with numbers, not with `if` and `return`. */
 .hljs-number,
+.hljs-literal,
 .hljs-meta {
   color: var(--syntax-code-number);
 }
 
 .hljs-built_in,
-.hljs-builtin-name {
+.hljs-builtin-name,
+.hljs-variable.language_ {
   color: var(--syntax-code-built-in);
 }
 
 .hljs-comment,
-.hljs-quote,
-.hljs-deletion {
+.hljs-quote {
   color: var(--syntax-code-comment);
+  font-style: italic;
+}
+
+/* A removed diff line has to read as removed; the old comment-grey made both
+   sides look like prose. The danger hue is mixed toward the code foreground so
+   the line clears 4.5:1 on both a white card and the dark canvas — the raw
+   system red does not. */
+.hljs-deletion {
+  color: color-mix(in srgb, var(--danger, #f7768e) 65%, var(--syntax-code-fg));
 }
 
 .hljs-variable,
@@ -9150,20 +9144,22 @@ textarea:disabled {
 }
 
 .markdown-body a {
-  color: var(--accent);
-  text-decoration: none;
+  color: var(--label-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--label-tertiary) 75%, transparent);
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
+  transition: text-decoration-color var(--duration-instant) var(--ease-standard);
 }
 
 .markdown-body a:hover {
-  text-decoration: underline;
+  text-decoration-color: var(--label-primary);
 }
 
 .markdown-body blockquote {
   margin: 0 0 var(--md-gap-block);
   padding: 0 0 0 14px;
-  border-left: 2px solid var(--accent);
+  border-left: 3px solid var(--md-border-strong);
   background: transparent;
   color: var(--label-secondary);
 }
@@ -9175,15 +9171,20 @@ textarea:disabled {
 /* The wrapper owns the overflow so the table can take its natural width. Sizing
    the table itself to the column (`width: 100%` + `table-layout: fixed`) split
    every column evenly, which crushes a wide table into stacks of one character
-   per line — the column a transcript sits in is not the viewport (pitfall #16). */
+   per line — the column a transcript sits in is not the viewport (pitfall #16).
+
+   A table reads as rows, not as a grid: horizontal hairlines only, no outer
+   frame. The vertical rules and the boxed edge turned a three-row table into a
+   spreadsheet; the row rules alone keep the columns aligned while letting the
+   table sit inside prose. */
 .markdown-table-wrap {
   min-width: 0;
   max-width: 100%;
   margin: 0 0 var(--md-gap-block);
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  border-radius: var(--md-radius);
-  border: 1px solid var(--md-border-strong);
+  border-radius: 0;
+  border: 0;
   position: relative;
 }
 
@@ -9504,31 +9505,71 @@ textarea:disabled {
 }
 
 .answer-outline {
-  display: grid;
-  gap: 3px;
-  margin: 0 0 14px;
-  padding: 10px 12px;
-  border-left: 2px solid var(--accent);
-  background: var(--fill);
+  margin: 0 0 12px;
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
 }
 
-.answer-outline strong {
-  margin-bottom: 3px;
-  font-size: var(--fs-meta);
+.answer-outline summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: var(--radius-small);
+  list-style: none;
   color: var(--label-secondary);
+  cursor: pointer;
+}
+
+.answer-outline summary::-webkit-details-marker {
+  display: none;
+}
+
+.answer-outline[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.answer-outline nav {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  margin: 4px 0 0 8px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--separator);
 }
 
 .answer-outline button {
+  min-height: 28px;
+  max-width: 100%;
+  padding: 3px 8px;
   border: 0;
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--label-secondary);
-  text-align: left;
+  font: inherit;
+  text-align: start;
   cursor: pointer;
-  padding: 2px 0;
 }
 
 .answer-outline button.subheading {
-  padding-left: 14px;
+  padding-inline-start: 18px;
+}
+
+.answer-outline :is(summary, button):hover {
+  background: var(--fill);
+  color: var(--label-primary);
+}
+
+.answer-outline :is(summary, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.markdown-body [data-answer-heading] {
+  scroll-margin-block-start: 12px;
 }
 
 .load-earlier-messages {
@@ -9559,20 +9600,14 @@ textarea:disabled {
 .markdown-body td {
   min-width: 88px;
   max-width: 340px;
-  padding: 9px 12px;
+  padding: 10px 14px;
   border: 0;
   border-bottom: 1px solid var(--md-border);
-  border-right: 1px solid var(--md-border);
   text-align: left;
   vertical-align: top;
   white-space: normal;
   overflow-wrap: break-word;
   word-break: break-word;
-}
-
-.markdown-body th:last-child,
-.markdown-body td:last-child {
-  border-right: 0;
 }
 
 .markdown-body tr:last-child td {
@@ -9583,14 +9618,14 @@ textarea:disabled {
   overflow-wrap: break-word;
 }
 
-/* A table header is a quiet row on a grey fill with a stronger bottom rule,
-   not uppercase dashboard chrome. The outer border is one step darker than
-   the cell grid, which is what makes a Feishu table read as a table. */
+/* The header is a dimmed label row, not a grey band: the weight and the stronger
+   rule below it are what separate header from body, and both survive every
+   theme family without introducing a second surface colour. */
 .markdown-body th {
-  background: color-mix(in srgb, var(--fill) 55%, var(--card-bg));
+  background: transparent;
   font-weight: 500;
-  color: var(--label-primary);
-  border-bottom: 2px solid var(--md-border-strong);
+  color: var(--label-secondary);
+  border-bottom: 1px solid var(--md-border-strong);
 }
 
 .markdown-body tbody tr:hover td {
@@ -9616,9 +9651,9 @@ textarea:disabled {
   max-width: 100%;
   max-height: 360px;
   object-fit: contain;
-  margin: 16px auto;
+  margin: 18px auto;
   border: 0;
-  border-radius: var(--md-radius);
+  border-radius: 8px;
   background: var(--card-bg);
   cursor: zoom-in;
   transition: opacity var(--duration-instant) var(--ease-standard);
@@ -9695,14 +9730,15 @@ textarea:disabled {
   --md-lh-h4: 22px;
   --md-fs-h5: 15px;
   --md-lh-h5: 22px;
-  --md-fs-code: 14px;
+  --md-fs-code: 13px;
   --md-lh-code: 21px;
   --md-fs-table: 14px;
   --md-lh-table: 21px;
   --md-fs-caption: 12px;
   --md-lh-caption: 18px;
-  --md-gap-block: 6px;
-  --md-gap-heading: 6px;
+  --md-gap-block: 10px;
+  --md-gap-heading: 8px;
+  --md-gap-tight: 4px;
   --md-radius: 3px;
   --md-radius-panel: 3px;
   --md-border: color-mix(in srgb, var(--label-primary) 10%, transparent);
@@ -9718,21 +9754,21 @@ textarea:disabled {
 }
 
 :root[data-doc-style="notion"] .markdown-body h1 {
-  margin-top: 22px;
+  margin-top: 24px;
   padding-bottom: 0;
   border-bottom: 0;
 }
 
 :root[data-doc-style="notion"] .markdown-body h2 {
-  margin-top: 18px;
+  margin-top: 20px;
 }
 
 :root[data-doc-style="notion"] .markdown-body h3 {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 :root[data-doc-style="notion"] :is(.markdown-body h4, .markdown-body h5, .markdown-body h6) {
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 :root[data-doc-style="notion"] :is(.markdown-body h5, .markdown-body h6) {
@@ -9758,16 +9794,11 @@ textarea:disabled {
   color: var(--label-primary);
 }
 
-/* Notion tables have no outer frame: hairline row rules and a normal-weight,
-   dimmed header. The wrapper still owns horizontal overflow (pitfall #38). */
+/* Notion tables: no outer frame and a normal-weight, dimmed header. The
+   wrapper still owns horizontal overflow (pitfall #38). */
 :root[data-doc-style="notion"] .markdown-body .markdown-table-wrap {
   border: 0;
   border-radius: 0;
-}
-
-:root[data-doc-style="notion"] :is(.markdown-body th, .markdown-body td) {
-  border-right: 0;
-  border-bottom: 1px solid var(--md-border);
 }
 
 :root[data-doc-style="notion"] .markdown-body th {
@@ -9794,6 +9825,15 @@ textarea:disabled {
 :root[data-doc-style="notion"] .markdown-body .code-block {
   border: 0;
   border-radius: 3px;
+}
+
+/* The header owns the card's top corners, so it follows whatever radius the
+   skin or surface gave the card instead of the global panel token. Notion's
+   fenced block is one flat surface — no band, no rule. */
+:root[data-doc-style="notion"] .markdown-body .code-block-head {
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
 }
 
 /* Bullets use the text colour rather than the accent; images are square. */
@@ -10252,11 +10292,12 @@ pre.run-activity-terminal {
 }
 
 .turn-process {
-  width: min(100%, 680px);
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   border: 0;
   background: transparent;
-  color: var(--label-secondary);
+  color: var(--transcript-meta);
 }
 
 .turn-process[open] {
@@ -10273,7 +10314,7 @@ pre.run-activity-terminal {
   padding: 3px 0;
   border-radius: var(--rounded-sm);
   list-style: none;
-  color: var(--label-tertiary);
+  color: inherit;
   font-size: var(--fs-label);
   line-height: var(--lh-label);
   font-weight: 500;
@@ -10286,14 +10327,13 @@ pre.run-activity-terminal {
 }
 
 .turn-process-summary:hover {
-  color: var(--label-secondary);
+  color: var(--label-primary);
 }
 
-.turn-process-summary>.reicon:first-child {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  color: var(--online);
+/* A failed turn keeps a visible mark on its entry even where the head's icon
+   slot is taken by a speaker avatar. */
+.turn-process[data-state="error"] .turn-process-summary {
+  color: var(--danger);
 }
 
 .turn-process-summary>span {
@@ -10301,14 +10341,6 @@ pre.run-activity-terminal {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.turn-process[data-state="live"] .turn-process-summary>.reicon:first-child {
-  color: var(--accent);
-}
-
-.turn-process[data-state="error"] .turn-process-summary>.reicon:first-child {
-  color: var(--danger);
 }
 
 .turn-process-summary>.spin,
@@ -10378,11 +10410,6 @@ pre.run-activity-terminal {
   }
 }
 
-.turn-process-wave-node {
-  margin-left: 0;
-  background: transparent;
-}
-
 .run-activity-wave-node {
   margin-left: 0;
   background: transparent;
@@ -10394,8 +10421,8 @@ pre.run-activity-terminal {
   display: inline-flex;
   flex: none;
   align-items: center;
-  color: var(--label-secondary);
-  font: var(--fs-meta)/var(--lh-meta) var(--font-ui);
+  color: inherit;
+  font: var(--fs-label)/var(--lh-label) var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
 
@@ -10808,39 +10835,84 @@ pre.run-activity-terminal {
   background: transparent;
 }
 
-/* A floating composer host. Taking it out of `.chat-content`'s flex column is
-   what lets `.chat-messages-frame` own the full height, so the transcript passes
-   *behind* the glass instead of stopping above an opaque footer (apple-design
-   §12: "content scrolling underneath — not opaque bars that consume a fixed
-   strip").
-   The pane paints nothing and takes no pointer events, so a trackpad scroll
-   started over its padding still reaches the transcript; only the composer
-   inside it is interactive. `::before` is the scroll-edge effect — the band
-   where content fades out as it approaches the card. It reaches 10px past the
-   pane's top edge, i.e. exactly to the card's top, so faded content and the
-   material meet with no strip of raw transcript between them; it stops there
-   rather than covering the card, so the material still has real content to
-   sample. `--composer-h` is measured off this element by ChatInputArea. */
-.composer-wrap.is-floating {
-  position: absolute;
-  z-index: 20;
-  inset-inline: 0;
-  bottom: 0;
-  pointer-events: none;
+/* The ledger needs air above it, but the composer card above must not move:
+   the wrap gives back exactly the gap the line takes, so only the line travels
+   down and the empty strip under it shrinks by the same 8px. */
+.composer-wrap:has(> .composer-meta) {
+  padding-bottom: 8px;
 }
 
-.composer-wrap.is-floating>* {
-  pointer-events: auto;
+/* The composer is the card's last layout row: the transcript above it owns the
+   remaining height and never scrolls behind the input, so there is no overlay
+   host and no reserved measurement. */
+
+/* The quiet ledger under the composer card: rounds, session spend, cache-hit
+   share, the context ring and how full the window is — one centred sentence,
+   so the line reads as a summary instead of two corners facing away. It sits
+   outside the card so the composer only holds what the next message needs. */
+.composer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  min-height: 28px;
+  margin-top: 8px;
+  padding: 0 10px;
 }
 
-.composer-wrap.is-floating::before {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: calc(100% - 10px);
-  height: 26px;
-  background: linear-gradient(to bottom, transparent, var(--content-bg));
-  pointer-events: none;
+.composer-meta-facts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-tertiary, var(--label-secondary));
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  white-space: nowrap;
+}
+
+/* One hairline dot between facts: the row reads as a single quiet sentence
+   instead of three separate chips. */
+.composer-meta-facts>span+span::before {
+  content: "·";
+  margin-right: 8px;
+}
+
+/* The ring and the window figure are one token of the sentence: they wrap
+   together instead of leaving the ring dangling at the end of a line. */
+.composer-meta-window {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.composer-meta .composer-context-menu {
+  flex: none;
+}
+
+.composer-meta-context {
+  flex: none;
+  color: var(--label-tertiary, var(--label-secondary));
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The ring ends the meta line at the text's own weight: the 28px trigger used
+   inside the composer would stand taller than the sentence it follows. */
+.composer-meta .composer-context-trigger {
+  width: 22px;
+  height: 22px;
+}
+
+.composer-meta .composer-context-ring {
+  width: 16px;
+  height: 16px;
 }
 
 .composer-selectors {
@@ -11170,8 +11242,7 @@ pre.run-activity-terminal {
    the meter intentionally has no width animation. */
 .context-window-popover {
   z-index: 95;
-  display: grid;
-  gap: 14px;
+  display: block;
   width: min(720px, calc(100vw - 24px));
   max-height: min(680px, calc(100vh - 32px));
   padding: 16px;
@@ -11189,6 +11260,66 @@ pre.run-activity-terminal {
 .context-window-popover:focus-visible {
   outline: none;
   box-shadow: var(--glass-chip-shadow), var(--glass-edge), 0 0 0 2px var(--card-bg), 0 0 0 4px var(--accent);
+}
+
+/* One report body, two hosts: the header popover and the statistics page. The
+   body owns the section rhythm so the numbers read the same in both. */
+.context-window-report {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Conversation statistics — the conversation's second "type", opened from the
+   header gauge. It replaces the transcript and the composer; 返回对话 returns.
+   Never the dark 720px popover surface: this is a page. */
+.chat-stats-page {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 28px 24px 40px;
+}
+
+.chat-stats-sheet {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.chat-stats-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.chat-stats-heading {
+  min-width: 0;
+}
+
+.chat-stats-heading h2 {
+  margin: 0;
+  font-size: var(--fs-page);
+  line-height: var(--lh-page);
+  font-weight: 650;
+}
+
+.chat-stats-heading p {
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-stats-head .secondary-button {
+  flex: none;
 }
 
 .context-window-header {
@@ -12341,45 +12472,9 @@ pre.run-activity-terminal {
   pointer-events: none;
 }
 
-/* The strips stacked above the composer card — queued follow-ups, pending
-   attachments, the recording / editing banners, the model and error notices —
-   float over the same transcript the card does, so they have to be the same
-   material. Left on the solid `--card-bg` they were a glass card wearing opaque
-   slabs, and the translucent-tint ones (recording, model banner) let scrolling
-   text show straight through the notice.
-   Scoped to `.is-floating`, i.e. only where the composer actually overlaps the
-   transcript. ProjectChat renders `ChatInputArea` in the flow over an opaque
-   pane, where the solid surfaces are correct and this rule must not reach. */
-.composer-wrap.is-floating .queued-messages,
-.composer-wrap.is-floating .composer-error,
-.composer-wrap.is-floating .model-banner,
-.composer-wrap.is-floating .recording-bar,
-.composer-wrap.is-floating .composer-edit-banner {
-  backdrop-filter: var(--glass-popover-filter);
-  -webkit-backdrop-filter: var(--glass-popover-filter);
-  box-shadow: var(--glass-chip-shadow), var(--glass-edge);
-}
-
-.composer-wrap.is-floating .queued-messages,
-.composer-wrap.is-floating .composer-error {
-  background: var(--glass-surface-bg);
-}
-
-.composer-wrap.is-floating .composer-error {
-  background: color-mix(in srgb, var(--danger) 7%, var(--glass-surface-bg));
-}
-
-.composer-wrap.is-floating .model-banner {
-  background: color-mix(in srgb, var(--warning) 10%, var(--glass-surface-bg));
-}
-
-.composer-wrap.is-floating .recording-bar {
-  background: color-mix(in srgb, var(--danger) 8%, var(--glass-surface-bg));
-}
-
-.composer-wrap.is-floating .composer-edit-banner {
-  background: color-mix(in srgb, var(--accent) 10%, var(--glass-surface-bg));
-}
+/* The strips stacked above the composer card are layout rows now: the composer
+   no longer floats over the transcript, so they take the solid surfaces and
+   never need to mimic a glass pane that isn't there. */
 
 .slash-suggestions {
   position: absolute;
@@ -12667,8 +12762,8 @@ pre.run-activity-terminal {
   display: block;
   width: 100%;
   min-width: 0;
-  height: calc(var(--lh-body) * 2 + 2px);
-  min-height: 42px;
+  height: calc(var(--lh-body) + 2px);
+  min-height: 24px;
   max-height: 180px;
   resize: none;
   padding: 0 2px 2px;
@@ -12684,6 +12779,10 @@ pre.run-activity-terminal {
 
 .composer textarea::-webkit-scrollbar {
   display: none;
+}
+
+.composer.editor-expanded textarea {
+  max-height: clamp(200px, 48dvh, 440px);
 }
 
 .composer textarea::placeholder {
@@ -13058,6 +13157,42 @@ pre.run-activity-terminal {
   margin: 0 4px 8px;
 }
 
+.pending-upload-info {
+  margin: -2px 4px 8px;
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.pending-upload-info.over-limit { color: var(--danger); }
+
+.pending-file-label {
+  display: grid;
+  min-width: 0;
+}
+
+.pending-file-label small {
+  color: var(--label-secondary);
+  font: inherit;
+}
+
+.pending-preview-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: zoom-in;
+}
+
+.pending-preview-trigger:hover .pending-name { text-decoration: underline; }
+
 .pending-chip {
   display: flex;
   align-items: center;
@@ -13085,7 +13220,7 @@ pre.run-activity-terminal {
   white-space: nowrap;
 }
 
-.pending-chip button {
+.pending-file-remove {
   flex: none;
   width: 18px;
   height: 18px;
@@ -13100,7 +13235,34 @@ pre.run-activity-terminal {
 }
 
 .pending-chip[data-kind="image"] {
+  min-width: 0;
+  padding-inline-start: 4px;
+  border-radius: var(--rounded-md);
   border-color: color-mix(in srgb, var(--online) 40%, transparent);
+}
+
+.pending-image-thumbnail {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: var(--radius-small);
+  background: var(--fill);
+}
+
+.pending-text-restore {
+  flex: none;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--fill);
+  color: var(--label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pending-text-restore:hover, .pending-text-restore:focus-visible {
+  background: var(--surface-secondary);
 }
 
 .pending-chip[data-kind="video"] {
@@ -18391,15 +18553,65 @@ select.provider-input {
   box-shadow: var(--soft-shadow);
 }
 
-.image-settings-tabs {
+.image-settings-tabs,
+.settings-tabs {
   display: flex;
   width: var(--settings-col);
   margin: 0 auto 20px;
+  padding: 3px;
+  border-radius: var(--rounded-md);
+  background: var(--fill);
 }
 
-.image-settings-tabs .segmented-item {
+.image-settings-tabs .segmented-item,
+.settings-tabs .segmented-item {
   flex: 1;
   min-width: 0;
+  height: 30px;
+  border-radius: calc(var(--rounded-md) - 3px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-tabs .segmented-item.active {
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--chrome-border);
+}
+
+.settings-subtabs-wrap {
+  display: flex;
+  justify-content: flex-start;
+  width: var(--settings-col);
+  margin: -4px auto 16px;
+}
+
+.settings-subtabs {
+  padding: 2px;
+  border-radius: var(--rounded-sm);
+}
+
+.settings-subtabs .segmented-item {
+  min-width: 68px;
+  height: 26px;
+  padding: 0 12px;
+  font-size: var(--fs-meta);
+}
+
+.workspace-memory-stage {
+  width: 100%;
+  max-width: var(--settings-col);
+  margin: 0 auto;
+  padding: 20px 0 40px;
+}
+
+:where(.skills-settings-dialog) {
+  width: min(760px, calc(100vw - 48px));
+  height: min(680px, calc(100vh - 64px));
+}
+
+.skills-settings-dialog-body {
+  padding: 16px 20px 24px;
 }
 
 .image-recognition-upload-row {
@@ -22606,13 +22818,6 @@ select.provider-input {
     opacity: .85;
   }
 
-  .message-status-text,
-  .turn-process[data-state="live"] .turn-process-summary>span[role="status"] {
-    animation: none !important;
-    background: none;
-    color: var(--label-secondary);
-  }
-
   .turn-process-summary,
   .turn-process-caret,
   .process-tool-detail>summary>.reicon,
@@ -22704,13 +22909,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 :root[data-performance="low"] .running-orb-sphere,
 :root[data-performance="low"] .agent-studio-spinner {
   animation: none !important;
-}
-
-:root[data-performance="low"] .message-status-text,
-:root[data-performance="low"] .turn-process[data-state="live"] .turn-process-summary>span[role="status"] {
-  animation: none !important;
-  background: none;
-  color: var(--label-secondary);
 }
 
 @media (max-width: 820px) {
@@ -22844,10 +23042,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
     padding-inline: 18px;
   }
 
-  .agent-city-fallback-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .message-row {
     max-width: 90%;
   }
@@ -22927,7 +23121,7 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   }
 }
 
-/* Agent City — split roster + 3D studio stage with responsive DOM labels. */
+/* Agent Studio */
 .agent-studio {
   width: min(1280px, calc(100% - 40px));
   margin: 0 auto;
@@ -23497,20 +23691,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   }
 }
 
-.agent-studio-workspace {
-  display: grid;
-  grid-template-columns: 276px minmax(0, 1fr);
-  overflow: hidden;
-  border: 1px solid var(--separator);
-  border-radius: var(--rounded-lg);
-  background: var(--card-bg);
-  box-shadow: var(--soft-shadow);
-}
-
-.agent-studio-workspace--fallback {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .agent-studio-state {
   display: grid;
   place-items: center;
@@ -23554,351 +23734,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   }
 }
 
-/* Agent City chrome floats over a WebGL canvas. Every surface below derives
-   from the shared semantic tokens (--card-bg / --label-* / --separator / status
-   hues), so it follows every brightness choice and theme family with no per-theme
-   duplicates. The resolved appearance attribute keeps System in sync with the
-   OS instead of requiring a separate selector list. */
-.agent-city-shell {
-  --agent-city-surface: color-mix(in srgb, var(--card-bg) 90%, transparent);
-  --agent-city-surface-strong: color-mix(in srgb, var(--card-bg) 97%, transparent);
-  position: relative;
-  min-width: 0;
-  min-height: var(--agent-city-height);
-  overflow: hidden;
-  background: var(--agent-city-sky);
-  isolation: isolate;
-  transition: min-height var(--duration-normal) var(--ease-spring);
-}
-
-.agent-city-shell:focus-visible {
-  outline: 0;
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.agent-city-toolbar {
-  position: absolute;
-  z-index: 12;
-  top: 12px;
-  left: 12px;
-  right: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  pointer-events: none;
-}
-
-.agent-city-toolbar small {
-  max-width: 56%;
-  padding: 5px 9px;
-  border: 1px solid var(--chrome-border);
-  border-radius: var(--rounded-sm);
-  background: var(--agent-city-surface);
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-canvas {
-  position: absolute;
-  inset: 0;
-  min-height: var(--agent-city-height);
-}
-
-.agent-city-canvas canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  cursor: grab;
-}
-
-.agent-city-canvas canvas:active {
-  cursor: grabbing;
-}
-
-.agent-city-controls {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--chrome-border);
-  border-radius: var(--rounded-md);
-  background: var(--agent-city-surface);
-  box-shadow: var(--popover-shadow);
-  pointer-events: auto;
-}
-
-.agent-city-controls button {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--rounded-sm);
-  background: transparent;
-  color: var(--label-secondary);
-  font-size: var(--fs-body);
-  line-height: var(--lh-body);
-  cursor: pointer;
-  place-items: center;
-  transition: background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard);
-}
-
-.agent-city-controls button:hover {
-  background: var(--fill);
-  color: var(--label-primary);
-}
-
-.agent-city-controls button:focus-visible {
-  outline: 0;
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.agent-city-controls .agent-city-control-active {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.agent-city-search {
-  position: absolute;
-  z-index: 15;
-  top: 52px;
-  right: 12px;
-  display: grid;
-  gap: 6px;
-  width: min(268px, calc(100% - 24px));
-  padding: 8px;
-  border: 1px solid var(--chrome-border);
-  border-radius: var(--rounded-md);
-  background: var(--agent-city-surface-strong);
-  box-shadow: var(--float-shadow);
-}
-
-.agent-city-search--with-inspector {
-  right: 388px;
-}
-
-.agent-city-search input {
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid var(--separator);
-  border-radius: var(--rounded-sm);
-  background: var(--card-bg);
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-search input:focus-visible {
-  outline: 0;
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.agent-city-search ul {
-  display: grid;
-  max-height: 208px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  gap: 2px;
-  list-style: none;
-}
-
-.agent-city-search li button {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: var(--rounded-sm);
-  background: transparent;
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-align: left;
-  cursor: pointer;
-}
-
-.agent-city-search li button.is-active {
-  background: var(--accent-soft);
-}
-
-.agent-city-search li button:focus-visible {
-  outline: 0;
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.agent-city-search li button strong {
-  overflow: hidden;
-  min-width: 0;
-  flex: 1 1 auto;
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-search li button small {
-  flex: 0 0 auto;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-search li button small[data-status="working"] {
-  color: var(--accent);
-}
-
-.agent-city-search li button small[data-status="error"] {
-  color: var(--danger);
-}
-
-.agent-city-search-empty {
-  padding: 8px 7px;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-hint {
-  position: absolute;
-  z-index: 12;
-  bottom: 14px;
-  left: 50%;
-  max-width: calc(100% - 28px);
-  margin: 0;
-  padding: 4px 12px;
-  border: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
-  border-radius: 999px;
-  background: var(--agent-city-surface);
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
-.agent-city-hud-layer {
-  position: absolute;
-  z-index: 11;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.agent-city-hud-node {
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  max-width: 210px;
-  pointer-events: none;
-  will-change: transform;
-  transition: opacity var(--duration-instant) var(--ease-standard);
-}
-
-.agent-city-hud-node.is-dimmed {
-  opacity: 0.62;
-}
-
-.agent-city-hud-node.is-hovered,
-.agent-city-hud-node.is-selected,
-.agent-city-hud-node.is-active {
-  opacity: 1;
-}
-
-.agent-city-hud-orbit-tag {
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 1px solid color-mix(in srgb, var(--skill-accent) 50%, var(--chrome-border));
-  border-radius: 999px;
-  background: var(--agent-city-surface-strong);
-  box-shadow: var(--popover-shadow);
-  color: var(--label-primary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  white-space: nowrap;
-  pointer-events: none;
-  will-change: transform;
-}
-
-.agent-city-hud-orbit-tag i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--skill-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--skill-accent) 22%, transparent);
-}
-
-.agent-city-hud-orbit-tag[data-status="completed"] {
-  border-color: color-mix(in srgb, var(--online) 55%, var(--chrome-border));
-}
-
-.agent-city-hud-orbit-tag[data-status="completed"] i {
-  background: var(--online);
-}
-
-.agent-city-hud-orbit-tag[data-status="error"] {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--chrome-border));
-}
-
-.agent-city-hud-orbit-tag[data-status="error"] i {
-  background: var(--danger);
-}
-
-/* Left-hand in-flow Agent roster panel */
-.agent-city-roster {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  min-width: 0;
-  max-height: var(--agent-city-height, 640px);
-  overflow: hidden;
-  border-right: 1px solid var(--separator);
-  background: var(--card-bg);
-}
-
-.agent-city-roster-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 40px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--separator);
-  color: var(--label-primary);
-  font-size: var(--fs-label);
-  line-height: var(--lh-label);
-  font-weight: 600;
-}
-
-.agent-city-roster-head strong {
-  color: var(--label-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-city-roster-head-right {
-  display: inline-flex;
-  align-items: center;
-}
-
 .agent-city-roster-filter {
   display: inline-flex;
   gap: 2px;
@@ -23927,313 +23762,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   font-weight: 600;
 }
 
-.agent-city-roster-search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--separator);
-  color: var(--label-tertiary);
-}
-
-.agent-city-roster-search input {
-  width: 100%;
-  min-width: 0;
-  height: 26px;
-  padding: 0 2px;
-  border: 0;
-  background: transparent;
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-roster-search input:focus {
-  outline: 0;
-}
-
-.agent-city-roster-list {
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  margin: 0;
-  padding: 6px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  list-style: none;
-}
-
-.agent-city-roster-item {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px;
-  border-radius: var(--rounded-sm);
-  transition: background var(--duration-instant) var(--ease-standard);
-}
-
-.agent-city-roster-item:hover {
-  background: var(--fill);
-}
-
-.agent-city-roster-item.is-selected {
-  background: var(--accent-soft);
-}
-
-.agent-city-roster-row {
-  display: grid;
-  gap: 3px;
-  width: 100%;
-  min-width: 0;
-  padding: 8px 6px 8px 10px;
-  border: 0;
-  border-radius: var(--rounded-sm);
-  background: transparent;
-  color: var(--label-primary);
-  text-align: left;
-  cursor: pointer;
-}
-
-.agent-city-roster-row:focus-visible {
-  outline: 0;
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.agent-city-roster-top {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.agent-city-roster-top strong {
-  overflow: hidden;
-  min-width: 0;
-  flex: 1 1 auto;
-  font-size: var(--fs-label);
-  line-height: var(--lh-label);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-roster-top small {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--fill);
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-roster-top small[data-status="working"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-}
-
-.agent-city-roster-top small[data-status="completed"] {
-  background: color-mix(in srgb, var(--online) 14%, transparent);
-  color: var(--online);
-}
-
-.agent-city-roster-top small[data-status="error"] {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-}
-
-.agent-city-roster-desc,
-.agent-city-roster-preview {
-  margin: 0;
-  padding-left: 14px;
-  overflow: hidden;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-roster-preview {
-  color: var(--label-secondary);
-}
-
-.agent-city-roster-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-left: 14px;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-roster-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: 14px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  max-width: calc(100% - 14px);
-}
-
-.agent-city-roster-action code {
-  overflow: hidden;
-  color: var(--label-primary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-roster-chat {
-  flex: none;
-  height: 24px;
-  margin-right: 8px;
-  padding: 0 8px;
-  border: 1px solid var(--separator);
-  border-radius: var(--rounded-sm);
-  background: var(--card-bg);
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-weight: 500;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--duration-instant) var(--ease-standard), background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard);
-}
-
-.agent-city-roster-item:hover .agent-city-roster-chat,
-.agent-city-roster-item.is-selected .agent-city-roster-chat,
-.agent-city-roster-chat:focus-visible {
-  opacity: 1;
-}
-
-.agent-city-roster-chat:hover {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.agent-city-roster-chat:focus-visible {
-  outline: 0;
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
-.agent-city-roster-empty {
-  padding: 20px 10px;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-align: center;
-}
-
-@media (max-width: 900px) {
-  .agent-studio-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .agent-city-roster {
-    max-height: 220px;
-    border-right: 0;
-    border-bottom: 1px solid var(--separator);
-  }
-
-  .agent-city-roster-chat {
-    opacity: 1;
-  }
-}
-
-.agent-city-hud-badge {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid color-mix(in srgb, var(--chrome-border) 85%, transparent);
-  border-radius: 999px;
-  background: var(--agent-city-surface-strong);
-  box-shadow: var(--popover-shadow);
-  pointer-events: auto;
-  transition: border-color var(--duration-instant) var(--ease-standard), background var(--duration-instant) var(--ease-standard);
-}
-
-.agent-city-hud-node.is-compact .agent-city-hud-badge {
-  background: var(--agent-city-surface);
-}
-
-.agent-city-hud-node.is-active .agent-city-hud-badge {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--chrome-border));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent), var(--popover-shadow);
-}
-
-.agent-city-hud-node[data-status="error"] .agent-city-hud-badge {
-  border-color: color-mix(in srgb, var(--danger) 58%, var(--chrome-border));
-}
-
-.agent-city-hud-node.is-selected .agent-city-hud-badge,
-.agent-city-hud-node.is-hovered .agent-city-hud-badge {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--card-bg));
-}
-
-.agent-city-hud-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  cursor: pointer;
-}
-
-.agent-city-hud-main:hover {
-  background: var(--fill);
-}
-
-.agent-city-hud-main strong {
-  max-width: 112px;
-  overflow: hidden;
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-hud-node.is-active .agent-city-hud-main strong,
-.agent-city-hud-node.is-selected .agent-city-hud-main strong {
-  font-weight: 600;
-}
-
-.agent-city-hud-main small {
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  white-space: nowrap;
-}
-
-.agent-city-hud-node[data-status="working"] .agent-city-hud-main small {
-  color: var(--accent);
-}
-
-.agent-city-hud-node[data-status="completed"] .agent-city-hud-main small {
-  color: var(--online);
-}
-
-.agent-city-hud-node[data-status="error"] .agent-city-hud-main small {
-  color: var(--danger);
-}
-
 .agent-city-hud-dot {
   width: 6px;
   height: 6px;
@@ -24256,625 +23784,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent);
 }
 
-.agent-city-hud-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 204px;
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--chrome-border));
-  border-radius: var(--rounded-sm);
-  background: color-mix(in srgb, var(--accent) 12%, var(--card-bg));
-  box-shadow: var(--popover-shadow);
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-hud-action[data-status="waiting"] {
-  border-color: color-mix(in srgb, var(--warning) 55%, var(--chrome-border));
-  background: color-mix(in srgb, var(--warning) 16%, var(--card-bg));
-}
-
-.agent-city-hud-action[data-status="error"] {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--chrome-border));
-  background: color-mix(in srgb, var(--danger) 14%, var(--card-bg));
-}
-
-.agent-city-hud-action-kind {
-  color: var(--accent);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.agent-city-hud-action[data-status="waiting"] .agent-city-hud-action-kind {
-  color: var(--warning);
-}
-
-.agent-city-hud-action code {
-  overflow: hidden;
-  color: var(--label-primary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-hud-satellites {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
-}
-
-.agent-city-hud-satellite-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 1px solid color-mix(in srgb, var(--skill-accent) 42%, var(--separator));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--skill-accent) 12%, var(--card-bg));
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-hud-satellite-chip i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--skill-accent);
-}
-
-.agent-city-hud-satellite-chip[data-status="completed"] {
-  border-color: color-mix(in srgb, var(--online) 42%, var(--separator));
-  background: color-mix(in srgb, var(--online) 12%, var(--card-bg));
-}
-
-.agent-city-hud-satellite-chip[data-status="completed"] i {
-  background: var(--online);
-}
-
-.agent-city-hud-satellite-chip[data-status="error"] {
-  border-color: color-mix(in srgb, var(--danger) 42%, var(--separator));
-  background: color-mix(in srgb, var(--danger) 12%, var(--card-bg));
-}
-
-.agent-city-hud-satellite-chip[data-status="error"] i {
-  background: var(--danger);
-}
-
-.agent-city-hud-satellite-chip b {
-  max-width: 84px;
-  overflow: hidden;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-hud-satellite-chip em {
-  color: var(--label-secondary);
-  font-family: var(--font-mono);
-  font-style: normal;
-}
-
-.agent-city-telemetry-bar {
-  position: absolute;
-  z-index: 12;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--chrome-border);
-  border-radius: var(--rounded-md);
-  background: var(--agent-city-surface-strong);
-  box-shadow: var(--popover-shadow);
-  overflow: hidden;
-}
-
-.agent-city-telemetry-kicker {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  padding-right: 10px;
-  border-right: 1px solid var(--separator);
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.agent-city-telemetry-kicker i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
-}
-
-.agent-city-telemetry-track {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.agent-city-telemetry-track::-webkit-scrollbar {
-  display: none;
-}
-
-.agent-city-telemetry-item {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--separator);
-  border-radius: var(--rounded-sm);
-  background: color-mix(in srgb, var(--card-bg) 85%, transparent);
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  cursor: pointer;
-}
-
-.agent-city-telemetry-item:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.agent-city-telemetry-item[data-status="working"] {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--separator));
-}
-
-.agent-city-telemetry-item time {
-  color: var(--label-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-city-telemetry-item strong {
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-weight: 600;
-}
-
-.agent-city-telemetry-item span {
-  color: var(--accent);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-telemetry-item code {
-  max-width: 160px;
-  overflow: hidden;
-  color: var(--label-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-hover-card {
-  position: absolute;
-  z-index: 16;
-  display: grid;
-  gap: 5px;
-  width: min(264px, calc(100% - 28px));
-  max-height: 220px;
-  overflow: hidden;
-  padding: 10px 12px;
-  border: 1px solid var(--chrome-border);
-  border-radius: var(--rounded-md);
-  background: var(--agent-city-surface-strong);
-  box-shadow: var(--float-shadow);
-  color: var(--label-primary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  pointer-events: none;
-}
-
-.agent-city-hover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.agent-city-hover-card strong {
-  overflow: hidden;
-  font-size: var(--fs-label);
-  line-height: var(--lh-label);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-hover-head span {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--fill);
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-hover-head span[data-status="working"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-}
-
-.agent-city-hover-head span[data-status="completed"] {
-  background: color-mix(in srgb, var(--online) 14%, transparent);
-  color: var(--online);
-}
-
-.agent-city-hover-head span[data-status="error"] {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-}
-
-.agent-city-hover-card small {
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.agent-city-hover-card p {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--label-secondary);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.agent-city-hover-task {
-  color: var(--label-primary);
-}
-
-.agent-city-hover-card em {
-  color: var(--accent);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  font-style: normal;
-}
-
-.agent-city-overflow {
-  position: absolute;
-  z-index: 12;
-  right: 16px;
-  bottom: 16px;
-  max-width: 360px;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
-  border-radius: var(--rounded-sm);
-  background: color-mix(in srgb, var(--warning) 14%, var(--card-bg));
-  color: var(--warning-text);
-  font-size: var(--fs-meta);
-  line-height: 16px;
-}
-
-.agent-city-overflow strong {
-  font-family: var(--font-mono);
-}
-
-.agent-city-fallback {
-  min-height: var(--agent-city-height);
-  padding: 64px 16px 56px;
-  background: radial-gradient(circle at 50% 8%, color-mix(in srgb, var(--card-bg) 92%, transparent), color-mix(in srgb, var(--agent-city-sky) 72%, transparent) 38%, var(--agent-city-sky));
-}
-
-.agent-city-fallback-landmark {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: fit-content;
-  min-width: 220px;
-  margin: 0 auto 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--chrome-border);
-  border-radius: var(--rounded-md);
-  background: var(--agent-city-surface);
-  box-shadow: var(--soft-shadow);
-  color: var(--label-primary);
-  text-align: left;
-}
-
-.agent-city-fallback-landmark>i {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--rounded-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.agent-city-fallback-landmark div {
-  display: grid;
-  gap: 2px;
-}
-
-.agent-city-fallback-landmark strong {
-  font-size: var(--fs-meta);
-}
-
-.agent-city-fallback-landmark span {
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-}
-
-.agent-city-fallback-global {
-  flex-wrap: wrap;
-  margin-bottom: 24px;
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--separator));
-  background: color-mix(in srgb, var(--accent) 7%, var(--agent-city-surface));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent), var(--soft-shadow);
-}
-
-.agent-city-fallback-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
-  align-items: end;
-}
-
-.agent-city-fallback-building {
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--separator);
-  border-radius: var(--rounded-md) var(--rounded-md) var(--rounded-sm) var(--rounded-sm);
-  background: var(--agent-city-surface);
-  box-shadow: var(--soft-shadow);
-  color: var(--label-primary);
-}
-
-.agent-city-fallback-building header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 32px;
-  padding: 0 9px;
-  background: color-mix(in srgb, var(--label-primary) 10%, transparent);
-  color: var(--label-primary);
-}
-
-.agent-city-fallback-building header span {
-  font: 600 11px/16px var(--font-mono);
-}
-
-.agent-city-fallback-building header small {
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-}
-
-.agent-city-fallback-floors {
-  display: flex;
-  min-height: 74px;
-  flex-direction: column;
-  justify-content: flex-end;
-}
-
-.agent-city-fallback-floor {
-  position: relative;
-  display: grid;
-  grid-template-columns: 27px minmax(0, 1fr);
-  align-items: center;
-  gap: 7px;
-  min-height: 54px;
-  padding: 7px;
-  border: 0;
-  border-top: 1px solid var(--separator);
-  background: transparent;
-  color: var(--label-primary);
-  text-align: left;
-  cursor: default;
-}
-
-.agent-city-fallback-floor:hover,
-.agent-city-fallback-floor:focus-visible {
-  background: var(--fill);
-}
-
-.agent-city-fallback-floor:focus-visible {
-  position: relative;
-  z-index: 2;
-  outline: 0;
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.agent-city-fallback-floor[data-status="working"] {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.agent-city-fallback-global[data-status="working"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), var(--soft-shadow);
-}
-
-.agent-city-fallback-floor[data-status="completed"] {
-  background: color-mix(in srgb, var(--online) 14%, transparent);
-}
-
-.agent-city-fallback-floor[data-status="error"] {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-}
-
-.agent-city-fallback-floor[data-status="disabled"] {
-  filter: grayscale(.7);
-  opacity: .62;
-}
-
-.agent-city-fallback-floor>span:nth-child(2) {
-  display: grid;
-  min-width: 0;
-}
-
-.agent-city-fallback-floor strong {
-  overflow: hidden;
-  font-size: var(--fs-meta);
-  line-height: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-city-fallback-floor small {
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  line-height: 11px;
-}
-
-.agent-city-fallback-floor em {
-  grid-column: 2;
-  color: var(--accent);
-  font-size: var(--fs-meta);
-  font-style: normal;
-  line-height: 10px;
-}
-
-.agent-city-fallback-details {
-  display: none;
-  grid-column: 1 / -1;
-  gap: 5px;
-  width: 100%;
-  padding: 8px;
-  border-top: 1px solid var(--separator);
-  color: var(--label-primary);
-  text-align: left;
-}
-
-.agent-city-fallback-floor:hover .agent-city-fallback-details,
-.agent-city-fallback-floor:focus-visible .agent-city-fallback-details,
-.agent-city-fallback-global:hover .agent-city-fallback-details,
-.agent-city-fallback-global:focus-visible .agent-city-fallback-details {
-  display: grid;
-}
-
-.agent-city-fallback-details strong {
-  overflow: visible;
-  font-size: var(--fs-meta);
-  line-height: 13px;
-  white-space: normal;
-}
-
-.agent-city-fallback-details small,
-.agent-city-fallback-details span,
-.agent-city-fallback-details em {
-  grid-column: 1;
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  font-style: normal;
-  line-height: 12px;
-  white-space: normal;
-}
-
-.agent-city-fallback-details em {
-  color: var(--accent);
-}
-
-.agent-city-fallback-global .agent-city-fallback-details {
-  flex-basis: 100%;
-  width: 100%;
-}
-
-/* The pug is illustration, not chrome — it keeps its coat colours in every theme. */
-.agent-city-fallback-pug {
-  position: relative;
-  display: block;
-  width: 26px;
-  height: 26px;
-}
-
-.agent-city-fallback-pug::before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  bottom: 1px;
-  width: 22px;
-  height: 15px;
-  border-radius: 11px 11px 7px 8px;
-  background: #caa678;
-}
-
-.agent-city-fallback-pug i {
-  position: absolute;
-  z-index: 2;
-  left: 0;
-  top: 0;
-  width: 18px;
-  height: 18px;
-  border-radius: 48%;
-  background: #d9b98e;
-}
-
-.agent-city-fallback-pug i::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 8px;
-  width: 13px;
-  height: 9px;
-  border-radius: 45%;
-  background: #4c4037;
-}
-
-.agent-city-fallback-pug b {
-  position: absolute;
-  z-index: 3;
-  left: 7px;
-  top: 11px;
-  width: 4px;
-  height: 3px;
-  border-radius: 50%;
-  background: #211d1b;
-}
-
-.agent-city-fallback-vacant {
-  display: grid;
-  place-items: center;
-  min-height: 74px;
-  padding: 8px;
-  color: var(--label-tertiary);
-  font-size: var(--fs-meta);
-  text-align: center;
-}
-
-@media (max-width: 1080px) and (min-width: 821px) {
-  .agent-city-fallback-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 900px) {
-  .agent-city-search--with-inspector {
-    right: 16px;
-  }
-}
-
 @media (max-width: 620px) {
   .logs-section-head {
     align-items: stretch;
@@ -24890,31 +23799,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
     width: 100%;
     justify-content: space-between;
     gap: 8px;
-  }
-
-  .agent-city-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .agent-city-toolbar small {
-    max-width: 100%;
-    text-align: left;
-  }
-
-  .agent-city-fallback-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .agent-city-hover-card {
-    width: min(260px, calc(100% - 28px));
-    transform: translate(-50%, calc(-100% - 8px));
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agent-city-shell {
-    transition: none;
   }
 }
 
@@ -27497,51 +26381,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   border-color: var(--artifact-accent);
 }
 
-/* Syntax token roles are shared by CodeViewer and Markdown code blocks. */
-.artifact-panel .hljs-keyword,
-.artifact-panel .hljs-selector-tag,
-.artifact-panel .hljs-literal,
-.artifact-panel .hljs-section,
-.artifact-panel .hljs-link {
-  color: var(--artifact-code-keyword);
-}
-
-.artifact-panel .hljs-string,
-.artifact-panel .hljs-symbol,
-.artifact-panel .hljs-bullet,
-.artifact-panel .hljs-addition {
-  color: var(--artifact-code-string);
-}
-
-.artifact-panel .hljs-title {
-  color: var(--artifact-code-title);
-}
-
-.artifact-panel .hljs-name,
-.artifact-panel .hljs-type,
-.artifact-panel .hljs-attribute,
-.artifact-panel .hljs-attr {
-  color: var(--artifact-code-attr);
-}
-
-.artifact-panel .hljs-number,
-.artifact-panel .hljs-meta,
-.artifact-panel .hljs-built_in,
-.artifact-panel .hljs-builtin-name {
-  color: var(--artifact-code-number);
-}
-
-.artifact-panel .hljs-comment,
-.artifact-panel .hljs-quote,
-.artifact-panel .hljs-deletion {
-  color: var(--artifact-code-comment);
-}
-
-.artifact-panel .hljs-variable,
-.artifact-panel .hljs-template-variable,
-.artifact-panel .hljs-regexp {
-  color: var(--artifact-code-variable);
-}
+/* Syntax token roles come from the one shared `.hljs-*` mapping next to the
+   Markdown rules — the Inspector only recolours its own canvas and chrome.
+   Keeping a second copy here is how the file viewer kept painting identifiers
+   green and diff deletions grey after the chat mapping was fixed. */
 
 /* Markdown preview: GitHub's readable document rhythm inside the same editor
    surface, including muted inline code, bordered blocks, links, and tables. */
@@ -27617,8 +26460,12 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   color: var(--artifact-code-fg);
 }
 
+/* The header is a real row inside the card now, so it keeps the rule that
+   separates language/actions from the code; only its surface follows the
+   Inspector's own tokens. */
 .artifact-panel .markdown-body .code-block-head {
-  border: 0;
+  border-bottom: 1px solid var(--artifact-border);
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
   background: var(--artifact-canvas);
   color: var(--artifact-fg-muted);
 }
@@ -29888,13 +28735,18 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
    ─────────────────────────────────────────────────────────────────────────── */
 :root {
   --desk-paper: var(--card-bg);
-  --desk-cloth: transparent;
+  --desk-cloth: var(--header-bg);
+  --workspace-desk-bg: var(--desk-cloth);
   --desk-edge: transparent;
   --desk-shadow: var(--soft-shadow);
   --desk-lamp: transparent;
   --desk-tape: transparent;
   --desk-stamp: var(--label-primary);
   --desk-ground: rgb(0 0 0 / 26%);
+}
+
+:root:is([data-increased-contrast="true"], [data-reduced-transparency="true"]) {
+  --workspace-desk-bg: var(--header-bg);
 }
 
 /* The home spans the workspace so light and cloth reach the edges; the sheet
@@ -29935,8 +28787,14 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
    contrast or less transparency. The light is a real element rather than a
    negative-layer pseudo-element: `.chat-content` paints an opaque background
    in the same stacking context and would hide it. */
-.chat-start-page:has(> .agent-home) {
-  background-image: linear-gradient(var(--desk-cloth), var(--desk-cloth));
+.chat-start-page:has(> .agent-home),
+.workspace-main:has(.chat-start-page > .agent-home) .chat-session-head,
+.chat-layout.sidebar-collapsed:has(.workspace-main .chat-start-page > .agent-home) {
+  background-color: var(--workspace-desk-bg);
+}
+
+.workspace-main:has(.chat-start-page > .agent-home) .chat-session-head {
+  border-bottom-color: transparent;
 }
 
 /* On a full desk the pool is sized in pixels so it does not stretch with the
@@ -29952,11 +28810,16 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   background: radial-gradient(560px 300px at 50% 0%, var(--desk-lamp), transparent 100%);
 }
 
-html[data-increased-contrast="true"] .chat-start-page:has(> .agent-home),
 html[data-increased-contrast="true"] .agent-home-light,
-html[data-reduced-transparency="true"] .chat-start-page:has(> .agent-home),
 html[data-reduced-transparency="true"] .agent-home-light {
   background-image: none;
+}
+
+/* With the cloth gone the head and the page share the neutral card again, so
+   the identity divider comes back instead of leaving a line-less flat field. */
+html[data-increased-contrast="true"] .workspace-main:has(.chat-start-page > .agent-home) .chat-session-head,
+html[data-reduced-transparency="true"] .workspace-main:has(.chat-start-page > .agent-home) .chat-session-head {
+  border-bottom-color: var(--separator);
 }
 
 /* Quiet, or busy with one task: Momo is the content and sits beside what it says. */
@@ -30091,6 +28954,13 @@ html[data-reduced-transparency="true"] .agent-home-light {
 .agent-home .composer {
   border-color: var(--hairline);
   border-radius: 18px;
+}
+
+/* The home's note keeps the two lines it was designed with; only the
+   conversation composer starts at one line. */
+.agent-home .composer textarea {
+  height: calc(var(--lh-body) * 2 + 2px);
+  min-height: 46px;
 }
 
 .agent-home .composer::before {
@@ -30590,10 +29460,6 @@ button.momo-figure.agent-home-avatar-action:hover {
 
 .chat-layout.home-narrow .chat-start-page {
   padding-inline: 16px;
-}
-
-.chat-layout.home-narrow .window-header-page .chat-title-block {
-  display: none;
 }
 
 .home-nav-scrim.icon-button {

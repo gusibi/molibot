@@ -189,9 +189,10 @@ export class ChatSessionStore {
    * §6.1): createDesktopSession → registry.getOrCreate → setActive → send. For
    * an existing session the pinned controller handles it. The composer text/
    * files are passed in explicitly by the host; the new-conversation draft is
-   * cleared here once the session exists.
+   * cleared here once the session exists. `onDraftActivated` gives the caller
+   * the new draft key for recovering the input if submission is rejected.
    */
-  async send(text: string, files: File[]): Promise<void> {
+  async send(text: string, files: File[], onDraftActivated?: (draftKey: string) => void): Promise<void> {
     const deps = this.deps;
     if (!deps) return;
     const endpoint = deps.endpoint();
@@ -219,6 +220,7 @@ export class ChatSessionStore {
       if (stillSelected) {
         this.registry.setActive(profileId, created.id);
         this.draftMode = false;
+        onDraftActivated?.(sessionDraftKey(profileId, created.id));
       }
       if (unchangedDraft) this.draftStore.clear(draftKey);
       // Surface the new conversation in the sidebar the instant it exists, not

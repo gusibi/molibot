@@ -91,6 +91,8 @@ Molibot 适合希望用 AI 持续推进个人项目、整理资料和处理重�
 
 ## 开始使用
 
+在桌面 App 中使用 Molibot。App 会启动本地服务，处理对话、文件、设置和集成。
+
 ### 下载 macOS 版
 
 需要 Apple Silicon Mac，以及一个可用的模型账号或 API Key。当前下载入口以 [Releases 中实际提供的安装包](https://github.com/gusibi/molibot/releases/latest)为准。

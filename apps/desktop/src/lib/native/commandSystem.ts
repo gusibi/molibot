@@ -29,7 +29,6 @@ export type CommandId =
   | "app.check-update"
   | "app.open-chat"
   | "app.open-settings"
-  | "app.open-web"
   | "app.quit"
   | "chat.new"
   | "chat.search"
@@ -37,12 +36,13 @@ export type CommandId =
   | "diagnostics.open"
   | "workspace.automations"
   | "workspace.skills"
+  | "workspace.memory"
   | "workspace.agents"
   | "workspace.plans"
   | `settings.${SettingsDestination}`;
 
 export type CommandScope = "application" | "chat" | "workspace" | "settings" | "service";
-export type CommandWorkspace = "chat" | "automations" | "skills" | "agents" | "miniapps" | "plans" | "project";
+export type CommandWorkspace = "chat" | "automations" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "project";
 
 export type CommandContext = {
   locale: Locale;
@@ -50,7 +50,6 @@ export type CommandContext = {
   workspace: CommandWorkspace;
   service: {
     restartAvailable: boolean;
-    webAvailable: boolean;
   };
 };
 
@@ -127,21 +126,9 @@ const desktopOnly = (locale: Locale): string => locale === "zh-CN"
   ? "此操作仅在桌面应用中可用。"
   : "This action is available only in the desktop app.";
 
-const webUnavailable = (locale: Locale): string => locale === "zh-CN"
-  ? "当前没有可打开的服务地址。"
-  : "There is no service address to open.";
-
 const desktopAvailability = (context: CommandContext): { enabled: boolean; disabledReason?: string } => context.runtime === "desktop"
   ? { enabled: true }
   : { enabled: false, disabledReason: desktopOnly(context.locale) };
-
-const webAvailability = (context: CommandContext): { enabled: boolean; disabledReason?: string } => {
-  const desktop = desktopAvailability(context);
-  if (!desktop.enabled) return desktop;
-  return context.service.webAvailable
-    ? { enabled: true }
-    : { enabled: false, disabledReason: webUnavailable(context.locale) };
-};
 
 const managedServiceAvailability = (context: CommandContext): { enabled: boolean; disabledReason?: string } => {
   const desktop = desktopAvailability(context);
@@ -184,13 +171,6 @@ const definitions: CommandDefinition[] = [
     keywords: ["preferences", "settings"],
     shortcut: "Cmd+,",
     scope: "application"
-  },
-  {
-    id: "app.open-web",
-    label: (locale) => locale === "zh-CN" ? "打开 Web" : "Open Web",
-    keywords: ["browser", "web"],
-    scope: "application",
-    availability: webAvailability
   },
   {
     id: "app.quit",
@@ -238,6 +218,12 @@ const definitions: CommandDefinition[] = [
     id: "workspace.skills",
     label: (locale) => translator(locale).skills,
     keywords: ["skills", "tools"],
+    scope: "workspace"
+  },
+  {
+    id: "workspace.memory",
+    label: (locale) => translator(locale).memory,
+    keywords: ["memory", "记忆", "知识"],
     scope: "workspace"
   },
   {

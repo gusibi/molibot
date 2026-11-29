@@ -28,7 +28,7 @@ export function assistantErrorFromText(message: string): AssistantMessage {
  * "never retry", and only the latter must also suppress model fallback.
  */
 const NON_RETRYABLE_PATTERN =
-  /insufficient_quota|quota exceeded|out of budget|billing|usage limit reached|available balance/i;
+  /insufficient_quota|quota exceeded|out of budget|billing|usage limit reached|available balance|insufficient balance|model_not_found|unknown provider for model|unknown model|api_key_expired|auth_unavailable|authentication_error|permission_error|invalid.*(?:api.?key|token)|request entity too large|\b(?:401|402|403|413)\b/i;
 
 /**
  * Transient signals pi's pattern list does not carry, kept from the original
@@ -36,6 +36,12 @@ const NON_RETRYABLE_PATTERN =
  * "temporarily unavailable" wording, and any bare 5xx status in the text.
  */
 const EXTRA_RETRYABLE_PATTERN = /econnreset|connection reset|temporarily unavailable|\b5\d\d\b/i;
+
+const FIRST_TOKEN_TIMEOUT_PATTERN = /no response within \d+s before the first token|model stream timed out/i;
+
+export function isFirstTokenTimeoutError(message: string): boolean {
+  return Boolean(message) && FIRST_TOKEN_TIMEOUT_PATTERN.test(message);
+}
 
 /**
  * Classify a provider error string for retry.

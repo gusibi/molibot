@@ -29,7 +29,6 @@
   export let liveResponses: Array<{id: string; assistantName: string; authorAgentId?: string; onStop?: () => void; streamingText: string; activity: string; activities: DesktopActivityEntry[]}> = [];
   export let streamingText = "";
   export let streamingThinking = "";
-  export let activity = "";
   export let activities: DesktopActivityEntry[] = [];
   export let liveSteps: DesktopConversationStep[] = [];
   export let customHome = false;
@@ -41,7 +40,6 @@
   export let onEmptyAction: ((prompt: string) => void) | null = null;
   export let searchMatchIds: string[] = [];
   export let activeMatchId = "";
-  export let showReadReceipt = false;
   export let attachmentActions: TranscriptAttachmentActions | null = null;
   export let messageActions: TranscriptMessageActions | null = null;
   export let onOpenActivityPath: ((path: string, mutates: boolean) => void) | null = null;
@@ -139,7 +137,6 @@
         sending={sending && !liveResponses.length}
         {streamingText}
         {streamingThinking}
-        {activity}
         {activities}
         {liveSteps}
         {emptyTitle}
@@ -150,7 +147,6 @@
         {onEmptyAction}
         {searchMatchIds}
         {activeMatchId}
-        {showReadReceipt}
         {attachmentActions}
         {messageActions}
         {onOpenActivityPath}
@@ -158,7 +154,7 @@
         {endpoint}
       />
       {#each liveResponses as response (response.id)}
-        <ConversationLiveView messages={[]} {copy} {formatTime} assistantName={response.assistantName} authorAgentId={response.authorAgentId ?? ""} onStop={response.onStop} sending={true} streamingText={response.streamingText} activity={response.activity} activities={response.activities} {emptyTitle} {emptyHint} {endpoint} />
+        <ConversationLiveView messages={[]} {copy} {formatTime} assistantName={response.assistantName} authorAgentId={response.authorAgentId ?? ""} onStop={response.onStop} sending={true} streamingText={response.streamingText} activities={response.activities} {emptyTitle} {emptyHint} {endpoint} />
       {/each}
       <slot />
     {/if}

@@ -1,6 +1,10 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect } from './support/fixtures';
+import { isInsideDir } from './support/guard';
 import { composer, transcript, openChat, sendText, expectReply, replyTo, uniqueToken } from './support/actions';
 import { modelRequestMatchers } from './support/model-service';
+
+const testImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=', 'base64');
 
 test('cold start shows the first-launch dialog and can be dismissed @chat @smoke', async ({ page }) => {
   // Undo the fixture's first-launch skip so the real dialog is exercised.
@@ -32,6 +36,58 @@ test('cold start sends once and supports a second turn @chat @smoke', async ({ p
   await expect(transcript(page).getByText(`REPLY:${first}`, { exact: true })).toBeVisible();
 });
 
+test('long answers keep the outline collapsed until opened @chat', async ({ page, instance }) => {
+  await openChat(page);
+  const prompt = `outline ${uniqueToken()}`;
+  const paragraph = 'This paragraph explains the report in more detail. '.repeat(9).trim();
+  const answer = [
+    '# Report overview', paragraph,
+    '```md\n## Example inside code\n```',
+    '#### Supporting note', paragraph,
+    '## Findings', paragraph,
+    '## Evidence', paragraph,
+    '## Next steps', paragraph,
+  ].join('\n\n');
+  replyTo(instance.model, prompt, { type: 'text', text: answer });
+  await sendText(page, prompt);
+
+  const outline = page.locator('.answer-outline');
+  await expect(outline).toHaveCount(1);
+  const summary = outline.locator('summary');
+  const nextSteps = outline.getByRole('button', { name: 'Next steps', exact: true });
+  await expect(nextSteps).toBeHidden();
+  await expect(summary).toHaveText('In this answer');
+  await summary.focus();
+  await summary.press('Enter');
+  await expect(outline.getByRole('button')).toHaveText(['Report overview', 'Findings', 'Evidence', 'Next steps']);
+  await summary.click();
+  await expect(nextSteps).toBeHidden();
+  await summary.click();
+  await nextSteps.click();
+  const target = transcript(page).getByRole('heading', { name: 'Next steps', exact: true });
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+
+  const shortPrompt = `short ${uniqueToken()}`;
+  replyTo(instance.model, shortPrompt, { type: 'text', text: 'Short reply without sections.' });
+  await sendText(page, shortPrompt);
+  await expectReply(page, 'Short reply without sections.');
+  await expect(outline).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Momo', exact: true }).click();
+  const recent = page.getByRole('region', { name: 'Recent conversations' });
+  await expect(outline).toHaveCount(0);
+  await recent.getByText(prompt, { exact: true }).click();
+  await expect(summary).toBeVisible();
+  await expect(nextSteps).toBeHidden();
+
+  await page.goto('about:blank');
+  await instance.restartService();
+  await page.goto(instance.frontend);
+  await expect(summary).toBeVisible();
+  await expect(nextSteps).toBeHidden();
+});
+
 test('empty input cannot send; Shift+Enter inserts a newline @chat', async ({ page, instance }) => {
   const base = instance.model.mark();
   await openChat(page);
@@ -60,6 +116,179 @@ test('composition Enter does not submit unfinished input @chat', async ({ page, 
   replyTo(instance.model, text, { type: 'text', text: `REPLY:${marker}` });
   await composer(page).press('Enter');
   await expectReply(page, `REPLY:${marker}`);
+});
+
+test('long clipboard text becomes a reversible text attachment @chat', async ({ page, instance }) => {
+  await openChat(page);
+  const paste = (text: string) => composer(page).evaluate((input, text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    return input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+  expect(await paste('Short clipboard text')).toBe(true);
+  expect(await paste(Array(40).fill('Log line').join('\n'))).toBe(false);
+  await page.getByRole('button', { name: 'Remove file: pasted-text.txt' }).click();
+  const prompt = `Read the attached text ${uniqueToken()}`;
+  const longText = `原文\n${'0123456789 '.repeat(400)}\n末尾  `;
+  await composer(page).fill(prompt);
+  expect(await paste(longText)).toBe(false);
+  await expect(composer(page)).toHaveValue(prompt);
+  await page.getByRole('button', { name: 'UI Second', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Remove file: pasted-text.txt' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Momo', exact: true }).click();
+  await expect(composer(page)).toHaveValue(prompt);
+  await page.getByRole('button', { name: 'Move text into message', exact: true }).click();
+  await expect(composer(page)).toHaveValue(`${prompt}\n\n${longText}`);
+  await composer(page).fill(prompt);
+  await paste(longText);
+
+  const answer = `Attachment received ${uniqueToken()}`;
+  const script = replyTo(instance.model, prompt, { type: 'text', text: answer });
+  await composer(page).press('Enter');
+  await expectReply(page, answer);
+  const { lastUserText } = modelRequestMatchers(instance.model.matched(script.name)[0]);
+  const attachment = /<channel_attachments>\n([^\n]+pasted-text\.txt)\n<\/channel_attachments>/.exec(lastUserText)?.[1];
+  if (!attachment || !isInsideDir(instance.dataDir, attachment)) throw new Error('Expected a text attachment in the isolated workspace');
+  expect(await readFile(attachment, 'utf8')).toBe(longText);
+  expect(lastUserText).not.toContain(longText);
+
+  const attachmentOnlyAnswer = `Pasted text read ${uniqueToken()}`;
+  const attachmentOnlyScript = replyTo(instance.model, 'Please read the text I attached and respond.', {
+    type: 'text', text: attachmentOnlyAnswer
+  });
+  expect(await paste(longText)).toBe(false);
+  await expect(composer(page)).toHaveValue('');
+  await composer(page).press('Enter');
+  await expectReply(page, attachmentOnlyAnswer);
+  expect(modelRequestMatchers(instance.model.matched(attachmentOnlyScript.name)[0]).lastUserText).toContain('pasted-text.txt');
+});
+
+test('uploaded images display in the draft and sent turn before the model replies @chat', async ({ page, instance }) => {
+  await openChat(page);
+  await page.locator('input[type=file]').filter({ visible: false }).first().setInputFiles([
+    { name: 'first.png', mimeType: 'image/png', buffer: testImage },
+    { name: 'second.png', mimeType: 'application/octet-stream', buffer: testImage }
+  ]);
+  const draft = page.locator('.pending-files');
+  const isDecoded = (image: Element) => (image as HTMLImageElement).naturalWidth > 0;
+  await expect.poll(() => draft.locator('img').evaluateAll(images => images.map(image => (image as HTMLImageElement).naturalWidth)), { timeout: 5_000 }).toEqual([1, 1]);
+  const marker = uniqueToken();
+  const prompt = `Two images ${marker}`;
+  const answer = `Images received ${marker}`;
+  replyTo(instance.model, prompt, { type: 'thinking', thinking: 'Inspecting the files', text: answer, key: marker });
+  await sendText(page, prompt);
+  const turn = transcript(page).filter({ hasText: prompt });
+  const first = turn.getByRole('img', { name: 'first.png', exact: true });
+  const second = turn.getByRole('img', { name: 'second.png', exact: true });
+  await expect(first).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => first.evaluate(isDecoded)).toBe(true);
+  await expect.poll(() => second.evaluate(isDecoded)).toBe(true);
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
+  instance.model.release(marker);
+  await expectReply(page, answer);
+  await expect(first).toHaveAttribute('src', /^https?:/);
+  await expect.poll(() => first.evaluate(isDecoded)).toBe(true);
+  await expect.poll(() => second.evaluate(isDecoded)).toBe(true);
+  await page.goto('about:blank');
+  await instance.restartService();
+  await page.goto(instance.frontend);
+  await expect.poll(() => first.evaluate(isDecoded)).toBe(true);
+});
+
+test('a rejected first image upload restores the draft for retry @chat', async ({ page, instance }) => {
+  await openChat(page);
+  await page.locator('input[type=file]').filter({ visible: false }).first().setInputFiles({
+    name: 'retry.png', mimeType: 'image/png', buffer: testImage
+  });
+  const prompt = `Retry the image ${uniqueToken()}`;
+  await page.route('**/molibot-api/api/stream', route => route.fulfill({
+    status: 413, json: { error: 'Upload rejected for this attempt' }
+  }), { times: 1 });
+  await sendText(page, prompt);
+  await expect(page.getByRole('alert')).toContainText('Upload rejected for this attempt');
+  await expect(transcript(page).filter({ hasText: prompt })).toHaveCount(0);
+  await expect(composer(page)).toHaveValue(prompt);
+  await expect(page.getByRole('button', { name: 'Remove file: retry.png' })).toBeVisible();
+
+  const answer = `Retried ${uniqueToken()}`;
+  replyTo(instance.model, prompt, { type: 'text', text: answer });
+  await composer(page).press('Enter');
+  await expectReply(page, answer);
+  await expect(transcript(page).getByRole('img', { name: 'retry.png', exact: true })).toBeVisible();
+});
+
+test('draft attachments preview locally and show the connected upload limit @chat', async ({ page }) => {
+  await openChat(page);
+  const input = page.locator('input[type=file]').filter({ visible: false }).first();
+  await input.setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: testImage });
+  const status = page.getByRole('status').filter({ hasText: 'Attachments:' });
+  await expect(status).toContainText('12 MB per upload');
+  await expect(status).toContainText(`Attachments: ${testImage.length} B`);
+
+  const imageTrigger = page.getByRole('button', { name: 'Preview: reference.png', exact: true });
+  await imageTrigger.click();
+  const imageDialog = page.getByRole('dialog', { name: 'reference.png' });
+  const image = imageDialog.getByRole('img', { name: 'reference.png' });
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(imageDialog).toHaveCount(0);
+  await expect(imageTrigger).toBeFocused();
+
+  await input.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('<draft>原文</draft>\nNext line') });
+  await page.getByRole('button', { name: 'Preview: notes.txt', exact: true }).click();
+  const textDialog = page.getByRole('dialog', { name: 'notes.txt' });
+  await expect(textDialog).toContainText('<draft>原文</draft>');
+  await textDialog.getByRole('button', { name: 'Close preview' }).click();
+  await expect(textDialog).toHaveCount(0);
+
+  await input.setInputFiles({ name: 'large.txt', mimeType: 'text/plain', buffer: Buffer.concat([
+    Buffer.alloc(256 * 1024, 'log line\n'), Buffer.from('Tail outside preview')
+  ]) });
+  await page.getByRole('button', { name: 'Preview: large.txt', exact: true }).click();
+  const largeTextDialog = page.getByRole('dialog', { name: 'large.txt' });
+  await expect(largeTextDialog).toContainText('Showing the first 256 KB');
+  await expect(largeTextDialog).not.toContainText('Tail outside preview');
+  await largeTextDialog.getByRole('button', { name: 'Close preview' }).click();
+
+  await input.setInputFiles({ name: 'large.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(12 * 1024 ** 2) });
+  await expect(status).toContainText('Attachments meet or exceed the 12 MB upload limit');
+  await page.getByRole('button', { name: 'Remove file: large.bin', exact: true }).click();
+  await expect(status).toContainText('12 MB per upload');
+});
+
+test('expanded composer keeps the draft, selection, and message controls @chat', async ({ page }) => {
+  await openChat(page);
+  const input = composer(page);
+  const expand = page.getByRole('button', { name: 'Expand composer', exact: true });
+  await input.fill('Short draft');
+  await expect(expand).toHaveCount(0);
+
+  const draft = Array.from({ length: 32 }, (_, index) => `Draft line ${index + 1}`).join('\n');
+  await input.fill(draft);
+  await input.evaluate((node: HTMLTextAreaElement) => {
+    node.dataset.expansionTest = 'original';
+    node.setSelectionRange(4, 10, 'forward');
+  });
+  await expect(expand).toBeVisible();
+  const compactHeight = (await input.boundingBox())!.height;
+  await expand.click();
+  await expect.poll(async () => (await input.boundingBox())!.height).toBeGreaterThan(compactHeight + 50);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveAttribute('data-expansion-test', 'original');
+  await expect(input).toHaveValue(draft);
+  await expect.poll(() => input.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([4, 10]);
+  await expect(page.getByRole('button', { name: 'Add files', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Collapse composer', exact: true }).click();
+  await expect.poll(async () => (await input.boundingBox())!.height).toBe(compactHeight);
+  await expect(input).toHaveValue(draft);
+
+  await expand.click();
+  await page.getByRole('button', { name: 'UI Second', exact: true }).click();
+  await expect(input).toHaveValue('');
+  await page.getByRole('button', { name: 'Momo', exact: true }).click();
+  await expect(input).toHaveValue(draft);
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('thinking stays in the collapsed process and the final answer survives restart @chat', async ({ page, instance }, testInfo) => {
@@ -149,8 +378,8 @@ test('editable Web sessions omit refresh and settled turns stay silent @chat', a
   await sendText(page, `quiet ${settled}`);
   await expectReply(page, `REPLY:${settled}`);
   await expect(refresh).toHaveCount(0);
-  await expect(page.locator(".chat-agent-label")).toHaveText("Momo");
-  await expect(page.getByRole("button", { name: "Context window", exact: true })).toBeVisible();
+  await expect(page.locator(".chat-session-head-agent")).toHaveText("Momo");
+  await expect(page.getByRole("button", { name: "Statistics", exact: true })).toBeVisible();
   await expect(page.locator('.conversation-system-status')).toHaveCount(0);
 
   const failing = uniqueToken();

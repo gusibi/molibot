@@ -31,9 +31,11 @@
 
 | 场景 | 状态 | 负责层 | 用例 |
 |---|---|---|---|
-| 纸条、实时思考表情、最终回执盖章、重开历史静态显示、低性能模式及停止状态 | 已实现 | Chromium / WebKit + 隔离模型 | `momo-desk-chat.spec.ts` |
-| macOS 明暗、飞书、Brutalism、Terminal、Windows 98 和主题导入后的 token 回退，窄窗无横向溢出 | 已实现 | Chromium / WebKit + 主题计算样式 | `momo-desk-chat.spec.ts` |
+| 纸条、实时思考表情、仅交付回合盖章、信息行位于正文下方、纯问答不盖章且没有头部行、重开历史静态显示、低性能模式及停止状态 | 已实现 | Chromium / WebKit + 隔离模型 | `momo-desk-chat.spec.ts` |
+| macOS 明暗、飞书、Brutalism、Terminal、Windows 98 和主题导入后的纸条取主题消息表面，窄窗无横向溢出 | 已实现 | Chromium / WebKit + 主题计算样式 | `momo-desk-chat.spec.ts` |
 | 等待审批和自定义头像 | 已实现 | Chromium / WebKit + 隔离审批与 Agent 设置 | `chat.spec.ts`、`momo-desk-chat.spec.ts` |
+| 回复至多一条头部行、信息行在正文下方且窄列换行、无已读勾、过程入口不重复运行状态、输入区无只读徽章、信息文字单级变暗 | 已实现 | 源码结构守卫 | `apps/desktop/src/chat-ui.test.mjs` |
+| 仅交付回合盖章（变更文件的工具、产出文件或生成素材）；仅模型连接恢复时过程入口显示恢复状态 | 已实现 | 纯函数 | `apps/desktop/src/lib/chat/transcript.test.ts`、`processPresentation.test.ts` |
 
 ## 安装与对话反馈回归（2026-11-16）
 
@@ -200,6 +202,8 @@
 | 强制迁移（错误跳过、报告、备份、窄窗与重启） | 已实现 | 集成 + 浏览器 | `storage-migration.spec.ts` + `agentStorageMigration.test.ts` |
 | 冷启动 | 已实现 | 浏览器 | `chat.spec.ts`（cold start） |
 | 消息输入（Enter / Shift+Enter / 空消息 / 组合输入） | 已实现 | 浏览器 + 单元 | `chat.spec.ts`（input / composition） |
+| 长文本粘贴可转附件并放回输入框、图片待发送和回复前可见、首条图片上传被拒后恢复草稿重试 | 已实现 | Chromium / WebKit + 隔离模型 | `chat.spec.ts`（long clipboard text、uploaded images display、a rejected first image upload） |
+| 待发送图片与文本预览、附件大小与服务上传上限、展开输入框保留草稿和选区 | 已实现 | Chromium / WebKit + 隔离服务 | `chat.spec.ts`（draft attachments preview、expanded composer） |
 | 消息回复（首发、连发、未定稿文字留在过程、最终结果提交、输入恢复、请求总数） | 已实现 | 浏览器 | `chat.spec.ts`（cold start、provisional text stays）；`chat-final-answer.spec.ts`（final answer remains visible） |
 | 统一过程默认折叠、手动展开思考与执行、停止保留、重启回读、中英/明暗/窄窗口 | 已实现 | 浏览器 | `chat.spec.ts`（thinking stays in、stopping during thinking）；`chat-final-answer.spec.ts`（十次工具共用过程、审批进度不作结果）；`chat-process-timeline.spec.ts` 验证三段思考与两次真实工具交替、无嵌套思考卡、流式/历史/重启/中英明暗窄窗；共享前缀守卫见 `piRunSession.test.ts` |
 | 请求失败（超时 / 错误码 / 断开 / 429） | 已实现 | 浏览器 + 单元 | `chat.spec.ts`（429 / 500 / dropped connection、idle timeout 呈现与再次发送）；`api.test.ts`（SSE 空闲看门狗拒绝） |
@@ -278,4 +282,8 @@
 | 原生方式切换与服务重启回读 | 已实现 | 设置 UI + 临时数据库 | `pi-extensions.spec.ts`、`settings/store.test.ts` |
 | 真实第三方扩展、复杂编辑器及原生安装包窗口 | 待验证 | 扩展运行时与原生 App | 范围见 `docs/requirements/pi-extension-compatibility-spec.md` |
 
-Pi 扩展 CR 回归：`pi-extensions.spec.ts` 覆盖 Web 运行方式保存失败回滚、服务重启回读、中英/明暗/窄窗，以及后台终端启动不抢聊天焦点、终端记录清除后面板关闭。
+Pi 扩展 CR 回归：`pi-extensions.spec.ts` 覆盖桌面运行方式保存失败回滚、服务重启回读和窄窗，以及后台终端启动不抢聊天焦点、终端记录清除后面板关闭。
+
+## 浏览器界面退役（2026-11-28）
+
+`desktop-web-migration.spec.ts` 覆盖桌面技能草稿编辑和发布、空草稿拦截、会话提示词预览、子代理目录、模型报错加载失败后重试、批量任务操作，以及隔离服务下旧页面返回 404、桌面握手和会话接口可用。

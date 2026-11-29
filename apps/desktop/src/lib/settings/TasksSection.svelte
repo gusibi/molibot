@@ -63,12 +63,14 @@
     openTaskHistory,
     requestDeleteTask,
     confirmDeleteTask,
-    cancelDeleteTask
+    cancelDeleteTask,
+    toggleTaskSelection
   } from "../stores/tasks.svelte";
 
   let { presentation = "settings", projectId = "", onUnreadChange = () => {} }: { presentation?: "settings" | "workspace" | "project"; projectId?: string; onUnreadChange?: (count: number) => void } = $props();
 
   let selectedTaskId = $state("");
+  let selectingTasks = $state(false);
   let activeTaskView = $state<"user" | "project" | "one-shot" | "system">("user");
   let selectedAgendaDayKey = $state("all");
   let agendaIncludePaused = $state(false);
@@ -224,6 +226,23 @@
     unread: oneShotTaskItems.filter((task) => task.reminderUnread).length
   });
 
+  const visibleTaskSelection = $derived(displayTaskItems.filter(task => tasksStore.selected.has(task.id)));
+  const bulkTriggerIds = $derived(visibleTaskSelection.filter(task =>
+    (task.type === "periodic" || task.status === "pending") && task.enabled && !isTaskRunning(task.id) && !isTaskUpdating(task.id)
+  ).map(task => task.id));
+  const bulkDeleteIds = $derived(visibleTaskSelection.filter(task => task.category !== "system").map(task => task.id));
+
+  function toggleBulkSelection() {
+    selectingTasks = !selectingTasks;
+    selectedTaskId = "";
+    tasksStore.selected = new Set();
+  }
+
+  function activateTask(id: string) {
+    if (selectingTasks) toggleTaskSelection(id);
+    else selectedTaskId = id;
+  }
+
   const selectedTask = $derived(selectedTaskId ? filteredTaskItems.find((task) => task.id === selectedTaskId) ?? null : null);
   const executionTotals = $derived(tasksStore.tasks?.counts.executions ?? { total: 0, completed: 0, failed: 0 });
   // The global execution counters span every scope (system, all projects, all
@@ -330,6 +349,7 @@
   }
 
   function selectTaskCategory(category: "user" | "project" | "one-shot" | "system"): void {
+    selectingTasks = false;
     activeTaskView = category;
     selectedTaskId = "";
     selectedAgendaDayKey = "all";
@@ -678,7 +698,20 @@
         {/if}
       </span>
       {#if presentation === "project"}{@render taskActions()}{/if}
+      {#if selectingTasks || displayTaskItems.length > 0}
+        <Button aria-pressed={selectingTasks} onclick={toggleBulkSelection}>
+          {selectingTasks ? session.text.cancel : session.locale === "zh-CN" ? "批量操作" : "Bulk actions"}
+        </Button>
+      {/if}
     </div>
+    {#if selectingTasks}
+      <div class="workspace-filterbar" role="group" aria-label={session.locale === "zh-CN" ? "任务批量操作" : "Bulk task actions"}>
+        <span role="status">{session.locale === "zh-CN" ? "已选" : "Selected"} {visibleTaskSelection.length}</span>
+        <Button disabled={!displayTaskItems.length} onclick={() => { tasksStore.selected = new Set(displayTaskItems.map(task => task.id)); }}>{session.locale === "zh-CN" ? "全选当前列表" : "Select all visible"}</Button>
+        <Button disabled={!bulkTriggerIds.length || Boolean(tasksStore.busy)} onclick={() => void executeTaskAction("trigger", bulkTriggerIds)}>{session.text.tasksTrigger} ({bulkTriggerIds.length})</Button>
+        <Button danger disabled={!bulkDeleteIds.length || Boolean(tasksStore.busy)} onclick={() => requestDeleteTask(bulkDeleteIds)}>{session.text.channelDelete} ({bulkDeleteIds.length})</Button>
+      </div>
+    {/if}
       <div class:detail-open={Boolean(selectedTask)} class="automation-workspace-layout">
         <div class="automation-workspace-list">
           {#if displayTaskItems.length === 0}
@@ -693,7 +726,7 @@
           {#each taskGroups as group (group.label)}
             {#if group.items.length > 0 && group.label}<h3 class="workspace-list-group">{group.label}<span>{group.items.length}</span></h3>{/if}
           {#each group.items as task (task.id)}
-            <div role="button" tabindex="0" class:active={selectedTask?.id === task.id} class:running={isTaskRunning(task.id)} class:paused={!task.enabled} class:unread={task.reminderUnread} class="automation-task-row" aria-label={taskTitle(task)} aria-pressed={selectedTask?.id === task.id} data-status={task.status} in:listIn={{ disabled: Boolean(tasksStore.query.trim()) }} out:listOut={{ disabled: Boolean(tasksStore.query.trim()) }} animate:listFlip={{ disabled: Boolean(tasksStore.query.trim()) }} onclick={() => (selectedTaskId = task.id)} onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectedTaskId = task.id; } }}>
+            <div role="button" tabindex="0" class:active={selectingTasks ? tasksStore.selected.has(task.id) : selectedTask?.id === task.id} class:running={isTaskRunning(task.id)} class:paused={!task.enabled} class:unread={task.reminderUnread} class="automation-task-row" aria-label={taskTitle(task)} aria-pressed={selectingTasks ? tasksStore.selected.has(task.id) : selectedTask?.id === task.id} data-status={task.status} in:listIn={{ disabled: Boolean(tasksStore.query.trim()) }} out:listOut={{ disabled: Boolean(tasksStore.query.trim()) }} animate:listFlip={{ disabled: Boolean(tasksStore.query.trim()) }} onclick={() => activateTask(task.id)} onkeydown={(event) => { if (event.currentTarget === event.target && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); activateTask(task.id); } }}>
               <div class="automation-task-card-top">
                   <span class="automation-task-row-mark" aria-hidden="true">
                     {#if isTaskRunning(task.id)}
@@ -731,7 +764,7 @@
                     <span class="task-next-run-hint" title={`${session.text.tasksNextRun}: ${formatNextOccurrenceStamp(nextRun)}`}>{formatRelativeUntil(nextRun)}</span>
                   {/if}
                 {/if}
-                {#if task.type === "one-shot" && task.executions[0]}
+                {#if !selectingTasks && task.type === "one-shot" && task.executions[0]}
                   <button class="task-session-link" type="button" title={session.text.tasksOpenSession} aria-label={session.text.tasksOpenSession} disabled={!task.executions[0].sessionId || Boolean(tasksStore.busy)} onclick={(event) => { event.stopPropagation(); void openTaskSession(task.id, task.executions[0].id); }}><ChatDots size={13} aria-hidden="true" /></button>
                 {/if}
               </div>

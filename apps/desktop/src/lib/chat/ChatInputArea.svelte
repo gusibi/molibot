@@ -3,7 +3,7 @@
   import Microphone from "../icons/duotone/components/Microphone.svelte";
   import TriangleWarning from "../icons/duotone/components/TriangleWarning.svelte";
   import X from "reicon-svelte/icons/X";
-  import { onMount, tick } from "svelte";
+  import { tick } from "svelte";
   import {
     DESKTOP_THINKING_LEVELS,
     type DesktopModelOption,
@@ -19,7 +19,9 @@
   import type { ComposerMenuItem } from "./composerSuggestionCatalog";
   import { composerSuggestionsStore, ensureComposerSuggestions } from "./composerSuggestions.svelte";
   import type { ComposerContextUsage } from "../presentation";
+  import { deriveSessionUsageView, formatContextTokens } from "../presentation";
   import ChatComposerShell from "./ChatComposerShell.svelte";
+  import { makePastedTextAttachment, textFromPastedAttachment } from "./composerAttachments";
   import ComposerContextMenu from "./ComposerContextMenu.svelte";
   import ComposerModelMenu from "./ComposerModelMenu.svelte";
   import ComposerPermissionMenu from "./ComposerPermissionMenu.svelte";
@@ -53,6 +55,10 @@
   export let recordingError = "";
   export let queuedMessages: string[] = [];
   export let pendingFiles: File[] = [];
+  export let attachLongPastes = false;
+  export let enhanceDraftEditor = false;
+  export let editorKey = "";
+  export let requestBodyLimitBytes: number | null | undefined = undefined;
   export let pendingAudioUrls = new Map<File, string>();
   export let recording = false;
   export let recordingSeconds = 0;
@@ -94,29 +100,35 @@
   export let contextUsage: ComposerContextUsage | null = null;
   /** Server-summed cumulative usage of the active session (panel's primary section). */
   export let sessionUsage: DesktopSessionUsageSummary | null = null;
+  /** Rounds the conversation has had; 0 hides the count (drafts, rooms without a ledger). */
+  export let turnCount = 0;
   /** Passed through to the composer menu; absent host = no permission page. */
   export let permissionMode: "plan" | "manual" | "accept_edits" | "auto" = "accept_edits";
   export let permissionModeOptions: readonly ("plan" | "manual" | "accept_edits" | "auto")[] = [];
   /** Where the effective mode comes from — rendered as "inherited from …" in the menu. */
   export let permissionModeSource: "session" | "project" | "instance" | "agent" | "global" = "global";
   export let onChangePermissionMode: ((value: "plan" | "manual" | "accept_edits" | "auto") => void) | undefined = undefined;
-  /**
-   * True when the host renders this composer as a floating pane over the
-   * transcript (`.composer-wrap.is-floating`) rather than in the flow. The
-   * difference belongs to the host, so it is injected here — this component
-   * stays free of any host or channel conditional.
-   *
-   * A floating composer owes the layout one thing an in-flow one does not: its
-   * height. Everything that has to stay clear of it — the transcript's bottom
-   * padding, the dock, the prompt navigator — reads `--composer-h`, and the
-   * stack above the card (queued follow-ups, attachments, banners) is part of
-   * that height, so the whole footer is measured, not just the card.
-   */
-  export let floating = false;
-  let composerWrap: HTMLElement;
   let activeSuggestionIndex = 0;
   let suggestionsDismissed = false;
   let shell: ChatComposerShell;
+
+  function attachPastedText(text: string): boolean {
+    const file = makePastedTextAttachment(text, pendingFiles);
+    if (!file) return false;
+    onPasteFiles([file]);
+    return true;
+  }
+
+  function restorePastedText(index: number): void {
+    const file = pendingFiles[index];
+    if (!file) return;
+    const text = textFromPastedAttachment(file);
+    if (text === undefined) return;
+    value = value ? `${value}\n\n${text}` : text;
+    const end = value.length;
+    onRemoveFile(index);
+    void tick().then(() => shell?.setSelection(end));
+  }
   let caret = 0;
   let fileHits: DesktopProjectSearchNameHit[] = [];
   let fileSearchGeneration = 0;
@@ -163,6 +175,34 @@
     ...fileSuggestions
   ]).slice(0, 12) as ComposerMenuItem[];
   $: if (activeSuggestionIndex >= filteredSuggestions.length) activeSuggestionIndex = 0;
+
+  /**
+   * The quiet ledger under the composer, read as one centred sentence: how many
+   * rounds the conversation has had, what it has spent (tool calls included),
+   * how much came from the prompt cache, and — beside the ring — how full the
+   * current context window is. It is a reading line, not a control; the ring
+   * still opens the detailed panel.
+   */
+  $: sessionView = deriveSessionUsageView(sessionUsage);
+  $: shareLabel = sessionView?.hitRate == null
+    ? ""
+    : sessionView.hitRate > 0 && sessionView.hitRate < 0.001
+      ? "<0.1%"
+      : `${sessionView.hitRate >= 0.1 ? Math.round(sessionView.hitRate * 100) : Number((sessionView.hitRate * 100).toFixed(1))}%`;
+  // The session ledger counts every token the conversation has spent; the
+  // context figure next to the ring answers the other question — how much of
+  // the model's window the next request still leaves free.
+  $: contextLabel = contextUsage && contextUsage.usedTokens > 0
+    ? contextUsage.contextWindow > 0
+      ? copy.composerStatsContext
+        .replace("{used}", formatContextTokens(contextUsage.usedTokens, locale))
+        .replace("{window}", formatContextTokens(contextUsage.contextWindow, locale))
+      : formatContextTokens(contextUsage.usedTokens, locale)
+    : "";
+  $: contextExact = contextUsage
+    ? `${new Intl.NumberFormat(locale === "zh-CN" ? "zh-CN" : "en-US").format(contextUsage.usedTokens)}${contextUsage.contextWindow > 0 ? ` / ${new Intl.NumberFormat(locale === "zh-CN" ? "zh-CN" : "en-US").format(contextUsage.contextWindow)} token` : ""}`
+    : "";
+  $: showUsageLine = Boolean(sessionUsage) && (turnCount > 0 || sessionView !== null);
 
   /**
    * Fetches Project file-name matches for an `@` token. Debounced, and each
@@ -237,27 +277,9 @@
       if (allowSubmit && suggestion.submitOnSelect && wholeMessage) onSend();
     });
   }
-
-  // Publishing a measurement the layout needs, so it goes straight onto the host
-  // element rather than through component state: a reactive round-trip would
-  // re-render the whole composer once per resize frame. The property is removed
-  // on teardown so a host that later renders a composer in the flow (or none at
-  // all) falls back to the `0px` default instead of a stale height.
-  onMount(() => {
-    if (!floating || !composerWrap) return;
-    const host = composerWrap.parentElement;
-    const publish = (): void => host?.style.setProperty("--composer-h", `${composerWrap.offsetHeight}px`);
-    const observer = new ResizeObserver(publish);
-    observer.observe(composerWrap);
-    publish();
-    return () => {
-      observer.disconnect();
-      host?.style.removeProperty("--composer-h");
-    };
-  });
 </script>
 
-<footer class="composer-wrap" class:is-floating={floating} data-theme-region="composer" bind:this={composerWrap}>
+<footer class="composer-wrap" data-theme-region="composer">
   {#if !modelReady}
     <div class="model-banner" role="status">
       <div>
@@ -299,7 +321,7 @@
     steerLabel={copy.steerQueued}
     onSteer={onSteerQueued}
   />
-  <PendingFilesBar files={pendingFiles} audioUrls={pendingAudioUrls} removeLabel={copy.removeFile} disabled={sending} inferKind={inferAttachmentKind} onRemove={onRemoveFile} />
+  <PendingFilesBar files={pendingFiles} audioUrls={pendingAudioUrls} {copy} showDetails={enhanceDraftEditor} {requestBodyLimitBytes} disabled={sending} inferKind={inferAttachmentKind} onRemove={onRemoveFile} onRestoreText={restorePastedText} />
 
   <ChatComposerShell
     bind:this={shell}
@@ -312,6 +334,9 @@
     {onSend}
     {onStop}
     {onPasteFiles}
+    {enhanceDraftEditor}
+    {editorKey}
+    onPasteText={attachLongPastes ? attachPastedText : undefined}
     onKeydown={handleComposerKeydown}
     onCaretMove={(position) => (caret = position)}
   >
@@ -362,7 +387,6 @@
       {/if}
     </div>
     <div class="composer-selectors" slot="selectors">
-      <ComposerContextMenu {copy} {locale} usage={contextUsage} {sessionUsage} />
       <ComposerModelMenu
         {copy}
         {modelOptions}
@@ -394,4 +418,26 @@
       {/if}
     </svelte:fragment>
   </ChatComposerShell>
+
+  {#if showUsageLine}
+    <div class="composer-meta">
+      <p class="composer-meta-facts">
+        {#if turnCount > 0}
+          <span>{(turnCount === 1 ? copy.composerStatsTurn : copy.composerStatsTurns).replace("{count}", String(turnCount))}</span>
+        {/if}
+        {#if sessionView}
+          <span title={new Intl.NumberFormat(locale === "zh-CN" ? "zh-CN" : "en-US").format(sessionView.totalTokens)}>
+            {copy.composerStatsTokens.replace("{tokens}", formatContextTokens(sessionView.totalTokens, locale))}
+          </span>
+          {#if shareLabel}
+            <span>{copy.composerStatsCacheHit.replace("{share}", shareLabel)}</span>
+          {/if}
+        {/if}
+      </p>
+      <span class="composer-meta-window">
+        <ComposerContextMenu {copy} {locale} usage={contextUsage} {sessionUsage} />
+        {#if contextLabel}<span class="composer-meta-context" title={contextExact}>{contextLabel}</span>{/if}
+      </span>
+    </div>
+  {/if}
 </footer>

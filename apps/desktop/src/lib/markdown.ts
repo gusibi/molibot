@@ -123,7 +123,14 @@ function sanitizeChatHtml(html: string): string {
     });
   }
   return DOMPurify.sanitize(html, {
-    USE_PROFILES: { html: true, mathMl: true },
+    // `svg` is load-bearing: the renderer's own controls (copy, soft wrap,
+    // artifact preview, table viewer) are inline `<svg>` icons. Without the
+    // profile DOMPurify strips the element and every one of those buttons is an
+    // invisible blank square — present, clickable, and impossible to identify.
+    // DOMPurify's SVG profile is an allowlist of known-safe elements and
+    // attributes, so a model that emits its own inline SVG gets the same
+    // scrubbing as any other tag rather than a bypass.
+    USE_PROFILES: { html: true, svg: true, mathMl: true },
     // The image renderer emits a real figure/caption pair and lazy-load hints.
     // Declaring them keeps the contract explicit even if a DOMPurify bump
     // changes the html profile defaults.
@@ -195,7 +202,7 @@ function wrapTables(html: string, label: string): string {
 // whenever a renderer changes its emitted HTML — otherwise a long-lived view
 // keeps serving the old markup (plain <img>, text toolbar) for content it has
 // already rendered.
-export const RENDER_SCHEMA_VERSION = "3";
+export const RENDER_SCHEMA_VERSION = "4";
 const RENDER_CACHE_LIMIT = 300;
 const renderCache = new Map<string, string>();
 
@@ -250,7 +257,9 @@ export function renderMarkdown(source: string, copyCodeLabel = "Copy code", opti
         ? `<button type="button" data-preview-artifact aria-label="${escapeHtml(previewArtifactLabel)}" title="${escapeHtml(previewArtifactLabel)}">${reiconSvg("eye", 14)}</button>`
         : "";
       const copyButton = `<button type="button" data-copy-code aria-label="${escapeHtml(copyCodeLabel)}" title="${escapeHtml(copyCodeLabel)}">${reiconSvg("copy", 14)}</button>`;
-      return `<div class="code-block"><div class="code-block-head"><span>${escapeHtml(languageLabel)}</span>${previewButton}${wrapButton}${copyButton}</div><pre><code class="hljs${language ? ` language-${escapeHtml(language)}` : ""}">${highlighted}</code></pre></div>`;
+      // Language left, actions right: a reader scans for the language before the
+      // code, and the actions are a group that should not drift with the name.
+      return `<div class="code-block"><div class="code-block-head"><span class="code-block-lang">${escapeHtml(languageLabel)}</span><span class="code-block-actions">${previewButton}${wrapButton}${copyButton}</span></div><pre><code class="hljs${language ? ` language-${escapeHtml(language)}` : ""}">${highlighted}</code></pre></div>`;
   };
   // A paragraph made only of images is a figure block, not a <p> holding a
   // block-level element: the HTML parser would foster-parent the <figure> out

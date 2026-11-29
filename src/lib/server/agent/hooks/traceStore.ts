@@ -467,6 +467,9 @@ export class SqliteTraceStore {
           'keptMessages', json_extract(f.payload_json, '$.keptMessages'),
           'agentId', COALESCE(NULLIF(json_extract(f.payload_json, '$.agentId'), ''),
             (SELECT json_extract(r.payload_json, '$.agentId') FROM agent_trace_facts r
+             WHERE r.run_id = f.run_id AND r.fact_type = 'run' LIMIT 1)),
+          'projectId', COALESCE(NULLIF(json_extract(f.payload_json, '$.projectId'), ''),
+            (SELECT json_extract(r.payload_json, '$.projectId') FROM agent_trace_facts r
              WHERE r.run_id = f.run_id AND r.fact_type = 'run' LIMIT 1))) AS payload_json
       FROM agent_trace_facts f
       WHERE f.created_at >= ? AND f.created_at < ?

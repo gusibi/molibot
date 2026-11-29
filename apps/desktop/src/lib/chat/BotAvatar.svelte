@@ -45,9 +45,8 @@
     botId,
     name = "",
     size = 28,
-    readOnly = false,
     colorIndex
-  }: { botId: string; name?: string; size?: number; readOnly?: boolean; colorIndex?: number } = $props();
+  }: { botId: string; name?: string; size?: number; colorIndex?: number } = $props();
 
   let initial = $derived(botAvatarInitial(name));
   let color = $derived(botAvatarColor(botId, name, colorIndex));
@@ -55,7 +54,6 @@
 
 <span
   class="bot-avatar"
-  class:readonly={readOnly}
   style={`--c:${color};--size:${size}px`}
   aria-hidden="true"
 >
@@ -82,9 +80,5 @@
     flex: 0 0 auto;
     overflow: hidden;
     letter-spacing: 0;
-  }
-  .bot-avatar.readonly {
-    background: color-mix(in srgb, var(--c) 9%, var(--fill, transparent));
-    opacity: 0.92;
   }
 </style>

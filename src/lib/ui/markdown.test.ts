@@ -78,30 +78,6 @@ test("the sanitizer has no DOM branch, so SSR and hydration emit identical HTML"
   assert.doesNotMatch(renderMarkdown("<script>alert(1)</script>"), /<script/);
 });
 
-test("one global document scale covers every Web renderMarkdown surface", () => {
-  const appCss = readSource("src/app.css");
-  const docCss = readSource("src/styles/markdown.css");
-  const main = readSource("src/routes/+page.svelte");
-  const sessions = readSource("src/routes/settings/sessions/+page.svelte");
-  const settingsCss = readSource("src/styles/settings-custom.css");
-
-  assert.match(appCss, /@import "\.\/styles\/markdown\.css"/);
-  assert.match(docCss, /\.markdown-body \{[^}]*font-size: 14px;[^}]*line-height: 23px;/);
-  assert.match(docCss, /max-height: 360px/);
-  assert.match(docCss, /\.markdown-table-wrap/);
-  assert.match(docCss, /\.md-audio-player/);
-
-  // A page-scoped copy would only exist while that page is mounted, which is
-  // how the session-history preview used to fall out of the design system.
-  assert.doesNotMatch(main, /<style>|:global\(\.markdown-body/);
-  assert.doesNotMatch(main, /markdown-body[^\n]*text-\[15px\]|markdown-body[^\n]*leading-8|markdown-body[^\n]*text-sm/);
-  assert.match(sessions, /class="session-msg-content markdown-body"/);
-  assert.doesNotMatch(
-    settingsCss,
-    /\.session-msg-content \{[^}]*font-size:/
-  );
-});
-
 test("the Web mirror never drifts from the Desktop --md-* scale", () => {
   const desktop = readSource("apps/desktop/src/styles.css");
   const web = readSource("src/styles/markdown.css");
@@ -124,24 +100,7 @@ test("the Web mirror never drifts from the Desktop --md-* scale", () => {
   assert.equal(bodyLine, "23px");
 });
 
-test("every Web audio surface uses the one shared player", () => {
-  const surfaces = [
-    "src/routes/+page.svelte",
-    "src/routes/settings/tts/+page.svelte",
-    "src/routes/settings/sessions/+page.svelte"
-  ];
-  for (const path of surfaces) {
-    const source = readSource(path);
-    assert.match(source, /<AudioPlayer/, path);
-    assert.doesNotMatch(source, /<audio[^>]*controls/, path);
-  }
-  const player = readSource("src/lib/components/ui/audio-player/audio-player.svelte");
-  assert.match(player, /decodeAudioData/);
-  assert.match(player, /aria-label=/);
-  assert.match(readSource("src/styles/markdown.css"), /prefers-reduced-motion/);
-});
-
-test("the Notion answer style is a skin shared by both ends, not a second renderer", () => {
+test("the desktop Notion answer style uses a theme attribute and a shared renderer", () => {
   const web = readSource("src/styles/markdown.css");
   const desktop = readSource("apps/desktop/src/styles.css");
   assert.match(web, /:root\[data-doc-style="notion"\] \.markdown-body/);
@@ -152,8 +111,7 @@ test("the Notion answer style is a skin shared by both ends, not a second render
   assert.match(desktop, /--md-fs-h1: 26px;\s+--md-lh-h1: 32px;/);
   // One attribute is the only switch. A renderer that branches on the style
   // would fork the cached HTML and break the streamed/settled skeleton.
-  assert.match(readSource("src/app.html"), /dataset\.docStyle/);
-  assert.match(readSource("src/routes/+layout.svelte"), /DOC_STYLE_STORAGE_KEY/);
+  assert.match(readSource("apps/desktop/src/App.svelte"), /dataset\.docStyle/);
   assert.doesNotMatch(readSource("src/lib/ui/markdown.ts"), /docStyle|data-doc-style/);
   assert.doesNotMatch(readSource("apps/desktop/src/lib/markdown.ts"), /docStyle|data-doc-style/);
 });
@@ -166,5 +124,5 @@ test("inline images stay inline on both ends while figures stay block-level", ()
   const inlineRule = /:is\([^)]*p,[^)]*\) img \{[^}]*display: inline;/;
   assert.match(web, inlineRule, "Web inline image rule missing");
   assert.match(desktop, inlineRule, "Desktop inline image rule missing");
-  assert.match(desktop, /\.markdown-body \.md-figure img \{ margin: 0 auto; \}/);
+  assert.match(desktop, /\.markdown-body \.md-figure img \{\s*margin: 0 auto;\s*\}/);
 });

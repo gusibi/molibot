@@ -115,10 +115,6 @@ test("only the identity module resolves channel bindings for execution", () => {
     "src/lib/server/app/desktopProfiles.ts",
     "src/lib/server/app/desktopBootstrap.ts",
     "src/routes/api/desktop/agent-bindings/+server.ts",
-    "src/routes/settings/feishu/+page.svelte",
-    "src/routes/settings/qq/+page.svelte",
-    "src/routes/settings/telegram/+page.svelte",
-    "src/routes/settings/weixin/+page.svelte",
     "src/lib/server/sessions/agentStorageLifecycle.ts"
   ]);
   const forbidden = [

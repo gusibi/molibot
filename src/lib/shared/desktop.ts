@@ -4082,6 +4082,8 @@ export interface DesktopRuntimeDependency {
 export interface DesktopRuntimeEnvSummary {
   dependencies: DesktopRuntimeDependency[];
   counts: { total: number; installed: number; missing: number };
+  /** HTTP request body limit in bytes. Null means unlimited, absent means unknown. */
+  requestBodyLimitBytes?: number | null;
 }
 
 export interface DesktopRuntimeEnvResponse {

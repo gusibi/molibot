@@ -103,6 +103,18 @@
           "url": "http://127.0.0.1:*/api/desktop/media-tasks*"
         },
         {
+          "url": "http://127.0.0.1:*/api/settings/skill-drafts"
+        },
+        {
+          "url": "http://127.0.0.1:*/api/settings/model-errors"
+        },
+        {
+          "url": "http://127.0.0.1:*/api/settings/subagents"
+        },
+        {
+          "url": "http://127.0.0.1:*/api/web/system-prompt*"
+        },
+        {
           "url": "http://127.0.0.1:*/api/settings/system"
         },
         {
@@ -281,6 +293,18 @@
         },
         {
           "url": "http://localhost:*/api/desktop/media-tasks*"
+        },
+        {
+          "url": "http://localhost:*/api/settings/skill-drafts"
+        },
+        {
+          "url": "http://localhost:*/api/settings/model-errors"
+        },
+        {
+          "url": "http://localhost:*/api/settings/subagents"
+        },
+        {
+          "url": "http://localhost:*/api/web/system-prompt*"
         },
         {
           "url": "http://localhost:*/api/settings/system"
