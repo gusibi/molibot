@@ -1,10 +1,10 @@
 <script lang="ts">
   import { CONVERSATION_SOURCE_ICONS } from "./activityIcons";
   import type { DesktopConversationChannel } from "@molibot/desktop-contract";
-  import Copy from "../icons/duotone/components/Copy.svelte";
-  import FolderOpen from "../icons/duotone/components/FolderOpen.svelte";
-  import Pen from "../icons/duotone/components/Pen.svelte";
-  import Trash from "../icons/duotone/components/Trash.svelte";
+  import Copy from "reicon-svelte/icons/Copy";
+  import FolderOpen from "reicon-svelte/icons/FolderOpen";
+  import Pen from "reicon-svelte/icons/Pen";
+  import Trash from "reicon-svelte/icons/Trash";
   import { tick } from "svelte";
   import { Portal } from "bits-ui";
   import RunningOrb from "./RunningOrb.svelte";

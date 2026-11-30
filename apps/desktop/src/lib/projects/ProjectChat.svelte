@@ -1,6 +1,6 @@
 <script lang="ts">
   import { publishSessionPlan, sessionPlanInspector } from "../chat/sessionPlanUi";
-  import PenLine from "../icons/duotone/components/PenLine.svelte";
+  import PenLine from "reicon-svelte/icons/PenLine";
   import X from "reicon-svelte/icons/X";
   import { onDestroy, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";

@@ -291,7 +291,7 @@ export class MemoryCandidateReview {
       messageId: input.messageId
     } : undefined;
     if (!current) return { status: "stale", item };
-    if (current.status === "confirmed" || current.status === "edited-then-confirmed") return { status: "already_kept", item };
+    if (current.status === "confirmed" || current.status === "edited-then-confirmed" || current.status === "kept") return { status: "already_kept", item };
     if (current.status === "ignored") return { status: "already_ignored", item };
     if (current.skillDraftSuggestion) return { status: "app_required", item };
     const decided = input.action === "keep"

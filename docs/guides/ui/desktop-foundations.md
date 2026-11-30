@@ -7,11 +7,10 @@
 - **字体栈**：优先使用 macOS 系统 UI 栈（`-apple-system`, `BlinkMacSystemFont`, `SF Pro Text`, `PingFang SC`）；大标题使用 display 栈；ID、路径、代码与原始调度表达式使用等宽栈（Mono）。
 - **表格数字 (Tabular Numerals)**：数据数字默认使用等宽表格数字（在 `styles.css` 的 `body` 统一声明），使计数、耗时、文件大小与表格列在数值变化时不发生宽度抖动。因具体 `font:` 简写会重置 `font-variant-numeric`，`time`、`input`、`select`、`td`、`th` 需显式重申。Markdown 正文（`.markdown-body`）切回比例数字（其内部表格仍用表格数字）；通过 `font:` 简写设置的计数器用 `.tnum` 显式开启表格数字。聊天输入区（composer）因 token 叠层需与 `<textarea>` 逐字镜像对齐，始终保持表格数字。由 `apps/desktop/src/numeric-typography.test.mjs` 守卫，仅真实正文容器可扩展其白名单。
 - **圆角与高度刻度**：标准圆角分为紧凑控件 `6px`、常规控件与小卡片 `8px`、主卡片与 Inspector `12px`，以及状态点、头像与分段胶囊的完全圆角（`9999px`），不发明中间值。标准控件高度使用统一 token：设置表单控件与下拉 `--control-h: 28px`、按钮与搜索框 `--control-h-button: 32px`、密集列表/表格操作 `--control-h-compact: 24px`。桌面顶栏/拖拽区高度基准与 720px 居中阅读列定义见 `styles.css`。
-- **双色与线性图标体系 (Reicon Hybrid System)**：
-  - 20px 及以上装饰性展示位（空状态、欢迎面板、面板级空文件列表）与桌面聊天主框架图标（侧栏导航、顶栏与输入区控件、行操作、分区标题、搜索栏、面板工具栏）使用 **duotone** 字重。展示位通过 `DuotoneIcon` 渲染；聊天主框架直接导入由 `scripts/generate-duotone-icons.mjs` 生成的图标组件（`apps/desktop/src/lib/icons/duotone/components/`）。新增双色图标必须扩展脚本清单并重新生成，严禁手改生成模块。无官方 duotone 的图标回退到同概念 Outline，或按清单显式映射同概念官方 duotone（如 `Timer` → `stopwatch-duotone`、`Grid` → `squares-duotone`）。
-  - **审定专有槽位**：技能 → `ruler-pen-duotone`，Agent → `users2-duotone`，Agent Team（分区头与折叠栏）→ `dialog-duotone`，发送 → `plane2-duotone`，计划模式 → `circle-arrows-down-duotone`，手动模式 → `handshake-duotone`，全部小程序入口 → `list-duotone`，Agent 顶栏设置 → `Tuning3` duotone；主导航 Filled 例外：项目 → Filled `Package`、自动任务 → Filled `SendClock`、计划 → Filled `Bulb2`、设置入口（侧栏底栏与项目顶栏）→ Filled `Settings2`、Agent 顶栏文件与附件 → Filled `Library`；搜索与新建会话 Outline 例外：全局会话搜索 → Outline `Search4`、会话内搜索 → Outline `MessageSearch`、新建会话行操作 → Outline `ChatPlus`；设置侧栏底栏返回默认 Agent 首页使用 duotone `Users2`。
-  - **保持线性 Outline 的场景**：旋转加载、完成/失败/警告状态标记、工具活动类型图标、基础 `Check` / `X` / `Plus` / `Minus` / 箭头，以及跨聊天与设置保持一致的搜索清除 `XCircle`。
-  - **着色规则**：duotone 图层使用 `currentColor` 与内置 50% 次级透明度，随主题与亮度自动继承颜色，严禁单独覆写子图层颜色。
+- **图标体系 (Reicon Outline & Sidebar Duotone)**：
+  - 桌面端主内容区（消息操作栏、输入区控件、顶栏动作、搜索栏、面板工具栏、空状态、欢迎面板、状态标记）统一通过 `reicon-svelte/icons/*` 子路径导入（`pitfall #45`），默认渲染 **Outline** 线性字重以保证高清晰度。
+  - **侧栏导航保留 Duotone / Filled**：侧栏主导航与分组头（`ChatSidebar`、`SidebarLists`、`GroupHeader`、`AgentNavigation` 及设置侧栏底栏返回 Agent 首页）继续使用 `scripts/generate-duotone-icons.mjs` 生成的 duotone 组件（严禁手改生成模块）：技能 → `ruler-pen-duotone`、Agent → `users2-duotone`、Agent Team → `dialog-duotone`、小程序 → `widget2-duotone`、新对话 → `pen-duotone`、分组头 → `folder` / `folder-open` / `notebook` / `more` duotone；主导航 Filled 例外：项目 → Filled `Package`、自动任务 → Filled `SendClock`、计划 → Filled `Bulb2`、设置入口（侧栏底栏与项目顶栏）→ Filled `Settings2`、Agent 顶栏文件与附件 → Filled `Library`。
+  - **着色规则**：图标通过 `currentColor`（duotone 含内置 50% 次级透明度）自动继承主题与亮度颜色，严禁单独覆写子图层颜色。
 
 ## 2. 毛玻璃材质系统 (Glass Materials)
 

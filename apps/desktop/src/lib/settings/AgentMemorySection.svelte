@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Magnifier from "reicon-svelte/icons/Magnifier";
+  import User from "reicon-svelte/icons/User";
+  import Users from "reicon-svelte/icons/Users";
   import type { DesktopMemoryItem, DesktopMemorySummary } from "@molibot/desktop-contract";
   import Button from "../components/ui/Button.svelte";
   import { session } from "../stores/session.svelte";
@@ -45,15 +48,15 @@
   <p>{session.text.memoryUnavailable}</p>
 {:else}
   <SettingsField label={zh ? "搜索记忆" : "Search memories"}><input type="search" bind:value={query} onkeydown={event => { if (event.key === "Enter") { event.preventDefault(); search = query.trim(); refresh++; } }} /></SettingsField>
-  <Button disabled={loading} onclick={() => { search = query.trim(); refresh++; }}>{zh ? "搜索 / 刷新" : "Search / refresh"}</Button>
+  <Button disabled={loading} onclick={() => { search = query.trim(); refresh++; }}><Magnifier size={14} aria-hidden="true" />{zh ? "搜索 / 刷新" : "Search / refresh"}</Button>
   {#if error}<p class="agent-settings-error" role="alert">{error}</p>
   {:else if loading}<p>{session.text.loading}</p>
   {:else if summary && !summary.enabled}<p>{session.text.memoryDisabledStatus}</p>
   {:else}
     <p class="agent-settings-hint">{zh ? "最多显示 200 条匹配记录。" : "Shows up to 200 matching records."}</p>
     <div class="settings-row-actions">
-      <Button aria-pressed={!sharedVisible} onclick={() => sharedVisible = false}>{zh ? "Agent 专属记忆" : "Agent memories"} ({ownItems.length})</Button>
-      <Button aria-pressed={sharedVisible} onclick={() => sharedVisible = true}>{zh ? "已授权共享记忆" : "Authorized shared memories"} ({sharedItems.length})</Button>
+      <Button aria-pressed={!sharedVisible} onclick={() => sharedVisible = false}><User size={14} aria-hidden="true" />{zh ? "Agent 专属记忆" : "Agent memories"} ({ownItems.length})</Button>
+      <Button aria-pressed={sharedVisible} onclick={() => sharedVisible = true}><Users size={14} aria-hidden="true" />{zh ? "已授权共享记忆" : "Authorized shared memories"} ({sharedItems.length})</Button>
     </div>
     {#each visibleItems as item (item.id)}
       <article class="settings-card agent-memory-record">

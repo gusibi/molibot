@@ -385,6 +385,7 @@ export class MomRunner implements RunnerLike {
   private activeMemoryToolHits: MemoryReferencedItem[] = [];
   // Accepted controller inputs are excluded from ordinary Session message projection.
   private activeRunAcceptedSteering: AgentMessage[] = [];
+  private loadedContextStamp: string | null = null;
 
   private readonly hookManager: HookManager;
 
@@ -798,6 +799,7 @@ export class MomRunner implements RunnerLike {
       if (saved.length > 0) {
         this.agent.state.messages = prepareMessagesForModelContext(saved);
       }
+      this.loadedContextStamp = this.store.getSessionContextStamp?.(this.chatId, this.sessionId) ?? null;
     }
   }
 
@@ -1093,9 +1095,15 @@ export class MomRunner implements RunnerLike {
       );
     } else if (!nativeRecovery && !recoveringSuspension) {
       // Background delivery may commit messages while this idle Runner is cached.
-      this.agent.state.messages = prepareMessagesForModelContext(
-        this.store.loadContext(this.chatId, this.sessionId)
-      );
+      // Stat the log first so a cold or unchanged session does not synchronously
+      // re-read and re-parse the entire JSONL immediately after construction.
+      const currentStamp = this.store.getSessionContextStamp?.(this.chatId, this.sessionId) ?? null;
+      if (currentStamp === null || currentStamp !== this.loadedContextStamp) {
+        this.agent.state.messages = prepareMessagesForModelContext(
+          this.store.loadContext(this.chatId, this.sessionId)
+        );
+        this.loadedContextStamp = currentStamp;
+      }
     }
 
     // Turn-lock heartbeat lease. Started inside the main try block (so the

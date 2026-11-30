@@ -3,13 +3,24 @@
   import { loadDesktopPlans } from "../api";
   import type { HomeInbox } from "./homeInbox";
   import Check from "reicon-svelte/icons/Check";
+  import CheckSquare from "reicon-svelte/icons/CheckSquare";
+  import Checklist from "reicon-svelte/icons/Checklist";
+  import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
+  import Eye from "reicon-svelte/icons/Eye";
+  import EyeClosed from "reicon-svelte/icons/EyeClosed";
+  import FolderOpen from "reicon-svelte/icons/FolderOpen";
+  import Play from "reicon-svelte/icons/Play";
+  import Refresh from "reicon-svelte/icons/Refresh";
+  import Undo from "reicon-svelte/icons/Undo";
+  import X from "reicon-svelte/icons/X";
+  import ArrowUpRight from "reicon-svelte/icons/ArrowUpRight";
   import { CHANNEL_LOGOS } from "./activityIcons";
   import type { HomeDeskPresence } from "./homePresence";
   import type { TurnFileItem } from "./turnFiles";
   import HomeTaskResult from "./HomeTaskResult.svelte";
   import Button from "../components/ui/Button.svelte";
-  import Bell from "../icons/duotone/components/Bell.svelte";
-  import Notebook from "../icons/duotone/components/Notebook.svelte";
+  import Bell from "reicon-svelte/icons/Bell";
+  import Notebook from "reicon-svelte/icons/Notebook";
   import ArrowRight from "reicon-svelte/icons/ArrowRight";
   import type {
     DesktopHandoverPending,
@@ -315,7 +326,7 @@
       <p class="agent-home-handover-stale" role="alert">
         {zh ? "动态读取失败" : "Could not load updates."}
         <Button variant="text" disabled={stale} onclick={() => retry++}
-          >{zh ? "重试" : "Retry"}</Button
+          ><Refresh size={14} aria-hidden="true" />{zh ? "重试" : "Retry"}</Button
         >
       </p>
     {/if}
@@ -379,7 +390,7 @@
                     variant="primary"
                     disabled={stale || Boolean(busyId)}
                     onclick={() => onResolve?.([live], "approve_once")}
-                    >{isBusy
+                    ><Check size={14} aria-hidden="true" />{isBusy
                       ? zh
                         ? "处理中…"
                         : "Working…"
@@ -388,7 +399,7 @@
                   <Button
                     disabled={stale || Boolean(busyId)}
                     onclick={() => onResolve?.([live], "reject")}
-                    >{copy.handoverReject}</Button
+                    ><X size={14} aria-hidden="true" />{copy.handoverReject}</Button
                   >
                 {:else if live?.kind === "decision"}
                   {#each live.options ?? [] as option (option)}
@@ -407,7 +418,7 @@
                     variant="primary"
                     disabled={stale || Boolean(busyId)}
                     onclick={() => onPlan?.(live, "accept_edits")}
-                    >{isBusy
+                    ><Play size={14} aria-hidden="true" />{isBusy
                       ? zh
                         ? "启动中…"
                         : "Starting…"
@@ -416,14 +427,14 @@
                   <Button
                     disabled={stale || Boolean(busyId)}
                     onclick={() => onPlan?.(live, "manual")}
-                    >{copy.handoverManualMode}</Button
+                    ><CheckSquare size={14} aria-hidden="true" />{copy.handoverManualMode}</Button
                   >
                   {#if actionOpens(item)}
                     <Button
                       variant="text"
                       disabled={stale}
                       onclick={() => openAction(item, live)}
-                      >{zh ? "先看计划" : "Review plan"}</Button
+                      ><ArrowUpRight size={14} aria-hidden="true" />{zh ? "先看计划" : "Review plan"}</Button
                     >
                   {/if}
                 {:else if live || actionOpens(item)}
@@ -431,7 +442,7 @@
                     variant="text"
                     disabled={stale}
                     onclick={() => openAction(item, live)}
-                    >{zh ? "去处理" : "Open"}</Button
+                    ><ArrowUpRight size={14} aria-hidden="true" />{zh ? "去处理" : "Open"}</Button
                   >
                 {/if}
               </div>
@@ -458,7 +469,10 @@
               >
             {/if}
             <Button variant="text" onclick={onTasks}
-              >{zh ? "全部任务" : "All tasks"}</Button
+              >{zh ? "全部任务" : "All tasks"}<ArrowRight
+                size={13}
+                aria-hidden="true"
+              /></Button
             >
           </div>
         </div>
@@ -568,14 +582,14 @@
                     variant="text"
                     disabled={stale}
                     onclick={() => openPlanAndRead(item)}
-                    >{zh ? "查看计划" : "View plan"}</Button
+                    ><Checklist size={14} aria-hidden="true" />{zh ? "查看计划" : "View plan"}</Button
                   >
                 {:else if item.type === "materials"}
                   <Button
                     variant="text"
                     disabled={stale}
                     onclick={() => openFilesAndRead(item)}
-                    >{zh ? "打开文件" : "Open files"}</Button
+                    ><FolderOpen size={14} aria-hidden="true" />{zh ? "打开文件" : "Open files"}</Button
                   >
                 {:else if item.type === "cross-channel"}
                   {#if payloadList(item, "channels").length}
@@ -594,7 +608,7 @@
                     variant="text"
                     disabled={stale}
                     onclick={() => void openCrossChannel(item)}
-                    >{zh ? "查看对话" : "Open history"}</Button
+                    ><ChatRoundLine size={14} aria-hidden="true" />{zh ? "查看对话" : "Open history"}</Button
                   >
                 {:else}
                   {#if previewable}
@@ -603,13 +617,11 @@
                       disabled={stale}
                       aria-expanded={expandedId === item.id}
                       onclick={() => togglePreview(item)}
-                      >{expandedId === item.id
-                        ? zh
+                      >{#if expandedId === item.id}<EyeClosed size={14} aria-hidden="true" />{zh
                           ? "收起预览"
-                          : "Hide preview"
-                        : zh
+                          : "Hide preview"}{:else}<Eye size={14} aria-hidden="true" />{zh
                           ? "快速预览"
-                          : "Quick preview"}</Button
+                          : "Quick preview"}{/if}</Button
                     >
                   {/if}
                   {#if sessionId}
@@ -617,7 +629,7 @@
                       variant="text"
                       disabled={stale}
                       onclick={() => openConversation(item)}
-                      >{zh ? "接着聊" : "Continue chat"}</Button
+                      ><ChatRoundLine size={14} aria-hidden="true" />{zh ? "接着聊" : "Continue chat"}</Button
                     >
                   {/if}
                 {/if}
@@ -628,7 +640,7 @@
                     if (expandedId === item.id) expandedId = "";
                     inbox.dismiss(endpoint, item);
                   }}
-                  >{zh ? "收起" : "Dismiss"}</Button
+                  ><X size={14} aria-hidden="true" />{zh ? "收起" : "Dismiss"}</Button
                 >
               </div>
 
@@ -679,7 +691,10 @@
 
         {#if visiblePlans.length > 3}
           <Button variant="text" onclick={() => onPlans()}
-            >{zh ? "查看全部计划" : "View all plans"}</Button
+            >{zh ? "查看全部计划" : "View all plans"}<ArrowRight
+              size={13}
+              aria-hidden="true"
+            /></Button
           >
         {/if}
       </div>
@@ -691,7 +706,7 @@
           <div class="agent-home-undo-bar">
             <span role="status">{zh ? "已收起" : "Dismissed"} · {notificationTitle(item, zh)}</span>
             <Button variant="text" onclick={() => inbox.undo(item.id)}
-              >{zh ? "撤销" : "Undo"}</Button
+              ><Undo size={14} aria-hidden="true" />{zh ? "撤销" : "Undo"}</Button
             >
           </div>
         {/each}

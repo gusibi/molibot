@@ -10,7 +10,7 @@
    * to a flat progress line — never a fabricated waveform.
    */
   import { fetchDesktopAudioBytes } from "../api";
-  import Download from "../icons/duotone/components/Download.svelte";
+  import Download from "reicon-svelte/icons/Download";
 
   /** A subset of Translation, so callers can pass `copy` straight through. */
   export interface AudioPlayerLabels {

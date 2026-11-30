@@ -23284,6 +23284,8 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 .agent-studio-manage-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: var(--control-h-button);
   padding: 0 12px;
   border: 1px solid var(--separator);
@@ -23318,6 +23320,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 }
 
 .agent-studio-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: calc(var(--control-h-button) - 6px);
   padding: 0 10px;
   border: 0;
@@ -23567,6 +23573,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 
 .agent-studio-card-primary,
 .agent-studio-card-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: var(--control-h-button);
   padding: 0 12px;
   border-radius: var(--rounded-sm);
@@ -31232,11 +31242,16 @@ button.momo-figure.agent-home-avatar-action:hover {
 }
 
 .agent-settings-layout .agent-settings-sidebar {
+  --agent-settings-pad-x: 24px;
   width: auto;
   min-width: 0;
-  padding: 8px 24px 0;
+  padding: 8px var(--agent-settings-pad-x) 0;
   border-bottom: 1px solid var(--separator);
   background: var(--content-bg);
+}
+
+.chat-layout:is(.sidebar-rail-only, .home-narrow) .agent-settings-layout .agent-settings-sidebar {
+  padding-top: 0;
 }
 
 .agent-settings-sidebar::before {
@@ -31248,6 +31263,12 @@ button.momo-figure.agent-home-avatar-action:hover {
   align-self: flex-start;
   min-height: 32px;
   padding-inline: 0;
+}
+
+.chat-layout:is(.sidebar-rail-only, .home-narrow) .agent-settings-sidebar .settings-back {
+  height: var(--session-head-h);
+  min-height: var(--session-head-h);
+  margin: 0 0 0 max(0px, calc(var(--session-head-lead) - var(--agent-settings-pad-x)));
 }
 
 .agent-settings-sidebar .settings-nav-list {
@@ -31430,9 +31451,13 @@ button.momo-figure.agent-home-avatar-action:hover {
   color: var(--label-secondary);
 }
 
+.chat-layout:is(.sidebar-rail-only, .home-narrow) .agent-settings-loading {
+  padding-top: var(--session-head-h);
+}
+
 @container agent-settings (max-width: 620px) {
   .agent-settings-layout .agent-settings-sidebar {
-    padding: 8px 16px 0;
+    --agent-settings-pad-x: 16px;
   }
 
   .agent-settings-head {

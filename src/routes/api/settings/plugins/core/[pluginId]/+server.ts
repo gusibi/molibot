@@ -1,6 +1,11 @@
 import { isAbsolute } from "node:path";
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
+import {
+  listMemoryReflectionNotificationTargets,
+  memoryReflectionNotificationTargetValue,
+  resolveMemoryReflectionNotificationTarget
+} from "$lib/server/agent/taskScheduler.js";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { getProjectStore } from "$lib/server/projects/store.js";
 import { isCoreSettingsPluginId } from "$lib/server/plugins/coreSettings.js";
@@ -23,6 +28,9 @@ export const GET: RequestHandler = ({ params }) => {
   }
   const runtime = getRuntime();
   const settings = runtime.getSettings();
+  const target = resolveMemoryReflectionNotificationTarget(settings);
+  const reflectionNotificationTarget = target ? memoryReflectionNotificationTargetValue(target) : "";
+  const notificationTargets = listMemoryReflectionNotificationTargets(settings).map(({ value, label }) => ({ value, label }));
   if (params.pluginId === "memory") {
     return json({
       ok: true,
@@ -31,15 +39,18 @@ export const GET: RequestHandler = ({ params }) => {
         backend: settings.plugins.memory.backend,
         idleExtractionMinutes: settings.plugins.memory.idleExtractionMinutes ?? DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES,
         reflectionTime: settings.plugins.memory.reflectionTime,
-        reflectionNotifications: settings.plugins.memory.reflectionNotifications
+        reflectionNotifications: settings.plugins.memory.reflectionNotifications,
+        reflectionNotificationTarget
       },
+      notificationTargets,
       embedding: runtime.embeddingResolver.status(),
       backends: runtime.pluginCatalog.memoryBackends.map((item) => ({ value: item.key, label: item.name }))
     });
   }
   return json({
     ok: true,
-    values: settings.plugins.memory.dailyMaterials,
+    values: { ...settings.plugins.memory.dailyMaterials, reflectionNotificationTarget },
+    notificationTargets,
     projects: getProjectStore().list().map((project) => ({ value: project.id, label: project.name || project.id })),
     models: buildModelOptions(settings, "text").map((model) => ({ value: model.key, label: model.label }))
   });
@@ -61,6 +72,15 @@ export const PUT: RequestHandler = async ({ params, request }) => {
   const runtime = getRuntime();
   const settings = runtime.getSettings();
   try {
+    const requestedTarget = body.reflectionNotificationTarget;
+    const target = requestedTarget === undefined
+      ? undefined
+      : listMemoryReflectionNotificationTargets(settings).find(({ value }) => value === requestedTarget)?.target;
+    if (requestedTarget !== undefined && !target) {
+      throw new Error("Unknown or unauthorized reflection notification target");
+    }
+    const notificationPatch = target ? { reflectionNotificationTarget: target } : {};
+
     if (params.pluginId === "memory") {
       const backend = String(body.backend ?? settings.plugins.memory.backend).trim();
       if (!runtime.pluginCatalog.memoryBackends.some((item) => item.key === backend)) {
@@ -78,6 +98,7 @@ export const PUT: RequestHandler = async ({ params, request }) => {
       }
       const plugins = updatePluginsConfig(runtime, {
         memory: {
+          ...notificationPatch,
           enabled: body.enabled === undefined ? settings.plugins.memory.enabled : Boolean(body.enabled),
           backend,
           idleExtractionMinutes,
@@ -103,6 +124,7 @@ export const PUT: RequestHandler = async ({ params, request }) => {
     if (!Number.isFinite(rawBudget)) throw new Error("Invalid scan token budget");
     const plugins = updatePluginsConfig(runtime, {
       memory: {
+        ...notificationPatch,
         dailyMaterials: {
           enabled: body.enabled === undefined ? current.enabled : Boolean(body.enabled),
           time,

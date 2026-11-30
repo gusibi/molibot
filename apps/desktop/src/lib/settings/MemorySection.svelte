@@ -79,8 +79,11 @@
   let comparisonRetry = $state(0);
   const comparisonRequired = $derived(needsComparison(memoryStore.candidateEdit));
   const comparisonReady = $derived(!comparisonRequired || Boolean(
-    comparison?.originals.length && comparison.originals.every(original => original.available),
+    comparison && comparison.originals.length
+      && comparison.candidateId === memoryStore.candidateEdit?.id
+      && comparison.candidateUpdatedAt === memoryStore.candidateEdit?.updatedAt,
   ));
+  const keepOnly = $derived(comparisonRequired && comparisonReady && Boolean(comparison?.originals.some(original => !original.available)));
 
   function needsComparison(candidate: DesktopMemoryCandidate | null): boolean {
     return Boolean(candidate?.supersedesMemoryId || candidate?.disputesMemoryId);
@@ -381,7 +384,7 @@
                   <span>{session.text.memoryRecordedAt} {formatMemoryDate(candidate.updatedAt, session.locale)}</span>
                 </button>
                 <div>
-                  <button class="secondary-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => reviewCandidate(candidate)}>{needsComparison(candidate) ? session.text.memoryReviewQueue : candidate.skillDraftSuggestion ? session.text.memorySkillDraftConfirm : session.text.memoryCandidateConfirm}</button>
+                  <button class="secondary-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => reviewCandidate(candidate)}>{needsComparison(candidate) ? session.text.memoryCandidateReviewExisting : candidate.skillDraftSuggestion ? session.text.memorySkillDraftConfirm : session.text.memoryCandidateConfirm}</button>
                   <button class="secondary-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => void ignoreMemoryCandidate(candidate)}>{session.text.memoryCandidateInaccurate}</button>
                 </div>
               </article>
@@ -756,9 +759,10 @@
       labelledBy="memory-candidate-edit-title"
       onOpenChange={(next) => { if (!next) memoryStore.candidateEdit = null; }}
     >
-      <form class="memory-detail-form" onsubmit={(event) => { event.preventDefault(); if (memoryStore.candidateEdit && comparisonReady) void confirmMemoryCandidate(memoryStore.candidateEdit); }}>
+      <form class="memory-detail-form" onsubmit={(event) => { event.preventDefault(); if (memoryStore.candidateEdit && comparisonReady) void confirmMemoryCandidate(memoryStore.candidateEdit, keepOnly); }}>
         <header class="entity-editor-head"><div><strong id="memory-candidate-edit-title">{session.text.memoryCandidateEdit}</strong><p>{formatTimestamp(memoryStore.candidateEdit.createdAt, session.locale)}</p></div><button class="modal-close" type="button" aria-label={session.text.dialogClose} onclick={() => (memoryStore.candidateEdit = null)}><X size={16} aria-hidden="true" /></button></header>
         <div class="modal-body settings-form">
+          {#if memoryStore.candidateSaveError}<p class="settings-field-wide" role="alert">{memoryStore.candidateSaveError}</p>{/if}
           {#if comparisonRequired}
             <section class="settings-field settings-field-wide" aria-label={session.text.memoryCandidateComparison}>
               {#if comparisonFailed}
@@ -766,20 +770,21 @@
                 <button type="button" class="secondary-button" onclick={() => comparisonRetry++}>{session.text.retry}</button>
               {:else if comparison}
                 {#each comparison.originals as original}
-                  <h3>{original.relation === "replaces" ? session.text.memoryCandidateReplaces : session.text.memoryCandidateDisputes}</h3>
+                  <h3>{original.relation === "replaces" ? (keepOnly ? session.text.memoryCandidateComparison : session.text.memoryCandidateReplaces) : session.text.memoryCandidateDisputes}</h3>
                   <p>{original.available ? original.content : session.text.memoryCandidateOriginalUnavailable}</p>
                 {/each}
+                {#if keepOnly}<p>{session.text.memoryCandidateKeepHint}</p>{/if}
               {:else}
                 <p role="status">{session.text.memoryCandidateComparisonLoading}</p>
               {/if}
             </section>
           {/if}
-          <SettingsField label={session.text.memoryContent} wide><textarea rows="6" bind:value={memoryStore.candidateEdit.value}></textarea></SettingsField>
-          <SettingsField label={session.text.memoryCandidateNamespace}><input bind:value={memoryStore.candidateEdit.namespace} autocomplete="off" /></SettingsField>
-          <SettingsField label={session.text.memoryCandidateDomain}><input bind:value={memoryStore.candidateEdit.domain} autocomplete="off" /></SettingsField>
-          <SettingsField label={session.text.memoryCandidateType}><input bind:value={memoryStore.candidateEdit.type} autocomplete="off" /></SettingsField>
-          <SettingsField label={session.text.memoryCandidateSubject}><input bind:value={memoryStore.candidateEdit.subject} autocomplete="off" /></SettingsField>
-          <SettingsField label={session.text.memoryCandidateReason} wide><input bind:value={memoryStore.candidateEdit.reason} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryContent} wide><textarea rows="6" readonly={keepOnly} bind:value={memoryStore.candidateEdit.value}></textarea></SettingsField>
+          <SettingsField label={session.text.memoryCandidateNamespace}><input readonly={keepOnly} bind:value={memoryStore.candidateEdit.namespace} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateDomain}><input readonly={keepOnly} bind:value={memoryStore.candidateEdit.domain} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateType}><input readonly={keepOnly} bind:value={memoryStore.candidateEdit.type} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateSubject}><input readonly={keepOnly} bind:value={memoryStore.candidateEdit.subject} autocomplete="off" /></SettingsField>
+          <SettingsField label={session.text.memoryCandidateReason} wide><input readonly={keepOnly} bind:value={memoryStore.candidateEdit.reason} autocomplete="off" /></SettingsField>
           {#if memoryStore.candidateEdit.skillDraftSuggestion}
             <div class="settings-field settings-field-wide">
               <span>{session.text.memorySkillDraftReview}</span>
@@ -790,7 +795,13 @@
             </div>
           {/if}
         </div>
-        <footer class="entity-editor-foot"><button class="secondary-button" type="button" onclick={() => (memoryStore.candidateEdit = null)}>{session.text.cancel}</button><button class="primary-button" type="submit" disabled={Boolean(memoryStore.busyAction) || !comparisonReady || !memoryStore.candidateEdit.value.trim()}>{memoryStore.candidateEdit.skillDraftSuggestion ? session.text.memorySkillDraftConfirm : session.text.memoryCandidateConfirm}</button></footer>
+        <footer class="entity-editor-foot">
+          <button class="secondary-button" type="button" onclick={() => (memoryStore.candidateEdit = null)}>{session.text.cancel}</button>
+          {#if comparisonRequired && comparisonReady && !keepOnly}
+            <button class="secondary-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => { if (memoryStore.candidateEdit) void confirmMemoryCandidate(memoryStore.candidateEdit, true); }}>{session.text.memoryCandidateKeepExisting}</button>
+          {/if}
+          <button class="primary-button" type="submit" disabled={Boolean(memoryStore.busyAction) || !comparisonReady || (!keepOnly && !memoryStore.candidateEdit.value.trim())}>{memoryStore.candidateEdit.skillDraftSuggestion ? session.text.memorySkillDraftConfirm : keepOnly ? session.text.memoryCandidateKeepExisting : session.text.memoryCandidateConfirm}</button>
+        </footer>
       </form>
     </Dialog>
   {/if}

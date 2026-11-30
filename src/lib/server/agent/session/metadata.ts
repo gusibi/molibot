@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SessionFileEntry, SessionMessageEntry } from "./session.js";
+import { retentionCapabilities } from "$lib/server/sessions/retentionPolicy.js";
 
 /**
  * Session sidecar metadata (`<sessionId>.meta.json`) shared by the Agent store
@@ -36,6 +37,7 @@ export interface SessionDisplayMetadata {
   updatedAt: string;
   hasMessages: boolean;
   eventPrompt: boolean;
+  latestPreview?: string;
 }
 
 export interface SessionMetadataFile extends SessionOriginMetadata {
@@ -44,6 +46,7 @@ export interface SessionMetadataFile extends SessionOriginMetadata {
 
 const DEFAULT_SESSION_TITLE = "New Session";
 const TITLE_MAX = 40;
+const PREVIEW_MAX = 300;
 const EMPTY_TIMESTAMP = new Date(0).toISOString();
 
 /** Reads `content` off an `AgentMessage` variant that may or may not declare it. */
@@ -87,12 +90,22 @@ export function deriveSessionDisplayMetadata(entries: SessionFileEntry[]): Sessi
   const firstUser = messageEntries.find((entry) => entry.message.role === "user");
   const lastMessage = messageEntries[messageEntries.length - 1];
   const createdAt = header?.timestamp ?? messageEntries[0]?.timestamp ?? EMPTY_TIMESTAMP;
+  let latestPreview: string | undefined;
+  for (let i = messageEntries.length - 1; i >= 0; i -= 1) {
+    const entry = messageEntries[i];
+    if (entry.message.role !== "user" && entry.message.role !== "assistant") continue;
+    if (!retentionCapabilities(entry.retention).searchable) continue;
+    const text = contentText(messageContent(entry.message)).replace(/\s+/g, " ").trim().slice(0, PREVIEW_MAX);
+    latestPreview = text || undefined;
+    break;
+  }
   return {
     title: summarizeTitle(firstUser ? contentText(messageContent(firstUser.message)) : ""),
     createdAt,
     updatedAt: lastMessage?.timestamp ?? createdAt,
     hasMessages: messageEntries.length > 0,
-    eventPrompt: isEventPromptSession(entries)
+    eventPrompt: isEventPromptSession(entries),
+    ...(latestPreview ? { latestPreview } : {})
   };
 }
 
@@ -173,5 +186,6 @@ function displayEquals(a: SessionDisplayMetadata, b: SessionDisplayMetadata): bo
     && a.createdAt === b.createdAt
     && a.updatedAt === b.updatedAt
     && a.hasMessages === b.hasMessages
-    && a.eventPrompt === b.eventPrompt;
+    && a.eventPrompt === b.eventPrompt
+    && (a.latestPreview ?? "") === (b.latestPreview ?? "");
 }

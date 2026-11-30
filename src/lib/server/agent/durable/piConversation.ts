@@ -10,6 +10,7 @@ import { defineDoc, defineEntry, DEFAULT_RESTART_LIMIT, GenerationTask, Harness,
   AssistantEntry, UsageDoc, AgentDoc, ProviderDoc, configure as configureAgent, type AgentChange, type Conversation, type EntryRecord, type ModelRef,
   type UserInput, type Cursor, type TaskId, type EntryId, type ConversationId } from "@earendil-works/pi-durable";
 import { openPiStorage } from "$lib/server/agent/durable/piStorage.js";
+import { materializeSessionImages } from "$lib/server/agent/session/sessionImages.js";
 import { nativeNestedToolKey, type NativeInvocation, type NativeChildOptions, type NativeChildSession } from "./piInvocation.js";
 import { observePiConversation } from "./piConversationEvents.js";
 import { decodePiNestedResult, decodePiToolDetails, syntheticCommandUsage } from "./piToolResult.js";
@@ -154,7 +155,9 @@ export class PiConversationRuntime {
         init: async (tx, id) => {
           if (input.resume) throw new Error("Pi execution has no admitted input to resume.");
           await tx.appendEntry(Binding, id, { data: { key, requestId: input.requestId, content: JSON.parse(JSON.stringify(input.content)), runId: this.options.projectionRunId ?? this.options.scope.executionId } });
-          for (const message of this.options.initialMessages ?? []) await tx.appendEntry(History, id, { model: [message] });
+          for (const message of this.options.initialMessages ?? []) {
+            await tx.appendEntry(History, id, { model: [materializeSessionImages(message)] });
+          }
         }
       });
       await this.conversation.configure({ extensions: [this.registryTools.registry.snapshot().extension("molibot")!] }, BACKGROUND_CONTEXT);
@@ -791,7 +794,7 @@ export class PiConversationRuntime {
   async replaceContext(messages: readonly import("@earendil-works/pi-ai").Message[]): Promise<void> {
     this.options.assertStorageOwnership();
     await this.requireConversation().commit(tx => tx.appendEntry(History, this.conversation!.id,
-      { head: "self", model: messages }), BACKGROUND_CONTEXT);
+      { head: "self", model: messages.map(materializeSessionImages) }), BACKGROUND_CONTEXT);
   }
 
   async compact(instructions?: string) {

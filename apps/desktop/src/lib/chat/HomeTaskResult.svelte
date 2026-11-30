@@ -1,4 +1,9 @@
 <script lang="ts">
+  import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
+  import ChevronUp from "reicon-svelte/icons/ChevronUp";
+  import FileText from "reicon-svelte/icons/FileText";
+  import FolderOpen from "reicon-svelte/icons/FolderOpen";
+  import Refresh from "reicon-svelte/icons/Refresh";
   import { formatMemoryReflectionSummary } from "@molibot/shared/memoryReflection";
   import { loadDesktopHomeTaskResult } from '../api';
   import { collectTurnFiles, type TurnFileItem } from './turnFiles';
@@ -64,7 +69,7 @@
 <div class="agent-home-work-detail" data-testid="home-task-result" aria-live="polite">
   {#if stale}<p class="agent-home-meta" role="status">{zh ? '当前离线，显示最近读取的结果。' : 'Offline. Showing the last loaded result.'}</p>{/if}
   {#if loading}<p class="agent-home-meta">{zh ? '正在读取结果…' : 'Loading result…'}</p>
-  {:else if error}<p class="agent-home-handover-stale" role="alert">{zh ? '暂时无法读取这次执行的结果。' : 'Could not load this result.'}<Button variant="text" disabled={stale} onclick={() => revision++}>{zh ? '重试' : 'Retry'}</Button></p>
+  {:else if error}<p class="agent-home-handover-stale" role="alert">{zh ? '暂时无法读取这次执行的结果。' : 'Could not load this result.'}<Button variant="text" disabled={stale} onclick={() => revision++}><Refresh size={14} aria-hidden="true" />{zh ? '重试' : 'Retry'}</Button></p>
   {:else if detail}
     {#if detail.execution?.result?.kind === 'memory-reflection'}
       {@const result = detail.execution.result}
@@ -72,12 +77,12 @@
     {:else if detail.execution?.result?.kind === 'daily-materials'}
       <p class="agent-home-meta">{zh ? '本次生成的素材' : 'Materials generated'}</p>
       {#each detail.execution.result.createdFiles as file}<p class="agent-home-work-text">{file}</p>{/each}
-      <Button variant="text" onclick={onFiles}>{zh ? '打开文件与附件' : 'Open files and attachments'}</Button>
+      <Button variant="text" onclick={onFiles}><FolderOpen size={14} aria-hidden="true" />{zh ? '打开文件与附件' : 'Open files and attachments'}</Button>
     {:else}
       {#if resultFiles.length}
         <div class="agent-home-result-files">
           {#each resultFiles as file, index (`${file.key}:${index}`)}
-            <Button variant="text" disabled={stale} onclick={() => onResultFile(detail!.sessionId, file)}>{zh ? '打开文件' : 'Open file'} · {file.name}</Button>
+            <Button variant="text" disabled={stale} onclick={() => onResultFile(detail!.sessionId, file)}><FileText size={14} aria-hidden="true" />{zh ? '打开文件' : 'Open file'} · {file.name}</Button>
           {/each}
         </div>
       {/if}
@@ -102,8 +107,8 @@
   {/if}
   <div class="agent-home-work-detail-foot">
     {#if detail?.sessionId && onContinueChat}
-      <Button variant="primary" disabled={stale} onclick={() => onContinueChat(detail!.sessionId)}>{zh ? '接着聊' : 'Continue chat'}</Button>
+      <Button variant="primary" disabled={stale} onclick={() => onContinueChat(detail!.sessionId)}><ChatRoundLine size={14} aria-hidden="true" />{zh ? '接着聊' : 'Continue chat'}</Button>
     {/if}
-    <Button variant="text" onclick={onClose}>{zh ? '收起' : 'Collapse'}</Button>
+    <Button variant="text" onclick={onClose}><ChevronUp size={14} aria-hidden="true" />{zh ? '收起' : 'Collapse'}</Button>
   </div>
 </div>

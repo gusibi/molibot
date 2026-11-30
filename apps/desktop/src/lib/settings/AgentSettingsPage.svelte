@@ -3,6 +3,14 @@
   import { projectAgentBindings } from "./agentBindings";
   import AgentMemorySection from "./AgentMemorySection.svelte";
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
+  import Check from "reicon-svelte/icons/Check";
+  import ChevronDown from "reicon-svelte/icons/ChevronDown";
+  import ChevronUp from "reicon-svelte/icons/ChevronUp";
+  import Gallery from "reicon-svelte/icons/Gallery";
+  import Notebook from "reicon-svelte/icons/Notebook";
+  import Refresh from "reicon-svelte/icons/Refresh";
+  import RotateLeft from "reicon-svelte/icons/RotateLeft";
+  import Upload from "reicon-svelte/icons/Upload";
   import User from "reicon-svelte/icons/User";
   import Cpu from "reicon-svelte/icons/Cpu";
   import Gear from "reicon-svelte/icons/Gear";
@@ -74,7 +82,7 @@
     { id: "role", label: zh ? "角色与规则" : "Role and rules", icon: Book },
     { id: "models", label: zh ? "模型与能力" : "Models and capabilities", icon: Cpu },
     { id: "tools", label: zh ? "技能与工具" : "Skills and tools", icon: Wrench },
-    { id: "memory", label: zh ? "记忆与知识" : "Memory and knowledge", icon: Book },
+    { id: "memory", label: zh ? "记忆与知识" : "Memory and knowledge", icon: Notebook },
     { id: "channels", label: zh ? "绑定的机器人" : "Bound bots", icon: Chat },
     { id: "advanced", label: zh ? "高级设置" : "Advanced settings", icon: Gear }
   ]);
@@ -145,15 +153,15 @@
   </header>
   <div class="agent-settings-body" bind:this={bodyElement} inert={agentsStore.saving || avatarUploading}>
     <div class="agent-settings-fields">
-    {#if resourceError}<p class="agent-settings-error" role="alert">{resourceError}</p><Button onclick={() => resourceRetry++}>{zh ? "重新加载" : "Reload"}</Button>{/if}
+    {#if resourceError}<p class="agent-settings-error" role="alert">{resourceError}</p><Button onclick={() => resourceRetry++}><Refresh size={14} aria-hidden="true" />{zh ? "重新加载" : "Reload"}</Button>{/if}
     {#if session.error}<p class="agent-settings-error" role="alert">{session.error}</p>{/if}
     {#if section === "basic"}
       <div class="agent-settings-avatar">
         <AgentAvatar name={draft.name || "Agent"} src={avatarPreview || draft.avatar || ""} />
         <div class="agent-avatar-actions">
-          <Button onclick={() => fileInput?.click()}>{zh ? "上传本地头像" : "Upload avatar"}</Button>
-          <Button aria-expanded={avatarPresetsVisible} onclick={() => avatarPresetsVisible = !avatarPresetsVisible}>{zh ? "选择内置头像" : "Choose a built-in avatar"}</Button>
-          <Button onclick={() => chooseAvatar("")}>{zh ? "恢复默认" : "Use default"}</Button>
+          <Button onclick={() => fileInput?.click()}><Upload size={14} aria-hidden="true" />{zh ? "上传本地头像" : "Upload avatar"}</Button>
+          <Button aria-expanded={avatarPresetsVisible} onclick={() => avatarPresetsVisible = !avatarPresetsVisible}><Gallery size={14} aria-hidden="true" />{zh ? "选择内置头像" : "Choose a built-in avatar"}</Button>
+          <Button onclick={() => chooseAvatar("")}><RotateLeft size={14} aria-hidden="true" />{zh ? "恢复默认" : "Use default"}</Button>
           <p class="agent-settings-hint">{avatarFile ? avatarFile.name : (zh ? "PNG、JPEG、WebP，最大 5 MB。保存时写入 Agent workspace，无需远程上传。" : "PNG, JPEG or WebP, up to 5 MB. Saved to the Agent workspace locally.")}</p>
         </div>
         <input class="agent-avatar-file" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/webp" aria-label={zh ? "选择本地头像" : "Choose local avatar"} onchange={chooseUpload} />
@@ -190,7 +198,7 @@
         {#each ["agent", "global"] as scope}
           {@const scopedSkills = skills.filter(skill => skill.scope === scope)}
           <h2>{scope === "agent" ? (zh ? "Agent 专属技能" : "Agent workspace skills") : (zh ? "继承的共享技能" : "Inherited shared skills")} · {scopedSkills.length}</h2>
-          {#if scope === "global"}<Button aria-expanded={sharedSkillsVisible} onclick={() => sharedSkillsVisible = !sharedSkillsVisible}>{sharedSkillsVisible ? (zh ? "收起共享技能" : "Hide shared skills") : (zh ? "查看共享技能" : "View shared skills")}</Button>{/if}
+          {#if scope === "global"}<Button aria-expanded={sharedSkillsVisible} onclick={() => sharedSkillsVisible = !sharedSkillsVisible}>{#if sharedSkillsVisible}<ChevronUp size={14} aria-hidden="true" />{zh ? "收起共享技能" : "Hide shared skills"}{:else}<ChevronDown size={14} aria-hidden="true" />{zh ? "查看共享技能" : "View shared skills"}{/if}</Button>{/if}
           {#if scope === "agent" || sharedSkillsVisible}
           {#each scopedSkills as skill (skill.path)}<SettingRow title={skill.name} description={skill.description}><IosSwitch checked={!(draft.disabledSkillPaths ?? []).includes(skill.path)} ariaLabel={skill.name} onCheckedChange={enabled => toggleList("disabledSkillPaths", [skill.path], enabled)} /></SettingRow>{:else}<p class="agent-settings-hint">{zh ? "此范围暂无可用技能。" : "No available skills in this scope."}</p>{/each}
           {/if}
@@ -212,7 +220,7 @@
     {/if}
     </div>
   </div>
-  <footer class="settings-footbar agent-settings-foot"><p class="settings-footbar-label" class:agent-settings-feedback={!!agentsStore.actionMessage} role="status">{agentsStore.actionMessage || (zh ? "更改将在保存后生效" : "Changes apply after saving")}</p><Button disabled={agentsStore.saving || avatarUploading} onclick={onClose}>{session.text.cancel}</Button><Button variant="primary" type="submit" disabled={agentsStore.saving || avatarUploading || !session.serviceReady || !draft.id.trim()}>{agentsStore.saving || avatarUploading ? session.text.onboardingProviderSaving : draft.isNew ? (zh ? "创建" : "Create") : session.text.save}</Button></footer>
+  <footer class="settings-footbar agent-settings-foot"><p class="settings-footbar-label" class:agent-settings-feedback={!!agentsStore.actionMessage} role="status">{agentsStore.actionMessage || (zh ? "更改将在保存后生效" : "Changes apply after saving")}</p><Button disabled={agentsStore.saving || avatarUploading} onclick={onClose}>{session.text.cancel}</Button><Button variant="primary" type="submit" disabled={agentsStore.saving || avatarUploading || !session.serviceReady || !draft.id.trim()}><Check size={14} aria-hidden="true" />{agentsStore.saving || avatarUploading ? session.text.onboardingProviderSaving : draft.isNew ? (zh ? "创建" : "Create") : session.text.save}</Button></footer>
 </form>
 
 </div>

@@ -3284,7 +3284,7 @@ export interface DesktopMemoryCandidate {
   disputesMemoryId?: string;
   id: string;
   confirmedMemoryId?: string;
-  status: "pending" | "confirmed" | "ignored" | "edited-then-confirmed";
+  status: "pending" | "confirmed" | "kept" | "ignored" | "edited-then-confirmed";
   namespace: string;
   domain: "owner" | "project" | "agent_self" | "content";
   type: string;
@@ -3338,7 +3338,7 @@ export interface DesktopMemoryDreamReport {
   healedLinksCount: number;
   audit: DesktopMemoryDreamAuditItem[];
 }
-export type DesktopMemoryAction = "compare-candidate" | "profile" | "restore-state" | "list" | "search" | "sync" | "flush" | "compact" | "backfill-embeddings" | "migrate-json-file" | "dream" | "source" | "update" | "delete" | "forget" | "versions" | "list-candidates" | "confirm-candidate" | "ignore-candidate";
+export type DesktopMemoryAction = "compare-candidate" | "profile" | "restore-state" | "list" | "search" | "sync" | "flush" | "compact" | "backfill-embeddings" | "migrate-json-file" | "dream" | "source" | "update" | "delete" | "forget" | "versions" | "list-candidates" | "confirm-candidate" | "keep-existing-candidate" | "ignore-candidate";
 export interface DesktopMemoryActionRequest { action: DesktopMemoryAction; expectedUpdatedAt?: string; agentId?: string; channel?: string; userId?: string; botId?: string; ownerId?: string; conversationId?: string; projectId?: string; includeOwner?: boolean; includeAgentSelf?: boolean; allScopes?: boolean; force?: boolean; dryRun?: boolean; query?: string; limit?: number; id?: string; sessionId?: string; messageId?: string; content?: string; tags?: string[]; expiresAt?: string | null; namespace?: string; domain?: "owner" | "project" | "agent_self" | "content"; type?: string; subject?: string; confidence?: number; reason?: string; pinned?: boolean; allowInjection?: boolean }
 export interface DesktopMemoryActionResponse { ok: true; comparison?: DesktopMemoryComparison; profile?: DesktopMemoryProfile; items?: DesktopMemoryItem[]; item?: DesktopMemoryItem; versions?: DesktopMemoryItem[]; sourceMessages?: Array<{ id: string; role: string; content: string; createdAt: string; selected: boolean }>; candidates?: DesktopMemoryCandidate[]; candidate?: DesktopMemoryCandidate | null; deleted?: boolean; dream?: DesktopMemoryDreamReport; result?: Record<string, number>; sync?: Record<string, number> }
 export interface DesktopMemoryRejection { createdAt: string; action: "add" | "update"; channel: string; externalUserId: string; reason: string; content: string; layer?: string; tags: string[] }

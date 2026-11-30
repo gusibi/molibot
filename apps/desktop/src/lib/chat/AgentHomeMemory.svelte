@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import Notebook from "../icons/duotone/components/Notebook.svelte";
+  import Notebook from "reicon-svelte/icons/Notebook";
   import Check from "reicon-svelte/icons/Check";
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
   import ArrowRight from "reicon-svelte/icons/ArrowRight";

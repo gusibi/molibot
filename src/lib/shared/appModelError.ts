@@ -1,5 +1,8 @@
 /** User-facing summaries never include endpoints, provider payloads or aggregated attempt logs. */
 export function appModelErrorSummary(error: string, chinese = true): string {
+  if (/failed to restore a historical session image/i.test(error)) return chinese
+    ? "会话历史中的图片无法读取。请在新会话中重发消息，并重新附上仍需使用的图片。"
+    : "An image in the conversation history could not be read. Resend your message in a new conversation and attach any images you still need.";
   if (/image payload exceeds the local byte limit at original resolution/i.test(error)) return chinese
     ? "图片无法在保留原分辨率的情况下压到发送上限内。请裁出需要阅读的区域，或提取文字后发送。"
     : "The image could not fit at its original resolution. Crop to the area you need or send the extracted text.";
@@ -23,6 +26,6 @@ export function appModelErrorSummary(error: string, chinese = true): string {
     ? "工具执行等待超时。继续前请核对操作结果。"
     : "The wait for a tool timed out. Check the operation’s result before continuing.";
   if (/timed? ?out|timeout|fetch failed|connection|socket|econn|enet|ehost|etimedout|terminated|stream.*(?:closed|ended)/i.test(error)) return chinese
-    ? "模型连接中断或请求超时，本次任务未完成。已返回的结果已保留。" : "The model connection was interrupted or timed out. This task is incomplete; returned results are preserved.";
+    ? "模型连接中断或请求超时，本次任务未完成。" : "The model connection was interrupted or timed out. This task is incomplete.";
   return chinese ? "本次任务未完成，请展开详情查看原因。" : "This task is incomplete. Expand the details to see the reason.";
 }

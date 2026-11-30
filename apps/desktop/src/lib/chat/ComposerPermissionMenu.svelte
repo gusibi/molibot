@@ -1,9 +1,9 @@
 <script lang="ts">
   import Check from "reicon-svelte/icons/Check";
-  import CircleArrowsDown from "../icons/duotone/components/CircleArrowsDown.svelte";
-  import Handshake from "../icons/duotone/components/Handshake.svelte";
-  import Lightning from "../icons/duotone/components/Lightning.svelte";
-  import PenLine from "../icons/duotone/components/PenLine.svelte";
+  import CircleArrowsDown from "reicon-svelte/icons/CircleArrowsDown";
+  import Handshake from "reicon-svelte/icons/Handshake";
+  import Lightning from "reicon-svelte/icons/Lightning";
+  import PenLine from "reicon-svelte/icons/PenLine";
   import type { ReiconComponent } from "../components/ui/iconTypes";
   import { onMount, tick } from "svelte";
   import type { Translation } from "../i18n";

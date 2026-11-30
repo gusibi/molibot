@@ -72,13 +72,24 @@ export interface DesktopConversationQueryContext {
   isActive: (conversationId: string) => boolean;
 }
 
+function buildLifecyclePredicate(includeArchived: boolean): (conversationId: string) => boolean {
+  try {
+    const { archived, trashed } = getSessionLifecycleStore().listNonActiveIds();
+    return includeArchived
+      ? (id) => !trashed.has(id)
+      : (id) => !archived.has(id) && !trashed.has(id);
+  } catch {
+    return () => true;
+  }
+}
+
 function runtimeQueryContext(): DesktopConversationQueryContext {
   const runtime = getRuntime();
   return {
     sessions: runtime.sessions,
     settings: runtime.getSettings(),
     dataRoot: resolve(config.dataDir),
-    isActive: isActiveLifecycleSession
+    isActive: buildLifecyclePredicate(false)
   };
 }
 
@@ -478,7 +489,7 @@ function matchesAgent(item: { agentId?: string }, agentId?: string): boolean {
 function archiveQueryContext(ctx: DesktopConversationQueryContext, input: { includeArchived?: boolean; isActive?: (id: string) => boolean }): DesktopConversationQueryContext {
   if (input.isActive) return { ...ctx, isActive: input.isActive };
   if (!input.includeArchived) return ctx;
-  return { ...ctx, isActive: id => getSessionLifecycleStore().get(id)?.state !== "trashed" };
+  return { ...ctx, isActive: buildLifecyclePredicate(true) };
 }
 
 /** Agent ownership comes from Session records, never the current Bot binding. */

@@ -3,10 +3,10 @@
   import CaretRight from "reicon-svelte/icons/CaretRight";
   import FolderOpen from "reicon-svelte/icons/FolderOpen";
   import FolderPlus from "reicon-svelte/icons/FolderPlus";
-  import Pen from "../icons/duotone/components/Pen.svelte";
+  import Pen from "reicon-svelte/icons/Pen";
   import Plus from "reicon-svelte/icons/Plus";
   import Package from "reicon-svelte/icons/Package";
-  import Trash from "../icons/duotone/components/Trash.svelte";
+  import Trash from "reicon-svelte/icons/Trash";
   import { tick } from "svelte";
   import type { Translation } from "../i18n";
   import ConversationRow from "../chat/ConversationRow.svelte";

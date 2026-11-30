@@ -1,7 +1,12 @@
 <script lang="ts">
+  import Buildings from "reicon-svelte/icons/Buildings";
+  import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
+  import Grid4 from "reicon-svelte/icons/Grid4";
   import Loader from "reicon-svelte/icons/Loader";
-  import Magnifier from "../icons/duotone/components/Magnifier.svelte";
+  import Magnifier from "reicon-svelte/icons/Magnifier";
   import Plug from "reicon-svelte/icons/Plug";
+  import Settings2 from "reicon-svelte/icons/Settings2";
+  import Sliders from "reicon-svelte/icons/Sliders";
   import { tick } from "svelte";
   import type {
     DesktopAgentActionKind,
@@ -301,6 +306,7 @@
           aria-selected={viewMode === "atelier"}
           onclick={() => setViewMode("atelier")}
         >
+          <Buildings size={14} aria-hidden="true" />
           {copy.agentAtelierView}
         </button>
         <button
@@ -310,10 +316,12 @@
           aria-selected={viewMode === "cards"}
           onclick={() => setViewMode("cards")}
         >
+          <Grid4 size={14} aria-hidden="true" />
           {copy.agentStudioViewCards}
         </button>
       </div>
       <button type="button" class="agent-studio-manage-btn" onclick={() => onOpenAgentSettings()}>
+        <Settings2 size={14} aria-hidden="true" />
         {copy.agentCityOpenAgentSettings}
       </button>
     </div>
@@ -411,9 +419,11 @@
 
               <footer class="agent-studio-card-actions">
                 <button type="button" class="agent-studio-card-primary" onclick={() => onOpenAgentChat(floor.agent.id)}>
+                  <ChatRoundLine size={14} aria-hidden="true" />
                   {copy.agentCityInspectorOpenChat}
                 </button>
                 <button type="button" class="agent-studio-card-secondary" onclick={() => onOpenAgentSettings(floor.agent.id)}>
+                  <Sliders size={14} aria-hidden="true" />
                   {copy.agentStudioConfigure}
                 </button>
               </footer>

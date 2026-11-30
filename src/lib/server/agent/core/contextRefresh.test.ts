@@ -66,4 +66,67 @@ test("a cached Runner reads background replies committed between conversational 
   } finally { rmSync(workspaceDir, { recursive: true, force: true }); }
 });
 
+test("readSessionHeader reads only the first line without full-file parsing", () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-header-fastpath-"));
+  try {
+    const store = new MomRuntimeStore(workspaceDir);
+    store.setSessionThinkingLevelOverride("chat-1", "s-big", "high");
+    store.appendContextMessage("chat-1", { role: "user", content: "payload ".repeat(2000), timestamp: Date.now() }, "s-big");
+
+    let fullReads = 0;
+    const original = (store as any).readSessionFileEntries.bind(store);
+    (store as any).readSessionFileEntries = (...args: unknown[]) => {
+      fullReads += 1;
+      return original(...args);
+    };
+
+    assert.equal(store.getSessionThinkingLevelOverride("chat-1", "s-big"), "high");
+    assert.equal(fullReads, 0, "reading header preferences must not trigger a full JSONL parse");
+  } finally { rmSync(workspaceDir, { recursive: true, force: true }); }
+});
+
+test("cold MomRunner reuses constructor-loaded context on first run when log is unchanged", async () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-cold-context-"));
+  try {
+    const chatId = "cold-context";
+    const seedStore = new MomRuntimeStore(workspaceDir);
+    seedStore.appendContextMessage(chatId, { role: "user", content: "历史消息", timestamp: Date.now() }, "session");
+
+    const runner = await createRunner({ chatId, workspaceDir });
+    const runnerStore = (runner as any).store;
+    let loadCallsBeforeAppend = 0;
+    let appended = false;
+    const origAppend = runnerStore.appendContextMessage.bind(runnerStore);
+    runnerStore.appendContextMessage = (...args: unknown[]) => {
+      appended = true;
+      return origAppend(...args);
+    };
+    const origLoad = runnerStore.loadContext.bind(runnerStore);
+    runnerStore.loadContext = (...args: unknown[]) => {
+      if (!appended) loadCallsBeforeAppend += 1;
+      return origLoad(...args);
+    };
+    const { zeroAssistantUsage } = await import("./runnerHelpers.js");
+    let observed = "";
+    (runner as any).agent.streamFunction = (model: any, context: any) => {
+      observed = JSON.stringify(context.messages);
+      const output = createAssistantMessageEventStream();
+      output.push({ type: "done", reason: "stop", message: {
+        role: "assistant", api: model.api, provider: model.provider, model: model.id,
+        content: [{ type: "text", text: "收到" }], stopReason: "stop", timestamp: Date.now(),
+        usage: { ...zeroAssistantUsage(), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
+      } });
+      output.end();
+      return output;
+    };
+    const context = createRunnerContext("新消息");
+    context.message.chatId = chatId;
+    context.message.sessionId = "session";
+    const result = await runner.run(context);
+    assert.equal(result.stopReason, "stop");
+    assert.equal(loadCallsBeforeAppend, 0, "first run on unchanged log must not re-read full JSONL after constructor");
+    assert.equal(observed.includes("历史消息"), true);
+  } finally { rmSync(workspaceDir, { recursive: true, force: true }); }
+});
+
 test.after(() => rmSync(root, { recursive: true, force: true }));

@@ -41,8 +41,17 @@ test("monitoring timeout preserves receipts without claiming external completion
     ],
     error: "Preparation stage sandbox outcome is unknown: Command timed out after 300 seconds"
   });
-  for (const evidence of ["abc123", "watch-actions", "300 seconds", "超时不等于外部任务失败", "正在等待发布结果", "执行结果尚未返回"]) assert.ok(report.includes(evidence));
+  for (const evidence of ["abc123", "watch-actions", "300 seconds", "继续前请先核对", "正在等待发布结果", "执行结果尚未返回"]) assert.ok(report.includes(evidence));
   assert.doesNotMatch(report, /发布成功|整体已完成/);
+});
+
+test("a history image failure before tools run reports only the actionable cause", () => {
+  const report = formatInterruptedRunReport({
+    progressText: "",
+    tools: [],
+    error: "Run failed after model attempts: endpoint=https://private.example/v1 type=request_error, error=Failed to restore a historical session image"
+  });
+  assert.equal(report, "会话历史中的图片无法读取。请在新会话中重发消息，并重新附上仍需使用的图片。");
 });
 
 test("interruption reports are bounded and distinguish errors from successful tool results", () => {

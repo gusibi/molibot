@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Check from "reicon-svelte/icons/Check";
+  import Refresh from "reicon-svelte/icons/Refresh";
   import Button from "../components/ui/Button.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import { loadDesktopSharedAgentRules, saveDesktopSharedAgentRules } from "../api";
@@ -45,7 +47,7 @@
       {#if loading}<p>{session.text.loading}</p>
       {:else}
         <SettingsField label="AGENTS.md"><textarea rows="16" bind:value={rules} spellcheck="false" disabled={saving}></textarea></SettingsField>
-        {#if error}<Button disabled={saving} onclick={() => retry++}>{zh ? "重新加载" : "Reload"}</Button>{/if}
+        {#if error}<Button disabled={saving} onclick={() => retry++}><Refresh size={14} aria-hidden="true" />{zh ? "重新加载" : "Reload"}</Button>{/if}
       {/if}
     </div>
   </SettingGroup>
@@ -53,7 +55,7 @@
     <span class="settings-footbar-label">{zh ? "共享规则 · 所有 Agent" : "Shared rules · All Agents"}</span>
     <div class="settings-footbar-actions">
       <Button disabled={saving} onclick={onClose}>{session.text.cancel}</Button>
-      <Button variant="primary" type="submit" disabled={!loaded || loading || saving}>{saving ? session.text.onboardingProviderSaving : session.text.save}</Button>
+      <Button variant="primary" type="submit" disabled={!loaded || loading || saving}><Check size={14} aria-hidden="true" />{saving ? session.text.onboardingProviderSaving : session.text.save}</Button>
     </div>
   </footer>
 </form>

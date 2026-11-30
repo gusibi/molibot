@@ -1,46 +1,65 @@
 <script lang="ts">
   import Activity from "reicon-svelte/icons/Activity";
-  import DuotoneIcon from "../../icons/duotone/DuotoneIcon.svelte";
-  import type { DuotoneIconName } from "../../icons/duotone/bodies.generated";
+  import Bell from "reicon-svelte/icons/Bell";
+  import Box from "reicon-svelte/icons/Box";
+  import ChartLine from "reicon-svelte/icons/ChartLine";
+  import ChatDots from "reicon-svelte/icons/ChatDots";
+  import CheckCircle from "reicon-svelte/icons/CheckCircle";
+  import Clapperboard from "reicon-svelte/icons/Clapperboard";
+  import CloudCross from "reicon-svelte/icons/CloudCross";
+  import Cpu from "reicon-svelte/icons/Cpu";
+  import Eye from "reicon-svelte/icons/Eye";
+  import EyeClosed from "reicon-svelte/icons/EyeClosed";
+  import FileText from "reicon-svelte/icons/FileText";
+  import Gallery from "reicon-svelte/icons/Gallery";
+  import History from "reicon-svelte/icons/History";
+  import Inbox from "reicon-svelte/icons/Inbox";
+  import Magnifier from "reicon-svelte/icons/Magnifier";
+  import PlugCircle from "reicon-svelte/icons/PlugCircle";
+  import Pulse from "reicon-svelte/icons/Pulse";
+  import Ranking from "reicon-svelte/icons/Ranking";
+  import Search from "reicon-svelte/icons/Search";
+  import ShieldAlert from "reicon-svelte/icons/ShieldAlert";
+  import ShieldSlash from "reicon-svelte/icons/ShieldSlash";
+  import Socket from "reicon-svelte/icons/Socket";
+  import Speaker from "reicon-svelte/icons/Speaker";
+  import Stopwatch from "reicon-svelte/icons/Stopwatch";
+  import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
+  import User from "reicon-svelte/icons/User";
+  import Wand from "reicon-svelte/icons/Wand";
   import type { ReiconComponent } from "./iconTypes";
 
-  /**
-   * Empty states are decorative showcase positions, so they render the Reicon
-   * duotone weight (DESIGN.md "Foundations"). Only glyphs without an official
-   * duotone — and without a same-concept duotone in the generated module —
-   * fall back to their Outline component.
-   */
   const EMPTY_STATE_ICONS = {
-    activity: { outline: Activity },
-    bell: { duotone: "Bell" },
-    "chart-line": { duotone: "ChartLine" },
-    "chat-circle-dots": { duotone: "ChatDots" },
-    "check-circle": { duotone: "CheckCircle" },
-    "clock-countdown": { duotone: "Stopwatch" },
-    "clock-counter-clockwise": { duotone: "History" },
-    "cloud-slash": { duotone: "CloudCross" },
-    cpu: { duotone: "Cpu" },
-    cube: { duotone: "Box" },
-    eye: { duotone: "Eye" },
-    "eye-slash": { duotone: "EyeClosed" },
-    "file-text": { duotone: "FileText" },
-    "film-strip": { duotone: "Clapperboard" },
-    image: { duotone: "Gallery" },
-    "list-magnifying-glass": { duotone: "Search" },
-    "magnifying-glass": { duotone: "Magnifier" },
-    plugs: { duotone: "Socket" },
-    "plugs-connected": { duotone: "PlugCircle" },
-    pulse: { duotone: "Pulse" },
-    ranking: { duotone: "Ranking" },
-    robot: { duotone: "Cpu" },
-    "shield-slash": { duotone: "ShieldSlash" },
-    "shield-warning": { duotone: "ShieldAlert" },
-    sparkle: { duotone: "Wand" },
-    "speaker-high": { duotone: "Speaker" },
-    tray: { duotone: "Inbox" },
-    user: { duotone: "User" },
-    "warning-circle": { duotone: "TriangleWarning" }
-  } satisfies Record<string, { duotone: DuotoneIconName } | { outline: ReiconComponent }>;
+    activity: Activity,
+    bell: Bell,
+    "chart-line": ChartLine,
+    "chat-circle-dots": ChatDots,
+    "check-circle": CheckCircle,
+    "clock-countdown": Stopwatch,
+    "clock-counter-clockwise": History,
+    "cloud-slash": CloudCross,
+    cpu: Cpu,
+    cube: Box,
+    eye: Eye,
+    "eye-slash": EyeClosed,
+    "file-text": FileText,
+    "film-strip": Clapperboard,
+    image: Gallery,
+    "list-magnifying-glass": Search,
+    "magnifying-glass": Magnifier,
+    plugs: Socket,
+    "plugs-connected": PlugCircle,
+    pulse: Pulse,
+    ranking: Ranking,
+    robot: Cpu,
+    "shield-slash": ShieldSlash,
+    "shield-warning": ShieldAlert,
+    sparkle: Wand,
+    "speaker-high": Speaker,
+    tray: Inbox,
+    user: User,
+    "warning-circle": TriangleWarning
+  } satisfies Record<string, ReiconComponent>;
 
   type EmptyStateIcon = keyof typeof EMPTY_STATE_ICONS;
 
@@ -48,16 +67,11 @@
   export let description = "";
   export let icon: EmptyStateIcon = "tray";
 
-  $: iconSpec = EMPTY_STATE_ICONS[icon];
+  $: Icon = EMPTY_STATE_ICONS[icon];
 </script>
 
 <div class="section-empty" role="status">
-  {#if "duotone" in iconSpec}
-    <DuotoneIcon name={iconSpec.duotone} size={24} class="section-empty-icon" />
-  {:else}
-    {@const OutlineIcon = iconSpec.outline}
-    <OutlineIcon class="section-empty-icon" size={24} aria-hidden="true" />
-  {/if}
+  <Icon class="section-empty-icon" size={24} aria-hidden="true" />
   <strong>{title}</strong>
   {#if description}<p>{description}</p>{/if}
   <div class="section-empty-action"><slot /></div>

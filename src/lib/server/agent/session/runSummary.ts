@@ -282,31 +282,27 @@ export function formatInterruptedRunReport(input: {
   const completed = visibleTools.filter(tool => tool.status === "success");
   const pending = visibleTools.filter(tool => tool.status === "running");
   const failed = visibleTools.filter(tool => tool.status === "error");
-  const timedOut = /timed?\s*out|timeout|超时/i.test(input.error);
   const progressText = input.progressText.trim();
   const safeProgressText = progressText === "[SILENT]" || INTERNAL_PAYLOAD_PATTERN.test(progressText)
     ? ""
     : progressText;
   const safeError = sanitizeInterruptedError(input.error);
   return [
+    excerpt(safeError, 320),
     safeProgressText,
-    timedOut ? "本轮等待或执行超时，已返回的结果保留。" : "本轮执行已停止，已返回的结果保留。",
     completed.length ? [
       `已返回成功的步骤（${completed.length} 项，列出最近 ${Math.min(completed.length, 5)} 项）：`,
       ...completed.slice(-5).map(tool => {
         const safeResult = sanitizeInterruptedToolResult(tool.result);
         return `- ${excerpt(tool.label, 120)}${safeResult ? `：${excerpt(safeResult, 240)}` : ""}`;
       })
-    ].join("\n") : "本轮没有可确认的成功工具结果。",
+    ].join("\n") : "",
     pending.length ? [
-      "停止位置／未确认的步骤：",
+      "结果待确认的步骤：",
       ...pending.slice(-5).map(tool => `- ${excerpt(tool.label, 120)}：执行结果尚未返回`)
     ].join("\n") : "",
     failed.length ? ["本轮曾返回错误的步骤（可能已被后续步骤恢复）：", ...failed.slice(-3).map(tool => `- ${excerpt(tool.label, 120)}：返回错误`)].join("\n") : "",
-    `停止原因：${excerpt(safeError, 320)}`,
     input.subagentReport,
-    visibleTools.length
-      ? "整体完成情况：以上只确认已返回的步骤；尚未返回的外部任务结果需要查询确认，超时不等于外部任务失败。继续时先核对已有结果，只处理剩余事项。"
-      : "整体完成情况：本轮未能生成最终结论，需要先检查停止原因。"
+    pending.length ? "继续前请先核对这些步骤的实际结果。" : ""
   ].filter(Boolean).join("\n\n");
 }

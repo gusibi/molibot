@@ -10,6 +10,7 @@ import { getPiModels, SESSION_AFFINITY_HEADER } from "$lib/server/providers/piRu
 import { PiRunSession } from "./piRunSession.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { PreparedAgentTool } from "$lib/server/agent/tools/preparedTool.js";
+import { MomRuntimeStore } from "$lib/server/agent/session/store.js";
 
 const model: Model<"openai-completions"> = { api: "openai-completions", id: "fixture", provider: "fixture", name: "Fixture",
   baseUrl: "http://fixture.invalid", reasoning: false, input: ["text"], contextWindow: 8192, maxTokens: 1024,
@@ -24,6 +25,44 @@ function binding(directory: string) {
     models: [model], scope: { ownerId: "owner", executionId: "run", stepId: "step", planVersion: 1, authorityKey: "manual" },
     assertStorageOwnership: () => {}, assertAuthority: () => {} };
 }
+
+test("Pi receives images from reloaded session history on admission and context replacement", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "molibot-pi-history-image-"));
+  const workspace = join(directory, "workspace");
+  const image = { type: "image" as const, mimeType: "image/jpeg", data: "AA==" };
+  const history: AgentMessage[] = [
+    { role: "user", content: "Read image", timestamp: 1 },
+    { ...answer(), timestamp: 2, stopReason: "toolUse", content: [{ type: "toolCall", id: "image", name: "read", arguments: {} }] },
+    { role: "toolResult", content: [image], timestamp: 3, toolCallId: "image", toolName: "read", isError: false }
+  ];
+  const reload = () => new MomRuntimeStore(workspace).loadContext("chat", "session");
+  const imageModel: typeof model = { ...model, input: ["text", "image"] };
+  const seen: unknown[] = [];
+  const store = new MomRuntimeStore(workspace);
+  store.saveContext("chat", history, "session");
+  const run = new PiRunSession({ initialState: { model: imageModel, systemPrompt: "Answer", tools: [], messages: reload() },
+    getApiKey: () => "fixture", streamFn: (_model, context) => {
+      const result = context.messages.findLast(message => message.role === "toolResult");
+      seen.push(result?.content);
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "done", reason: "stop", message: answer() });
+      stream.end();
+      return stream;
+    } });
+  try {
+    run.startTurn();
+    run.bindRun({ ...binding(directory), models: [imageModel] });
+    await run.prompt("Continue");
+    assert.deepEqual(seen, [[image]]);
+    await run.replaceContext(reload());
+    const result = run.state.messages.at(-1);
+    assert.equal(result?.role, "toolResult");
+    assert.deepEqual(result.content, [image]);
+  } finally {
+    await run.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("native streaming forwards whole-block reasoning and answer without losing or duplicating prefixes", async () => {
   const directory = mkdtempSync(join(tmpdir(), "molibot-pi-stream-prefix-"));

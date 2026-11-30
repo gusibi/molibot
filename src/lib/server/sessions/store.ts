@@ -148,11 +148,12 @@ function writeProjectSession(projectId: string, data: SessionFile): void {
   writeJsonFile(projectSessionFilePath(projectId, data.conversation.id), data);
 }
 
-function readSessionFromFile(filePath: string): SessionFile | null {
-  const raw = readJsonFile<(Partial<SessionFile> & { conversation?: Conversation; messages?: ConversationMessage[]; ui?: SessionFile }) | null>(filePath, null);
+function parseSessionRecord(
+  raw: (Partial<SessionFile> & { conversation?: Conversation; messages?: ConversationMessage[]; ui?: SessionFile; agentId?: unknown }) | null | undefined
+): SessionFile | null {
   const data = raw?.ui ?? raw;
   if (!data || !data.conversation) return null;
-  if (raw?.ui && typeof (raw as { agentId?: unknown }).agentId === "string") data.conversation.agentId = (raw as { agentId: string }).agentId;
+  if (raw?.ui && typeof raw.agentId === "string") data.conversation.agentId = raw.agentId;
   if (!data.conversation.title) {
     data.conversation.title = DEFAULT_SESSION_TITLE;
   }
@@ -166,6 +167,11 @@ function readSessionFromFile(filePath: string): SessionFile | null {
     messageMetadata,
     messageCount: Number.isFinite(data.messageCount) ? Math.max(0, Number(data.messageCount)) : messageMetadata.length
   };
+}
+
+function readSessionFromFile(filePath: string): SessionFile | null {
+  const raw = readJsonFile<(Partial<SessionFile> & { conversation?: Conversation; messages?: ConversationMessage[]; ui?: SessionFile }) | null>(filePath, null);
+  return parseSessionRecord(raw);
 }
 
 function readWebSession(externalUserId: string, conversationId: string): SessionFile | null {
@@ -1062,20 +1068,36 @@ export class SessionStore {
     lastMessageText: string;
   }> {
     const webIndex = readWebIndex();
+    const locationByKey = new Map<string, ReturnType<typeof listAgentSessions>[number]>();
+    if (!sessionIds || sessionIds.size > 8) {
+      for (const loc of listAgentSessions(storagePaths.dataDir, { channel: "web" })) {
+        locationByKey.set(`${loc.source.chatId}\0${loc.sessionId}`, loc);
+      }
+    }
     const out: Array<{ conversation: Conversation; externalUserId: string; lastMessageText: string }> = [];
     for (const [id, owner] of Object.entries(webIndex.byConversationId)) {
       if (sessionIds && !sessionIds.has(id)) continue;
-      const file = readWebSession(owner.externalUserId, id);
+      const loc = locationByKey.get(`${owner.externalUserId}\0${id}`)
+        ?? findAgentSession(storagePaths.dataDir, id, { channel: "web", chatId: owner.externalUserId });
+      const file = loc?.metadata
+        ? parseSessionRecord(loc.metadata as Parameters<typeof parseSessionRecord>[0])
+        : null;
       if (!file) continue;
       const internalOrigin = inferHistoricalInternalOrigin(file.conversation);
       if (internalOrigin) {
         file.conversation.origin = internalOrigin;
         writeWebSession(owner.externalUserId, file);
       }
-      const lastSearchable = [...this.listMessages(id)].reverse().find((message) =>
-        (message.role === "user" || message.role === "assistant") && retentionCapabilities(message.retention).searchable
-      );
-      const lastMessageText = String(lastSearchable?.content ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+      const cachedPreview = loc?.metadata?.display?.latestPreview;
+      let lastMessageText: string;
+      if (typeof cachedPreview === "string" && cachedPreview.length > 0) {
+        lastMessageText = cachedPreview;
+      } else {
+        const lastSearchable = [...this.listMessages(id)].reverse().find((message) =>
+          (message.role === "user" || message.role === "assistant") && retentionCapabilities(message.retention).searchable
+        );
+        lastMessageText = String(lastSearchable?.content ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+      }
       out.push({ conversation: file.conversation, externalUserId: owner.externalUserId, lastMessageText });
     }
     return out;
@@ -1083,15 +1105,21 @@ export class SessionStore {
 
   /**
    * Lightweight cross-profile enumeration for the shared management query.
-   * Single file read per conversation, no message preview: list rendering
-   * must not load every full transcript, so callers fetch message counts or
-   * previews on demand for the current page only.
+   * Single directory scan across Agent workspaces, reusing parsed sidecars so
+   * enumeration stays O(sessions) instead of scanning all Agents per Session.
    */
   listAllWebConversationMeta(): Array<{ conversation: Conversation; externalUserId: string }> {
     const webIndex = readWebIndex();
+    const locationByKey = new Map<string, ReturnType<typeof listAgentSessions>[number]>();
+    for (const loc of listAgentSessions(storagePaths.dataDir, { channel: "web" })) {
+      locationByKey.set(`${loc.source.chatId}\0${loc.sessionId}`, loc);
+    }
     const out: Array<{ conversation: Conversation; externalUserId: string }> = [];
     for (const [id, owner] of Object.entries(webIndex.byConversationId)) {
-      const file = readWebSession(owner.externalUserId, id);
+      const loc = locationByKey.get(`${owner.externalUserId}\0${id}`);
+      const file = loc?.metadata
+        ? parseSessionRecord(loc.metadata as Parameters<typeof parseSessionRecord>[0])
+        : readWebSession(owner.externalUserId, id);
       if (!file) continue;
       const internalOrigin = inferHistoricalInternalOrigin(file.conversation);
       if (internalOrigin) {

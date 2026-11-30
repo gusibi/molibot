@@ -75,3 +75,49 @@ test('memory overview limits the profile and prioritizes review without empty pa
   await expect(overview.locator('.memory-profile-meta')).toHaveText('根据当前已加载的 6 条长期记忆整理。');
   await expect(overview.locator('.memory-recent-list li')).toHaveCount(3);
 });
+
+test('keeping an unavailable historical memory closes review without creating a memory', async ({ page, instance }, info) => {
+  if (info.project.name === 'webkit') {
+    // The deliberate restart can interrupt unrelated conversation polling.
+    for (const query of ['limit=100&allAgents=true', 'limit=1&agentId=__unassigned__']) {
+      info.annotations.push({
+        type: 'expected-page-error',
+        description: `/api/desktop/conversations?channel=web&${query}&includeArchived=true due to access control checks.`,
+      });
+    }
+  }
+  await instance.stopService();
+  await instance.runSeedScript('tests/ui/support/seed-handover.ts', { UI_HANDOVER_SCENARIO: 'memory-comparison' });
+  await instance.startService();
+
+  const value = 'Put conclusions first in long reports, with evidence available on demand.';
+  const openMemory = async () => {
+    await openChat(page);
+    await openSettings(page);
+    await page.getByRole('navigation', { name: 'Settings', exact: true }).getByRole('button', { name: 'Memory', exact: true }).click();
+  };
+  const queue = page.locator('.memory-pending-panel');
+  const row = queue.getByRole('article').filter({ hasText: value });
+  const openAllMemories = () => page.getByRole('tab', { name: 'All memories', exact: true }).click();
+
+  await openMemory();
+  await queue.locator('summary').click();
+  await row.getByRole('button', { name: 'Review existing memory', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit candidate', exact: true });
+  await expect(dialog.getByText('The original version was archived, deleted, or is outside the current scope.')).toBeVisible();
+  const keep = dialog.getByRole('button', { name: 'Keep existing memory', exact: true });
+  await expect(keep).toBeEnabled({ timeout: 5000 });
+  await keep.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await openAllMemories();
+  await expect(page.getByText(value, { exact: true })).toHaveCount(0);
+
+  await instance.restartService();
+  await openMemory();
+  await queue.locator('summary').click();
+  await expect(queue.getByRole('article')).toHaveCount(2);
+  await expect(row).toHaveCount(0);
+  await openAllMemories();
+  await expect(page.getByText(value, { exact: true })).toHaveCount(0);
+});

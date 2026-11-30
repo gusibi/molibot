@@ -18,6 +18,7 @@ export const memoryStore = $state({
   profile: null as DesktopMemoryProfile | null,
   candidates: [] as DesktopMemoryCandidate[],
   candidateEdit: null as DesktopMemoryCandidate | null,
+  candidateSaveError: "",
   memoryEdit: null as DesktopMemoryItem | null,
   memoryVersions: [] as DesktopMemoryItem[],
   sourcePreview: null as null | { sessionId: string; messages: Array<{ id: string; role: string; content: string; createdAt: string; selected: boolean }> },
@@ -111,21 +112,39 @@ export async function openMemorySource(source: { sessionId: string; conversation
 }
 
 export function beginCandidateEdit(candidate: DesktopMemoryCandidate): void {
+  memoryStore.candidateSaveError = "";
   memoryStore.candidateEdit = { ...candidate, sources: candidate.sources.map((source) => ({ ...source })) };
 }
 
-export async function confirmMemoryCandidate(candidate: DesktopMemoryCandidate): Promise<void> {
+export async function confirmMemoryCandidate(candidate: DesktopMemoryCandidate, keepExisting = false): Promise<void> {
   const endpoint = session.endpoint;
   if (!endpoint || memoryStore.busyAction) return;
   memoryStore.busyAction = candidate.id;
+  memoryStore.candidateSaveError = "";
   try {
-    await runDesktopMemoryAction(endpoint, { action: "confirm-candidate", id: candidate.id, expectedUpdatedAt: candidate.updatedAt, content: candidate.value, namespace: candidate.namespace, domain: candidate.domain, type: candidate.type, subject: candidate.subject, confidence: candidate.confidence, reason: candidate.reason });
+    const { candidate: saved } = await runDesktopMemoryAction(endpoint, {
+      action: keepExisting ? "keep-existing-candidate" : "confirm-candidate",
+      id: candidate.id, expectedUpdatedAt: candidate.updatedAt,
+      ...(!keepExisting ? {
+        content: candidate.value, namespace: candidate.namespace, domain: candidate.domain,
+        type: candidate.type, subject: candidate.subject, confidence: candidate.confidence, reason: candidate.reason
+      } : {})
+    });
+    const succeeded = keepExisting ? saved?.status === "kept"
+      : (saved?.status === "confirmed" || saved?.status === "edited-then-confirmed") && Boolean(saved.confirmedMemoryId);
+    if (!succeeded) {
+      throw new Error(session.text.homeMemoryChanged);
+    }
     memoryStore.candidates = memoryStore.candidates.filter((item) => item.id !== candidate.id);
     memoryStore.candidateEdit = null;
-    memoryStore.actionMessage = session.text.memoryCandidateConfirmed;
+    memoryStore.actionMessage = keepExisting ? session.text.memoryCandidateKept : session.text.memoryCandidateConfirmed;
     memoryStore.busyAction = "";
     await refreshMemoryRecords();
-  } catch (cause) { setError(cause); } finally { memoryStore.busyAction = ""; }
+  } catch (cause) {
+    if (memoryStore.candidateEdit?.id === candidate.id) {
+      memoryStore.candidateSaveError = cause instanceof Error ? cause.message : session.text.homeMemoryChanged;
+    } else setError(cause);
+  } finally { memoryStore.busyAction = ""; }
 }
 
 export async function ignoreMemoryCandidate(candidate: DesktopMemoryCandidate): Promise<void> {

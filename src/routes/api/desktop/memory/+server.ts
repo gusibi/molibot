@@ -69,11 +69,20 @@ export const POST: RequestHandler = async ({ request }) => {
       payload = { ok: true, item: await memory.update(scope, body.id.trim(), { state: "active" }) ?? undefined };
     } else if (body.action === "list-candidates") {
       payload = { ok: true, candidates: memory.listCandidates("pending", body.limit ?? 200) };
+    } else if (body.action === "keep-existing-candidate") {
+      const id = body.id?.trim();
+      if (!id || !body.expectedUpdatedAt) throw new Error("Candidate ID and version are required");
+      const comparison = await readDesktopMemoryComparison(getRuntime().getSettings(), memory, { id, expectedUpdatedAt: body.expectedUpdatedAt });
+      if (!comparison.originals.length) throw new Error("This candidate does not review an existing memory");
+      const candidate = memory.keepExistingCandidate(id, comparison.candidateUpdatedAt);
+      if (!candidate) return json({ ok: false, error: "Candidate changed or is no longer pending. Refresh before reviewing." }, { status: 409 });
+      payload = { ok: true, candidate };
     } else if (body.action === "confirm-candidate") {
-      if (!body.id?.trim()) throw new Error("id is required");
-      const current = memory.listCandidates("pending", 1_000).find((candidate) => candidate.id === body.id!.trim());
+      const id = body.id?.trim();
+      if (!id) throw new Error("id is required");
+      const current = memory.getCandidate(id);
       payload = { ok: true, candidate: current?.skillDraftSuggestion
-        ? await memory.confirmSkillDraftSuggestion(body.id.trim(), (candidate) => {
+        ? await memory.confirmSkillDraftSuggestion(id, (candidate) => {
             const suggestion = candidate.skillDraftSuggestion!;
             const saved = saveSkillDraft({
               workspaceDir: config.webWorkspaceDir,
@@ -90,7 +99,7 @@ export const POST: RequestHandler = async ({ request }) => {
             });
             return saved.fileName;
           })
-        : await memory.confirmCandidate(body.id.trim(), {
+        : await memory.confirmCandidate(id, {
             value: body.content,
             namespace: body.namespace as any,
             domain: body.domain,

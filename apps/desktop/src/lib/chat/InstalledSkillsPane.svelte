@@ -1,12 +1,12 @@
 <script lang="ts">
   import { flushSync } from "svelte";
   import { Popover } from "bits-ui";
-  import Code from "../icons/duotone/components/Code.svelte";
-  import Cpu from "../icons/duotone/components/Cpu.svelte";
-  import FileText from "../icons/duotone/components/FileText.svelte";
-  import FolderOpen from "../icons/duotone/components/FolderOpen.svelte";
-  import MagicWand from "../icons/duotone/components/MagicWand.svelte";
-  import Palette from "../icons/duotone/components/Palette.svelte";
+  import Code from "reicon-svelte/icons/Code";
+  import Cpu from "reicon-svelte/icons/Cpu";
+  import FileText from "reicon-svelte/icons/FileText";
+  import FolderOpen from "reicon-svelte/icons/FolderOpen";
+  import MagicWand from "reicon-svelte/icons/MagicWand";
+  import Palette from "reicon-svelte/icons/Palette";
   import AddSquare from "reicon-svelte/icons/AddSquare";
   import AngleDown from "reicon-svelte/icons/AngleDown";
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
@@ -1568,7 +1568,7 @@
               >
                 <div class="installed-skill-header">
                   <div class="installed-skill-icon" data-tone={visual.tone} aria-hidden="true">
-                    <Icon weight="Filled" size={18} />
+                    <Icon size={18} />
                   </div>
                   <div class="installed-skill-header-info">
                     <div class="installed-skill-title">
@@ -1690,7 +1690,7 @@
               >
                 <div class="installed-skill-header">
                   <div class="installed-skill-icon" data-tone={visual.tone} aria-hidden="true">
-                    <Icon weight="Filled" size={18} />
+                    <Icon size={18} />
                   </div>
                   <div class="installed-skill-header-info">
                     <div class="installed-skill-title">
@@ -2320,8 +2320,8 @@
                       {#if entry.kind === "dir"}<AngleDown size={12} />{/if}
                     </span>
                     <span class="skills-file-icon" aria-hidden="true">
-                      {#if entry.kind === "dir"}<FolderOpen size={15} weight="Filled" />
-                      {:else}<FileText size={15} weight="Filled" />{/if}
+                      {#if entry.kind === "dir"}<FolderOpen size={15} />
+                      {:else}<FileText size={15} />{/if}
                     </span>
                     <span class="skills-file-name" translate="no">{entry.name}</span>
                     {#if entry.kind === "file"}<span class="skills-file-size">{formatBytes(entry.size)}</span>{/if}

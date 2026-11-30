@@ -19,18 +19,22 @@
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
   import ArrowUpRight from "reicon-svelte/icons/ArrowUpRight";
   import Check from "reicon-svelte/icons/Check";
+  import CheckSquare from "reicon-svelte/icons/CheckSquare";
+  import Play from "reicon-svelte/icons/Play";
   import Refresh from "reicon-svelte/icons/Refresh";
-  import Bell from "../icons/duotone/components/Bell.svelte";
-  import ChatRoundLine from "../icons/duotone/components/ChatRoundLine.svelte";
-  import CheckCircle from "../icons/duotone/components/CheckCircle.svelte";
-  import CircleArrowsDown from "../icons/duotone/components/CircleArrowsDown.svelte";
-  import Database from "../icons/duotone/components/Database.svelte";
-  import Dialog from "../icons/duotone/components/Dialog.svelte";
-  import Eye from "../icons/duotone/components/Eye.svelte";
-  import Files from "../icons/duotone/components/Files.svelte";
-  import Handshake from "../icons/duotone/components/Handshake.svelte";
-  import Stopwatch from "../icons/duotone/components/Stopwatch.svelte";
-  import TriangleWarning from "../icons/duotone/components/TriangleWarning.svelte";
+  import RotateLeft from "reicon-svelte/icons/RotateLeft";
+  import X from "reicon-svelte/icons/X";
+  import Bell from "reicon-svelte/icons/Bell";
+  import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
+  import CheckCircle from "reicon-svelte/icons/CheckCircle";
+  import CircleArrowsDown from "reicon-svelte/icons/CircleArrowsDown";
+  import Database from "reicon-svelte/icons/Database";
+  import Dialog from "reicon-svelte/icons/Dialog";
+  import Eye from "reicon-svelte/icons/Eye";
+  import Files from "reicon-svelte/icons/Files";
+  import Handshake from "reicon-svelte/icons/Handshake";
+  import Stopwatch from "reicon-svelte/icons/Stopwatch";
+  import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
   import {
     actionOpens,
     displayTime,
@@ -437,6 +441,7 @@
             categoryFilter = "all";
           }}
         >
+          <RotateLeft size={14} aria-hidden="true" />
           {zh ? "重置筛选" : "Reset filters"}
         </Button>
       </EmptyState>
@@ -585,12 +590,12 @@
                         variant="primary"
                         disabled={stale || Boolean(busyId)}
                         onclick={() => onResolve?.([live], "approve_once")}
-                        >{copy.handoverApproveOnce}</Button
+                        ><Check size={14} aria-hidden="true" />{copy.handoverApproveOnce}</Button
                       >
                       <Button
                         disabled={stale || Boolean(busyId)}
                         onclick={() => onResolve?.([live], "reject")}
-                        >{copy.handoverReject}</Button
+                        ><X size={14} aria-hidden="true" />{copy.handoverReject}</Button
                       >
                     {:else if live.kind === "decision"}
                       {#each live.options ?? [] as option (option)}
@@ -604,12 +609,12 @@
                       <Button
                         disabled={stale || Boolean(busyId)}
                         onclick={() => onPlan?.(live, "manual")}
-                        >{copy.handoverManualMode}</Button
+                        ><CheckSquare size={14} aria-hidden="true" />{copy.handoverManualMode}</Button
                       >
                       <Button
                         disabled={stale || Boolean(busyId)}
                         onclick={() => onPlan?.(live, "accept_edits")}
-                        >{copy.handoverAcceptEditsMode}</Button
+                        ><Play size={14} aria-hidden="true" />{copy.handoverAcceptEditsMode}</Button
                       >
                     {/if}
                   </div>

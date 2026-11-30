@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { Message } from "@earendil-works/pi-ai";
 import type { SessionFileEntry } from "./session.js";
 
 export function sessionImagesDir(contextFile: string): string {
@@ -117,4 +118,18 @@ export function writeImageSnapshot(file: string, messages: AgentMessage[]): void
 export function restoreImageSnapshot(file: string, messages: AgentMessage[]): AgentMessage[] {
   const decode = decoder(file);
   return messages.map(message => mapMessage(message, decode)) as AgentMessage[];
+}
+
+export function materializeSessionImages(message: Message): Message {
+  if ((message.role !== "user" && message.role !== "toolResult") || !Array.isArray(message.content)) return message;
+  // Pi's history store copies strict JSON without invoking getters.
+  const resolveImage = (block: (typeof message.content)[number]) => {
+    if (block.type !== "image" || !Object.getOwnPropertyDescriptor(block, "data")?.get) return block;
+    try {
+      return { ...block };
+    } catch (cause) {
+      throw new Error("Failed to restore a historical session image", { cause });
+    }
+  };
+  return { ...message, content: message.content.map(resolveImage) };
 }

@@ -116,7 +116,7 @@ export interface MemoryAddInput {
   allowInjection?: boolean;
 }
 
-export type MemoryCandidateStatus = "pending" | "confirmed" | "ignored" | "edited-then-confirmed";
+export type MemoryCandidateStatus = "pending" | "confirmed" | "kept" | "ignored" | "edited-then-confirmed";
 
 export interface MemoryCandidate {
   id: string;

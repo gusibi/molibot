@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { PiExtensionTerminalSummary } from "@molibot/shared/piExtensionTerminal";
   import PiExtensionTerminalPanel from "./lib/components/PiExtensionTerminalPanel.svelte";
-  import Tuning3 from "./lib/icons/duotone/components/Tuning3.svelte";
+  import Tuning3 from "reicon-svelte/icons/Tuning3";
   import Button from "./lib/components/ui/Button.svelte";
   import AudioPlayer from "./lib/components/AudioPlayer.svelte";
   import AgentCityStartup from "./lib/chat/AgentCityStartup.svelte";
@@ -11,11 +11,11 @@
     publishSessionPlan,
   } from "./lib/chat/sessionPlanUi";
   import CheckCircle from "reicon-svelte/icons/CheckCircle";
-  import Layers from "./lib/icons/duotone/components/Layers.svelte";
+  import Layers from "reicon-svelte/icons/Layers";
   import SessionActionsMenu from "./lib/chat/SessionActionsMenu.svelte";
-  import Pen from "./lib/icons/duotone/components/Pen.svelte";
+  import Pen from "reicon-svelte/icons/Pen";
   import Search4 from "reicon-svelte/icons/Search4";
-  import Sidebar from "./lib/icons/duotone/components/Sidebar.svelte";
+  import Sidebar from "reicon-svelte/icons/Sidebar";
   import X from "reicon-svelte/icons/X";
   import { emptyQuickStarts } from "./lib/chat/emptyQuickStarts";
   import { onDestroy, onMount, tick, untrack } from "svelte";
@@ -161,7 +161,7 @@
   import AgentNotificationsPage from "./lib/chat/AgentNotificationsPage.svelte";
   import { createHomeInbox } from "./lib/chat/homeInbox";
   import { resolveSessionCompletedTarget } from "./lib/chat/homeNotificationView";
-  import Bell from "./lib/icons/duotone/components/Bell.svelte";
+  import Bell from "reicon-svelte/icons/Bell";
   import Library from "reicon-svelte/icons/Library";
   import History from "reicon-svelte/icons/History";
   import Gauge from "reicon-svelte/icons/Gauge";
@@ -3496,7 +3496,11 @@
   }
 
   async function openAgentSettings(agentId?: string): Promise<void> {
-    if (!agentId || !connectedEndpoint || agentsStore.saving) return;
+    if (!agentId) {
+      openSettings("agents");
+      return;
+    }
+    if (!connectedEndpoint || agentsStore.saving) return;
     openAgentChat(agentId);
     const request = ++agentSettingsRequest;
     agentSettingsActive = true;

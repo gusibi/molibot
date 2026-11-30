@@ -1,8 +1,8 @@
 <script lang="ts">
   import MessageSearch from "reicon-svelte/icons/MessageSearch";
-  import Sidebar from "../icons/duotone/components/Sidebar.svelte";
+  import Sidebar from "reicon-svelte/icons/Sidebar";
   import Settings2 from "reicon-svelte/icons/Settings2";
-  import DuotoneIcon from "../icons/duotone/DuotoneIcon.svelte";
+  import Folder from "reicon-svelte/icons/Folder";
   import { onDestroy, tick } from "svelte";
   import type { Translation } from "../i18n";
   import { newProjectSession, projectsStore } from "../stores/projects.svelte";
@@ -207,5 +207,5 @@
   </section>
   {#if settingsOpen}<ProjectSettingsDialog {project} {copy} {modelOptions} {autoAvailable} onClose={() => (settingsOpen = false)} />{/if}
 {:else}
-  <section class="project-welcome"><DuotoneIcon name="Folder" size={28} aria-hidden="true" /><h1>{copy.projectWelcome}</h1><p>{copy.projectWelcomeHint}</p></section>
+  <section class="project-welcome"><Folder size={28} aria-hidden="true" /><h1>{copy.projectWelcome}</h1><p>{copy.projectWelcomeHint}</p></section>
 {/if}

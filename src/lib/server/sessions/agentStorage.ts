@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { readSessionMetadataFile } from "$lib/server/agent/session/metadata.js";
+import { readSessionMetadataFile, type SessionMetadataFile } from "$lib/server/agent/session/metadata.js";
 
 export interface SessionSource { channel: string; botId: string; chatId: string; sessionId?: string }
-export interface AgentSessionLocation { agentId: string; sessionId: string; workspaceDir: string; contextsDir: string; source: SessionSource }
+export interface AgentSessionLocation { agentId: string; sessionId: string; workspaceDir: string; contextsDir: string; source: SessionSource; metadata?: SessionMetadataFile }
 export function agentWorkspaceDir(dataRoot: string, agentId: string): string {
   if (!/^[a-zA-Z0-9._-]+$/.test(agentId) || agentId === "." || agentId === "..") throw new Error("Invalid Agent ID");
   return resolve(dataRoot, "sessions", agentId);
@@ -32,7 +32,7 @@ export function listAgentSessions(dataRoot: string, source?: Partial<SessionSour
       // legacy Session keeps its files where they are but reports its new Agent.
       const owner = String(meta.agentId);
       if (source && Object.entries(source).some(([key, value]) => value !== undefined && meta.source?.[key as keyof SessionSource] !== value)) continue;
-      out.push({ agentId: owner, sessionId, workspaceDir, contextsDir, source: meta.source });
+      out.push({ agentId: owner, sessionId, workspaceDir, contextsDir, source: meta.source, metadata: meta });
     }
   }
   return out;
@@ -65,7 +65,7 @@ export function findAgentSession(dataRoot: string, sessionId: string, source?: P
     if (!meta?.agentId || !meta.source) continue;
     if (source && Object.entries(source).some(([key, value]) => value !== undefined && meta.source?.[key as keyof SessionSource] !== value)) continue;
     if (!existsSync(join(contextsDir, `${sessionId}.jsonl`)) && !existsSync(join(contextsDir, `${sessionId}.json`))) continue;
-    return { agentId: String(meta.agentId), sessionId, workspaceDir, contextsDir, source: meta.source };
+    return { agentId: String(meta.agentId), sessionId, workspaceDir, contextsDir, source: meta.source, metadata: meta };
   }
   return undefined;
 }

@@ -803,7 +803,11 @@ export interface DesktopCorePluginItem {
   settingsHref: string;
 }
 
-export interface DesktopMemoryPluginDetail {
+interface DesktopCorePluginNotificationOptions {
+  notificationTargets: Array<{ value: string; label: string }>;
+}
+
+export interface DesktopMemoryPluginDetail extends DesktopCorePluginNotificationOptions {
   id: "memory";
   values: {
     enabled: boolean;
@@ -811,12 +815,13 @@ export interface DesktopMemoryPluginDetail {
     idleExtractionMinutes: number;
     reflectionTime: string;
     reflectionNotifications: boolean;
+    reflectionNotificationTarget: string;
   };
   embedding: { providerId: string; providerName: string; model: string } | null;
   backends: Array<{ value: string; label: string }>;
 }
 
-export interface DesktopDailyMaterialsPluginDetail {
+export interface DesktopDailyMaterialsPluginDetail extends DesktopCorePluginNotificationOptions {
   id: "daily-materials";
   values: {
     enabled: boolean;
@@ -827,6 +832,7 @@ export interface DesktopDailyMaterialsPluginDetail {
     notifications: boolean;
     scanTokenBudget: number;
     scanModelKey: string;
+    reflectionNotificationTarget: string;
   };
   projects: Array<{ value: string; label: string }>;
   models: Array<{ value: string; label: string }>;
@@ -849,10 +855,10 @@ export async function loadDesktopCorePluginDetail(
   const path = `/api/settings/plugins/core/${encodeURIComponent(pluginId)}`;
   if (pluginId === "memory") {
     const payload = await requestJson<Omit<DesktopMemoryPluginDetail, "id"> & { ok: boolean }>(endpoint, path);
-    return { id: "memory", values: payload.values, backends: payload.backends, embedding: payload.embedding };
+    return { id: "memory", values: payload.values, notificationTargets: payload.notificationTargets ?? [], backends: payload.backends, embedding: payload.embedding };
   }
   const payload = await requestJson<Omit<DesktopDailyMaterialsPluginDetail, "id"> & { ok: boolean }>(endpoint, path);
-  return { id: "daily-materials", values: payload.values, projects: payload.projects, models: payload.models };
+  return { id: "daily-materials", values: payload.values, notificationTargets: payload.notificationTargets ?? [], projects: payload.projects, models: payload.models };
 }
 
 /**

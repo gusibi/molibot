@@ -221,6 +221,20 @@ export class SessionLifecycleStore {
     return rows.map(toRow);
   }
 
+  /** Batch lookup of non-active session ids so list/search queries avoid per-row SQLite lookups. */
+  listNonActiveIds(): { archived: Set<string>; trashed: Set<string> } {
+    const rows = this.db
+      .prepare("SELECT conversation_id, state FROM session_lifecycle WHERE state != 'active'")
+      .all() as unknown as Array<{ conversation_id: string; state: string }>;
+    const archived = new Set<string>();
+    const trashed = new Set<string>();
+    for (const row of rows) {
+      if (row.state === "archived") archived.add(row.conversation_id);
+      else if (row.state === "trashed") trashed.add(row.conversation_id);
+    }
+    return { archived, trashed };
+  }
+
   deleteRow(conversationId: string): void {
     this.db.prepare("DELETE FROM session_lifecycle WHERE conversation_id = ?").run(String(conversationId ?? "").trim());
   }

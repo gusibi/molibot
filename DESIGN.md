@@ -45,8 +45,8 @@
   - **选中与激活分离**：「当前打开的标签页/视图」使用 `--accent`（激活标签页的计数徽标可借用选中色对以保证浅色强调色下的对比度）；「列表中被用户选中的条目或卡片」使用 `--selection-bg` / `--on-selection`，悬停态必须排除已选中项（`:not(.selected)` / `:not(.active)`）。
   - **状态浅底**：统一通过 `color-mix(in srgb, var(--danger) 14%, transparent)` 等语义混合生成，禁止写死亮色 hex；不得将分隔线颜色当作文本色使用。
 - **图标体系**：
-  - `reicon-svelte` 统一使用子路径导入（`pitfall #45`）。20px 及以上展示位（空状态、欢迎页）与聊天主框架（侧栏导航、顶栏、输入区控件、分区头）使用由 `scripts/generate-duotone-icons.mjs` 生成的 duotone 图标（严禁手改生成文件）；特定主入口与搜索槽位按审定清单使用 Filled 或 Outline（详见 [视觉基础与主题指南](docs/guides/ui/desktop-foundations.md)）。
-  - 状态指示、旋转加载、工具类型、勾选/关闭及搜索清除按钮（`XCircle`）统一保持线性 Outline。双色图标通过 `currentColor` 与内置次级透明度自动适配主题，不逐层拆改颜色。
+  - `reicon-svelte` 统一使用子路径导入（`pitfall #45`）。主内容区（消息操作、输入区控件、顶栏动作、面板工具栏、空状态与欢迎页等）统一使用 **Outline** 线性字重以保证清晰度；侧栏导航与分组头保留由 `scripts/generate-duotone-icons.mjs` 生成的 duotone 图标（严禁手改生成文件），特定主导航入口按审定清单使用 Filled（详见 [视觉基础与主题指南](docs/guides/ui/desktop-foundations.md)）。
+  - 图标通过 `currentColor`（duotone 含内置次级透明度）自动继承主题色，不逐层拆改颜色。
 
 ## 4. 组件复用
 

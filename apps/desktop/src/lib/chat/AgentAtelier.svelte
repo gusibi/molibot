@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ChevronLeft from "reicon-svelte/icons/ChevronLeft";
+  import ChevronRight from "reicon-svelte/icons/ChevronRight";
   import { onMount } from "svelte";
   import { drawAtelierGuest, type AtelierCharacter } from "./agentAtelierCast";
   import type { Translation } from "../i18n";
@@ -283,10 +285,10 @@
   {#if pageCount > 1}
     <nav class="atelier-pages" aria-label={copy.agentCityRosterTitle}>
       <button type="button" aria-label={copy.agentAtelierPrevious} disabled={currentPage === 0}
-        onclick={() => jobPage = currentPage - 1}>‹</button>
+        onclick={() => jobPage = currentPage - 1}><ChevronLeft size={14} aria-hidden="true" /></button>
       <span aria-live="polite">{currentPage * atelierPageSize + 1}–{Math.min(orderedMembers.length, (currentPage + 1) * atelierPageSize)} / {orderedMembers.length}</span>
       <button type="button" aria-label={copy.agentAtelierNext} disabled={currentPage === pageCount - 1}
-        onclick={() => jobPage = currentPage + 1}>›</button>
+        onclick={() => jobPage = currentPage + 1}><ChevronRight size={14} aria-hidden="true" /></button>
     </nav>
   {/if}
   <details>
@@ -326,7 +328,7 @@
   .atelier-job[aria-pressed="true"], .atelier-members button[aria-pressed="true"] { background: var(--selection-bg); color: var(--on-selection); }
   button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .atelier-pages { display: flex; justify-content: flex-end; align-items: center; gap: .6rem; padding: 6px 14px; border-top: 1px solid var(--separator); font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--label-secondary); }
-  .atelier-pages button { border: 1px solid var(--separator); border-radius: 6px; background: var(--fill); color: var(--label-primary); inline-size: 28px; block-size: 28px; }
+  .atelier-pages button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--separator); border-radius: 6px; background: var(--fill); color: var(--label-primary); inline-size: 28px; block-size: 28px; cursor: pointer; }
   .atelier-pages button:disabled { opacity: .45; }
   details { border-top: 1px solid var(--separator); }
   summary { padding: 9px 14px; cursor: pointer; color: var(--label-secondary); font-size: var(--fs-label); line-height: var(--lh-label); }

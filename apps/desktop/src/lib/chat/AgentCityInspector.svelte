@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
+  import Settings2 from "reicon-svelte/icons/Settings2";
   import X from "reicon-svelte/icons/X";
   import type { DesktopAgentActionKind } from "@molibot/desktop-contract";
   import type { Translation } from "../i18n";
@@ -290,8 +292,8 @@
   </div>
 
   <footer class="agent-city-inspector-actions">
-    <button type="button" class="primary" onclick={() => onOpenChat(floor.agent.id)}>{copy.agentCityInspectorOpenChat}</button>
-    <button type="button" class="wide" onclick={() => onOpenSettings(floor.agent.id)}>{copy.agentCityOpenAgentSettings}</button>
+    <button type="button" class="primary" onclick={() => onOpenChat(floor.agent.id)}><ChatRoundLine size={14} aria-hidden="true" />{copy.agentCityInspectorOpenChat}</button>
+    <button type="button" class="wide" onclick={() => onOpenSettings(floor.agent.id)}><Settings2 size={14} aria-hidden="true" />{copy.agentCityOpenAgentSettings}</button>
   </footer>
 </aside>
 
@@ -388,7 +390,7 @@
   .agent-city-run-history p { margin: 0; color: var(--label-primary); font-size: var(--fs-meta); line-height: 1.4; }
   .agent-city-run-history small, .agent-city-run-history span { color: var(--label-tertiary); font-size: 10px; }
   .agent-city-inspector-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; border-top: 1px solid var(--separator); background: color-mix(in srgb, var(--card-bg) 90%, transparent); }
-  .agent-city-inspector-actions button { height: 30px; padding: 0 9px; border: 1px solid var(--separator); border-radius: var(--rounded-sm); background: var(--card-bg); color: var(--label-primary); font-size: var(--fs-meta); cursor: pointer; }
+  .agent-city-inspector-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 9px; border: 1px solid var(--separator); border-radius: var(--rounded-sm); background: var(--card-bg); color: var(--label-primary); font-size: var(--fs-meta); cursor: pointer; }
   .agent-city-inspector-actions button:hover { background: var(--fill); }
   .agent-city-inspector-actions button.wide { grid-column: 1 / -1; }
   .agent-city-inspector-actions button.primary { grid-column: 1 / -1; border-color: color-mix(in srgb, var(--accent) 55%, var(--separator)); background: var(--accent); color: var(--on-accent); font-weight: 600; }

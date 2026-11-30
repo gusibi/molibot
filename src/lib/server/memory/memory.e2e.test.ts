@@ -314,3 +314,30 @@ test("irrelevant feedback on a referenced memory carries a stronger utility pena
   assert.equal((await gateway.applyTraceFeedback(traces, { traceId: trace.id, memoryId: memory.id, value: "irrelevant", idempotencyKey: "ref-irrelevant" })).memory.utility, 0.35);
   traces.close();
 }));
+
+test("keeping an existing memory closes review without writing a new version or suppressing it", () => withMemory(async (gateway, backend) => {
+  const scope = { channel: "web", externalUserId: "web-session", ownerId: "owner" };
+  const identity = { namespace: "owner:owner", domain: "owner", type: "user_preference", subject: "report_schedule", layer: "long_term" } as const;
+  const old = await backend.add(scope, { ...identity, content: "Prefer a full report every Monday morning." });
+  const current = await backend.add(scope, { ...identity, content: "Prefer a short summary every Friday afternoon." });
+  assert.equal(current.supersedes, old.id);
+  const candidate = gateway.createCandidate({
+    ...identity, path: "mory://user_preference/report_schedule",
+    supersedesMemoryId: old.id,
+    value: "Prefer a brief report at the end of each week.",
+    confidence: 0.95, reason: "Explicit preference in the source conversation.",
+    sources: [{ channel: "web", sessionId: "web-session", conversationMessageId: "message-1" }]
+  });
+  assert.ok(candidate);
+
+  assert.equal(gateway.keepExistingCandidate(candidate.id, "stale"), null);
+  assert.equal(gateway.getCandidate(candidate.id)?.status, "pending");
+  const kept = gateway.keepExistingCandidate(candidate.id, candidate.updatedAt);
+  assert.equal(kept?.status, "kept");
+  assert.equal(kept?.confirmedMemoryId, undefined);
+  assert.equal(gateway.listCandidates("pending").length, 0);
+  assert.equal(gateway.keepExistingCandidate(candidate.id, candidate.updatedAt), null);
+  assert.deepEqual(await gateway.getForGovernance(scope, current.id), current);
+  assert.deepEqual((await gateway.versions(scope, current.id)).map(item => item.id).sort(), [old.id, current.id].sort());
+  assert.ok(gateway.createCandidate({ ...candidate, runKey: "later-review" }));
+}));

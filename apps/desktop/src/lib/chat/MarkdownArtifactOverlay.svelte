@@ -1,5 +1,5 @@
 <script lang="ts">
-  import CloseCircle from "../icons/duotone/components/CloseCircle.svelte";
+  import CloseCircle from "reicon-svelte/icons/CloseCircle";
   import { onDestroy, onMount } from "svelte";
   import type { Translation } from "../i18n";
   import Dialog from "../components/ui/Dialog.svelte";

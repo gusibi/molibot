@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Download from "../icons/duotone/components/Download.svelte";
+  import Download from "reicon-svelte/icons/Download";
   import AudioPlayer from "../components/AudioPlayer.svelte";
   import LocalImagePreview from "./LocalImagePreview.svelte";
   import Loader from "reicon-svelte/icons/Loader";

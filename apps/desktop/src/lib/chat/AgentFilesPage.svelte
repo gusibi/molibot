@@ -1,4 +1,8 @@
 <script lang="ts">
+  import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
+  import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
+  import ChevronDown from "reicon-svelte/icons/ChevronDown";
+  import Refresh from "reicon-svelte/icons/Refresh";
   import AgentFileThumbnail from "./AgentFileThumbnail.svelte";
   import { groupAgentFiles, type AgentFileType } from "./agentFileGroups";
   import { CHANNEL_LOGOS, CONVERSATION_SOURCE_ICONS } from "./activityIcons";
@@ -77,12 +81,12 @@
 <section class="agent-files-page" class:previewing={selected !== null}>
   <div class="agent-files-list">
     <div class="agent-history-toolbar">
-      <Button onclick={onClose}>{locale === "zh-CN" ? "返回 Agent 首页" : "Back to Agent home"}</Button>
-      <Button disabled={loading || !endpoint} onclick={() => void load(true)}>{locale === "zh-CN" ? "刷新" : "Refresh"}</Button>
+      <Button onclick={onClose}><ArrowLeft size={14} aria-hidden="true" />{locale === "zh-CN" ? "返回 Agent 首页" : "Back to Agent home"}</Button>
+      <Button disabled={loading || !endpoint} onclick={() => void load(true)}><Refresh size={14} aria-hidden="true" />{locale === "zh-CN" ? "刷新" : "Refresh"}</Button>
     </div>
     <p class="agent-files-description">{locale === "zh-CN" ? "按文件来源和类型分组，组内最新内容在前。数量仅包含已加载对话；历史来源无法确认的文件单独显示。" : "Grouped by origin and type, newest first within each group. Counts cover loaded conversations; unconfirmed historical origins appear separately."}</p>
-    {#if error}<p role="alert">{error}</p><Button disabled={loading} onclick={() => void load()}>{locale === "zh-CN" ? "重试" : "Retry"}</Button>{/if}
-    {#if failed.length}<p role="alert">{locale === "zh-CN" ? `${failed.length} 个对话的文件加载失败。` : `Files from ${failed.length} conversations could not be loaded.`}</p><Button disabled={loading} onclick={() => void retry()}>{locale === "zh-CN" ? "重试失败项" : "Retry failed items"}</Button>{/if}
+    {#if error}<p role="alert">{error}</p><Button disabled={loading} onclick={() => void load()}><Refresh size={14} aria-hidden="true" />{locale === "zh-CN" ? "重试" : "Retry"}</Button>{/if}
+    {#if failed.length}<p role="alert">{locale === "zh-CN" ? `${failed.length} 个对话的文件加载失败。` : `Files from ${failed.length} conversations could not be loaded.`}</p><Button disabled={loading} onclick={() => void retry()}><Refresh size={14} aria-hidden="true" />{locale === "zh-CN" ? "重试失败项" : "Retry failed items"}</Button>{/if}
     {#each groups as section (section.origin)}
       <section class="agent-files-origin" aria-label={originLabels[section.origin]}>
         <h2>{originLabels[section.origin]}</h2>
@@ -100,7 +104,7 @@
                   <span class="agent-file-channel">{#if CHANNEL_LOGOS[row.conversation.source]}<img src={CHANNEL_LOGOS[row.conversation.source]} alt="" width="16" height="16" />{:else}<SourceIcon size={16} aria-hidden="true" />{/if}{channelLabels[row.conversation.source] ?? row.conversation.source}</span>
                   <small title={row.conversation.title}>{row.conversation.title}</small>
                   <time datetime={row.file.createdAt}>{new Date(row.file.createdAt).toLocaleString(locale)}</time>
-                  <Button onclick={() => onConversation(row.conversation)}>{locale === "zh-CN" ? "查看来源对话" : "View conversation"}</Button>
+                  <Button onclick={() => onConversation(row.conversation)}><ChatRoundLine size={14} aria-hidden="true" />{locale === "zh-CN" ? "查看来源对话" : "View conversation"}</Button>
                 </div>
               </article>
             {/each}
@@ -109,11 +113,11 @@
       </section>
     {/each}
     {#if loading}<p aria-live="polite">{copy.loading}</p>{:else if !rows.length && !error && !failed.length}<p>{locale === "zh-CN" ? "已加载的对话中没有文件或附件。" : "No files or attachments in the loaded conversations."}</p>{/if}
-    {#if hasMore}<Button disabled={loading || failed.length > 0} onclick={() => void load()}>{locale === "zh-CN" ? "加载更多对话的文件" : "Load files from more conversations"}</Button>{/if}
+    {#if hasMore}<Button disabled={loading || failed.length > 0} onclick={() => void load()}><ChevronDown size={14} aria-hidden="true" />{locale === "zh-CN" ? "加载更多对话的文件" : "Load files from more conversations"}</Button>{/if}
   </div>
   {#if selected}
     <div class="agent-files-preview">
-      <div class="agent-history-toolbar"><Button onclick={() => selected = null}>{locale === "zh-CN" ? "返回文件列表" : "Back to files"}</Button><Button onclick={() => selected && onConversation(selected.conversation)}>{locale === "zh-CN" ? "查看来源对话" : "View conversation"}</Button></div>
+      <div class="agent-history-toolbar"><Button onclick={() => selected = null}><ArrowLeft size={14} aria-hidden="true" />{locale === "zh-CN" ? "返回文件列表" : "Back to files"}</Button><Button onclick={() => selected && onConversation(selected.conversation)}><ChatRoundLine size={14} aria-hidden="true" />{locale === "zh-CN" ? "查看来源对话" : "View conversation"}</Button></div>
       {#key `${selected.conversation.sessionId}:${selected.file.id}`}
         <ArtifactPanel {endpoint} projectId={selected.conversation.projectId ?? ""} sessionId={selected.conversation.sessionId} profileId={selected.conversation.botId ?? selected.conversation.contextId} scope="session" {touches} sessionFile={selected.file} sessionFileNonce={1} {locale} {theme} {copy} onClose={() => selected = null} />
       {/key}

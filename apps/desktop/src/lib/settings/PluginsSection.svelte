@@ -8,7 +8,7 @@
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
   import PiExtensionsSection from "./PiExtensionsSection.svelte";
-  import { session, notifySettingsChanged, NAVIGATE_SETTINGS_EVENT } from "../stores/session.svelte";
+  import { session, navigateSettings, notifySettingsChanged, NAVIGATE_SETTINGS_EVENT } from "../stores/session.svelte";
   import {
     desktopPluginSettingsFrameUrl,
     invokeDesktopContractPluginAction,
@@ -88,9 +88,9 @@
     isolatedConfiguration: "外置插件配置独立存储，不写入全局设置。",
     memoryBackend: "记忆后端",
     embeddingTitle: "记忆向量",
-    embeddingAuto: "使用独立的 Embedding lane；未配置或不可用时使用词法检索。在 Desktop 的“助手 → 向量模型”或 Web 的“记忆 → 向量模型”页管理。",
-    embeddingLexical: "词法检索（未检测到 Embedding 模型）",
-    embeddingCurrent: "{provider} / {model}",
+    embeddingLexical: "尚未选定向量模型，使用关键词检索。",
+    embeddingCurrent: (model: string, provider: string) => `已配置 ${model}（${provider}）`,
+    embeddingManage: "管理向量模型",
     idleExtractionMinutes: "静默提取延迟",
     idleExtractionHint: "会话暂停多少分钟后后台提取记忆（默认 1.5 分钟，且早于渠道自动压缩）",
     idleExtractionUnit: "分钟",
@@ -144,9 +144,9 @@
     isolatedConfiguration: "External plugin configuration is isolated from global settings.",
     memoryBackend: "Memory backend",
     embeddingTitle: "Memory embeddings",
-    embeddingAuto: "Uses independent embedding lanes; falls back to lexical retrieval when none is available. Manage lanes in Desktop Settings → Assistant → Embedding Models, or Web Settings → Memory → Embedding Models.",
-    embeddingLexical: "Lexical retrieval (no embedding model detected)",
-    embeddingCurrent: "{provider} / {model}",
+    embeddingLexical: "No embedding model selected. Using keyword search.",
+    embeddingCurrent: (model: string, provider: string) => `Configured model · ${model} (${provider})`,
+    embeddingManage: "Manage Embedding Models",
     idleExtractionMinutes: "Idle extraction delay",
     idleExtractionHint: "Minutes of inactivity before background memory extraction runs (default 1.5 min, ahead of channel auto-compaction)",
     idleExtractionUnit: "min",
@@ -245,8 +245,9 @@
     customFrameReady = false;
     try {
       if (isCorePluginId(pluginId)) {
-        coreDetail = await loadDesktopCorePluginDetail(session.endpoint, pluginId);
-        coreDraft = structuredClone(coreDetail.values);
+        const detail = await loadDesktopCorePluginDetail(session.endpoint, pluginId);
+        coreDraft = structuredClone(detail.values);
+        coreDetail = detail;
       } else {
         contractDetail = await loadDesktopContractPluginDetail(session.endpoint, pluginId);
         formValues = { ...(contractDetail?.settingsValues ?? {}) };
@@ -294,7 +295,12 @@
     savingDetail = true;
     detailMessage = "";
     try {
-      await saveDesktopCorePluginSettings(session.endpoint, selectedPluginId, coreDraft as Record<string, unknown>);
+      const { reflectionNotificationTarget, ...values } = coreDraft;
+      // The displayed default can be an automatic fallback. Only pin a target when edited.
+      await saveDesktopCorePluginSettings(session.endpoint, selectedPluginId, {
+        ...values,
+        ...(reflectionNotificationTarget !== coreDetail?.values.reflectionNotificationTarget ? { reflectionNotificationTarget } : {})
+      });
       await openPluginDetail(selectedPluginId);
       detailMessage = copy.saved;
       notifySettingsChanged();
@@ -431,6 +437,26 @@
   });
 </script>
 
+{#snippet notificationTargetRow(targets: DesktopCorePluginDetail["notificationTargets"], value: string)}
+  <SettingRow
+    title={session.text.memoryReflectionNotificationTarget}
+    description={targets.length ? session.text.memoryReflectionNotificationTargetHint : session.text.memoryReflectionNotificationTargetEmpty}
+  >
+    {#if targets.length}
+      <SelectControl
+        {value}
+        options={targets}
+        ariaLabel={session.text.memoryReflectionNotificationTarget}
+        onChange={(reflectionNotificationTarget) => {
+          if (coreDraft) coreDraft = { ...coreDraft, reflectionNotificationTarget };
+        }}
+      />
+    {:else}
+      <button class="secondary-button" type="button" onclick={() => navigateSettings("channels")}>{session.text.channels}</button>
+    {/if}
+  </SettingRow>
+{/snippet}
+
 <div class="plugin-settings-page">
   {#if selectedPluginId === null}
     <SettingGroup title={copy.installed} description={copy.installedDescription} contentClass="plugin-catalog-card">
@@ -467,12 +493,16 @@
       </SettingGroup>
 
       {#if coreDetail?.id === "memory" && coreDraft && "backend" in coreDraft}
+        {@const embedding = coreDetail.embedding}
         <SettingGroup title={copy.configuration}>
           <SettingRow title={copy.memoryBackend}><SelectControl value={coreDraft.backend} ariaLabel={copy.memoryBackend} options={coreDetail.backends} onChange={(backend) => coreDraft = { ...coreDraft!, backend }} /></SettingRow>
-          <SettingRow title={copy.embeddingTitle} description={copy.embeddingAuto}>
-            <span>{coreDetail.embedding
-              ? copy.embeddingCurrent.replace("{provider}", coreDetail.embedding.providerName).replace("{model}", coreDetail.embedding.model)
-              : copy.embeddingLexical}</span>
+          <SettingRow
+            title={copy.embeddingTitle}
+            description={embedding
+              ? copy.embeddingCurrent(embedding.model, embedding.providerName)
+              : copy.embeddingLexical}
+          >
+            <button class="secondary-button" type="button" onclick={() => navigateSettings("embeddingModels")}>{copy.embeddingManage}</button>
           </SettingRow>
           <SettingRow title={copy.idleExtractionMinutes} description={copy.idleExtractionHint} stacked>
             <div class="idle-delay-inline">
@@ -518,6 +548,7 @@
           </SettingRow>
           <SettingRow title={copy.reflectionTime}><NativeTimeInput bind:value={coreDraft.reflectionTime} ariaLabel={copy.reflectionTime} /></SettingRow>
           <SettingRow title={copy.reflectionNotifications}><IosSwitch checked={coreDraft.reflectionNotifications} ariaLabel={copy.reflectionNotifications} onCheckedChange={(reflectionNotifications) => coreDraft = { ...coreDraft!, reflectionNotifications }} /></SettingRow>
+          {@render notificationTargetRow(coreDetail.notificationTargets, coreDraft.reflectionNotificationTarget)}
         </SettingGroup>
       {:else if coreDetail?.id === "daily-materials" && coreDraft && "projectId" in coreDraft}
         <SettingGroup title={copy.configuration}>
@@ -528,6 +559,7 @@
           <SettingRow title={copy.scanBudget}><input type="number" min="8000" max="900000" step="1000" autocomplete="off" aria-label={copy.scanBudget} value={coreDraft.scanTokenBudget} oninput={(event) => coreDraft = { ...coreDraft!, scanTokenBudget: Number(event.currentTarget.value) }} /></SettingRow>
           <SettingRow title={copy.scanModel}><SelectControl value={coreDraft.scanModelKey} ariaLabel={copy.scanModel} options={[{ value: "", label: copy.followDefaultModel }, ...coreDetail.models]} onChange={(scanModelKey) => coreDraft = { ...coreDraft!, scanModelKey }} /></SettingRow>
           <SettingRow title={copy.notifications}><IosSwitch checked={coreDraft.notifications} ariaLabel={copy.notifications} onCheckedChange={(notifications) => coreDraft = { ...coreDraft!, notifications }} /></SettingRow>
+          {@render notificationTargetRow(coreDetail.notificationTargets, coreDraft.reflectionNotificationTarget)}
         </SettingGroup>
       {:else if contractDetail?.manifest?.settings?.mode === "schema"}
         <SettingGroup title={copy.configuration} description={copy.isolatedConfiguration} contentClass="plugin-schema-form">

@@ -430,10 +430,69 @@ export class MomRuntimeStore {
     this.touchSessionDisplayMetadata(chatId, id, entries);
   }
 
+  private readFirstLine(file: string, maxBytes = 1024 * 1024): string | null {
+    let fd: number;
+    try {
+      fd = openSync(file, "r");
+    } catch {
+      return null;
+    }
+    try {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const chunkSize = 4096;
+      while (total < maxBytes) {
+        const buf = Buffer.allocUnsafe(Math.min(chunkSize, maxBytes - total));
+        const bytesRead = readSync(fd, buf, 0, buf.length, total);
+        if (bytesRead <= 0) break;
+        const slice = bytesRead === buf.length ? buf : buf.subarray(0, bytesRead);
+        const newline = slice.indexOf(0x0a);
+        if (newline >= 0) {
+          chunks.push(slice.subarray(0, newline));
+          return Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+        }
+        chunks.push(slice);
+        total += bytesRead;
+      }
+      if (total >= maxBytes) return null;
+      return Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+    } finally {
+      closeSync(fd);
+    }
+  }
+
   private readSessionHeader(chatId: string, sessionId: string): SessionHeaderEntry {
     const id = this.sanitizeSessionId(sessionId);
+    const file = this.getSessionEntriesFile(chatId, id);
+    if (existsSync(file)) {
+      const firstLine = this.readFirstLine(file);
+      if (firstLine) {
+        try {
+          const parsed = JSON.parse(firstLine) as SessionFileEntry;
+          if (parsed && typeof parsed === "object" && parsed.type === "session") {
+            return parsed as SessionHeaderEntry;
+          }
+        } catch {
+          // Fall through to full read for malformed or legacy files.
+        }
+      }
+    }
     const entries = this.readSessionFileEntries(chatId, id);
     return entries.find((entry): entry is SessionHeaderEntry => entry.type === "session") ?? createSessionHeader(id);
+  }
+
+  /** Lightweight stat stamp of the persisted context log so cached runners can skip redundant full reloads. */
+  getSessionContextStamp(chatId: string, sessionId?: string): string | null {
+    const id = sessionId ? this.sanitizeSessionId(sessionId) : this.getActiveSession(chatId);
+    for (const file of [this.getSessionEntriesFile(chatId, id), this.getSessionContextFile(chatId, id)]) {
+      try {
+        const st = statSync(file);
+        return `${file}:${st.size}:${st.mtimeMs}`;
+      } catch {
+        // Try fallback file.
+      }
+    }
+    return null;
   }
 
   private updateSessionHeader(
@@ -1178,9 +1237,11 @@ export class MomRuntimeStore {
     if (this.readSessionOrigin(chatId, id)?.archiveMode === "shared") {
       return entryId;
     }
-    const snapshot = this.loadContext(chatId, id);
     const snapshotFile = this.getSessionContextFile(chatId, id);
-    if (!this.shared || existsSync(snapshotFile)) writeImageSnapshot(snapshotFile, snapshot);
+    if (!this.shared || existsSync(snapshotFile)) {
+      const snapshot = this.loadContext(chatId, id);
+      writeImageSnapshot(snapshotFile, snapshot);
+    }
     return entryId;
   }
 

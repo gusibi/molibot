@@ -121,7 +121,8 @@ export class MemoryGateway {
       const response = await fetch(endpoint, {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, input: text })
+        body: JSON.stringify({ model, input: text }),
+        signal: AbortSignal.timeout(15_000)
       });
       if (!response.ok) throw new Error(`Embedding request failed with status ${response.status}.`);
       const payload = await response.json() as { data?: Array<{ embedding?: number[] }> };
@@ -241,6 +242,11 @@ export class MemoryGateway {
     } catch {
       return false;
     }
+  }
+
+  keepExistingCandidate(id: string, expectedUpdatedAt: string): MemoryCandidate | null {
+    if (!this.isEnabled() || this.getActiveBackendKey() !== "mory") return null;
+    return this.candidates.keepExisting(id, expectedUpdatedAt);
   }
 
   async confirmCandidate(id: string, edit?: MemoryCandidateEdit): Promise<MemoryCandidate | null> {

@@ -1,6 +1,10 @@
 <script lang="ts">
   import { deleteConversationSelection } from "./deleteConversationSelection";
-  import Magnifier from "../icons/duotone/components/Magnifier.svelte";
+  import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
+  import CheckSquare from "reicon-svelte/icons/CheckSquare";
+  import Checklist from "reicon-svelte/icons/Checklist";
+  import Magnifier from "reicon-svelte/icons/Magnifier";
+  import Trash from "reicon-svelte/icons/Trash";
   import X from "reicon-svelte/icons/X";
   import XCircle from "reicon-svelte/icons/XCircle";
   import { CONVERSATION_SOURCE_ICONS as SOURCE_ICONS } from "./activityIcons";
@@ -227,7 +231,7 @@
       {/if}
     </div>
     {#if page}
-      <Button onclick={requestClose}><span aria-hidden="true">←</span> {labels.close}</Button>
+      <Button onclick={requestClose}><ArrowLeft size={14} aria-hidden="true" />{labels.close}</Button>
     {:else}
       <button type="button" class="browser-close" aria-label={labels.close} onclick={requestClose}>
         <X size={16} aria-hidden="true" />
@@ -313,14 +317,14 @@
         {#if query}<button type="button" aria-label={labels.clearSearch} onclick={() => (query = "")}><XCircle size={16} aria-hidden="true" /></button>{/if}
       </div>
       <SelectControl value={scope} options={[{ value: "all", label: locale === "zh-CN" ? "全部来源" : "All sources" }, ...(["web", "telegram", "feishu", "qq", "weixin"] as const).map(value => ({ value, label: labels[value] }))]} ariaLabel={labels.scopeFilter} onChange={value => selectScope(value as DesktopConversationSearchScope)} />
-      {#if !drawer}<Button onclick={requestClose}><span aria-hidden="true">←</span> {labels.close}</Button>{/if}
+      {#if !drawer}<Button onclick={requestClose}><ArrowLeft size={14} aria-hidden="true" />{labels.close}</Button>{/if}
     </div>
     {#if !drawer}
     <div class="agent-history-selection-toolbar">
-      <Button disabled={deleting} onclick={() => { selecting = !selecting; selectedIds = []; }}>{locale === "zh-CN" ? (selecting ? "取消多选" : "多选") : (selecting ? "Cancel selection" : "Select")}</Button>
+      <Button disabled={deleting} onclick={() => { selecting = !selecting; selectedIds = []; }}>{#if selecting}<X size={14} aria-hidden="true" />{locale === "zh-CN" ? "取消多选" : "Cancel selection"}{:else}<Checklist size={14} aria-hidden="true" />{locale === "zh-CN" ? "多选" : "Select"}{/if}</Button>
       {#if selecting}
-        <Button disabled={deleting || loading} onclick={() => selectedIds = groups.flatMap(group => group.items.map(item => item.sessionId))}>{locale === "zh-CN" ? "选择已加载对话" : "Select loaded conversations"}</Button>
-        <Button disabled={deleting || !selectedIds.length} onclick={() => void removeItems(selectedIds)}>{locale === "zh-CN" ? "删除所选" : "Delete selected"} ({selectedIds.length})</Button>
+        <Button disabled={deleting || loading} onclick={() => selectedIds = groups.flatMap(group => group.items.map(item => item.sessionId))}><CheckSquare size={14} aria-hidden="true" />{locale === "zh-CN" ? "选择已加载对话" : "Select loaded conversations"}</Button>
+        <Button disabled={deleting || !selectedIds.length} onclick={() => void removeItems(selectedIds)}><Trash size={14} aria-hidden="true" />{locale === "zh-CN" ? "删除所选" : "Delete selected"} ({selectedIds.length})</Button>
       {/if}
     </div>
     {/if}

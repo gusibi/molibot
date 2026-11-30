@@ -13,6 +13,7 @@ import { resolveApiKeyForModel, resolveModelSelection } from "$lib/server/agent/
 import { decideVisionRouting } from "$lib/server/agent/routing/mediaFallback.js";
 import { RunnerPool, snapshotAllRuntimeRuns } from "$lib/server/agent/core/runnerPool.js";
 import { PiPreparationRecoveryError } from "$lib/server/agent/durable/piPreparationEffects.js";
+import type { MomContext } from "$lib/server/agent/core/types.js";
 import { SqliteTraceStore } from "$lib/server/agent/hooks/traceStore.js";
 
 const nativeTestLifecycle = {
@@ -522,6 +523,7 @@ test("manual compact reloads the latest persisted session before summarizing", a
   const appended: Array<{ summary: string; summarizedMessages: number; keptMessages: number }> = [];
 
   const store = {
+    markSessionMessageDelivery: () => {},
     getWorkspaceDir: () => runnerTestWorkspace,
     getBotId: () => "runner-test",
     getBotProfileDir: () => runnerTestWorkspace,
@@ -949,7 +951,9 @@ test("runner persists user and assistant error when a run throws before output",
     ((runner as any).agent.state.messages as any[]).map((message) => message.role),
     ["user", "assistant"]
   );
-  assert.match(JSON.stringify((runner as any).agent.state.messages.at(-1)), /停止原因/);
+  assert.deepEqual(appendedMessages[1]?.content, [
+    { type: "text", text: "This task is incomplete. Expand the details to see the reason." }
+  ]);
 });
 
 test("runner delivers and persists progress when a monitoring tool throws after completed work", async () => {
@@ -995,7 +999,7 @@ test("runner delivers and persists progress when a monitoring tool throws after 
   assert.equal(result.stopReason, "error", "a receipt must not manufacture overall success");
   assert.ok(replies.includes(progress), "progress reaches the channel before the wait fails");
   const report = replacements.at(-1)!;
-  for (const evidence of [progress, "abc123", "watch-actions", "工具执行等待超时", "超时不等于外部任务失败"]) assert.ok(report.includes(evidence), evidence);
+  for (const evidence of [progress, "abc123", "watch-actions", "工具执行等待超时", "继续前请先核对"]) assert.ok(report.includes(evidence), evidence);
   assert.match(JSON.stringify(entries.at(-1)), /watch-actions/);
   assert.equal(entries.at(-1).stopReason, "error");
   assert.equal(summaries.at(-1).stopReason, "error");
@@ -1022,8 +1026,11 @@ test("native Runner preserves completed receipts and a progress reply after unce
       usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
     const stream = createAssistantMessageEventStream(); stream.push({ type: "done", reason: "toolUse", message } as any); stream.end(); return stream;
   };
-  const context = createRunnerContext("确认产物后监控外部任务");
+  const context: MomContext = createRunnerContext("确认产物后监控外部任务");
   context.respond = async (text: string) => { replies.push(text); };
+  context.onRunnerEvent = async (event) => {
+    if (event.type === "assistant_message_event" && event.event.type === "text_delta") replies.push(event.event.delta);
+  };
   context.replaceMessage = async (text: string) => { replacements.push(text); };
   context.onToolSideEffectPreflight = async () => {
     preflights++;
@@ -1034,10 +1041,10 @@ test("native Runner preserves completed receipts and a progress reply after unce
     assert.equal(result.stopReason, "error");
     assert.equal(preflights, 1, "unknown operations cannot be replayed by a model fallback");
     assert.equal(generations, 2);
-    assert.ok(replies.some(text => text.includes("接下来等待外部任务结果")));
+    assert.match(replies.join(""), /接下来等待外部任务结果/);
     assert.match(replacements.at(-1)!, /fixture-result-123/);
     assert.match(replacements.at(-1)!, /monitor-existing-job/);
-    assert.match(replacements.at(-1)!, /超时不等于外部任务失败/);
+    assert.match(replacements.at(-1)!, /继续前请先核对/);
     assert.match(JSON.stringify(agent.state.messages.at(-1)), /monitor-existing-job/);
   } finally { await agent.close(); rmSync(workspaceDir, { recursive: true, force: true }); }
 });
@@ -1052,6 +1059,7 @@ test("runner replays an accepted steer after a whole-attempt retry rolls back it
     getScratchDir: () => process.cwd(),
     getSessionEntriesPath: () => "entries.jsonl",
     appendContextMessage: (_chatId: string, message: any) => appendedMessages.push(message),
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -1156,6 +1164,7 @@ test("runner compacts and retries a successful-looking response whose usage exce
     getScratchDir: () => process.cwd(),
     getSessionEntriesPath: () => "entries.jsonl",
     appendContextMessage: (_chatId: string, message: any) => appendedMessages.push(message),
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -1246,6 +1255,7 @@ test("runner preserves completed tool results, compacts, and continues after a p
     getScratchDir: () => process.cwd(),
     getSessionEntriesPath: () => "entries.jsonl",
     appendContextMessage: (_chatId: string, message: any) => appendedMessages.push(message),
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -1381,6 +1391,7 @@ test("runner never reuses a previous turn's assistant message when the current a
     getScratchDir: () => process.cwd(),
     getSessionEntriesPath: () => "entries.jsonl",
     appendContextMessage: (_chatId: string, message: any) => appendedMessages.push(message),
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -1447,6 +1458,7 @@ test("fresh automation run starts and ends without archived model messages", asy
       appendOptions.push(options);
       return `entry-${appendedMessages.length}`;
     },
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -1674,6 +1686,12 @@ test("runner emits skill.selected for successful skillSearch matches", async () 
   activateHookContext(runner, "run-skill-search", "chat-skill-search");
 
   const agent = (runner as any).agent;
+  // Tool-budget attribution requires the originating assistant message, the
+  // same way a real afterToolCall arrives after the model emitted the call.
+  agent.state.messages.push({
+    role: "assistant",
+    content: [{ type: "toolCall", id: "skill-search-1", name: "skillSearch", arguments: {} }]
+  });
   await agent.afterToolCall({
     toolCall: { id: "skill-search-1", name: "skillSearch", input: {} },
     result: {
@@ -2055,6 +2073,7 @@ test("runner emits run.started once and run.finished only on turn completion acr
     getScratchDir: () => process.cwd(),
     getSessionEntriesPath: () => "entries.jsonl",
     appendContextMessage: () => "entry-1",
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {},
     appendRunDetail: () => {},
     appendRuntimeEvent: () => {},
@@ -2154,6 +2173,7 @@ test("Stop during preflight never dispatches an Auto decision or starts the main
   let runner!: MomRunner;
   const store = { getWorkspaceDir: () => directory, getBotId: () => "runner-test", getBotProfileDir: () => directory, getScratchDir: () => directory,
     getSessionEntriesPath: () => join(directory, "entries.jsonl"), appendContextMessage: () => "entry",
+    markSessionMessageDelivery: () => {},
     appendRunSummary: () => {}, appendRunDetail: () => {}, appendRuntimeEvent: () => {}, loadContext: () => [],
     getSessionSandboxOverride: () => null };
   const memory = { ...createRunnerTestMemory(), createPromptSnapshot: async () => {

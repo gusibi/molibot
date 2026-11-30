@@ -1,6 +1,6 @@
 import { decodePiToolDetails } from "$lib/server/agent/durable/piToolResult.js";
 import { resolveAgentFileReference } from "$lib/server/sessions/agentFileReferences.js";
-import { listAgentSessions } from "$lib/server/sessions/agentStorage.js";
+import { findAgentSession, listAgentSessions } from "$lib/server/sessions/agentStorage.js";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -101,23 +101,6 @@ function listContextSessionIds(contextsDir: string): string[] {
     ids.add(base);
   }
   return [...ids].sort();
-}
-
-/**
- * Mirrors `MomRuntimeStore.readSessionOrigin` + `listVisibleSessions`: automation
- * (`t-*`, formerly `task-*`) sessions carry `origin:"automation"` in their `.meta.json` and are
- * excluded from ordinary navigation.
- */
-function isAutomationSession(contextsDir: string, sessionId: string): boolean {
-  if (isTaskSessionId(sessionId)) return true;
-  const metaFile = join(contextsDir, `${sessionId}.meta.json`);
-  if (!existsSync(metaFile)) return false;
-  try {
-    const parsed = JSON.parse(readFileSync(metaFile, "utf8")) as { origin?: string };
-    return parsed?.origin === "automation";
-  } catch {
-    return false;
-  }
 }
 
 function readEntries(contextsDir: string, sessionId: string, tailBytesCap?: number): SessionFileEntry[] {
@@ -346,14 +329,52 @@ interface ContextSessionRef {
   chatId: string;
   contextsDir: string;
   sessionId: string;
+  metadata?: import("$lib/server/agent/session/metadata.js").SessionMetadataFile;
 }
+
+const PREVIEW_TAIL_BYTES_CAP = 64 * 1024;
 
 /** Enumerates every session file present under the channel bot workspaces. */
 function listContextSessions(root: string): ContextSessionRef[] {
   return listAgentSessions(root).filter(item => item.source.channel !== "web").map(item => ({
     channel: item.source.channel as Channel, botId: item.source.botId, chatId: item.source.chatId,
-    contextsDir: item.contextsDir, sessionId: item.sessionId
+    contextsDir: item.contextsDir, sessionId: item.sessionId, metadata: item.metadata
   }));
+}
+
+function resolveContextSessionById(root: string, id: string): ContextSessionRef | null {
+  const ref = decodeExternalSessionId(id);
+  if (!ref) return null;
+  const located = findAgentSession(root, ref.sessionId, { channel: ref.channel, botId: ref.botId, chatId: ref.chatId });
+  if (located) {
+    return {
+      channel: ref.channel,
+      botId: ref.botId,
+      chatId: ref.chatId,
+      contextsDir: located.contextsDir,
+      sessionId: ref.sessionId,
+      metadata: located.metadata
+    };
+  }
+  const fallback = findContextSession(root, ref);
+  if (!fallback) return null;
+  return {
+    channel: ref.channel,
+    botId: ref.botId,
+    chatId: ref.chatId,
+    contextsDir: fallback.contextsDir,
+    sessionId: ref.sessionId
+  };
+}
+
+function previewFromMessageEntries(messageEntries: SessionMessageEntry[]): string {
+  const lastMessage = [...messageEntries].reverse().find((message) =>
+    (message.message.role === "user" || message.message.role === "assistant")
+    && retentionCapabilities(message.retention).searchable
+  );
+  return lastMessage
+    ? contentText(messageContent(lastMessage.message)).replace(/\s+/g, " ").trim().slice(0, 300)
+    : "";
 }
 
 function authorizedForContext(
@@ -370,10 +391,9 @@ function authorizedForContext(
 }
 
 /**
- * Content-reading enumeration of external sessions. Parses each transcript to
- * derive the title/timestamps and the searchable preview, so it is reserved for
- * flows that genuinely need message text (search, reflection, transcript
- * import). Ordinary lists must use {@link listExternalSessionMetaFromContexts}.
+ * Content-reading enumeration of external sessions. Reuses sidecar display
+ * metadata (`latestPreview`) when available and falls back to a bounded tail
+ * read so huge transcripts do not pin the event loop just to render a preview.
  */
 export function listExternalSessionsFromContexts(
   dataRoot: string,
@@ -382,14 +402,13 @@ export function listExternalSessionsFromContexts(
 ): ExternalSessionEntry[] {
   const root = resolve(dataRoot);
   const out: ExternalSessionEntry[] = [];
-  for (const entry of listContextSessions(root)) {
-    const id = encodeExternalSessionId({ channel: entry.channel, botId: entry.botId, chatId: entry.chatId, sessionId: entry.sessionId });
-    if (sessionIds && !sessionIds.has(id)) continue;
-    if (isAutomationSession(entry.contextsDir, entry.sessionId)) continue;
-    const entries = readEntries(entry.contextsDir, entry.sessionId);
-    if (isEventPromptSession(entries)) continue;
-    const messageEntries = messageEntriesOf(entries);
-    if (messageEntries.length === 0) continue;
+  const candidates: ContextSessionRef[] = sessionIds
+    ? [...sessionIds].map((id) => resolveContextSessionById(root, id)).filter((item): item is ContextSessionRef => item !== null)
+    : listContextSessions(root);
+  for (const entry of candidates) {
+    if (isTaskSessionId(entry.sessionId)) continue;
+    const metadata = entry.metadata ?? readSessionMetadataFile(entry.contextsDir, entry.sessionId);
+    if (metadata?.origin === "automation") continue;
     if (!authorizedForContext(entry, authorizedSources)) continue;
     const ref: ExternalSessionRef = {
       channel: entry.channel,
@@ -397,14 +416,32 @@ export function listExternalSessionsFromContexts(
       chatId: entry.chatId,
       sessionId: entry.sessionId
     };
-    const conversation = { ...buildConversation(ref, entries), agentId: readSessionMetadataFile(entry.contextsDir, entry.sessionId)?.agentId };
-    const lastMessage = [...messageEntries].reverse().find((message) =>
-      (message.message.role === "user" || message.message.role === "assistant")
-      && retentionCapabilities(message.retention).searchable
-    );
-    const preview = lastMessage
-      ? contentText(messageContent(lastMessage.message)).replace(/\s+/g, " ").trim().slice(0, 300)
-      : "";
+    const display = metadata?.display;
+    if (display && typeof display.latestPreview === "string") {
+      if (!display.hasMessages || display.eventPrompt) continue;
+      const conversation = { ...conversationFromDisplay(ref, display), agentId: metadata?.agentId };
+      out.push({ conversation, channel: entry.channel, externalUserId: conversation.externalUserId, preview: display.latestPreview });
+      continue;
+    }
+    const tailEntries = readEntries(entry.contextsDir, entry.sessionId, PREVIEW_TAIL_BYTES_CAP);
+    const tailMessages = messageEntriesOf(tailEntries);
+    if (display) {
+      if (!display.hasMessages || display.eventPrompt) continue;
+      let preview = previewFromMessageEntries(tailMessages);
+      if (!preview && tailMessages.length === 0) {
+        const fullEntries = readEntries(entry.contextsDir, entry.sessionId);
+        preview = previewFromMessageEntries(messageEntriesOf(fullEntries));
+      }
+      const conversation = { ...conversationFromDisplay(ref, display), agentId: metadata?.agentId };
+      out.push({ conversation, channel: entry.channel, externalUserId: conversation.externalUserId, preview });
+      continue;
+    }
+    const entries = readEntries(entry.contextsDir, entry.sessionId);
+    if (isEventPromptSession(entries)) continue;
+    const messageEntries = messageEntriesOf(entries);
+    if (messageEntries.length === 0) continue;
+    const conversation = { ...buildConversation(ref, entries), agentId: metadata?.agentId };
+    const preview = previewFromMessageEntries(messageEntries);
     out.push({ conversation, channel: entry.channel, externalUserId: conversation.externalUserId, preview });
   }
   return out;
@@ -426,7 +463,7 @@ export function listExternalSessionMetaFromContexts(
   const out: ExternalSessionEntry[] = [];
   for (const entry of listContextSessions(root)) {
     if (isTaskSessionId(entry.sessionId)) continue;
-    const metadata = readSessionMetadataFile(entry.contextsDir, entry.sessionId);
+    const metadata = entry.metadata ?? readSessionMetadataFile(entry.contextsDir, entry.sessionId);
     if (metadata?.origin === "automation") continue;
     const display = metadata?.display;
     if (!display?.hasMessages || display.eventPrompt) continue;

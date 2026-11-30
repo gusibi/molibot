@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Paperclip from "../icons/duotone/components/Paperclip.svelte";
-  import Microphone from "../icons/duotone/components/Microphone.svelte";
-  import TriangleWarning from "../icons/duotone/components/TriangleWarning.svelte";
+  import Paperclip from "reicon-svelte/icons/Paperclip";
+  import Microphone from "reicon-svelte/icons/Microphone";
+  import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
   import X from "reicon-svelte/icons/X";
   import { tick } from "svelte";
   import {

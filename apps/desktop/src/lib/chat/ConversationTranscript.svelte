@@ -9,14 +9,14 @@
   import { loadTraceViewerEnabled } from "../api";
   import { session } from "../stores/session.svelte";
   import { appLogo } from "../stores/appLogo.svelte";
-  import UsbSquare from "../icons/duotone/components/UsbSquare.svelte";
+  import UsbSquare from "reicon-svelte/icons/UsbSquare";
   import ArrowRight from "reicon-svelte/icons/ArrowRight";
   import Check from "reicon-svelte/icons/Check";
   import CheckCircle from "reicon-svelte/icons/CheckCircle";
-  import Copy from "../icons/duotone/components/Copy.svelte";
+  import Copy from "reicon-svelte/icons/Copy";
   import Cpu from "reicon-svelte/icons/Cpu";
-  import Database from "../icons/duotone/components/Database.svelte";
-  import AlignLeft from "../icons/duotone/components/AlignLeft.svelte";
+  import Database from "reicon-svelte/icons/Database";
+  import AlignLeft from "reicon-svelte/icons/AlignLeft";
   import Loader from "reicon-svelte/icons/Loader";
   import More from "reicon-svelte/icons/More";
   import PenLine from "reicon-svelte/icons/PenLine";

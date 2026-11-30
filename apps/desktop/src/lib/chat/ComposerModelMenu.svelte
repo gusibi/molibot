@@ -4,8 +4,8 @@
   import AngleLeft from "reicon-svelte/icons/AngleLeft";
   import AngleRight from "reicon-svelte/icons/AngleRight";
   import Check from "reicon-svelte/icons/Check";
-  import Cpu from "../icons/duotone/components/Cpu.svelte";
-  import Lightning from "../icons/duotone/components/Lightning.svelte";
+  import Cpu from "reicon-svelte/icons/Cpu";
+  import Lightning from "reicon-svelte/icons/Lightning";
   import { onMount, tick } from "svelte";
   import type { DesktopModelOption, DesktopThinkingLevel, DesktopThinkingSelection } from "@molibot/desktop-contract";
   import type { Translation } from "../i18n";

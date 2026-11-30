@@ -248,6 +248,14 @@ export class MemoryCandidateStore {
     return this.get(id);
   }
 
+  keepExisting(id: string, expectedUpdatedAt: string): MemoryCandidate | null {
+    const result = this.db.prepare(`
+      UPDATE memory_candidates SET status = 'kept', updated_at = ?
+      WHERE id = ? AND status = 'pending' AND updated_at = ?
+    `).run(new Date().toISOString(), id, expectedUpdatedAt);
+    return Number(result.changes) > 0 ? this.get(id) : null;
+  }
+
   setSkillDraftSuggestion(id: string, suggestion: MemorySkillDraftSuggestion): MemoryCandidate | null {
     const current = this.get(id);
     if (!current || current.status !== "pending") return current;

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { MomRuntimeStore } from "./store.js";
+import { materializeSessionImages } from "./sessionImages.js";
 
 test("new messages and compactions share one image across log and snapshot", t => {
   const dir = mkdtempSync(join(tmpdir(), "molibot-session-images-"));
@@ -47,6 +48,11 @@ test("a corrupt image fails on access without resetting the session log", t => {
   const [digest] = readdirSync(images);
   writeFileSync(join(images, digest), "corrupt");
   assert.throws(() => JSON.stringify(store.loadContext("chat", "session")), /checksum mismatch/);
+  const [historicalMessage] = store.loadContext("chat", "session");
+  assert.equal(historicalMessage?.role, "user");
+  assert.throws(() => materializeSessionImages(historicalMessage), (error: unknown) =>
+    error instanceof Error && error.message === "Failed to restore a historical session image"
+    && error.cause instanceof Error && error.cause.message === "Session image checksum mismatch");
   assert.equal(readFileSync(file, "utf8"), log);
 });
 

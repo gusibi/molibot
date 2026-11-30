@@ -1,6 +1,6 @@
 import { dirname as sessionDataRoot } from "node:path";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -598,5 +598,68 @@ test("paged Agent search keeps searchable previews and excludes retained private
     assert.equal(result.groups[0].items[0].sessionId, conversation.id);
     assert.equal(result.groups[0].items[0].latestMessagePreview, "needle preview");
     assert.equal(searchDesktopConversations({ agentId: "researcher", query: "private preview" }, ctx).groups.length, 0);
+  });
+});
+
+test("search preview reuses sidecar latestPreview without parsing transcripts", () => {
+  withTempStorage(root => {
+    const externalFile = seedExternalSession(root, "111", "s-sidecar", [
+      { role: "user", content: "first question", timestamp: "2026-07-01T00:00:00.000Z" },
+      { role: "assistant", content: "cached sidecar answer", timestamp: "2026-07-01T00:01:00.000Z" }
+    ], "2026-07-01T00:00:00.000Z");
+    rebuildExternalSessionMetadata(root);
+    // Corrupt the transcript after sidecar build: search preview must read from
+    // `.meta.json` display.latestPreview and never touch the JSONL body.
+    writeFileSync(externalFile, "corrupt-not-json\n", "utf8");
+
+    const sessions = new SessionStore();
+    const webConv = sessions.createWebConversation("web:personal:web-anonymous", undefined, "default");
+    const webMetaPath = path.join(root, "sessions", "default", "contexts", `${webConv.id}.meta.json`);
+    const existingMeta = JSON.parse(readFileSync(webMetaPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(webMetaPath, JSON.stringify({
+      ...existingMeta,
+      display: {
+        title: webConv.title,
+        createdAt: webConv.createdAt,
+        updatedAt: webConv.updatedAt,
+        hasMessages: true,
+        eventPrompt: false,
+        latestPreview: "cached web sidecar preview"
+      }
+    }), "utf8");
+    let projected = 0;
+    sessions.setMessageProjector(() => {
+      projected += 1;
+      return [];
+    });
+
+    const ctx = { sessions, settings: querySettings(), dataRoot: root, isActive: () => true };
+    const result = searchDesktopConversations({ scope: "all", limit: 10 }, ctx);
+    const allItems = result.groups.flatMap(g => g.items);
+    const extItem = allItems.find(item => item.source === "telegram");
+    const webItemResult = allItems.find(item => item.sessionId === webConv.id);
+    assert.equal(extItem?.latestMessagePreview, "cached sidecar answer");
+    assert.equal(webItemResult?.latestMessagePreview, "cached web sidecar preview");
+    assert.equal(projected, 0, "web session with sidecar latestPreview must not invoke full message projection");
+  });
+});
+
+test("legacy external preview without sidecar latestPreview reads only the tail of oversized transcripts", () => {
+  withTempStorage(root => {
+    const bigPadding = "x".repeat(80 * 1024);
+    const file = seedExternalSession(root, "111", "s-big", [
+      { role: "user", content: bigPadding, timestamp: "2026-07-01T00:00:00.000Z" },
+      { role: "assistant", content: "latest tail preview", timestamp: "2026-07-01T00:02:00.000Z" }
+    ], "2026-07-01T00:00:00.000Z");
+    rebuildExternalSessionMetadata(root);
+    // Simulate a pre-upgrade sidecar that has `display` without `latestPreview`.
+    const metaPath = file.replace(/\.jsonl$/, ".meta.json");
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as { display?: Record<string, unknown> };
+    delete meta.display?.latestPreview;
+    writeFileSync(metaPath, JSON.stringify(meta), "utf8");
+
+    const ctx = { sessions: new SessionStore(), settings: querySettings(), dataRoot: root, isActive: () => true };
+    const result = searchDesktopConversations({ scope: "telegram", limit: 10 }, ctx);
+    assert.equal(result.groups[0]?.items[0]?.latestMessagePreview, "latest tail preview");
   });
 });

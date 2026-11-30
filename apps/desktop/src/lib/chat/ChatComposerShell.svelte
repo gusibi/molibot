@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Plane2 from "../icons/duotone/components/Plane2.svelte";
-  import Stop from "../icons/duotone/components/Stop.svelte";
+  import Plane2 from "reicon-svelte/icons/Plane2";
+  import Stop from "reicon-svelte/icons/Stop";
   import Expand from "reicon-svelte/icons/Expand";
   import ExitFullscreen from "reicon-svelte/icons/ExitFullscreen";
   import { onDestroy, onMount, tick } from "svelte";
@@ -233,7 +233,7 @@
       </button>
     {/if}
     {#if sending && onStop}
-      <button class="send-button beam" type="button" aria-label={copy.stop} title={copy.stop} onclick={onStop}><BeamRing /><Stop weight="Filled" size={16} aria-hidden="true" /></button>
+      <button class="send-button beam" type="button" aria-label={copy.stop} title={copy.stop} onclick={onStop}><BeamRing /><Stop size={16} aria-hidden="true" /></button>
     {:else}
       <button class="send-button" type="button" aria-label={copy.send} title={copy.send} disabled={!canSend || disabled} onclick={onSend}><Plane2 size={16} aria-hidden="true" /></button>
     {/if}

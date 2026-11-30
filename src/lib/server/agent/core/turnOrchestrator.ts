@@ -216,6 +216,7 @@ export class TurnOrchestrator {
     if (this.db) return this.db;
     ensureSqliteParentDir(this.dbPath);
     const db = new DatabaseSync(this.dbPath);
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     db.exec(`
       CREATE TABLE IF NOT EXISTS workspaces (
         id TEXT PRIMARY KEY,
