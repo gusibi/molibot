@@ -10,6 +10,8 @@ import {
   humanizeModelOption,
   groupModelOptions,
   modelOptionCopy,
+  modelShortId,
+  modelShortLabel,
   humanizeProviderName,
   humanizeTechnicalName,
   resolveModelContextWindow
@@ -82,6 +84,9 @@ test("provider and technical names become readable without losing their identifi
   });
   assert.equal(humanizeTechnicalName("doubao-seed-2.0-lite"), "Doubao Seed 2.0 Lite");
   assert.equal(humanizeTechnicalName("deepseek-v4-pro"), "DeepSeek V4 Pro");
+  assert.equal(modelShortLabel("cli-proxy-api/deepseek-v4.1-flash-oc"), "DeepSeek V4.1 Flash Oc");
+  assert.equal(modelShortId("cli-proxy-api/deepseek-v4.1-flash-oc"), "deepseek-v4.1-flash-oc");
+  assert.equal(modelShortId("deepseek-v4.1-flash-oc"), "deepseek-v4.1-flash-oc");
 });
 
 test("common cron schedules are localized while raw cron remains secondary", () => {

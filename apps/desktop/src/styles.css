@@ -101,14 +101,14 @@
 
   /* Surfaces — settings use a secondary canvas; Chat uses one primary workspace */
   --panel-bg: var(--mac-window-background);
-  /* Sidebar shares the window canvas so nav and content read as one surface
-     (matches macOS opaque System Settings). Elevation comes from cards, not
-     from tinting the nav a different shade. */
+  /* Sidebar shares the window canvas (#f6f6f6) while the primary content card
+     uses pure white (#ffffff), matching native macOS light windows so nested
+     tinted surfaces such as code blocks (#f5f5f7) stay clearly separated. */
   --sidebar-bg: var(--mac-window-background);
   --sidebar-surface: rgba(0, 0, 0, 0.045);
   --sidebar-surface-hover: rgba(0, 0, 0, 0.07);
-  --content-bg: var(--mac-window-background);
-  --header-bg: var(--mac-window-background);
+  --content-bg: var(--mac-control-background);
+  --header-bg: var(--mac-control-background);
   --card-bg: var(--mac-elevated-background);
   --surface-secondary: var(--mac-grouped-background);
   --bubble-bg: var(--mac-elevated-background);
@@ -359,6 +359,13 @@
      activation, and mixing it here preserves that for free. */
   --glass-chrome-opacity: 72%;
   --glass-chrome-filter: blur(40px) saturate(200%);
+  /* Lightweight translucent veil for the chat session identity bar: lets
+     scrolling transcript text show softly behind the header without turning it
+     into heavy liquid glass. Drawn on `::before` so header menus keep their
+     own backdrop blur (pitfall #48). */
+  --session-head-glass-opacity: 62%;
+  --session-head-glass-filter: blur(6px);
+  --code-block-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 4px 12px -4px rgb(0 0 0 / 7%);
 
   /* Controls — flat white fill, translucent border, no shadow */
   --control-bg: var(--mac-control-background);
@@ -525,6 +532,9 @@ html[data-reduced-transparency="true"] {
   --glass-popover-filter: none;
   --glass-modal-filter: none;
   --glass-chrome-opacity: 100%;
+  --session-head-glass-opacity: 100%;
+  --session-head-glass-filter: none;
+  --code-block-shadow: none;
 }
 
 html[data-increased-contrast="true"] {
@@ -535,6 +545,9 @@ html[data-increased-contrast="true"] {
   /* Increased contrast means "everything reads against a defined background",
      which a translucent toolbar over moving text does not. */
   --glass-chrome-opacity: 100%;
+  --session-head-glass-opacity: 100%;
+  --session-head-glass-filter: none;
+  --code-block-shadow: none;
 }
 
 * {
@@ -2011,9 +2024,44 @@ textarea:disabled {
   min-height: var(--session-head-h);
   padding: 0 10px 0 var(--session-head-lead, 16px);
   border-bottom: 1px solid var(--separator);
+  background: transparent;
   position: relative;
-  z-index: 2;
+  z-index: 10;
   pointer-events: auto;
+}
+
+.chat-session-head::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--header-bg) var(--session-head-glass-opacity), transparent);
+  backdrop-filter: var(--session-head-glass-filter);
+  -webkit-backdrop-filter: var(--session-head-glass-filter);
+  transform: translateZ(0);
+  pointer-events: none;
+}
+
+/* Conversation transcripts scroll underneath the translucent session head so
+   messages reveal softly behind it, while non-chat panes keep normal top flow. */
+.workspace-main:has(> .chat-content .chat-messages-frame) > .chat-session-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.workspace-main:has(> .chat-content .chat-messages-frame):not(:has(> .chat-content > .agent-claim-row)) > .chat-content .messages {
+  padding-top: calc(var(--session-head-h) + 24px);
+  scroll-padding-top: calc(var(--session-head-h) + 12px);
+}
+
+.workspace-main:has(> .chat-content .chat-messages-frame):not(:has(> .chat-content > .agent-claim-row)) > .chat-content .conversation-prompt-navigator {
+  top: calc(var(--session-head-h) + 14px);
+}
+
+.workspace-main:has(> .chat-content .chat-messages-frame) > .chat-content > .agent-claim-row {
+  margin-top: var(--session-head-h);
 }
 
 /* One 28px glyph keeps the row quiet at its 52px height; the 30px default is the
@@ -7824,6 +7872,7 @@ button.chat-session-head-agent:hover {
      the row past the transcript's right edge. */
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-start;
   gap: 2px 8px;
   min-width: 0;
   min-height: 24px;
@@ -7832,18 +7881,59 @@ button.chat-session-head-agent:hover {
   line-height: var(--lh-label);
 }
 
+.turn-foot-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-left: 0;
+}
+
 .turn-foot-tools {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 2px;
-  margin-left: auto;
+  margin-left: -5px;
+}
+
+.turn-foot-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.message-row:hover .turn-foot-meta,
+.message-row:focus-within .turn-foot-meta {
+  opacity: 1;
+}
+
+.message-tokens {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.message-time + .message-tokens::before {
+  content: "·";
+  opacity: 0.55;
 }
 
 .turn-foot .overflow-menu-popover {
+  left: 0;
+  right: auto;
   width: max-content;
   min-width: 200px;
   max-width: min(320px, calc(100vw - 32px));
+}
+
+.turn-foot .overflow-menu-up .overflow-menu-popover {
+  transform-origin: bottom left;
 }
 
 /* Model and memory live only in this menu. Repeated under every reply they
@@ -7883,7 +7973,9 @@ button.chat-session-head-agent:hover {
 
 .message-model code {
   grid-column: 2;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--label-tertiary);
   font: inherit;
   font-family: var(--font-mono);
@@ -8060,6 +8152,11 @@ button.chat-session-head-agent:hover {
 
 .message-row.mine .message-actions {
   justify-self: end;
+}
+
+.message-row.assistant .turn-foot .message-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .message-action {
@@ -8978,6 +9075,7 @@ button.chat-session-head-agent:hover {
   border: 1px solid var(--syntax-code-border);
   border-radius: 12px;
   background: var(--syntax-code-bg);
+  box-shadow: var(--code-block-shadow);
 }
 
 /* A fenced block is one unified, seamless code surface: the language label and
@@ -8998,11 +9096,23 @@ button.chat-session-head-agent:hover {
 }
 
 .code-block-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
+  opacity: 0.92;
+}
+
+.code-block-lang-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.code-block-lang-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  opacity: 0.85;
 }
 
 .code-block-actions {
@@ -22942,6 +23052,9 @@ select.provider-input {
   --glass-surface-bg: var(--card-bg);
   --glass-popover-bg: var(--card-bg);
   --glass-chrome-opacity: 100%;
+  --session-head-glass-opacity: 100%;
+  --session-head-glass-filter: none;
+  --code-block-shadow: none;
 }
 
 /* Chat and Settings degrade their owning material layers together. */
@@ -26650,6 +26763,85 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   color: var(--artifact-fg);
 }
 
+/* Maximized Inspector covers the full window from (0, 0), so its head takes over
+   as the single macOS title bar: reserve the 84px traffic-light inset and match
+   `--chat-header-h` (8px top inset + 52px content band) so controls sit on the
+   exact horizontal midline of the native window buttons (`trafficLightPosition.y`). */
+.workspace-inspector.is-maximized .artifact-panel .file-panel-head {
+  height: var(--chat-header-h);
+  min-height: var(--chat-header-h);
+  padding: var(--workspace-inset) 14px 0 84px;
+  gap: 8px;
+  border-bottom: 1px solid var(--artifact-border);
+}
+
+.workspace-inspector.is-maximized .artifact-panel.miniapp-active .file-panel-head>.overflow-menu-inline {
+  margin-right: 0;
+}
+
+.artifact-head-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--artifact-border);
+}
+
+.artifact-head-drag-spacer {
+  flex: 1 1 24px;
+  min-width: 24px;
+  align-self: stretch;
+}
+
+.artifact-panel .project-viewer-tabs.is-inline {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: 4px;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+  scrollbar-width: none;
+}
+
+.artifact-panel .project-viewer-tabs.is-inline::-webkit-scrollbar {
+  display: none;
+}
+
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab {
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--rounded-sm);
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab.active {
+  border-color: var(--artifact-border-muted);
+  background: var(--artifact-surface);
+}
+
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab>button:first-child {
+  min-height: 28px;
+  max-width: 200px;
+  padding: 0 4px 0 9px;
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+}
+
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab>button:first-child span {
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+}
+
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab-close {
+  opacity: 0.7;
+}
+
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab:hover .project-viewer-tab-close,
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab.active .project-viewer-tab-close,
+.artifact-panel .project-viewer-tabs.is-inline .project-viewer-tab-close:focus-visible {
+  opacity: 1;
+}
+
 .artifact-panel .project-viewer-path {
   min-height: 42px;
   padding: 6px 10px;
@@ -29243,6 +29435,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 
 .workspace-main:has(.chat-start-page > .agent-home) .chat-session-head {
   border-bottom-color: transparent;
+}
+
+.workspace-main:has(.chat-start-page > .agent-home) .chat-session-head::before {
+  display: none;
 }
 
 /* On a full desk the pool is sized in pixels so it does not stretch with the

@@ -209,8 +209,8 @@ test("editing rewrites the current Session in place while only assistant message
   const userMessageBranch = transcript.slice(transcript.indexOf('{#if message.role === "user"}'), assistantBranchIndex);
   const assistantMessageBranch = transcript.slice(assistantBranchIndex);
   // User messages do not offer a fork button; completed assistant replies do.
-  assert.doesNotMatch(userMessageBranch, /onForkAssistant|UsbSquare/);
-  assert.match(assistantMessageBranch, /messageActions\.onForkAssistant[\s\S]*UsbSquare/);
+  assert.doesNotMatch(userMessageBranch, /onForkAssistant|Data/);
+  assert.match(assistantMessageBranch, /messageActions\.onForkAssistant[\s\S]*Data/);
   assert.doesNotMatch(transcriptHelpers, /onForkUser/);
   assert.match(transcriptHelpers, /onForkAssistant/);
   assert.match(view, /onForkAssistant:[\s\S]*forkFromAssistantMessage/);
@@ -728,8 +728,12 @@ test("macOS semantic palette keeps dark workspace surfaces distinct from pure bl
   const systemDark = styles.match(/@media \(prefers-color-scheme: dark\)[\s\S]*?:root\[data-theme-family="macos"\]\[data-resolved-appearance="dark"\]\s*\{([\s\S]*?)\n\s*\}/)?.[1] ?? "";
   const midnightTheme = styles.match(/:root\[data-theme-family="midnight"\]\[data-resolved-appearance="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
   assert.match(lightTheme, /--mac-window-background:\s*#f6f6f6/i);
+  assert.match(lightTheme, /--mac-control-background:\s*#ffffff/i);
+  assert.match(lightTheme, /--content-bg:\s*var\(--mac-control-background\)/);
+  assert.match(lightTheme, /--header-bg:\s*var\(--mac-control-background\)/);
   assert.match(lightTheme, /--mac-grouped-background:\s*#ececec/i);
   assert.match(lightTheme, /--mac-label:\s*rgb\(0 0 0 \/ 84\.7%\)/i);
+  assert.match(styles, /:root\[data-theme-family="macos"\]\[data-resolved-appearance="light"\][\s\S]*?--syntax-code-bg:\s*#f5f5f7/i);
   for (const themeRule of [explicitDark, systemDark]) {
     assert.match(themeRule, /--mac-window-background:\s*#1e1e1e/i);
     assert.match(themeRule, /--mac-grouped-background:\s*#282828/i);
@@ -1385,9 +1389,12 @@ test("a reply keeps at most one head row and carries its information under the b
   assert.match(styles, /\.turn-head \{[^}]*display: flex/s);
   // The information row sits under the body — stamp and time first, then the
   // hover-revealed actions and the menu at the right edge.
-  assert.match(transcript, /<div class="turn-foot">\s*\{#if hasDeskStamp\}[\s\S]*?class="desk-turn-stamp"[\s\S]*?\{#if message\.createdAt\}<time class="message-time">/);
-  assert.match(styles, /\.turn-foot \{[^}]*display: flex;[^}]*flex-wrap: wrap/s);
-  assert.match(styles, /\.turn-foot-tools \{[^}]*margin-left: auto/s);
+  assert.match(transcript, /<div class="turn-foot">\s*\{#if hasDeskStamp\}[\s\S]*?class="desk-turn-stamp"[\s\S]*?<div class="turn-foot-end">[\s\S]*?class="turn-foot-tools"[\s\S]*?\{#if message\.createdAt\}<time class="message-time">[\s\S]*?class="message-tokens tnum"/);
+  assert.match(styles, /\.turn-foot \{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*justify-content: flex-start/s);
+  assert.match(styles, /\.turn-foot-end \{[^}]*justify-content: flex-start;[^}]*margin-left: 0/s);
+  assert.match(styles, /\.message-row\.assistant \.turn-foot \.message-actions \{[^}]*opacity: 1;[^}]*pointer-events: auto/s);
+  assert.match(styles, /\.turn-foot-meta \{[^}]*opacity: 0;/s);
+  assert.match(styles, /\.turn-foot \.overflow-menu-popover \{[^}]*left: 0;[^}]*right: auto;/s);
   // Only a turn that produced something is stamped.
   assert.match(transcript, /transcriptTurnHasOutput\(turnSections\.process, turnFiles, inlineMediaAttachments\)/);
   // Meta text is one readable step derived from the primary label — never the
@@ -1594,6 +1601,21 @@ test("Content card owns the window's full height and its own identity row", () =
   // The identity row lives inside the card: avatar + Agent name / title + the
   // channel + the page actions, published by pages through `ChatHeader`.
   assert.match(styles, /\.chat-session-head \{[^}]*display:\s*flex;[^}]*border-bottom:\s*1px solid var\(--separator\)/s);
+  assert.match(
+    styles,
+    /\.chat-session-head::before \{[^}]*z-index:\s*-1;[^}]*background:\s*color-mix\(in srgb,\s*var\(--header-bg\)\s*var\(--session-head-glass-opacity\),\s*transparent\);[^}]*backdrop-filter:\s*var\(--session-head-glass-filter\);/s
+  );
+  assert.match(
+    styles,
+    /\.workspace-main:has\(> \.chat-content \.chat-messages-frame\) > \.chat-session-head \{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*left:\s*0;[^}]*right:\s*0;/s
+  );
+  assert.match(
+    styles,
+    /\.workspace-main:has\(> \.chat-content \.chat-messages-frame\):not\(:has\(> \.chat-content > \.agent-claim-row\)\) > \.chat-content \.messages \{[^}]*padding-top:\s*calc\(var\(--session-head-h\) \+ 24px\);/s
+  );
+  assert.match(styles, /html\[data-reduced-transparency="true"\][\s\S]*?--session-head-glass-opacity:\s*100%;[\s\S]*?--session-head-glass-filter:\s*none;/);
+  assert.match(styles, /html\[data-increased-contrast="true"\][\s\S]*?--session-head-glass-opacity:\s*100%;[\s\S]*?--session-head-glass-filter:\s*none;/);
+  assert.match(styles, /:root\[data-performance="low"\][\s\S]*?--session-head-glass-opacity:\s*100%;[\s\S]*?--session-head-glass-filter:\s*none;/);
   // The home's desk field owns the identity row too: the head carries the same
   // `--desk-cloth` color as the start page and drops the divider there, so the
   // warm sheet starts at the card's top edge instead of a full-width seam. The
@@ -5155,7 +5177,7 @@ test("files and Mini Apps are separate surfaces, never one mixed tab strip", () 
   // own pushed the content down while repeating the app name the tab strip
   // already shows. One head serves both surfaces.
   const head = projectFilePanel.slice(
-    projectFilePanel.indexOf('<div class="file-panel-head">'),
+    projectFilePanel.indexOf('<div class="file-panel-head"'),
     projectFilePanel.indexOf('class="file-panel-close"')
   );
   assert.ok(head.length > 0, "the mode switch must be inside the panel head");
@@ -5169,6 +5191,23 @@ test("files and Mini Apps are separate surfaces, never one mixed tab strip", () 
   assert.match(projectFilePanel, /import AngleDown from "reicon-svelte\/icons\/AngleDown"/);
   assert.match(head, /class="artifact-mode-caret"/);
   assert.doesNotMatch(head, /role="tablist"/);
+
+  // When the inspector is maximized it covers the window from (0, 0), so its
+  // head must reserve the macOS traffic-light inset (84px) and align with
+  // `--chat-header-h`, carry `data-tauri-drag-region`, and fold the Mini App
+  // tab strip inline into the single title bar instead of stacking two bars.
+  assert.match(head, /data-tauri-drag-region/);
+  assert.match(head, /\{#if isMaximized && miniAppActive && miniAppTabs\.length\}[\s\S]*?\{@render miniAppTabStrip\(true\)\}[\s\S]*?class="artifact-head-drag-spacer" data-tauri-drag-region/);
+  assert.match(projectFilePanel, /\{#if !isMaximized\}\s*\{@render miniAppTabStrip\(false\)\}\s*\{\/if\}/);
+  assert.match(
+    styles,
+    /\.workspace-inspector\.is-maximized \.artifact-panel \.file-panel-head\s*\{[^}]*height:\s*var\(--chat-header-h\);[^}]*padding:\s*var\(--workspace-inset\)\s+14px\s+0\s+84px;/s
+  );
+  assert.match(
+    styles,
+    /\.workspace-inspector\.is-maximized \.artifact-panel\.miniapp-active \.file-panel-head>\.overflow-menu-inline\s*\{[^}]*margin-right:\s*0;/s
+  );
+  assert.match(styles, /\.artifact-panel \.project-viewer-tabs\.is-inline\s*\{[^}]*border-bottom:\s*0;[^}]*background:\s*transparent;/s);
   // Reused, not re-implemented: OverflowMenu owns dismiss / Escape / arrow keys,
   // and a bespoke popover here would be a fork of all three (pitfall #7).
   assert.match(projectFilePanel, /import OverflowMenu from "\.\.\/components\/ui\/OverflowMenu\.svelte"/);
@@ -5657,11 +5696,11 @@ test("assistant technical metadata lives only in the row menu, shared with Mini 
   assert.match(transcript, /hasTechnicalDetails = Boolean\(message\.model\) \|\| hasMemoryMeta/);
   // No model label under every reply, so there is nothing left to fold when the
   // message column narrows.
-  assert.doesNotMatch(transcript, /message-meta-inline|assistant-overflow-details-only|modelShortLabel/);
+  assert.doesNotMatch(transcript, /message-meta-inline|assistant-overflow-details-only/);
   assert.doesNotMatch(styles, /message-meta-inline|assistant-overflow-details-only|@container assistant-message/);
   assert.doesNotMatch(styles, /\.assistant-layout \{[^}]*container:/);
   assert.match(transcript, /<OverflowMenu label=\{copy\.conversationMenu\} placement="up" popoverRole="dialog" closeOnPointerLeave=\{true\}>/);
-  assert.match(transcript, /class="message-meta-details"[\s\S]*class="message-model"[\s\S]*class="message-memory-trace"/);
+  assert.match(transcript, /class="message-meta-details"[\s\S]*class="message-model" title=\{[^}]*message\.model[\s\S]*modelShortLabel\(message\.model\)[\s\S]*modelShortId\(message\.model\)[\s\S]*class="message-memory-trace"/);
   assert.match(styles, /\.message-meta-details \{\s*display: grid;/);
   assert.equal(transcript.match(/class="assistant-overflow"/g)?.length, 1);
   assert.doesNotMatch(transcript, /<details class="message-model technical-detail">/);
@@ -5676,12 +5715,12 @@ test("assistant technical metadata lives only in the row menu, shared with Mini 
 });
 
 test("the call trace entry is an icon-only action shown first, and the per-turn summary is gone", () => {
-  assert.match(transcript, /import AlignLeft from "reicon-svelte\/icons\/AlignLeft"/);
+  assert.match(transcript, /import Routing2 from "reicon-svelte\/icons\/Routing2"/);
   assert.match(transcript, /import Copy from "reicon-svelte\/icons\/Copy"/);
-  assert.match(transcript, /import UsbSquare from "reicon-svelte\/icons\/UsbSquare"/);
+  assert.match(transcript, /import Data from "reicon-svelte\/icons\/Data"/);
   assert.doesNotMatch(transcript, /BranchUp/);
   // Trace action precedes copy/fork in the message action row.
-  assert.match(transcript, /class="message-actions">\s*\{#if canTrace\}[\s\S]*?AlignLeft[\s\S]*?copy\.copyMessage/);
+  assert.match(transcript, /class="message-actions">\s*\{#if canTrace\}[\s\S]*?Routing2[\s\S]*?copy\.copyMessage/);
   // Reachable even for a reply without other actionable content.
   assert.match(transcript, /canTrace = Boolean\(traceEnabled && message\.traceRunIds\?\.length\)/);
   assert.match(transcript, /canShowActions \|\| canTrace \|\| hasTechnicalDetails/);

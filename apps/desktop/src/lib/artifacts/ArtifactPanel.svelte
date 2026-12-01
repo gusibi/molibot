@@ -917,6 +917,35 @@
   });
 </script>
 
+{#snippet miniAppTabStrip(inline: boolean)}
+  <div class="project-viewer-tabs" class:is-inline={inline} role="tablist" aria-label={copy.artifactModeMiniApps} use:tablist>
+    {#each miniAppTabs as appTab (appTab.id)}
+      {@const info = miniAppInfo(appTab.appId)}
+      <div class="project-viewer-tab" class:active={appTab.id === store.activeMiniAppTabId}>
+        <button
+          type="button"
+          role="tab"
+          id={`miniapp-tab-${appTab.id}`}
+          aria-selected={appTab.id === store.activeMiniAppTabId}
+          aria-controls="miniapp-viewer-panel"
+          title={info?.name ?? appTab.appId}
+          onclick={() => store.selectTab(appTab.id, "miniapp")}
+        >
+          {#if info?.iconDataUri}
+            <MiniAppIcon src={info.iconDataUri} label={info.name} size="tab" />
+          {:else}
+            <Grid size={16} aria-hidden="true" />
+          {/if}
+          <span>{info?.name ?? appTab.appId}</span>
+        </button>
+        <button type="button" class="project-viewer-tab-close" aria-label={copy.closeTab} title={copy.closeTab} onclick={() => handleCloseTab(appTab.id)}>
+          <X size={14} aria-hidden="true" />
+        </button>
+      </div>
+    {/each}
+  </div>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
   class="file-panel project-file-panel artifact-panel"
@@ -939,7 +968,7 @@
     With no Mini App open there is nothing to switch between, so the head keeps
     its plain title.
   -->
-  <div class="file-panel-head">
+  <div class="file-panel-head" data-tauri-drag-region>
     {#if miniAppTabs.length}
       <!--
         A menu, not a segmented control: switching surfaces is rare next to the
@@ -967,7 +996,13 @@
       </OverflowMenu>
     {:else}
       <Folder class="file-panel-icon" size={16} aria-hidden="true" />
-      <strong>{panelTitle}</strong>
+      <strong data-tauri-drag-region>{panelTitle}</strong>
+    {/if}
+
+    {#if isMaximized && miniAppActive && miniAppTabs.length}
+      <span class="artifact-head-divider" aria-hidden="true"></span>
+      {@render miniAppTabStrip(true)}
+      <div class="artifact-head-drag-spacer" data-tauri-drag-region aria-hidden="true"></div>
     {/if}
 
     {#if !miniAppActive}
@@ -1069,32 +1104,9 @@
           aria-hidden={!miniAppActive}
           aria-label={miniAppEntry?.name ?? store.activeMiniAppTab?.appId ?? ""}
         >
-          <div class="project-viewer-tabs" role="tablist" aria-label={copy.artifactModeMiniApps} use:tablist>
-            {#each miniAppTabs as appTab (appTab.id)}
-              {@const info = miniAppInfo(appTab.appId)}
-              <div class="project-viewer-tab" class:active={appTab.id === store.activeMiniAppTabId}>
-                <button
-                  type="button"
-                  role="tab"
-                  id={`miniapp-tab-${appTab.id}`}
-                  aria-selected={appTab.id === store.activeMiniAppTabId}
-                  aria-controls="miniapp-viewer-panel"
-                  title={info?.name ?? appTab.appId}
-                  onclick={() => store.selectTab(appTab.id, "miniapp")}
-                >
-                  {#if info?.iconDataUri}
-                    <MiniAppIcon src={info.iconDataUri} label={info.name} size="tab" />
-                  {:else}
-                    <Grid size={16} aria-hidden="true" />
-                  {/if}
-                  <span>{info?.name ?? appTab.appId}</span>
-                </button>
-                <button type="button" class="project-viewer-tab-close" aria-label={copy.closeTab} title={copy.closeTab} onclick={() => handleCloseTab(appTab.id)}>
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </div>
-            {/each}
-          </div>
+          {#if !isMaximized}
+            {@render miniAppTabStrip(false)}
+          {/if}
           <div id="miniapp-viewer-panel" class="project-viewer-body miniapp-viewer-body" role="tabpanel" aria-labelledby={store.activeMiniAppTabId ? `miniapp-tab-${store.activeMiniAppTabId}` : undefined}>
             {#each miniAppTabs as appTab (appTab.id)}
               <div class="artifact-miniapp-slot" class:is-hidden={appTab.id !== store.activeMiniAppTabId}>

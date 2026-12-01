@@ -200,3 +200,11 @@ test("streamed and settled Markdown share the same block skeleton", () => {
   ].join("\n");
   assert.equal(skeleton(render(source, { streaming: true })), skeleton(render(source)));
 });
+
+test("code blocks render matching language icons before the language label", () => {
+  assert.match(render("```python\nprint(1)\n```"), /data-lang-icon="python"[\s\S]*?<span class="code-block-lang-label">python<\/span>/);
+  assert.match(render("```py\nprint(1)\n```"), /data-lang-icon="python"[\s\S]*?<span class="code-block-lang-label">py<\/span>/);
+  assert.match(render("```go\npackage main\n```"), /data-lang-icon="go"[\s\S]*?<span class="code-block-lang-label">go<\/span>/);
+  assert.match(render("```css\nbody {}\n```"), /data-lang-icon="css"[\s\S]*?<span class="code-block-lang-label">css<\/span>/);
+  assert.match(render("```\nplain\n```"), /data-lang-icon="code"[\s\S]*?<span class="code-block-lang-label">code<\/span>/);
+});

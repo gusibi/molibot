@@ -74,6 +74,7 @@
   --window-bg: var(--mac-window-background);
 
   --soft-shadow: 0 2px 2px rgba(0,0,0,0.3);
+  --code-block-shadow: 0 2px 6px -1px rgb(0 0 0 / 28%), 0 8px 20px -8px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 4%);
   --float-shadow: 0 8px 24px -12px rgba(0,0,0,0.5);
   --popover-shadow: 0 1px 1px rgba(0,0,0,0.2), 0 4px 8px -4px rgba(0,0,0,0.4), 0 16px 24px -8px rgba(0,0,0,0.5);
   --glass-shadow: 0 1px 1px rgba(0,0,0,0.2), 0 8px 16px -4px rgba(0,0,0,0.4), 0 24px 32px -8px rgba(0,0,0,0.5);
@@ -112,13 +113,14 @@
   --wallpaper: var(--mac-window-background); --panel-blur: none;
 }
 
-/* Light appearance pairs with Atom One Light: quiet tinted surface with an
-   ultra-hairline edge, crisp charcoal ink and restrained orchid, sage, ochre
-   and coral roles, every token clearing ≥ 4.7:1 against #f5f5f7. */
+/* Light appearance pairs with Atom One Light: quiet tinted surface (#f5f5f7)
+   with an ultra-hairline edge over the pure-white macOS content canvas, crisp
+   charcoal ink and restrained orchid, sage, ochre and coral roles, every token
+   clearing ≥ 4.7:1 against #f5f5f7. */
 :root[data-theme-family="macos"][data-resolved-appearance="light"] {
   --syntax-code-bg: #f5f5f7;
   --syntax-code-gutter: #eceef1;
-  --syntax-code-border: rgb(0 0 0 / 6%);
+  --syntax-code-border: rgb(0 0 0 / 7%);
   --syntax-code-fg: #383a42;
   --syntax-code-keyword: #a626a4;
   --syntax-code-string: #407d3f;
@@ -178,6 +180,7 @@
     --content-bg: var(--mac-window-background); --header-bg: var(--mac-window-background); --card-bg: var(--mac-elevated-background); --surface-secondary: #343436;
     --bubble-bg: var(--mac-elevated-background); --composer-bg: var(--mac-elevated-background); --footbar-bg: var(--mac-window-background); --window-bg: var(--mac-window-background);
     --soft-shadow: 0 2px 2px rgba(0,0,0,0.3);
+  --code-block-shadow: 0 2px 6px -1px rgb(0 0 0 / 28%), 0 8px 20px -8px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 4%);
     --float-shadow: 0 8px 24px -12px rgba(0,0,0,0.5);
     --popover-shadow: 0 1px 1px rgba(0,0,0,0.2), 0 4px 8px -4px rgba(0,0,0,0.4), 0 16px 24px -8px rgba(0,0,0,0.5);
     --glass-shadow: 0 1px 1px rgba(0,0,0,0.2), 0 8px 16px -4px rgba(0,0,0,0.4), 0 24px 32px -8px rgba(0,0,0,0.5);
@@ -197,12 +200,12 @@
 }
 
 
-.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="light"] .tp-side { background: #e8ecf5; }
-.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="light"] .tp-body { background: linear-gradient(135deg, #f6f8fc, #eef1f8); }
+.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="light"] .tp-side { background: #f2f2f5; }
+.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="light"] .tp-body { background: #ffffff; }
 .theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="dark"] .tp-side { background: #3a3a3c; }
 .theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="dark"] .tp-body { background: linear-gradient(135deg, #2b2b2e, #1f1f22); }
-.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="system"] .tp-side { background: linear-gradient(135deg, #e8ecf5 0 50%, #3a3a3c 50%); }
-.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="system"] .tp-body { background: linear-gradient(135deg, #f6f8fc 0 50%, #2b2b2e 50%); }
+.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="system"] .tp-side { background: linear-gradient(135deg, #f2f2f5 0 50%, #3a3a3c 50%); }
+.theme-swatch[data-theme-family-preview="macos"][data-theme-preview-appearance="system"] .tp-body { background: linear-gradient(135deg, #ffffff 0 50%, #2b2b2e 50%); }
 
 
 

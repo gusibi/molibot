@@ -26,6 +26,7 @@ import { marked } from "marked";
 import type { Token } from "marked";
 import markedCjkFriendly from "marked-cjk-friendly";
 import markedKatex from "marked-katex-extension";
+import { codeLanguageIconSvg } from "./codeLanguageIcons";
 import { reiconSvg } from "./reiconSvg";
 
 hljs.registerLanguage("bash", bash);
@@ -202,7 +203,7 @@ function wrapTables(html: string, label: string): string {
 // whenever a renderer changes its emitted HTML — otherwise a long-lived view
 // keeps serving the old markup (plain <img>, text toolbar) for content it has
 // already rendered.
-export const RENDER_SCHEMA_VERSION = "4";
+export const RENDER_SCHEMA_VERSION = "5";
 const RENDER_CACHE_LIMIT = 300;
 const renderCache = new Map<string, string>();
 
@@ -257,9 +258,9 @@ export function renderMarkdown(source: string, copyCodeLabel = "Copy code", opti
         ? `<button type="button" data-preview-artifact aria-label="${escapeHtml(previewArtifactLabel)}" title="${escapeHtml(previewArtifactLabel)}">${reiconSvg("eye", 14)}</button>`
         : "";
       const copyButton = `<button type="button" data-copy-code aria-label="${escapeHtml(copyCodeLabel)}" title="${escapeHtml(copyCodeLabel)}">${reiconSvg("copy", 14)}</button>`;
-      // Language left, actions right: a reader scans for the language before the
-      // code, and the actions are a group that should not drift with the name.
-      return `<div class="code-block"><div class="code-block-head"><span class="code-block-lang">${escapeHtml(languageLabel)}</span><span class="code-block-actions">${previewButton}${wrapButton}${copyButton}</span></div><pre><code class="hljs${language ? ` language-${escapeHtml(language)}` : ""}">${highlighted}</code></pre></div>`;
+      // Language left (with emblem), actions right: a reader scans for the language
+      // before the code, and the actions are a group that should not drift with the name.
+      return `<div class="code-block"><div class="code-block-head"><span class="code-block-lang">${codeLanguageIconSvg(language, 14)}<span class="code-block-lang-label">${escapeHtml(languageLabel)}</span></span><span class="code-block-actions">${previewButton}${wrapButton}${copyButton}</span></div><pre><code class="hljs${language ? ` language-${escapeHtml(language)}` : ""}">${highlighted}</code></pre></div>`;
   };
   // A paragraph made only of images is a figure block, not a <p> holding a
   // block-level element: the HTML parser would foster-parent the <figure> out

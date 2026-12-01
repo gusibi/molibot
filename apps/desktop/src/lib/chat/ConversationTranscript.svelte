@@ -9,14 +9,14 @@
   import { loadTraceViewerEnabled } from "../api";
   import { session } from "../stores/session.svelte";
   import { appLogo } from "../stores/appLogo.svelte";
-  import UsbSquare from "reicon-svelte/icons/UsbSquare";
+  import Data from "reicon-svelte/icons/Data";
   import ArrowRight from "reicon-svelte/icons/ArrowRight";
   import Check from "reicon-svelte/icons/Check";
   import CheckCircle from "reicon-svelte/icons/CheckCircle";
   import Copy from "reicon-svelte/icons/Copy";
   import Cpu from "reicon-svelte/icons/Cpu";
   import Database from "reicon-svelte/icons/Database";
-  import AlignLeft from "reicon-svelte/icons/AlignLeft";
+  import Routing2 from "reicon-svelte/icons/Routing2";
   import Loader from "reicon-svelte/icons/Loader";
   import More from "reicon-svelte/icons/More";
   import PenLine from "reicon-svelte/icons/PenLine";
@@ -30,7 +30,7 @@
   import PlanCard from "./PlanCard.svelte";
   import TurnProcess from "./TurnProcess.svelte";
   import { classifyComposerInvocation } from "./composerSuggestions.svelte";
-  import { humanizeModelOption } from "../presentation";
+  import { humanizeModelOption, modelShortId, modelShortLabel } from "../presentation";
   import { handleMarkdownBodyClick } from "../markdownInteractions";
   import OverflowMenu from "../components/ui/OverflowMenu.svelte";
   import FileContextMenu from "../projects/FileContextMenu.svelte";
@@ -140,6 +140,37 @@
     if (trace.writeCount > 0) parts.push(labels.memoryTraceStored.replace("{count}", String(trace.writeCount)));
     return parts.join(" · ");
   }
+
+  function resolveTurnTotalTokens(usage: TranscriptMessage["usage"]): number {
+    if (!usage) return 0;
+    const total = Number(usage.totalTokens ?? 0);
+    if (Number.isFinite(total) && total > 0) return Math.round(total);
+    const sum = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+    return Number.isFinite(sum) && sum > 0 ? Math.round(sum) : 0;
+  }
+
+  function formatTurnTokens(usage: TranscriptMessage["usage"]): string {
+    const total = resolveTurnTotalTokens(usage);
+    if (total <= 0) return "";
+    if (total >= 1_000_000) return `${(total / 1_000_000).toFixed(1)}M tok`;
+    if (total >= 1_000) return `${(total / 1_000).toFixed(1)}K tok`;
+    return `${total} tok`;
+  }
+
+  function formatTurnTokensTitle(usage: TranscriptMessage["usage"], locale: "zh-CN" | "en"): string {
+    if (!usage) return "";
+    const total = resolveTurnTotalTokens(usage);
+    if (total <= 0) return "";
+    const zh = locale === "zh-CN";
+    const fmt = (n: number) => Math.max(0, Math.round(n)).toLocaleString(zh ? "zh-CN" : "en-US");
+    const details: string[] = [];
+    if ((usage.inputTokens ?? 0) > 0) details.push(zh ? `输入 ${fmt(usage.inputTokens)}` : `input ${fmt(usage.inputTokens)}`);
+    if ((usage.outputTokens ?? 0) > 0) details.push(zh ? `输出 ${fmt(usage.outputTokens)}` : `output ${fmt(usage.outputTokens)}`);
+    if ((usage.cacheReadTokens ?? 0) > 0) details.push(zh ? `缓存读取 ${fmt(usage.cacheReadTokens)}` : `cache read ${fmt(usage.cacheReadTokens)}`);
+    if ((usage.cacheWriteTokens ?? 0) > 0) details.push(zh ? `缓存写入 ${fmt(usage.cacheWriteTokens)}` : `cache write ${fmt(usage.cacheWriteTokens)}`);
+    const suffix = details.length ? (zh ? `（${details.join(" · ")}）` : ` (${details.join(" · ")})`) : "";
+    return zh ? `本轮用量：${fmt(total)} token${suffix}` : `Turn usage: ${fmt(total)} tokens${suffix}`;
+  }
 </script>
 
 {#each messages as message, index (message.id ?? `${index}-${message.role}`)}
@@ -177,6 +208,8 @@
   {@const responseMarkdown = message.role === "assistant" ? turnSections.response.map((block) => block.kind === "result" ? block.content : "").join("\n") : ""}
   {@const inlineMediaAttachments = message.role === "assistant" ? unreferencedMediaAttachments(message, responseMarkdown) : []}
   {@const nonMediaTurnFiles = inlineMediaAttachments.length ? turnFiles.filter((file) => !inlineMediaAttachments.some((att) => att.local === file.path || att.original === file.name)) : turnFiles}
+  {@const turnTokensLabel = message.role === "assistant" ? formatTurnTokens(message.usage) : ""}
+  {@const turnTokensTitle = turnTokensLabel ? formatTurnTokensTitle(message.usage, session.locale) : ""}
   {@const hasDeskStamp = Boolean(deskAuthor && turnStatuses.get(index)?.state === "complete" &&
     message.resultKind === "final" && message.content.trim() && !awaitsDecision &&
     transcriptTurnHasOutput(turnSections.process, turnFiles, inlineMediaAttachments))}
@@ -369,12 +402,10 @@
         {#if message.attachments?.length && (!turnFiles.length || !onOpenTurnFiles)}
           <TranscriptAttachments attachments={message.attachments} {message} {copy} actions={attachmentActions} />
         {/if}
-        <!-- The reply's own information sits under its body, where the reader
-             lands when the answer ends: the delivery stamp and the time on the
-             left, and — only while the row is hovered or focused — copy and the
-             other row actions on the right. The model and memory details live
-             in the menu rather than under every reply. -->
-        {#if message.createdAt || hasDeskStamp || hasRowTools}
+        <!-- The reply's own information sits under its body: optional delivery
+             stamp on the left, and the action icons, timestamp and per-turn
+             token usage grouped on the right in that exact order. -->
+        {#if message.createdAt || hasDeskStamp || hasRowTools || turnTokensLabel}
           <div class="turn-foot">
             {#if hasDeskStamp}
               <span
@@ -383,86 +414,93 @@
                 data-testid="desk-turn-stamp"
               ><Check size={12} aria-hidden="true" />{copy.homeStampDone}</span>
             {/if}
-            {#if message.createdAt}<time class="message-time">{formatTime(message.createdAt)}</time>{/if}
-            {#if hasRowTools && messageActions}
-              <div class="turn-foot-tools">
-                {#if canShowActions || canTrace}
-                  <div class="message-actions">
-                    {#if canTrace}
-                      <button
-                        type="button"
-                        class="message-action"
-                        aria-label={session.locale === "zh-CN" ? "查看调用链" : "View call trace"}
-                        title={session.locale === "zh-CN" ? "查看调用链" : "View call trace"}
-                        onclick={() => { traceRunIds = message.traceRunIds ?? []; }}
-                      ><AlignLeft size={14} aria-hidden="true" /></button>
-                    {/if}
-                    <button
-                      type="button"
-                      class="message-action"
-                      aria-label={copy.copyMessage}
-                      title={copy.copyMessage}
-                      onclick={() => messageActions.onCopy(message)}
-                    >{#if isCopied}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}</button>
-                    {#if messageActions.onReply && assistantStatus !== "error" && assistantStatus !== "aborted"}<button type="button" class="message-action" title={messageActions.replyLabel} aria-label={messageActions.replyLabel} onclick={() => messageActions.onReply?.(message)}><PenLine size={14} /></button>{/if}
-                    {#if messageActions.onExecute && assistantStatus !== "error" && assistantStatus !== "aborted"}<button type="button" class="message-action" title={messageActions.executeLabel} aria-label={messageActions.executeLabel} onclick={() => messageActions.onExecute?.(message)}><ArrowRight size={14} /></button>{/if}
-                    {#if canForkAssistant}
-                      <button
-                        type="button"
-                        class="message-action"
-                        aria-label={copy.forkMessage}
-                        title={copy.forkMessage}
-                        disabled={isForking}
-                        onclick={() => messageActions.onForkAssistant!(message)}
-                      >{#if isForking}<Loader class="message-action-spin" size={14} aria-hidden="true" />{:else}<UsbSquare size={14} aria-hidden="true" />{/if}</button>
-                    {/if}
-                  </div>
-                {/if}
-                {#if hasOverflow}
-                  {@const busy = textContributions.some((action) => messageActions?.pendingContributionKey === contributionKey(message, action))}
-                  {@const done = textContributions.some((action) => messageActions?.successfulContributionKey === contributionKey(message, action))}
-                  <div class="assistant-overflow">
-                    <OverflowMenu label={copy.conversationMenu} placement="up" popoverRole="dialog" closeOnPointerLeave={true}>
-                      <svelte:fragment slot="trigger">
-                        <span aria-hidden="true">
-                          {#if busy}<Loader class="message-action-spin" size={14} />{:else if done}<Check size={14} />{:else}<More size={14} />{/if}
-                        </span>
-                      </svelte:fragment>
-                      {#if hasTechnicalDetails}<div class="message-meta-details">
-                        {#if message.model}<div class="message-model"><Cpu size={12} aria-hidden="true" /><span>{humanizeModelOption(message.model, message.model).label}</span><code>{message.model}</code></div>{/if}
-                        <!-- Only truly-used memories earn a row: referenced (cited or
-                             tool-retrieved) and writes. Injected-but-unused memories
-                             stay out so every reply does not imply an association. -->
-                        {#if hasMemoryMeta && message.memoryTrace && messageActions?.onOpenMemoryTrace}
-                          <button
-                            type="button"
-                            class="message-memory-trace"
-                            aria-label={memoryTitle(message.memoryTrace, copy)}
-                            title={memoryTitle(message.memoryTrace, copy)}
-                            onclick={() => messageActions.onOpenMemoryTrace!(message.memoryTrace!.traceId)}
-                          >
-                            <Database size={12} aria-hidden="true" />
-                            <span>{memoryCount(message.memoryTrace)}</span>
-                          </button>
-                        {/if}
-                      </div>{/if}
-                      {#if textContributions.length && messageActions?.onRunContribution}
-                        <div class="assistant-overflow-actions" aria-label={copy.miniAppMessageActionsMenu}>
-                          {#each textContributions as action (action.id)}
-                            {@const actionKey = contributionKey(message, action)}
-                            {@const pending = messageActions.pendingContributionKey === actionKey}
-                            <button type="button" disabled={pending} onclick={(event) => runContribution(event, action, message)}>
-                              {#if pending}<Loader class="message-action-spin" size={14} aria-hidden="true" />{:else}{@const ActionIcon = contributionIcon(action.icon)}<ActionIcon size={14} aria-hidden="true" />{/if}
-                              <span>{action.label}</span>
-                            </button>
-                          {/each}
-                        </div>
+            <div class="turn-foot-end">
+              {#if hasRowTools && messageActions}
+                <div class="turn-foot-tools">
+                  {#if canShowActions || canTrace}
+                    <div class="message-actions">
+                      {#if canTrace}
+                        <button
+                          type="button"
+                          class="message-action"
+                          aria-label={session.locale === "zh-CN" ? "查看调用链" : "View call trace"}
+                          title={session.locale === "zh-CN" ? "查看调用链" : "View call trace"}
+                          onclick={() => { traceRunIds = message.traceRunIds ?? []; }}
+                        ><Routing2 size={14} aria-hidden="true" /></button>
                       {/if}
-                    </OverflowMenu>
-                  </div>
-                {/if}
-              </div>
-            {/if}
+                      <button
+                        type="button"
+                        class="message-action"
+                        aria-label={copy.copyMessage}
+                        title={copy.copyMessage}
+                        onclick={() => messageActions.onCopy(message)}
+                      >{#if isCopied}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}</button>
+                      {#if messageActions.onReply && assistantStatus !== "error" && assistantStatus !== "aborted"}<button type="button" class="message-action" title={messageActions.replyLabel} aria-label={messageActions.replyLabel} onclick={() => messageActions.onReply?.(message)}><PenLine size={14} /></button>{/if}
+                      {#if messageActions.onExecute && assistantStatus !== "error" && assistantStatus !== "aborted"}<button type="button" class="message-action" title={messageActions.executeLabel} aria-label={messageActions.executeLabel} onclick={() => messageActions.onExecute?.(message)}><ArrowRight size={14} /></button>{/if}
+                      {#if canForkAssistant}
+                        <button
+                          type="button"
+                          class="message-action"
+                          aria-label={copy.forkMessage}
+                          title={copy.forkMessage}
+                          disabled={isForking}
+                          onclick={() => messageActions.onForkAssistant!(message)}
+                        >{#if isForking}<Loader class="message-action-spin" size={14} aria-hidden="true" />{:else}<Data size={14} aria-hidden="true" />{/if}</button>
+                      {/if}
+                    </div>
+                  {/if}
+                  {#if hasOverflow}
+                    {@const busy = textContributions.some((action) => messageActions?.pendingContributionKey === contributionKey(message, action))}
+                    {@const done = textContributions.some((action) => messageActions?.successfulContributionKey === contributionKey(message, action))}
+                    <div class="assistant-overflow">
+                      <OverflowMenu label={copy.conversationMenu} placement="up" popoverRole="dialog" closeOnPointerLeave={true}>
+                        <svelte:fragment slot="trigger">
+                          <span aria-hidden="true">
+                            {#if busy}<Loader class="message-action-spin" size={14} />{:else if done}<Check size={14} />{:else}<More size={14} />{/if}
+                          </span>
+                        </svelte:fragment>
+                        {#if hasTechnicalDetails}<div class="message-meta-details">
+                          {#if message.model}<div class="message-model" title={`${humanizeModelOption(message.model, message.model).label}\n${message.model}`}><Cpu size={12} aria-hidden="true" /><span>{modelShortLabel(message.model)}</span><code>{modelShortId(message.model)}</code></div>{/if}
+                          <!-- Only truly-used memories earn a row: referenced (cited or
+                               tool-retrieved) and writes. Injected-but-unused memories
+                               stay out so every reply does not imply an association. -->
+                          {#if hasMemoryMeta && message.memoryTrace && messageActions?.onOpenMemoryTrace}
+                            <button
+                              type="button"
+                              class="message-memory-trace"
+                              aria-label={memoryTitle(message.memoryTrace, copy)}
+                              title={memoryTitle(message.memoryTrace, copy)}
+                              onclick={() => messageActions.onOpenMemoryTrace!(message.memoryTrace!.traceId)}
+                            >
+                              <Database size={12} aria-hidden="true" />
+                              <span>{memoryCount(message.memoryTrace)}</span>
+                            </button>
+                          {/if}
+                        </div>{/if}
+                        {#if textContributions.length && messageActions?.onRunContribution}
+                          <div class="assistant-overflow-actions" aria-label={copy.miniAppMessageActionsMenu}>
+                            {#each textContributions as action (action.id)}
+                              {@const actionKey = contributionKey(message, action)}
+                              {@const pending = messageActions.pendingContributionKey === actionKey}
+                              <button type="button" disabled={pending} onclick={(event) => runContribution(event, action, message)}>
+                                {#if pending}<Loader class="message-action-spin" size={14} aria-hidden="true" />{:else}{@const ActionIcon = contributionIcon(action.icon)}<ActionIcon size={14} aria-hidden="true" />{/if}
+                                <span>{action.label}</span>
+                              </button>
+                            {/each}
+                          </div>
+                        {/if}
+                      </OverflowMenu>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+              {#if message.createdAt || turnTokensLabel}
+                <span class="turn-foot-meta">
+                  {#if message.createdAt}<time class="message-time">{formatTime(message.createdAt)}</time>{/if}
+                  {#if turnTokensLabel}<span class="message-tokens tnum" title={turnTokensTitle}>{turnTokensLabel}</span>{/if}
+                </span>
+              {/if}
+            </div>
           </div>
         {/if}
         </div>

@@ -73,6 +73,14 @@ export function modelShortLabel(labelOrKey: string): string {
   return humanized.split(" · ").at(-1) || labelOrKey;
 }
 
+/** Strips the provider prefix before the last slash from a technical model id (e.g. "cli-proxy-api/deepseek-v4.1-flash-oc" -> "deepseek-v4.1-flash-oc"). */
+export function modelShortId(key: string): string {
+  const raw = key.trim();
+  if (!raw) return "";
+  const slash = raw.lastIndexOf("/");
+  return slash >= 0 && slash < raw.length - 1 ? raw.slice(slash + 1) : raw;
+}
+
 /** Formats a token count compactly (e.g. 17000 -> "17k", 3632294 -> "3.6m", 500 -> "500"). */
 export function formatCompactTokens(value: number): string {
   const n = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
