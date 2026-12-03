@@ -328,6 +328,17 @@ test("the channel bot editor configures per-bot display overrides with follow-gl
   assert.match(store, /display: \{\} as DesktopChannelDisplaySettings/);
 });
 
+test("modal-card variants never animate transform away from the centered base", () => {
+  // The base `.desktop-dialog-content` centers with `transform: translate(-50%, -50%)`.
+  // CSS animations outrank normal declarations, so a `.modal-card` keyframe that
+  // writes `transform` under `animation-fill-mode: both` overrides that centering
+  // permanently and parks every modal in the bottom-right corner. Entrance motion
+  // belongs to the shared `[data-motion="dialog-sheet"]` hook.
+  const modalCard = styles.match(/\.modal-card\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(modalCard.length > 0, ".modal-card must stay styled");
+  assert.doesNotMatch(modalCard, /(?:^|;)\s*animation\s*:/);
+});
+
 test("the dialog base defaults stay zero-specificity so contentClass variants win the cascade", () => {
   // The shared base rules sit near the bottom of styles.css, after most dialog
   // variants. As single-class selectors they tie on specificity, so declared last

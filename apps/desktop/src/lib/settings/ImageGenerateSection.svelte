@@ -186,7 +186,7 @@
           {/if}
         </div>
         {#if isCustomImageEngine(engine.id)}
-          <div class="settings-row-actions">
+          <div class="tool-engine-card-actions">
             <button class="secondary-button compact-button danger-action" type="button" onclick={() => removeEngineId = engine.id}>{session.text.removeEngine}</button>
           </div>
         {/if}
@@ -194,10 +194,10 @@
     {/each}
   </SettingGroup>
 
-  <SettingGroup title={session.text.customEnginesTitle} description={session.text.customEnginesDesc}>
-    <svelte:fragment slot="action">
+  <SettingGroup ariaLabel={session.text.customEnginesTitle}>
+    <SettingRow title={session.text.customEnginesTitle} description={session.text.customEnginesDesc}>
       <button class="secondary-button" type="button" onclick={() => addEngineOpen = true}>{session.text.addEngine}</button>
-    </svelte:fragment>
+    </SettingRow>
   </SettingGroup>
 
   <Dialog open={addEngineOpen} contentClass="modal-card" labelledBy="image-add-engine-title" onOpenChange={(next) => { if (!next) closeAddEngine(); }}>

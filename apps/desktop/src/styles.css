@@ -17041,27 +17041,34 @@ pre.run-activity-terminal {
   margin: 16px;
 }
 
+/* Individual `translate`/`scale` properties, never `transform`: these keyframes
+   also run on dialog surfaces that center themselves with a transform, and a
+   transform keyframe would erase that offset after the animation settles. */
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(.985);
+    translate: 0 8px;
+    scale: .985;
   }
 
   to {
     opacity: 1;
-    transform: none;
+    translate: 0 0;
+    scale: 1;
   }
 }
 
 @keyframes modal-out {
   from {
     opacity: 1;
-    transform: none;
+    translate: 0 0;
+    scale: 1;
   }
 
   to {
     opacity: 0;
-    transform: translateY(8px) scale(.985);
+    translate: 0 8px;
+    scale: .985;
   }
 }
 
@@ -17251,6 +17258,44 @@ pre.run-activity-terminal {
 
 .tool-engine-body .settings-form {
   padding-top: 4px;
+}
+
+/* Engine-card identity row and footer. The id is the technical key the config
+   stores, so it keeps a mono face and a quiet label instead of reading as a
+   second title; destructive actions sit in a padded footer aligned with the
+   form fields rather than flush against the card edge. */
+.tool-engine-card-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tool-engine-card-identity-label {
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.tool-engine-card-id {
+  overflow: hidden;
+  color: var(--label-primary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-engine-card-controls {
+  gap: 2px;
+}
+
+.tool-engine-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 16px 14px;
 }
 
 .tool-test-card {
@@ -21293,9 +21338,15 @@ select.provider-input {
   }
 }
 
+/* `.modal-card` is only ever a `contentClass` on the shared Dialog/AlertDialog
+   primitives, so the `[data-motion="dialog-sheet"]` hook owns its entrance.
+   It must never declare its own animation: a keyframe that writes `transform`
+   overrides the base `translate(-50%, -50%)` under `animation-fill-mode: both`,
+   which dumped every modal into the bottom-right corner.
+   Size a dialog only through its own variant class here. */
 .modal-card {
-  width: min(560px, 100%);
-  max-height: 80vh;
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(80vh, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -21303,11 +21354,6 @@ select.provider-input {
   border-radius: var(--rounded-md);
   background: var(--card-bg);
   box-shadow: var(--glass-shadow), var(--glass-inset);
-  animation: modal-in var(--duration-normal) var(--ease-spring) both;
-}
-
-.modal-card.closing {
-  animation: modal-out var(--duration-fast) var(--ease-standard) forwards;
 }
 
 /* Both tabs share one fixed viewport: the General form and the Automations
@@ -22001,6 +22047,19 @@ select.provider-input {
   word-break: break-word;
   overflow: auto;
   user-select: text;
+}
+
+/* A portrait video would letterbox itself inside a full-width plate. Drop the
+   frame fill for video so the element carries only its own box, centered on its
+   intrinsic aspect ratio. Images keep the full-width treatment. */
+.media-task-preview-frame:has(> video) {
+  background: transparent;
+}
+
+.media-task-preview-frame video.media-task-preview {
+  width: auto;
+  max-width: 100%;
+  max-height: min(52vh, 380px);
 }
 
 .media-task-preview {

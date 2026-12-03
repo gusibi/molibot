@@ -144,11 +144,11 @@
           onEnabledChange={(checked) => updateImageRecognitionEngine(engine.id, { enabled: checked })}
         >
           <div class="settings-row">
-            <div>
-              <strong>{engine.id}</strong>
-              <p class="settings-hint">API · {index + 1}</p>
+            <div class="tool-engine-card-identity">
+              <span class="tool-engine-card-identity-label">{session.text.engineId}</span>
+              <code class="tool-engine-card-id">{engine.id}</code>
             </div>
-            <div class="settings-row-actions">
+            <div class="settings-row-actions tool-engine-card-controls">
               <button class="icon-button compact-button" type="button" title={session.text.imageRecognitionMoveUp} aria-label={session.text.imageRecognitionMoveUp} disabled={index === 0} onclick={() => moveImageRecognitionEngine(engine.id, -1)}><ArrowUp size={16} aria-hidden="true" /></button>
               <button class="icon-button compact-button" type="button" title={session.text.imageRecognitionMoveDown} aria-label={session.text.imageRecognitionMoveDown} disabled={index === imageRecognitionStore.draft!.engines.length - 1} onclick={() => moveImageRecognitionEngine(engine.id, 1)}><ArrowDown size={16} aria-hidden="true" /></button>
               <IosSwitch checked={engine.enabled} ariaLabel={engine.name || engine.id} onCheckedChange={(checked) => updateImageRecognitionEngine(engine.id, { enabled: checked })} />
