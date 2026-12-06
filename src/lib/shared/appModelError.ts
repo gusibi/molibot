@@ -20,6 +20,9 @@ export function appModelErrorSummary(error: string, chinese = true): string {
     ? "模型服务额度不足，请检查账户额度。" : "The model service has insufficient quota. Check the account balance.";
   if (/\b413\b|request entity too large|total tokens of image and text exceed/i.test(error)) return chinese
     ? "请求内容过大（通常由上下文或高分辨率图片引起），已被服务端拒绝。建议新开会话或减少大图后重试。" : "The request payload is too large (often caused by large images or long history). Start a fresh session or reduce large attachments and retry.";
+  if (/^\s*(?:52[234])\b|\bError 52[234]\b/i.test(error)) return chinese
+    ? "模型网关连接上游服务失败或超时，本次任务未完成。"
+    : "The model gateway could not reach the upstream service. This task is incomplete.";
   if (/\b429\b|rate.limit|capacity|overloaded|model_cooldown|prefill_cap_refused/i.test(error)) return chinese
     ? "模型服务暂时繁忙，本次任务未完成。可以稍后重试。" : "The model service is busy. This task is incomplete; try again later.";
   if (/command timed out|tool execution timed out/i.test(error)) return chinese

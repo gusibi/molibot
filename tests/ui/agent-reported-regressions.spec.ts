@@ -58,16 +58,15 @@ test('context polling keeps its DOM during live/idle refresh and failed requests
     return route.fulfill({ json: { ok: true, session: { messages: [{ role: 'assistant', content: 'snapshot', usage: { inputTokens: 200, outputTokens: 20 } }] } } });
   });
   await page.evaluate(async endpoint => {
-    const harnessModule = '/src/lib/chat/contextWindowPanel.browser-fixture.ts';
-    const { mountContextPanel } = await import(harnessModule);
+    const harnessModule = '/src/lib/chat/conversationStatsPage.browser-fixture.ts';
+    const { mountConversationStats } = await import(harnessModule);
     const target = document.createElement('div');
     target.id = 'context-regression';
     document.body.append(target);
-    const panel = mountContextPanel(target, endpoint);
+    const panel = mountConversationStats(target, endpoint);
     (window as any).setContextLive = panel.setLive;
 
   }, instance.endpoint);
-  await page.locator('#context-regression button').click();
   const map = page.locator('.context-window-map');
   await expect(map).toBeVisible();
   await map.evaluate(node => (window as any).contextMapNode = node);

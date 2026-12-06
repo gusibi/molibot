@@ -196,13 +196,19 @@ class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
     };
   }
 
+  private hydrationIssued = 0;
+  private hydrationCommitted = 0;
+
   beginTranscriptHydration(): TranscriptHydration {
+    const hydrationId = ++this.hydrationIssued;
     const turnSequence = this.controller.turnSequence;
     const startedWhileLiveSend = this.controller.sending && !this.controller.recovering;
     return {
       commit: (messages, usage) => {
         const liveSend = this.controller.sending && !this.controller.recovering;
-        if (startedWhileLiveSend || liveSend || turnSequence !== this.controller.turnSequence) return false;
+        if (hydrationId < this.hydrationCommitted || startedWhileLiveSend || liveSend ||
+            turnSequence !== this.controller.turnSequence) return false;
+        this.hydrationCommitted = hydrationId;
         this.messages = messages;
         if (usage !== undefined) this.usage = usage;
         return true;
@@ -225,8 +231,9 @@ class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
   async reloadFromServer(): Promise<void> {
     const hydration = this.beginTranscriptHydration();
     try {
-      const messages = this.applyLoad(await this.deps.loadTranscript(this.profileId, this.sessionId));
-      hydration.commit(messages);
+      const result = await this.deps.loadTranscript(this.profileId, this.sessionId);
+      if (Array.isArray(result)) hydration.commit(result);
+      else hydration.commit(result.messages, result.usage);
     } catch (cause) {
       // Keep the existing transcript, but never swallow the failure: a silent
       // catch here rendered "clicked the session, nothing happened" with no

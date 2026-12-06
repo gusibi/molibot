@@ -81,7 +81,6 @@ const thinkingCard = read("./lib/chat/ThinkingCard.svelte");
 const turnProcess = read("./lib/chat/TurnProcess.svelte");
 const processTimeline = read("./lib/chat/ProcessTimeline.svelte");
 const processActivityItem = read("./lib/chat/ProcessActivityItem.svelte");
-const contextWindowPanel = read("./lib/chat/ContextWindowPanel.svelte");
 const contextWindowReport = read("./lib/chat/ContextWindowReport.svelte");
 const conversationStatsPage = read("./lib/chat/ConversationStatsPage.svelte");
 const conversationLiveView = read("./lib/chat/ConversationLiveView.svelte");
@@ -1618,7 +1617,7 @@ test("Content card owns the window's full height and its own identity row", () =
   );
   assert.match(
     styles,
-    /\.workspace-main:has\(> \.chat-content \.chat-messages-frame\) > \.chat-session-head \{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*left:\s*0;[^}]*right:\s*0;/s
+    /\.workspace-main:has\(> \.chat-content \.chat-messages-frame\):not\(:has\(> \.chat-content > \.chat-stats-page\)\) > \.chat-session-head \{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*left:\s*0;[^}]*right:\s*0;/s
   );
   assert.match(
     styles,
@@ -2525,20 +2524,14 @@ test("the header gauge switches the conversation to its statistics page", () => 
   assert.match(contextWindowReport, /loadDesktopSession\(endpoint, profileId, sessionId\)/);
   assert.match(contextWindowReport, /estimateContextTextTokens\(streamingText\)/);
   assert.doesNotMatch(contextWindowReport, /\bfetch\(/);
-  assert.doesNotMatch(contextWindowPanel, /\bfetch\(/);
   assert.match(contextWindowReport, /context-window-live" data-state=\{sending \? "live" : counted \? "counted" : "estimate"\}/);
   assert.match(contextWindowReport, /contextRoundUsageSummary/);
   assert.match(contextWindowReport, /contextRoundUsageHint/);
   assert.match(contextWindowReport, /reportedTokens/);
-  // One body, two hosts: Project detail keeps the popover wrapper, and both
-  // hosts render the shared report instead of forking the sections.
-  assert.match(contextWindowPanel, /from "reicon-svelte\/icons\/Gauge"/);
-  assert.match(contextWindowPanel, /<Popover\.Portal>/);
-  assert.match(contextWindowPanel, /<ContextWindowReport/);
-  assert.match(projectDetail, /<ContextWindowPanel[\s\S]*?projectId=\{projectsStore\.selectedProjectId\}[\s\S]*?messages=\{contextRuntime\.messages\}/);
+  assert.match(projectDetail, /<ConversationStatsPage[\s\S]*?projectId=\{projectsStore\.selectedProjectId\}[\s\S]*?messages=\{contextRuntime\.messages\}/);
+  assert.match(conversationStatsPage, /<ContextWindowReport[\s\S]*?\{projectId\}/);
   assert.match(projectChat, /onContextRuntimeChange\(\{/);
   assert.doesNotMatch(contextWindowReport, /context-window-footer/);
-  assert.match(styles, /\.context-window-popover \{[^}]*z-index:\s*95/s);
   assert.match(styles, /\.context-window-report \{[^}]*display: grid;[^}]*gap: 14px;/s);
   assert.match(styles, /\.chat-stats-page \{[^}]*overflow-y: auto;[^}]*padding: 28px 24px 40px;/s);
   assert.match(conversationStatsPage, /copy\.statsTitle[\s\S]*?copy\.statsBackToChat/);

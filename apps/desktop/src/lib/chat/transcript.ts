@@ -219,12 +219,13 @@ export type TranscriptContributionAction = {
  * spinner. Live (in-turn) activity lists must NOT go through this.
  */
 export function finalizeTranscriptActivities(
-  activities: DesktopConversationActivity[] | undefined
+  activities: DesktopConversationActivity[] | undefined,
+  unresolvedState: "error" | "info" = "error"
 ): DesktopConversationActivity[] | undefined {
   if (!activities?.length) return activities;
   if (!activities.some((activity) => activity.state === "running")) return activities;
   return activities.map((activity) =>
-    activity.state === "running" ? { ...activity, state: "error" } : activity
+    activity.state === "running" ? { ...activity, state: unresolvedState } : activity
   );
 }
 

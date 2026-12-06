@@ -301,7 +301,7 @@ export function formatInterruptedRunReport(input: {
       "结果待确认的步骤：",
       ...pending.slice(-5).map(tool => `- ${excerpt(tool.label, 120)}：执行结果尚未返回`)
     ].join("\n") : "",
-    failed.length ? ["本轮曾返回错误的步骤（可能已被后续步骤恢复）：", ...failed.slice(-3).map(tool => `- ${excerpt(tool.label, 120)}：返回错误`)].join("\n") : "",
+    failed.length ? ["本轮记录到的工具错误：", ...failed.slice(-3).map(tool => `- ${excerpt(tool.label, 120)}：返回错误`)].join("\n") : "",
     input.subagentReport,
     pending.length ? "继续前请先核对这些步骤的实际结果。" : ""
   ].filter(Boolean).join("\n\n");

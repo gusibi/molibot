@@ -3,6 +3,7 @@
   import Sidebar from "reicon-svelte/icons/Sidebar";
   import Settings2 from "reicon-svelte/icons/Settings2";
   import Folder from "reicon-svelte/icons/Folder";
+  import Gauge from "reicon-svelte/icons/Gauge";
   import { onDestroy, tick } from "svelte";
   import type { Translation } from "../i18n";
   import { newProjectSession, projectsStore } from "../stores/projects.svelte";
@@ -20,7 +21,8 @@
   import { loadDesktopModels } from "../api";
   import type { DesktopModelOption } from "@molibot/desktop-contract";
   import { SETTINGS_CHANGED_EVENT, session as sessionStore } from "../stores/session.svelte";
-  import ContextWindowPanel from "../chat/ContextWindowPanel.svelte";
+  import ConversationStatsPage from "../chat/ConversationStatsPage.svelte";
+  import Button from "../components/ui/Button.svelte";
   import type { UiMessage } from "../chat/conversationController.svelte";
   import type { DesktopConversationActivity, DesktopSessionUsageSummary } from "@molibot/desktop-contract";
   import type { ComposerContextUsage } from "../presentation";
@@ -46,6 +48,30 @@
   const session = $derived(projectsStore.sessions.find((item) => item.conversationId === projectsStore.selectedSessionId));
   const headerTitle = $derived(session?.title || copy.newChat);
   let settingsOpen = $state(false);
+  let statsSessionId = $state("");
+  const statsOpen = $derived(Boolean(statsSessionId && statsSessionId === projectsStore.selectedSessionId));
+  let statsTrigger: HTMLButtonElement | null = null;
+  $effect(() => {
+    if (!statsOpen) {
+      statsSessionId = "";
+      statsTrigger = null;
+    }
+  });
+
+  function toggleStats(event: MouseEvent): void {
+    if (statsOpen) {
+      closeStats();
+      return;
+    }
+    statsTrigger = event.currentTarget as HTMLButtonElement;
+    statsSessionId = projectsStore.selectedSessionId;
+  }
+
+  function closeStats(): void {
+    statsSessionId = "";
+    statsTrigger?.focus();
+    statsTrigger = null;
+  }
   let modelOptions = $state<DesktopModelOption[]>([]);
   let contentElement = $state<HTMLElement>();
   let searchOpen = $state(false);
@@ -149,47 +175,36 @@
     <ChatHeader
       title={headerTitle}
       sourceLabel={project.name}
-      searching={searchOpen}
+      searching={searchOpen && !statsOpen}
     >
       {#snippet actions()}
         {#if projectsStore.selectedSessionId && projectsStore.endpoint}
-          <ContextWindowPanel
-            {copy}
-            locale={sessionStore.locale}
-            endpoint={projectsStore.endpoint}
-            profileId="personal"
-            sessionId={projectsStore.selectedSessionId}
-            projectId={projectsStore.selectedProjectId}
-            usage={contextRuntime.contextUsage}
-            sessionUsage={contextRuntime.sessionUsage}
-            fallbackContextWindow={contextRuntime.fallbackContextWindow}
-            modelLabel={contextRuntime.modelLabel}
-            sending={contextRuntime.sending}
-            streamingText={contextRuntime.streamingText}
-            streamingThinking={contextRuntime.streamingThinking}
-            activities={contextRuntime.activities}
-            messages={contextRuntime.messages}
-          />
+          <Button variant="icon" ariaLabel={statsOpen ? copy.statsBackToChat : copy.statsTitle}
+            title={statsOpen ? copy.statsBackToChat : copy.statsTitle} aria-pressed={statsOpen} onclick={toggleStats}>
+            <Gauge size={16} aria-hidden="true" />
+          </Button>
         {/if}
-        <TranscriptSearch
-          bind:value={searchQuery}
-          open={searchOpen}
-          matchCount={searchMatchIds.length}
-          activeIndex={boundedSearchIndex}
-          placeholder={copy.searchPlaceholder}
-          noMatchesLabel={copy.noMatches}
-          previousLabel={copy.prevMatch}
-          nextLabel={copy.nextMatch}
-          closeLabel={copy.closeSearch}
-          onInput={onSearchInput}
-          onPrevious={() => gotoMatch(-1)}
-          onNext={() => gotoMatch(1)}
-          onClose={toggleSearch}
-        />
-        {#if !searchOpen}
-          <button class="icon-button" type="button" aria-label={copy.search} title={copy.search} onclick={toggleSearch}>
-            <MessageSearch size={16} aria-hidden="true" />
-          </button>
+        {#if !statsOpen}
+          <TranscriptSearch
+            bind:value={searchQuery}
+            open={searchOpen}
+            matchCount={searchMatchIds.length}
+            activeIndex={boundedSearchIndex}
+            placeholder={copy.searchPlaceholder}
+            noMatchesLabel={copy.noMatches}
+            previousLabel={copy.prevMatch}
+            nextLabel={copy.nextMatch}
+            closeLabel={copy.closeSearch}
+            onInput={onSearchInput}
+            onPrevious={() => gotoMatch(-1)}
+            onNext={() => gotoMatch(1)}
+            onClose={toggleSearch}
+          />
+          {#if !searchOpen}
+            <button class="icon-button" type="button" aria-label={copy.search} title={copy.search} onclick={toggleSearch}>
+              <MessageSearch size={16} aria-hidden="true" />
+            </button>
+          {/if}
         {/if}
         <MiniAppsQuickMenu
           {copy}
@@ -203,7 +218,28 @@
         <button class="icon-button" type="button" aria-label={copy.projectSettings} title={copy.projectSettings} onclick={() => (settingsOpen = true)}><Settings2 size={16} weight="Filled" aria-hidden="true" /></button>
       {/snippet}
     </ChatHeader>
-    <div class="project-body">{#if projectsStore.selectedSessionId}<ProjectChat {copy} {searchMatchIds} {activeMatchId} onContextRuntimeChange={updateContextRuntime} />{:else}<div class="project-empty"><strong>{copy.projectNoSessions}</strong><button class="primary-button" type="button" onclick={() => void newProjectSession()}>{copy.newChat}</button></div>{/if}</div>
+    {#if statsOpen}
+      <ConversationStatsPage
+        {copy}
+        title={headerTitle}
+        onBack={closeStats}
+        locale={sessionStore.locale}
+        endpoint={projectsStore.endpoint}
+        profileId="personal"
+        sessionId={projectsStore.selectedSessionId}
+        projectId={projectsStore.selectedProjectId}
+        usage={contextRuntime.contextUsage}
+        sessionUsage={contextRuntime.sessionUsage}
+        fallbackContextWindow={contextRuntime.fallbackContextWindow}
+        modelLabel={contextRuntime.modelLabel}
+        sending={contextRuntime.sending}
+        streamingText={contextRuntime.streamingText}
+        streamingThinking={contextRuntime.streamingThinking}
+        activities={contextRuntime.activities}
+        messages={contextRuntime.messages}
+      />
+    {/if}
+    <div class="project-body" hidden={statsOpen}>{#if projectsStore.selectedSessionId}<ProjectChat {copy} {searchMatchIds} {activeMatchId} onContextRuntimeChange={updateContextRuntime} />{:else}<div class="project-empty"><strong>{copy.projectNoSessions}</strong><button class="primary-button" type="button" onclick={() => void newProjectSession()}>{copy.newChat}</button></div>{/if}</div>
   </section>
   {#if settingsOpen}<ProjectSettingsDialog {project} {copy} {modelOptions} {autoAvailable} onClose={() => (settingsOpen = false)} />{/if}
 {:else}

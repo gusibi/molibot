@@ -2044,7 +2044,7 @@ textarea:disabled {
 
 /* Conversation transcripts scroll underneath the translucent session head so
    messages reveal softly behind it, while non-chat panes keep normal top flow. */
-.workspace-main:has(> .chat-content .chat-messages-frame) > .chat-session-head {
+.workspace-main:has(> .chat-content .chat-messages-frame):not(:has(> .chat-content > .chat-stats-page)) > .chat-session-head {
   position: absolute;
   top: 0;
   left: 0;
@@ -10435,6 +10435,19 @@ pre.run-activity-terminal {
   transition: color var(--duration-fast) var(--ease-standard);
 }
 
+.turn-process-summary > .turn-head-name,
+.turn-process-summary > .turn-head-agent {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turn-process-summary > .turn-head-agent.same-agent {
+  display: none;
+}
+
 .turn-process-summary::-webkit-details-marker {
   display: none;
 }
@@ -11350,42 +11363,13 @@ pre.run-activity-terminal {
   line-height: var(--lh-label);
 }
 
-/* Header context-window monitor. The portal keeps this popover above the
-   window drag mask and chat stacking contexts; its data changes in place, so
-   the meter intentionally has no width animation. */
-.context-window-popover {
-  z-index: 95;
-  display: block;
-  width: min(720px, calc(100vw - 24px));
-  max-height: min(680px, calc(100vh - 32px));
-  padding: 16px;
-  overflow: auto;
-  border: 1px solid var(--separator);
-  border-radius: var(--rounded-md);
-  background: var(--glass-popover-bg);
-  backdrop-filter: var(--glass-popover-filter);
-  -webkit-backdrop-filter: var(--glass-popover-filter);
-  box-shadow: var(--glass-chip-shadow), var(--glass-edge);
-  color: var(--label-primary);
-  transform-origin: top right;
-}
-
-.context-window-popover:focus-visible {
-  outline: none;
-  box-shadow: var(--glass-chip-shadow), var(--glass-edge), 0 0 0 2px var(--card-bg), 0 0 0 4px var(--accent);
-}
-
-/* One report body, two hosts: the header popover and the statistics page. The
-   body owns the section rhythm so the numbers read the same in both. */
 .context-window-report {
   display: grid;
   gap: 14px;
   min-width: 0;
 }
 
-/* Conversation statistics — the conversation's second "type", opened from the
-   header gauge. It replaces the transcript and the composer; 返回对话 returns.
-   Never the dark 720px popover surface: this is a page. */
+/* Statistics replaces the transcript and composer inside the conversation workspace. */
 .chat-stats-page {
   flex: 1;
   min-height: 0;
@@ -11973,11 +11957,6 @@ pre.run-activity-terminal {
 }
 
 @media (max-width: 640px) {
-  .context-window-popover {
-    width: calc(100vw - 20px);
-    padding: 12px;
-  }
-
   .context-window-summary {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -24253,6 +24232,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   min-width: 0;
   min-height: 0;
   flex: 1;
+}
+
+.project-body[hidden] {
+  display: none;
 }
 
 .project-chat {

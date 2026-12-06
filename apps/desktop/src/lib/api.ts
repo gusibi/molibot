@@ -399,16 +399,33 @@ export async function createDesktopProjectSession(endpoint: string, id: string):
   return { session: payload.session, reused: payload.reused };
 }
 
+type ProjectSessionTranscript = { messages: DesktopProjectMessage[]; usage: DesktopSessionUsageSummary | null };
+
+type ProjectSessionSnapshot =
+  | { revision: string; unchanged: true }
+  | { revision: string; unchanged?: false; messages: DesktopProjectMessage[]; usage?: DesktopSessionUsageSummary };
+
 export async function loadDesktopProjectSession(
   endpoint: string,
   projectId: string,
   conversationId: string
-): Promise<{ messages: DesktopProjectMessage[]; usage: DesktopSessionUsageSummary | null }> {
-  const payload = await requestJson<{ ok: true; messages: DesktopProjectMessage[]; usage?: DesktopSessionUsageSummary }>(
+): Promise<ProjectSessionTranscript> {
+  const snapshot = await observeDesktopProjectSession(endpoint, projectId, conversationId);
+  if (snapshot.unchanged) throw new Error("Project transcript is missing.");
+  return { messages: snapshot.messages, usage: snapshot.usage ?? null };
+}
+
+export async function observeDesktopProjectSession(
+  endpoint: string,
+  projectId: string,
+  conversationId: string,
+  revision?: string
+): Promise<ProjectSessionSnapshot> {
+  const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
+  return requestJson(
     endpoint,
-    `/api/settings/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(conversationId)}`
+    `/api/settings/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(conversationId)}${query}`
   );
-  return { messages: payload.messages, usage: payload.usage ?? null };
 }
 
 export async function renameDesktopProjectSession(endpoint: string, projectId: string, conversationId: string, title: string): Promise<DesktopProjectSession> {

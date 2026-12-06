@@ -252,3 +252,37 @@ test("a thrown 429 retries in place but a 429 after streamed content does not re
   assert.equal(calls, 1);
   assert.deepEqual(deltas, ["Already delivered"]);
 });
+
+test("post-tool network recovery retries only the failed generation", async () => {
+  let calls = 0;
+  const disconnected = { role: "assistant", content: [], stopReason: "error", errorMessage: "read ECONNRESET" } as unknown as AssistantMessage;
+  const answer = { ...disconnected, stopReason: "stop", errorMessage: undefined } as AssistantMessage;
+  const stream = invokeStreamWithRetry({
+    retryNetworkBeforeOutput: true,
+    sleepFn: async () => false,
+    produceStream: () => ++calls === 1
+      ? createMockStream([{ type: "error", error: disconnected }], disconnected)
+      : createMockStream([], answer)
+  });
+  assert.equal((await stream.result()).stopReason, "stop");
+  assert.equal(calls, 2);
+});
+
+test("a failed post-tool retry reports failure and stops", async () => {
+  let calls = 0;
+  const progress: ModelRetryProgress[] = [];
+  const disconnected = { role: "assistant", content: [], stopReason: "error", errorMessage: "read ECONNRESET" } as unknown as AssistantMessage;
+  const stream = invokeStreamWithRetry({
+    retryNetworkBeforeOutput: true,
+    onRetryProgress: event => { progress.push(event); },
+    sleepFn: async () => false,
+    produceStream: () => {
+      calls++;
+      return createMockStream([{ type: "error", error: disconnected }], disconnected);
+    }
+  });
+  assert.equal((await stream.result()).stopReason, "error");
+  assert.equal(calls, 2);
+  assert.equal(progress.at(-1)?.phase, "failed");
+  assert.equal(progress.at(-1)?.attempt, 1);
+});

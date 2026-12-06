@@ -487,6 +487,8 @@ Pi 1.4 的 Chord `Context.telemetry` 由原型 getter 和内部上下文链提�
 
 模型请求失败、App 观察流断开与整轮任务失败由不同层负责。策略在入口准入时确定并随恢复记录保留；App 的单次模型请求重试不再叠加旧的整轮重试，子任务按原策略执行。此前重试守卫只验证 429 与备用模型切换，未覆盖 App 普通网络故障，也未验证重试记录的会话重载展示。流关闭但未收到完成事件时查询原任务，不能重发消息或宣称成功；提交尚未确认时保留输入并提示核对。恢复活动是运行事实，应从持久化元数据补入过程区，不能因为模型正文没有对应步骤而丢弃。守卫：`appModelRetry.test.ts`、真实 `runner.test.ts` App/旧策略用例、`piRunSession.test.ts` 父子请求归属、`conversationTurn.test.ts`、`conversationProjection.test.ts` 与 `tests/ui/app-retry.spec.ts`。
 
+项目会话用同一 Run 的运行状态和线程记录刷新过程区。外部渠道的活跃 Run 也须可见。工具结果按调用 ID 回填，缺少回执不能判为整轮失败。工具执行后的模型网络故障须保留原请求上下文，在模型输出前重试当前生成，避免重放已执行操作。守卫见 `conversationProjection.test.ts`、`runnerModelRetry.test.ts` 与 `tests/ui/project-run-observation.spec.ts`。
+
 审批等待仍属于非终态。断流恢复若只等任务退出后才拉取审批，会让服务端等审批、客户端等结束。恢复轮询应识别 `waiting_for_approval` 和 `waitingApproval`，拉取卡片后交给审批流程续跑，不排空后续消息队列；卡片尚不可读时继续查询。守卫：`conversationController.test.ts` 覆盖两种等待信号、延迟可见的卡片与队列保留，`tests/ui/app-retry.spec.ts` 验证断流后的卡片展示和决策操作。
 
 Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观察器终态需等已接收的更新处理完再交给执行等待者。异常结束应传播原错误，投影失败应解除订阅。守卫：`piConversationEvents.test.ts` 用可控回调覆盖排队更新、异常断开和显式停止。

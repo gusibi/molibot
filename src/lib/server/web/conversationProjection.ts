@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { snapshotAllRuntimeRuns } from "$lib/server/agent/core/runnerPool.js";
 import { getRoomStore } from "$lib/server/rooms/runtime.js";
 import { PlanService } from "$lib/server/agent/plans/service.js";
 import { DurableExecutionCoordinator } from "$lib/server/agent/durable/coordinator.js";
@@ -48,6 +50,19 @@ function projectionContext(input: { profileId: string; userId?: string; conversa
   };
 }
 
+function activeConversationRun(chatId: string, sessionId: string): string | undefined {
+  return snapshotAllRuntimeRuns().find(run => run.chatId === chatId && run.sessionId === sessionId)?.runId;
+}
+
+/** An unchanged transcript can be polled without parsing the entries or reloading usage. */
+export function projectConversationRevision(conversationId: string, updatedAt: string): string {
+  const { store, chatId } = projectionContext({ profileId: "default", conversationId });
+  const entriesRevision = store.getSessionEntriesRevision(chatId, conversationId);
+  return createHash("sha256")
+    .update(JSON.stringify([updatedAt, entriesRevision, activeConversationRun(chatId, conversationId)]))
+    .digest("base64url");
+}
+
 export function loadConversationProjection(input: {
   profileId: string;
   userId?: string;
@@ -64,6 +79,7 @@ export function loadConversationProjection(input: {
       tailBytesCap: PROJECTION_TAIL_BYTES_CAP
     }),
     metadata: runtime.sessions.listMessageMetadata(input.conversationId),
+    activeRunId: activeConversationRun(chatId, input.conversationId),
     runSummaries: store.listRunSummaries(chatId, 100).filter(summary => summary.sessionId === input.conversationId)
   });
   runtime.sessions.markMessagesContextBacked(input.conversationId, result.migratedMetadataIds);

@@ -16,7 +16,7 @@ import type {
   DesktopSessionUsageSummary,
   DesktopThinkingSelection
 } from "@molibot/desktop-contract";
-import { loadDesktopProjectSession, type DesktopActivityEntry } from "../api";
+import { loadDesktopProjectSession, observeDesktopProjectSession, type DesktopActivityEntry } from "../api";
 import {
   collectSessionFileTouches,
   EMPTY_SESSION_FILE_TOUCHES,
@@ -242,6 +242,19 @@ export class ProjectChatStore {
 
   async resumeActivePlan(planId: string): Promise<void> {
     await this.registry.active?.controller.resumePlan(planId);
+  }
+
+  async observeTranscript(
+    endpoint: string, projectId: string, sessionId: string, revision: string | undefined, signal: AbortSignal
+  ): Promise<string | undefined> {
+    const entry = this.registry.active;
+    if (!entry || entry.sessionId !== sessionId || entry.controller.sending || signal.aborted) return revision;
+    const hydration = entry.beginTranscriptHydration();
+    const snapshot = await observeDesktopProjectSession(endpoint, projectId, sessionId, revision);
+    if (signal.aborted || this.registry.active !== entry || this.deps?.endpoint() !== endpoint) return revision;
+    if (snapshot.unchanged) return snapshot.revision;
+    return hydration.commit(snapshot.messages as unknown as UiMessage[], snapshot.usage ?? null)
+      ? snapshot.revision : revision;
   }
 
   /** Re-fetches the active session transcript; used to recover after an

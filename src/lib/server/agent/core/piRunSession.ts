@@ -187,8 +187,7 @@ export class PiRunSession {
       const stream = (model: Model<any>, context: Parameters<NonNullable<AgentOptions["streamFn"]>>[1], streamOptions?: SimpleStreamOptions) => {
         const output = createAssistantMessageEventStream();
         void Promise.resolve().then(async () => {
-          const origin = this.binding?.retryPolicy === "app"
-            ? await this.runtime?.ownsProviderSession(streamOptions?.sessionId) ? "parent" : "child" : undefined;
+          const origin = await this.runtime?.ownsProviderSession(streamOptions?.sessionId) ? "parent" : "child";
           return this.streamFunction(model, context, {
             ...streamOptions, sessionId: this.sessionId, transport: this.transport,
             onPayload: this.onPayload, onResponse: this.onResponse

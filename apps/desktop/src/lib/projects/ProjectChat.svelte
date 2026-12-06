@@ -3,6 +3,7 @@
   import PenLine from "reicon-svelte/icons/PenLine";
   import X from "reicon-svelte/icons/X";
   import { onDestroy, tick } from "svelte";
+  import { ActivityScheduler, desktopStatusPolicy, documentActivityVisibility } from "../native/activityScheduler";
   import { invoke } from "@tauri-apps/api/core";
   import {
     DESKTOP_THINKING_LEVELS,
@@ -1082,7 +1083,31 @@
     pendingFiles = [...pendingFiles, file];
   }
 
+  let transcriptObserver: { endpoint: string; projectId: string; sessionId: string; dispose(): void } | undefined;
+  $: observeSelectedTranscript(view.endpoint, view.selectedProjectId, view.selectedSessionId);
+
+  function observeSelectedTranscript(endpoint: string, projectId: string, sessionId: string): void {
+    if (transcriptObserver?.endpoint === endpoint && transcriptObserver.projectId === projectId &&
+        transcriptObserver.sessionId === sessionId) return;
+    transcriptObserver?.dispose();
+    transcriptObserver = undefined;
+    if (!endpoint || !projectId || !sessionId || typeof document === "undefined") return;
+    const controller = new AbortController();
+    let revision: string | undefined;
+    const scheduler = new ActivityScheduler({ ...desktopStatusPolicy, maximumIntervalMs: 2_500 }, async () => {
+      if (projectsStore.messagesLoading) return;
+      try {
+        revision = await projectChatStore.observeTranscript(endpoint, projectId, sessionId, revision, controller.signal);
+      } catch {
+        // Keep the last observed transcript visible and retry after reconnection.
+      }
+    }, documentActivityVisibility);
+    transcriptObserver = { endpoint, projectId, sessionId, dispose: () => { controller.abort(); scheduler.dispose(); } };
+    scheduler.start();
+  }
+
   onDestroy(() => {
+    transcriptObserver?.dispose();
     if (typeof window !== "undefined") {
       window.removeEventListener(SETTINGS_CHANGED_EVENT, handleSettingsChanged);
     }

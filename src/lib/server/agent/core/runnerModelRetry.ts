@@ -18,6 +18,7 @@ export interface ModelRetryOptions {
   produceStream: (attemptIndex: number, signal: AbortSignal) => AssistantMessageEventStream;
   signal?: AbortSignal;
   maxRetries?: number;
+  retryNetworkBeforeOutput?: boolean;
   baseDelayMs?: number;
   maxDelayMs?: number;
   onRetryProgress?: (progress: ModelRetryProgress) => void | Promise<void>;
@@ -187,6 +188,14 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
   const maxRetries = options.maxRetries ?? 5;
   const parentSignal = options.signal;
   const sleepFn = options.sleepFn ?? defaultSleep;
+  const retryable = (error: string, attempt: number) => isRetryableRateLimitError(error) ||
+    (options.retryNetworkBeforeOutput && attempt === 1 &&
+      /econnreset|connection reset|socket hang up|socket disconnected|model stream timed out|fetch failed/i.test(error) &&
+      isRetryableModelError(error));
+
+  const reportFailed = async (attempt: number, error: string) => options.onRetryProgress?.({
+    phase: "failed", attempt: attempt - 1, maxRetries, delayMs: 0, remainingSeconds: 0, error
+  });
 
   void (async () => {
     let attempt = 0;
@@ -215,7 +224,7 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
       if (syncError) {
         parentSignal?.removeEventListener("abort", abortHandler);
         const errText = syncError instanceof Error ? syncError.message : String(syncError);
-        if (attempt <= maxRetries && isRetryableRateLimitError(errText)) {
+        if (attempt <= maxRetries && retryable(errText, attempt)) {
           hadRetries = true;
           const delayMs = extractRetryDelayMs(errText, attempt, options);
           const shouldContinue = await performRetryWait({
@@ -235,16 +244,7 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
             return;
           }
         }
-        if (hadRetries && attempt > maxRetries) {
-          await options.onRetryProgress?.({
-            phase: "failed",
-            attempt: maxRetries,
-            maxRetries,
-            delayMs: 0,
-            remainingSeconds: 0,
-            error: `exceeded retry limit, last status: ${errText}`
-          });
-        }
+        if (hadRetries) await reportFailed(attempt, errText);
         output.end(createErrorAssistantMessage(errText));
         return;
       }
@@ -262,7 +262,7 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
             return;
           }
 
-          if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_start" || event.type === "toolcall_delta") {
+          if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_start" || event.type === "toolcall_delta" || event.type === "toolcall_end") {
             hasDeliveredChunks = true;
           }
 
@@ -291,13 +291,15 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
       }
 
       parentSignal?.removeEventListener("abort", abortHandler);
+      hasDeliveredChunks ||= Boolean(terminal?.content?.length ||
+        (typeof streamError === "object" && streamError?.content?.length));
 
       if (!hasDeliveredChunks && streamError) {
         const errText = typeof streamError === "string"
           ? streamError
           : streamError?.errorMessage || streamError?.message || String(streamError);
 
-        if (attempt <= maxRetries && isRetryableRateLimitError(errText)) {
+        if (attempt <= maxRetries && retryable(errText, attempt)) {
           hadRetries = true;
           const delayMs = extractRetryDelayMs(errText, attempt, options);
           const shouldContinue = await performRetryWait({
@@ -318,16 +320,7 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
           }
         }
 
-        if (hadRetries && attempt > maxRetries) {
-          await options.onRetryProgress?.({
-            phase: "failed",
-            attempt: maxRetries,
-            maxRetries,
-            delayMs: 0,
-            remainingSeconds: 0,
-            error: `exceeded retry limit, last status: ${errText}`
-          });
-        }
+        if (hadRetries) await reportFailed(attempt, errText);
 
         if (terminal) {
           output.end(terminal);
@@ -337,7 +330,9 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
         return;
       }
 
-      if (hadRetries) {
+      if (hadRetries && streamError) {
+        await reportFailed(attempt, streamError.errorMessage ?? streamError.message ?? String(streamError));
+      } else if (hadRetries) {
         await options.onRetryProgress?.({
           phase: "recovered",
           attempt: attempt - 1,

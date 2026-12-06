@@ -8,12 +8,6 @@
   import SystemPromptPreview from "./SystemPromptPreview.svelte";
   import ContextWindowReport from "./ContextWindowReport.svelte";
 
-  /**
-   * The conversation's other "type": the header gauge switches the workspace
-   * from the transcript to this page, and 返回对话 switches it back. The report
-   * body is the same component the popover hosts, so the numbers read
-   * identically in both places.
-   */
   let {
     copy,
     locale,
@@ -21,6 +15,7 @@
     endpoint,
     profileId,
     sessionId,
+    projectId = "",
     external = false,
     promptQuery = "",
     usage,
@@ -41,6 +36,7 @@
     endpoint: string;
     profileId: string;
     sessionId: string;
+    projectId?: string;
     external?: boolean;
     promptQuery?: string;
     usage: ComposerContextUsage | null;
@@ -74,6 +70,7 @@
       {endpoint}
       {profileId}
       {sessionId}
+      {projectId}
       {external}
       {usage}
       {sessionUsage}
@@ -85,7 +82,7 @@
       {activities}
       {messages}
     />
-    {#if !external && profileId && sessionId}
+    {#if !external && !projectId && profileId && sessionId}
       <SystemPromptPreview {endpoint} {profileId} {sessionId} query={promptQuery} {locale} />
     {/if}
   </div>

@@ -271,6 +271,14 @@ export class MomRuntimeStore {
     return this.ensureSessionEntriesFile(chatId, id);
   }
 
+  /** Cheap transcript change detection for observers, without creating a session file. */
+  getSessionEntriesRevision(chatId: string, sessionId: string): string {
+    const id = this.sanitizeSessionId(sessionId);
+    const file = join(this.contextsDirPath(chatId, id), `${id}.jsonl`);
+    const entries = statSync(file, { throwIfNoEntry: false, bigint: true });
+    return entries ? `${entries.mtimeNs}:${entries.size}` : "";
+  }
+
   private getContextsDir(chatId: string, sessionId?: string): string {
     const dir = this.shared ? join(this.sessionWorkspace(chatId, sessionId), "contexts") : join(this.getChatDir(chatId), "contexts");
     ensureDir(dir);

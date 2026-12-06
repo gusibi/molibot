@@ -636,3 +636,29 @@ test("consecutive kanban-attempt assistant entries stay separated across rounds"
   assert.equal(assistants[1]?.content, "Round 2 reply");
   assert.deepEqual(assistants[1]?.traceRunIds, ["kanban-attempt-2"]);
 });
+
+test("projects external tool receipts and marks only the active run as running", () => {
+  const entries = [
+    { ...entry("old", "user", "earlier", 0), runId: "old-run" },
+    { ...assistantEntry("error", [], 1, { stopReason: "error", errorMessage: "disconnected" }), runId: "old-run" },
+    { ...entry("user", "user", "retry", 2), runId: "live-run" },
+    { ...assistantEntry("tools", [
+      { type: "toolCall", id: "one", name: "bash", arguments: {} },
+      { type: "toolCall", id: "two", name: "bash", arguments: {} },
+      { type: "toolCall", id: "three", name: "bash", arguments: {} }
+    ], 3, { stopReason: "toolUse" }), runId: "live-run" },
+    ...[["one", false], ["two", true]].map(([toolCallId, isError]) => {
+      const result = entry(String(toolCallId), "toolResult", [], 4);
+      return { ...result, runId: "live-run", message: { ...result.message, toolCallId, isError } as AgentMessage };
+    })
+  ];
+  const { messages } = projectConversationMessages({ conversationId: "session", entries, metadata: [], activeRunId: "live-run" });
+  assert.equal(messages[1].stopReason, "error");
+  assert.equal(messages[3].stopReason, "running");
+  assert.deepEqual(messages[3].steps?.map(step => step.kind === "activity" && step.activity.state), ["success", "error", "running"]);
+
+  const stopped = projectConversationMessages({ conversationId: "session", entries, metadata: [],
+    runSummaries: [{ runId: "live-run", stopReason: "stop", finalText: "Done" }] });
+  assert.equal(stopped.messages[3].stopReason, "stop");
+  assert.equal(stopped.messages[3].content, "Done");
+});

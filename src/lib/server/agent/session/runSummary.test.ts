@@ -101,3 +101,9 @@ test("formatInterruptedRunReport redacts internal plumbing tools, tool schemas, 
   assert.match(report, /请求内容过大/);
   assert.doesNotMatch(report, /toolSearch|modelsStream|<functions>|<html>|baseUrl=|endpoint=|Stop this task|cpa\.example\.com/i);
 });
+
+test("gateway connection timeout keeps its classification when the payload mentions overload", async () => {
+  const { appModelErrorSummary } = await import("$lib/shared/appModelError.js");
+  const summary = appModelErrorSummary('522 {"title":"Error 522: Connection timed out","detail":"The origin may be overloaded"}', true);
+  assert.match(summary, /模型网关连接上游服务/);
+});

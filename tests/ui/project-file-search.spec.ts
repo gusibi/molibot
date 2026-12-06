@@ -281,16 +281,29 @@ test('project chat header opens the context monitor for the selected project ses
   await group.getByRole('button', { name: `Context project ${key}`, exact: true }).click();
   await group.locator('.conversation-row').first().click();
 
-  const trigger = page.locator('.chat-session-head').getByRole('button', { name: 'Context window', exact: true });
+  const trigger = page.locator('.chat-session-head').getByRole('button', { name: 'Statistics', exact: true });
+  const composer = page.getByPlaceholder('Give Molibot a task in this project…');
+  await expect(composer).toBeVisible();
+  await composer.fill('Keep this draft');
+  await expect(composer).toHaveValue('Keep this draft');
   await expect(trigger).toBeVisible();
   const sessionRefresh = page.waitForResponse(response => response.url().includes(`/api/settings/projects/${project.id}/sessions/${sessionId}`)
     && response.request().method() === 'GET');
   await trigger.click();
   expect((await sessionRefresh).ok()).toBe(true);
-  const panel = page.locator('.context-window-popover');
-  await expect(panel.getByRole('heading', { level: 3, name: 'Context Window' })).toBeVisible();
-  await expect(panel).toContainText('Send a message — usage appears after the first reply');
+  const stats = page.locator('.chat-stats-page');
+  const heading = stats.getByRole('heading', { level: 2, name: 'Statistics' });
+  await expect(heading).toBeVisible();
+  expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(
+    await page.locator('.chat-session-head').evaluate(element => element.getBoundingClientRect().bottom)
+  );
+  await expect(stats.getByRole('heading', { level: 3, name: 'Context Window' })).toBeVisible();
+  await expect(stats).toContainText('Fixed context title');
+  await expect(stats).toContainText('Send a message — usage appears after the first reply');
+  await expect(composer).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath('project-context-window.png') });
-  await page.keyboard.press('Escape');
-  await expect(panel).toHaveCount(0);
+  await stats.getByRole('button', { name: 'Back to conversation', exact: true }).click();
+  await expect(stats).toHaveCount(0);
+  await expect(composer).toHaveValue('Keep this draft');
+  await expect(trigger).toBeFocused();
 });

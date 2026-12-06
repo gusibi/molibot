@@ -716,9 +716,12 @@ export class MomRunner implements RunnerLike {
         const appRetry = this.activeRetryPolicy === "app" && origin === "parent";
         const firstTokenTimeoutMs = settingsNow.modelFallback?.firstTokenTimeoutMs || (appRetry ? 60_000 : 0);
         const retryStream = appRetry ? invokeAppModelWithRetry : invokeStreamWithRetry;
+        const afterTools = transcript.messages
+          .slice(transcript.messages.findLastIndex(message => message.role === "user") + 1)
+          .some(message => message.role === "toolResult");
         return retryStream({
           signal: appRetry ? opts?.signal ?? this.agent.signal : this.agent.signal,
-          ...(appRetry ? {} : { maxRetries: 5 }),
+          ...(appRetry ? {} : { maxRetries: 5, retryNetworkBeforeOutput: origin === "parent" && afterTools }),
           produceStream: (attemptIndex, attemptSignal) => {
             const callOptions = {
               ...requestOptions,
@@ -824,14 +827,15 @@ export class MomRunner implements RunnerLike {
     return this.running;
   }
 
-  snapshotActiveRun(): { channel: string; botId: string; chatId: string; sessionId: string; agentId?: string } | null {
+  snapshotActiveRun(): { channel: string; botId: string; chatId: string; sessionId: string; agentId?: string; runId?: string } | null {
     if (!this.running) return null;
     return {
       channel: this.activeHookContext?.channel ?? this.channel,
       ...(this.runtimeIdentity?.agentId ? { agentId: this.runtimeIdentity.agentId } : {}),
       botId: this.activeHookContext?.botId ?? (this.store.getBotId()),
       chatId: this.chatId,
-      sessionId: this.sessionId
+      sessionId: this.sessionId,
+      runId: this.activeHookContext?.runId
     };
   }
 
@@ -3432,7 +3436,7 @@ export class MomRunner implements RunnerLike {
               const failure = toModelAttemptFailure(selection, decision.message, "request_error");
               modelFailures.push(failure);
               pendingModelErrorEvents.push({ selection, failure, candidateIndex });
-              momWarn("runner", "model_attempt_retryable_error", {
+              momWarn("runner", decision.kind === "retryable_error" ? "model_attempt_retryable_error" : "model_attempt_terminal_error", {
                 runId,
                 chatId: this.chatId,
                 provider: selectedModel.provider,

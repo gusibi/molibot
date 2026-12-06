@@ -174,7 +174,8 @@ function hydrateActivitySteps(
     const index = exact >= 0 ? exact : byTool;
     if (index < 0) return step;
     const [activity] = remaining.splice(index, 1);
-    return { ...step, activity };
+    return { ...step, activity: activity.state === "running" && step.activity.state !== "running"
+      ? { ...activity, state: step.activity.state } : activity };
   });
   // Transport recovery is not a model-authored step; retain its persisted activity independently of the native transcript.
   const recoverySteps: ConversationStep[] = remaining.filter(activity => activity.retry).map(activity => ({ id: activity.key, kind: "activity", activity }));
@@ -294,6 +295,13 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
     hasDeliverySemantics = false;
   };
 
+  const toolResults = new Map<string, "success" | "error">();
+  for (const entry of entries) {
+    if (entry.message.role === "toolResult" && entry.message.toolCallId) {
+      toolResults.set(entry.message.toolCallId, entry.message.isError ? "error" : "success");
+    }
+  }
+
   for (const entry of entries) {
     const role = entry.message.role;
     if (role === "user") {
@@ -327,7 +335,10 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
     // produced — the user lost the reply and got a bare "Request aborted".
     const content = displayAssistantText(contentText(entry.message.content).trim());
     const thinking = thinkingText(entry.message.content);
-    const steps = orderedAssistantSteps(entry.message, entry.id);
+    const steps = orderedAssistantSteps(entry.message, entry.id).map(step => {
+      const state = step.kind === "activity" ? toolResults.get(step.activity.key) : undefined;
+      return step.kind === "activity" && state ? { ...step, activity: { ...step.activity, state } } : step;
+    });
     const usage = messageUsage(entry.message);
     const isTerminalReply = status.stopReason === "stop" && Boolean(content);
     applyEntryText(entry, content);
@@ -403,6 +414,7 @@ export function projectConversationMessages(input: {
   entries: SessionMessageEntry[];
   metadata: UiMessageMetadata[];
   runSummaries?: Array<Record<string, unknown>>;
+  activeRunId?: string;
 }): ConversationProjection {
   const agentMessages = agentDisplayMessages(input.entries, input.conversationId);
   const inputTime = (entry: SessionMessageEntry): number => typeof entry.message.timestamp === "number"
@@ -528,13 +540,29 @@ export function projectConversationMessages(input: {
   for (const message of messages) {
     if (message.role !== "assistant") continue;
     const summary = message.traceRunIds?.map(id => summaries.get(id)).filter(Boolean).at(-1);
-    if (!summary) continue;
+    if (!summary) {
+      if (input.activeRunId && message.traceRunIds?.at(-1) === input.activeRunId &&
+          message.stopReason !== "waiting_for_approval") {
+        message.stopReason = "running";
+        message.errorMessage = undefined;
+      }
+      continue;
+    }
     if (typeof summary.stopReason === "string") message.stopReason = summary.stopReason;
     if (typeof summary.errorMessage === "string") message.errorMessage = summary.errorMessage;
     if (!message.content.trim() && typeof summary.finalText === "string" && summary.finalText.trim()) {
       message.content = summary.finalText;
       message.steps = [...(message.steps ?? []), { id: `${message.id}-result`, kind: "result", content: message.content }];
     }
+  }
+  const { activeRunId } = input;
+  const activeUser = activeRunId && messages.findLast(message =>
+    message.role === "user" && message.traceRunIds?.includes(activeRunId));
+  if (activeRunId && activeUser && !messages.some(message => message.role === "assistant" && message.traceRunIds?.includes(activeRunId))) {
+    messages.push({
+      id: `${activeRunId}:progress`, conversationId: input.conversationId, role: "assistant",
+      content: "", createdAt: activeUser.createdAt, stopReason: "running"
+    });
   }
   messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return { messages: projectTurnPlans(messages), migratedMetadataIds, resolvedSourceEntries, sourceEntryByMessageId };

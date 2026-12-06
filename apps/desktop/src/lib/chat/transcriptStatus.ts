@@ -7,7 +7,7 @@ export type TurnStatus = {
 };
 
 export function isStatusOnlyMessage(message: TranscriptMessage): boolean {
-  if (message.role !== "assistant") return false;
+  if (message.role !== "assistant" || message.stopReason === "running") return false;
   const error = message.errorMessage?.trim() ?? "";
   const summaries = error ? [appModelErrorSummary(error, true), appModelErrorSummary(error, false)] : [];
   const statusText = (text: string) => !text.trim() || text.trim() === error || summaries.includes(text.trim());

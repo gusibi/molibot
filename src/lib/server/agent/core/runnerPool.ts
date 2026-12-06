@@ -12,6 +12,7 @@ export interface RuntimeRunnerSnapshot {
   chatId: string;
   sessionId: string;
   agentId?: string;
+  runId?: string;
 }
 
 const runtimePools = new Set<RunnerPool>();

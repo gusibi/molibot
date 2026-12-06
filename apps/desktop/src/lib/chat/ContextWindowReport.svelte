@@ -47,9 +47,7 @@
     streamingText = "",
     streamingThinking = "",
     activities = [],
-    messages = [],
-    /** Hosts that keep the report mounted while hidden (a popover) turn polling off. */
-    polling = true
+    messages = []
   }: {
     copy: Translation;
     locale: Locale;
@@ -68,7 +66,6 @@
     streamingThinking?: string;
     activities?: DesktopConversationActivity[];
     messages?: ContextSourceMessage[];
-    polling?: boolean;
   } = $props();
 
   let filter = $state<ContextFilter>("all");
@@ -212,7 +209,7 @@
   }
 
   $effect(() => {
-    if (!polling || !endpoint || !profileId || !sessionId) return;
+    if (!endpoint || !profileId || !sessionId) return;
     const generation = ++pollGeneration;
     const interval = sending ? 1_000 : 3_000;
     let timer: number | undefined;

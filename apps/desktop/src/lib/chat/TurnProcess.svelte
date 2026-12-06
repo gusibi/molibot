@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { processPresentation } from "./processPresentation";
   import AngleDown from "reicon-svelte/icons/AngleDown";
   import type { Translation } from "../i18n";
@@ -11,6 +11,7 @@
   export let blocks: TranscriptProcessBlock[];
   export let copy: Translation;
   export let stateKey: string;
+  export let identity: Snippet | undefined = undefined;
   export let live = false;
   export let responding = false;
   export let failed = false;
@@ -36,17 +37,18 @@
   // The live turn keeps its running clock until the reply text starts.
   $: shownMs = live && !responding ? liveDuration : durationMs > 0 ? durationMs : summary.durationMs;
   $: durationLabel = formatTurnDuration(shownMs, locale);
-  $: isFailed = failed || (summary.interrupted && !live);
+  $: isFailed = failed;
   $: isThinkingPhase = live && !responding;
   $: displayBlocks = live
     ? blocks
     : blocks.map((block) => block.kind === "activities"
-      ? { ...block, activities: finalizeTranscriptActivities(block.activities) ?? [] }
+      ? { ...block, activities: finalizeTranscriptActivities(block.activities, failed ? "error" : "info") ?? [] }
       : block);
 </script>
 
 <details class="turn-process" bind:open={opened} data-state={live ? "live" : isFailed ? "error" : "complete"}>
   <summary class="turn-process-summary">
+    {@render identity?.()}
     {#if isThinkingPhase}
       <span class="timeline-wave-node" aria-hidden="true">
         <span class="timeline-wave-bar"></span>

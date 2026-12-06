@@ -221,7 +221,7 @@
   {@const hasRowTools = Boolean(messageActions && (canShowActions || canTrace || hasTechnicalDetails || Boolean(textContributions.length && messageActions.onRunContribution)))}
   {@const hasOverflow = hasTechnicalDetails || canTrace || Boolean(textContributions.length && messageActions?.onRunContribution)}
   {@const hasHeadIcon = Boolean(deskMomo && deskExpression) || Boolean(deskAuthor?.avatar) || !deskAuthor}
-  {@const showHead = turnSections.process.length > 0 || hasHeadIcon}
+  {@const showHead = turnSections.process.length > 0 || message.stopReason === "running" || hasHeadIcon}
   {@const statusOnly = isStatusOnlyMessage(message)}
   {#if !statusOnly}
   <article
@@ -350,13 +350,16 @@
                 {:else if turnSections.process.length}<CheckCircle size={14} aria-hidden="true" />{/if}
               {:else if message.authorAgentId}<BotAvatar botId={message.authorAgentId} name={message.authorName ?? assistantName} size={22} />{:else}<img class="assistant-avatar" src={appLogo.src} alt="" width="22" height="22" />{/if}
             </span>
-            {#if !deskAuthor}
-              <strong class="turn-head-name">{message.authorName ?? assistantName}</strong>
-              {#if agentName}<span class="turn-head-agent" class:same-agent={agentName === (message.authorName ?? assistantName)}>{agentName}</span>{/if}
-            {/if}
-            {#if turnSections.process.length}
+            {#snippet turnIdentity()}
+              {#if !deskAuthor}
+                <strong class="turn-head-name">{message.authorName ?? assistantName}</strong>
+                {#if agentName}<span class="turn-head-agent" class:same-agent={agentName === (message.authorName ?? assistantName)}>{agentName}</span>{/if}
+              {/if}
+            {/snippet}
+            {#if turnSections.process.length || message.stopReason === "running"}
               <TurnProcess
                 blocks={turnSections.process}
+                identity={turnIdentity}
                 live={message.stopReason === "running"}
                 durationMs={message.durationMs ?? 0}
                 locale={session.locale}
@@ -367,6 +370,8 @@
                 failed={assistantStatus === "error" || assistantStatus === "aborted"}
                 {endpoint}
               />
+            {:else}
+              {@render turnIdentity()}
             {/if}
           </div>
         {/if}

@@ -113,13 +113,18 @@
               <img class="assistant-avatar" src={appLogo.src} alt="" width="22" height="22" />
             {/if}
           </span>
-          {#if !deskAgent}
-            <strong class="turn-head-name">{assistantName}</strong>
-            {#if agentName}<span class="turn-head-agent" class:same-agent={agentName === assistantName}>{agentName}</span>{/if}
-          {/if}
+          {#snippet turnIdentity()}
+            {#if !deskAgent}
+              <strong class="turn-head-name">{assistantName}</strong>
+              {#if agentName}<span class="turn-head-agent" class:same-agent={agentName === assistantName}>{agentName}</span>{/if}
+            {/if}
+          {/snippet}
           {#if liveSections.process.length}
-            <TurnProcess blocks={liveSections.process} {copy} stateKey="live-process" live locale={session.locale} responding={hasResultText} onOpenPath={onOpenActivityPath} {endpoint} />
-          {:else if !hasResultText}
+            <TurnProcess blocks={liveSections.process} identity={turnIdentity} {copy} stateKey="live-process" live locale={session.locale} responding={hasResultText} onOpenPath={onOpenActivityPath} {endpoint} />
+          {:else}
+            {@render turnIdentity()}
+          {/if}
+          {#if !liveSections.process.length && !hasResultText}
             <span class="turn-head-thinking" role="status">
               <span class="timeline-wave-node" aria-hidden="true">
                 <span class="timeline-wave-bar"></span>
