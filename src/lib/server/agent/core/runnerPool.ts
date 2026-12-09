@@ -1,4 +1,5 @@
 import { MomRunner } from "./runner.js";
+import { getTurnOrchestrator } from "./turnOrchestrator.js";
 import { type RuntimeSettings } from "$lib/server/settings/index.js";
 import type { MemoryGateway } from "$lib/server/memory/gateway.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
@@ -57,6 +58,7 @@ export class RunnerPool implements ChannelRunnerPoolLike {
     private readonly memory: MemoryGateway,
     private readonly hookManager: HookManager,
     private readonly runtimeIdentity?: ({ agentId: string; roomId: string; executionId: string } | { agentId: string; roomId?: undefined; executionId?: undefined }),
+    private readonly turnOrchestratorFactory = getTurnOrchestrator,
   ) {
     this.map = [...runtimePools].find(pool => pool.channel === channel && pool.store.getWorkspaceDir() === store.getWorkspaceDir() && pool.store.getBotId() === store.getBotId())?.map ?? new Map();
     runtimePools.add(this);
@@ -83,7 +85,7 @@ export class RunnerPool implements ChannelRunnerPoolLike {
       this.modelErrorTracker,
       this.memory,
       this.hookManager,
-      undefined, this.runtimeIdentity ?? (agentId ? { agentId } : undefined),
+      this.turnOrchestratorFactory, this.runtimeIdentity ?? (agentId ? { agentId } : undefined),
     );
     this.map.set(key, runner);
     return runner;
@@ -126,7 +128,10 @@ export class RunnerPool implements ChannelRunnerPoolLike {
     ));
     if (!live) return false;
     const aborted = this.abort(input.chatId, input.sessionId);
-    if (aborted) this.reset(input.chatId, input.sessionId);
+    if (aborted) {
+      this.turnOrchestratorFactory().abortRunningTurnsForSession(input.sessionId, "Stopped manually from Trace controls.");
+      this.reset(input.chatId, input.sessionId);
+    }
     return aborted;
   }
 

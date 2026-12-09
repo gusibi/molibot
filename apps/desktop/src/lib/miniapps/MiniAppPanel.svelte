@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { parseMiniAppBridgeMessage, type MiniAppComposerInsertMode } from "@molibot/shared/miniappBridge";
+  import { parseMiniAppBridgeMessage, type MiniAppComposerInsertMode, type MiniAppMessageLocator } from "@molibot/shared/miniappBridge";
   import {
     MINIAPP_HOST_CAPABILITY_PROTOCOL,
     miniAppHostCapabilityResult,
@@ -50,7 +50,7 @@
     deepLinkPath?: string;
     onComposerInsert: (text: string, mode: MiniAppComposerInsertMode) => void;
     onComposerAttach: (path: string, name: string) => void;
-    onOpenSession: (sessionId: string) => void;
+    onOpenSession: (sessionId: string, target?: MiniAppMessageLocator) => void;
   } = $props();
 
   let frame = $state<HTMLIFrameElement | null>(null);
@@ -164,6 +164,9 @@
         return;
       case "chat.openSession":
         onOpenSession(parsed.value.sessionId);
+        return;
+      case "chat.openMessage":
+        onOpenSession(parsed.value.target.sessionId, parsed.value.target);
         return;
       default: {
         // Labelled rather than silent: an action the parser accepted but the

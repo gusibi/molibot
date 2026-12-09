@@ -15,6 +15,7 @@ export interface SttTarget {
 export interface TranscriptionResult {
   text: string | null;
   errorMessage: string | null;
+  failureCode?: "provider_auth" | "provider_endpoint" | "provider_response" | "rate_limited" | "provider_timeout" | "provider_failed";
 }
 
 interface SttOptions {
@@ -28,6 +29,8 @@ interface SttOptions {
   signal?: AbortSignal;
   language?: string;
   metadata?: Record<string, unknown>;
+  allowEmptyText?: boolean;
+  requireExplicitRoute?: boolean;
 }
 
 const STT_DIAGNOSTIC_RESPONSE_HEADERS = new Set([
@@ -94,12 +97,13 @@ function parseModelKey(key: string): { mode: "pi" | "custom"; provider: string; 
   return { mode, provider: provider.trim(), model };
 }
 
-export function resolveSttTarget(settings: RuntimeSettings): SttTarget | null {
+export function resolveSttTarget(settings: RuntimeSettings, requireExplicitRoute = false): SttTarget | null {
   const routed = parseModelKey(settings.modelRouting.sttModelKey);
   if (routed?.mode === "custom") {
     const provider = settings.customProviders.find((p) => p.id === routed.provider && p.enabled !== false);
     const configuredModel = provider?.models.find((m) => m.id === routed.model);
-    if (provider?.baseUrl && provider.apiKey && routed.model) {
+    if (provider?.baseUrl && provider.apiKey && routed.model &&
+        (!requireExplicitRoute || (configuredModel?.enabled !== false && configuredModel?.tags?.includes("stt")))) {
       return {
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
@@ -112,10 +116,12 @@ export function resolveSttTarget(settings: RuntimeSettings): SttTarget | null {
     }
   }
 
+  if (requireExplicitRoute) return null;
+
   for (const provider of settings.customProviders) {
     if (provider.enabled === false) continue;
     if (!provider.baseUrl?.trim() || !provider.apiKey?.trim()) continue;
-    const sttModel = provider.models.find((m) => m.id?.trim() && Array.isArray(m.tags) && m.tags.includes("stt"));
+    const sttModel = provider.models.find((m) => m.id?.trim() && m.enabled !== false && Array.isArray(m.tags) && m.tags.includes("stt"));
     if (!sttModel) continue;
     return {
       baseUrl: provider.baseUrl,
@@ -150,9 +156,11 @@ export async function transcribeAudioViaConfiguredProvider({
   retryDelayMs = 0,
   signal,
   language,
-  metadata
+  metadata,
+  allowEmptyText = false,
+  requireExplicitRoute = false
 }: SttOptions): Promise<TranscriptionResult> {
-  const target = resolveSttTarget(settings);
+  const target = resolveSttTarget(settings, requireExplicitRoute);
   if (!target) {
     return {
       text: null,
@@ -233,12 +241,19 @@ export async function transcribeAudioViaConfiguredProvider({
           await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
           continue;
         }
-        return { text: null, errorMessage: lastErrorMessage };
+        const failureCode = resp.status === 401 || resp.status === 403 ? "provider_auth"
+          : resp.status === 404 || resp.status === 405 ? "provider_endpoint"
+          : resp.status === 429 ? "rate_limited"
+          : "provider_failed";
+        return { text: null, errorMessage: lastErrorMessage, failureCode };
       }
 
-      const payload = (await resp.json()) as { text?: unknown };
-      const text = String(payload.text ?? "").trim();
-      if (!text) {
+      const payload = await resp.json().catch((error: unknown) => {
+        if (signal?.aborted) throw error;
+        return null;
+      }) as { text?: unknown } | null;
+      const text = typeof payload?.text === "string" ? payload.text.trim() : "";
+      if (!text && !(allowEmptyText && typeof payload?.text === "string")) {
         lastErrorMessage = "语音转写接口返回成功，但没有返回文本内容。请检查模型兼容性。";
         if (attempt < maxAttempts) {
           momWarn(channel, "voice_transcription_empty_retry", {
@@ -248,7 +263,7 @@ export async function transcribeAudioViaConfiguredProvider({
           await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
           continue;
         }
-        return { text: null, errorMessage: lastErrorMessage };
+        return { text: null, errorMessage: lastErrorMessage, failureCode: "provider_response" };
       }
 
       momLog(channel, "voice_transcription_success", {
@@ -283,7 +298,10 @@ export async function transcribeAudioViaConfiguredProvider({
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
         continue;
       }
-      return { text: null, errorMessage: lastErrorMessage };
+      return {
+        text: null, errorMessage: lastErrorMessage,
+        failureCode: signal?.aborted && signal.reason?.name === "TimeoutError" ? "provider_timeout" : "provider_failed"
+      };
     }
   }
 

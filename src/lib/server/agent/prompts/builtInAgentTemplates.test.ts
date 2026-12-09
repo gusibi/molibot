@@ -190,7 +190,7 @@ test("real template directory exposes the curated templates from YAML metadata",
   try {
     const templates = listBuiltInAgentTemplates({ agentsRoot });
     const ids = templates.map((template) => template.id);
-    for (const id of ["product-manager", "business-strategist", "value-investment-researcher", "workplace-english-coach"]) {
+    for (const id of ["product-manager", "business-strategist", "value-investment-researcher", "workplace-english-coach", "treehole-poster"]) {
       assert.ok(ids.includes(id), `missing ${id}`);
     }
     const coach = templates.find((template) => template.id === "workplace-english-coach");
@@ -198,12 +198,15 @@ test("real template directory exposes the curated templates from YAML metadata",
     assert.equal(coach?.category, "学习与沟通");
     const coachDir = path.join(resolveBuiltInAgentTemplatesRoot(), "workplace-english-coach");
     const agents = readFileSync(path.join(coachDir, "AGENTS.md"), "utf8");
-    assert.match(agents, /自然语言自动识别/);
+    assert.match(agents, /意图路由/);
     assert.match(agents, /会议前准备/);
     assert.match(agents, /会议后复盘/);
-    assert.match(agents, /\/polish/);
     assert.match(agents, /Mastered/);
-    assert.ok(templates.length >= 14);
+    // Slash commands are owned by <skills-protocol>; a role template that
+    // redeclares them forces the model to choose between two meanings for the
+    // same input. Natural-language triggers must carry the behavior instead.
+    assert.doesNotMatch(agents, /`\/[a-z]/);
+    assert.ok(templates.length >= 16);
   } finally {
     rmSync(agentsRoot, { recursive: true, force: true });
   }

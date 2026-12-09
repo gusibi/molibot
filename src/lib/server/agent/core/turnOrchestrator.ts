@@ -251,6 +251,12 @@ export class TurnOrchestrator {
       );
     `);
     ensureRunsHeartbeatColumn(db);
+    try {
+      db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_active_session ON runs(session_id) WHERE status = 'running'");
+    } catch {
+      // Existing databases with legacy duplicate 'running' rows still rely on the
+      // transactional check in prepareTurn until those rows settle.
+    }
     this.db = db;
     return db;
   }
@@ -311,15 +317,21 @@ export class TurnOrchestrator {
 
     const db = this.getDb();
 
-    // Check session locking. A turn holds the lock while its heartbeat is
-    // fresh; a stale heartbeat means the owning process died and the lock is
-    // auto-released regardless of how recently the turn started.
-    const active = db.prepare("SELECT id, started_at, last_heartbeat FROM runs WHERE session_id = ? AND status = 'running'").get(input.sessionId) as { id: string; started_at: string; last_heartbeat: string | null } | undefined;
-    if (active) {
-      const liveness = resolveTurnLiveness({ startedAt: active.started_at, lastHeartbeat: active.last_heartbeat });
-      if (Number.isFinite(liveness.aliveAtMs) && liveness.aliveAtMs > startedAt - liveness.timeoutMs) {
-        throw new Error(ACTIVE_TURN_CONFLICT_ERROR_MESSAGE);
-      } else {
+    // Check session locking atomically inside an IMMEDIATE transaction so
+    // concurrent callers on the same session cannot both pass the SELECT check.
+    // A turn holds the lock while its heartbeat is fresh; a stale heartbeat
+    // means the owning process died and the lock is auto-released regardless
+    // of how recently the turn started.
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const activeRows = db.prepare(
+        "SELECT id, started_at, last_heartbeat FROM runs WHERE session_id = ? AND status = 'running'"
+      ).all(input.sessionId) as Array<{ id: string; started_at: string; last_heartbeat: string | null }>;
+      for (const active of activeRows) {
+        const liveness = resolveTurnLiveness({ startedAt: active.started_at, lastHeartbeat: active.last_heartbeat });
+        if (Number.isFinite(liveness.aliveAtMs) && liveness.aliveAtMs > startedAt - liveness.timeoutMs) {
+          throw new Error(ACTIVE_TURN_CONFLICT_ERROR_MESSAGE);
+        }
         // Expire and auto-release the dead lock
         db.prepare("UPDATE runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?").run(
           `Turn lock heartbeat expired (no heartbeat for ${liveness.timeoutMs}ms) and was auto-released.`,
@@ -327,40 +339,45 @@ export class TurnOrchestrator {
           active.id
         );
       }
-    }
 
-    // Approval continuation intentionally reuses its original run id. Move
-    // the suspended row back under the normal heartbeat/commit lifecycle.
-    const resumed = db.prepare(`
-      UPDATE runs
-      SET status = 'running', last_heartbeat = ?, finished_at = NULL, error = NULL
-      WHERE id = ? AND session_id = ? AND status = 'waiting_for_approval'
-    `).run(new Date(startedAt).toISOString(), runId, input.sessionId);
-    if (Number(resumed.changes ?? 0) > 0) {
-      return {
+      // Approval continuation intentionally reuses its original run id. Move
+      // the suspended row back under the normal heartbeat/commit lifecycle.
+      const resumed = db.prepare(`
+        UPDATE runs
+        SET status = 'running', last_heartbeat = ?, finished_at = NULL, error = NULL
+        WHERE id = ? AND session_id = ? AND status = 'waiting_for_approval'
+      `).run(new Date(startedAt).toISOString(), runId, input.sessionId);
+      if (Number(resumed.changes ?? 0) > 0) {
+        db.exec("COMMIT");
+        return {
+          runId,
+          sessionId: input.sessionId,
+          workspaceId,
+          startedAt
+        };
+      }
+
+      // Security/Auth Boundary: Channel runtimes are responsible for authenticating and
+      // authorizing external users/actors before invoking the shared turn orchestrator pipeline.
+      // The TurnOrchestrator trusts the incoming message and persists the normalized userId
+      // as actor_id purely for audit, session records, and workspace mapping.
+      db.prepare(`
+        INSERT OR IGNORE INTO runs (id, session_id, workspace_id, actor_id, channel_id, status, started_at, last_heartbeat)
+        VALUES (?, ?, ?, ?, ?, 'running', ?, ?)
+      `).run(
         runId,
-        sessionId: input.sessionId,
+        input.sessionId,
         workspaceId,
-        startedAt
-      };
+        input.message.userId ?? "agent-1",
+        input.message.chatType ?? "web",
+        new Date(startedAt).toISOString(),
+        new Date(startedAt).toISOString()
+      );
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* Already rolled back. */ }
+      throw error;
     }
-
-    // Security/Auth Boundary: Channel runtimes are responsible for authenticating and
-    // authorizing external users/actors before invoking the shared turn orchestrator pipeline.
-    // The TurnOrchestrator trusts the incoming message and persists the normalized userId
-    // as actor_id purely for audit, session records, and workspace mapping.
-    db.prepare(`
-      INSERT OR IGNORE INTO runs (id, session_id, workspace_id, actor_id, channel_id, status, started_at, last_heartbeat)
-      VALUES (?, ?, ?, ?, ?, 'running', ?, ?)
-    `).run(
-      runId,
-      input.sessionId,
-      workspaceId,
-      input.message.userId ?? "agent-1",
-      input.message.chatType ?? "web",
-      new Date(startedAt).toISOString(),
-      new Date(startedAt).toISOString()
-    );
 
     return {
       runId,
@@ -613,14 +630,17 @@ export class TurnOrchestrator {
   }
 
   commitTurn(chatId: string, runSummary: RunSummary, store: MomRuntimeStore): void {
-    store.appendRunSummary(chatId, runSummary as unknown as Record<string, unknown>);
     const runStatus = runSummary.stopReason === "stop"
       ? "completed"
       : ((runSummary.stopReason as string) === "aborted"
         ? "aborted"
         : (runSummary.stopReason === "waiting_for_approval" ? "waiting_for_approval" : "failed"));
-    this.updateRunStatus(runSummary.runId, runStatus, runSummary.errorMessage);
-    this.approvalBroker?.revokeTurnGrants(runSummary.runId);
+    try {
+      store.appendRunSummary(chatId, runSummary as unknown as Record<string, unknown>);
+    } finally {
+      this.updateRunStatus(runSummary.runId, runStatus, runSummary.errorMessage);
+      this.approvalBroker?.revokeTurnGrants(runSummary.runId);
+    }
   }
 }
 

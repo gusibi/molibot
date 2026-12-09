@@ -769,6 +769,45 @@ test('refreshing mid-generation resumes the run without losing or duplicating th
   expect(instance.model.matched(script.name)).toHaveLength(1);
 });
 
+test('a runner discovered on send restores the composer and queues the message @recovery @chat @queue', async ({ page, instance }) => {
+  test.info().annotations.push({ type: 'expected-page-error', description: 'due to access control checks' });
+  test.info().annotations.push({ type: 'expected-page-error', description: 'Unhandled Promise Rejection: TypeError: Load failed' });
+  await openChat(page);
+  const holding = uniqueToken();
+  const held = replyTo(instance.model, `busy ${holding}`, { type: 'hold', text: `WAITING:${holding}`, key: holding, tail: `\n\nREPLY:${holding}`, delayMs: 100 });
+  await sendText(page, `busy ${holding}`);
+  await expect.poll(() => instance.model.matched(held.name).length).toBe(1);
+
+  // Model the gap before the reconnect poll sees a run that started server-side.
+  let hideRunning = true;
+  await page.route('**/api/desktop/session-runs', route =>
+    hideRunning ? route.fulfill({ json: { ok: true, runs: [] } }) : route.continue());
+  await page.route('**/api/stream', async route => {
+    if (!hideRunning) return route.continue();
+    const response = await route.fetch();
+    hideRunning = false;
+    await route.fulfill({ response });
+  });
+  await page.reload();
+  const followUp = uniqueToken();
+  const message = `busy follow-up ${followUp}`;
+  const script = replyTo(instance.model, message, { type: 'text', text: `REPLY:${followUp}` });
+  const busy = page.waitForResponse(response => response.url().endsWith('/api/stream') && response.status() === 409);
+  try {
+    await sendText(page, message);
+    expect(await (await busy).json()).toMatchObject({ code: 'SESSION_BUSY' });
+    await expect(stopButton(page)).toBeVisible();
+    await expect(page.locator('.queued-message-row')).toContainText(message);
+    await expect(page.locator('.composer-error')).toHaveCount(0);
+    expect(instance.model.matched(script.name)).toHaveLength(0);
+  } finally {
+    hideRunning = false;
+    instance.model.release(holding);
+  }
+  await expectReply(page, `REPLY:${followUp}`);
+  expect(instance.model.matched(script.name)).toHaveLength(1);
+});
+
 test('a stalled stream surfaces the idle timeout and permits another turn @chat @failure', async ({ page, instance }) => {
   test.setTimeout(120_000);
   // Fake page timers so the fixed 90s transport watchdog can be reached without

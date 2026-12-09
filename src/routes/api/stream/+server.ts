@@ -219,7 +219,7 @@ export const POST: RequestHandler = async ({ request }) => {
   const runner = pool.get(runnerChatId, conversation.id);
   if (runner.isRunning()) {
     return new Response(
-      JSON.stringify({ ok: false, error: "Already working. Please wait for current response to finish." }),
+      JSON.stringify({ ok: false, code: "SESSION_BUSY", error: "Already working. Please wait for current response to finish." }),
       {
         status: 409,
         headers: { "Content-Type": "application/json" }

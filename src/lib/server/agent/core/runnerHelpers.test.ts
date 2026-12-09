@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import {
+  buildPromptRefreshKey,
   injectExplicitSkillInvocationContext,
   isContextOverflowError,
   isContextOverflowResponse,
@@ -224,4 +225,33 @@ test("Anthropic preserves native system and deferred-tool transcript updates", (
   assert.equal(mapped, context);
   assert.equal(getCurrentSystemPrompt(mapped.messages), "Base instructions\n\nLater instructions");
   assert.deepEqual(getCurrentTools(mapped.messages).map((item) => item.name), ["read", "search"]);
+});
+
+test("buildPromptRefreshKey is canonical and sensitive to discoverable skills and Mini Apps", () => {
+  const emptyDefault = buildPromptRefreshKey(defaultRuntimeSettings, "web", "/tmp/molibot-bot");
+  const emptyExplicit = buildPromptRefreshKey(defaultRuntimeSettings, "web", "/tmp/molibot-bot", {
+    discoverableSkillNames: [],
+    miniApps: []
+  });
+  assert.equal(emptyDefault, emptyExplicit);
+
+  const skillsA = buildPromptRefreshKey(defaultRuntimeSettings, "web", "/tmp/molibot-bot", {
+    discoverableSkillNames: ["beta", "alpha"]
+  });
+  const skillsB = buildPromptRefreshKey(defaultRuntimeSettings, "web", "/tmp/molibot-bot", {
+    discoverableSkillNames: ["alpha", "beta"]
+  });
+  assert.notEqual(skillsA, emptyDefault);
+  assert.equal(skillsA, skillsB);
+
+  const appV1 = buildPromptRefreshKey(defaultRuntimeSettings, "web", "/tmp/molibot-bot", {
+    discoverableSkillNames: ["alpha", "beta"],
+    miniApps: [{ id: "todo", name: "Todo", description: "List", toolNames: ["add"] }]
+  });
+  const appV2 = buildPromptRefreshKey(defaultRuntimeSettings, "web", "/tmp/molibot-bot", {
+    discoverableSkillNames: ["alpha", "beta"],
+    miniApps: [{ id: "todo", name: "Todo", description: "List", toolNames: ["add", "done"] }]
+  });
+  assert.notEqual(appV1, skillsA);
+  assert.notEqual(appV2, appV1);
 });

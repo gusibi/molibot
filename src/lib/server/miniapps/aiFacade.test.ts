@@ -380,6 +380,40 @@ test("transcription validates declaration, containment, language, abort, and aud
   await assert.rejects(() => undeclared.transcribe({ path: "segment.wav" }), (cause: unknown) => cause instanceof MiniAppAiError && cause.code === "capability_not_declared");
 });
 
+test("speech status and requests share the selected route and distinguish silence from provider errors", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "molibot-ai-speech-route-"));
+  writeFileSync(join(dataDir, "segment.wav"), wavSecond());
+  const settings = structuredClone(defaultRuntimeSettings);
+  settings.customProviders = [{
+    id: "speech", name: "Speech", enabled: true, protocol: "openai-compatible",
+    baseUrl: "http://127.0.0.1:12345", apiKey: "test-only", path: "/audio/transcriptions", defaultModel: "fixture",
+    models: [{ id: "fixture", enabled: true, tags: ["stt"], supportedRoles: ["user"] }]
+  }];
+  settings.plugins.miniApps.ai.transcriptionModelKey = "custom|missing|fixture";
+  const facade = createMiniAppAiFacade({ appId: "meeting-notes", dataDir, capabilities: ["transcription"], getSettings: () => settings });
+
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let upstream = { status: 200, payload: { text: "" } as unknown };
+  globalThis.fetch = async () => {
+    calls++;
+    return Response.json(upstream.payload, { status: upstream.status });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  assert.deepEqual(await facade.transcriptionStatus?.(), { configured: false });
+  await assert.rejects(facade.transcribe({ path: "segment.wav" }), { code: "capability_unavailable" });
+  assert.equal(calls, 0);
+
+  settings.plugins.miniApps.ai.transcriptionModelKey = "custom|speech|fixture";
+  assert.deepEqual(await facade.transcriptionStatus?.(), { configured: true, model: "fixture" });
+  assert.deepEqual(await facade.transcribe({ path: "segment.wav" }), { text: "", durationSeconds: 1 });
+  upstream = { status: 200, payload: { unexpected: true } };
+  await assert.rejects(facade.transcribe({ path: "segment.wav" }), { code: "provider_response" });
+  upstream = { status: 403, payload: { error: "Fixture denied" } };
+  await assert.rejects(facade.transcribe({ path: "segment.wav" }), { code: "provider_auth" });
+});
+
 test("usage records carry the miniapp pseudo-agent on success and failure", async () => {
   const recorded: Array<Record<string, unknown>> = [];
   const usageTracker = { record: (input: Record<string, unknown>) => recorded.push(input) } as never;

@@ -1,4 +1,5 @@
 import type { DesktopMiniAppItem, DesktopMiniAppResourceLocator, DesktopMiniAppResultCard } from "@molibot/desktop-contract";
+import type { MiniAppMessageLocator } from "@molibot/shared/miniappBridge";
 import type { TranscriptContributionAction } from "../chat/transcript";
 import type { TranscriptMessage } from "../chat/transcript";
 import { invokeDesktopMiniAppAction } from "../api";
@@ -26,7 +27,7 @@ export async function invokeTranscriptMessageAction(
   endpoint: string,
   action: TranscriptContributionAction,
   message: TranscriptMessage,
-  options: { selection?: string; sessionTitle?: string; resource?: DesktopMiniAppResourceLocator } = {}
+  options: { selection?: string; sessionTitle?: string; sourceMessage?: MiniAppMessageLocator; resource?: DesktopMiniAppResourceLocator } = {}
 ): Promise<{ text: string; card: DesktopMiniAppResultCard | null }> {
   const result = await invokeDesktopMiniAppAction(endpoint, {
     appId: action.appId,
@@ -35,7 +36,12 @@ export async function invokeTranscriptMessageAction(
       text: message.content,
       ...(options.selection ? { selection: options.selection } : {}),
       role: message.role === "user" ? "user" : "assistant",
-      ...(options.sessionTitle ? { source: { sessionTitle: options.sessionTitle } } : {})
+      ...((options.sessionTitle || options.sourceMessage) ? {
+        source: {
+          ...(options.sessionTitle ? { sessionTitle: options.sessionTitle } : {}),
+          ...(options.sourceMessage ? { message: options.sourceMessage } : {})
+        }
+      } : {})
     },
     ...(options.resource ? { resources: [options.resource] } : {})
   });

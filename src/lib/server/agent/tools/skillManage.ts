@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { SkillScope } from "$lib/server/agent/skills/skills.js";
+import { invalidateSkillsPromptCache } from "$lib/server/agent/prompts/prompt.js";
 import { formatYamlList, formatYamlScalar } from "$lib/server/agent/skills/skillFrontmatter.js";
 import {
   mergeSkillDraftMarkdown,
@@ -172,6 +173,7 @@ export function createSkillManageTool(options: {
           content,
           overwrite: params.overwrite === true
         });
+        invalidateSkillsPromptCache();
         return {
           content: [{ type: "text", text: `Created skill: ${saved.filePath}` }],
           details: { filePath: saved.filePath }
@@ -190,6 +192,7 @@ export function createSkillManageTool(options: {
           archiveDraft: params.archiveDraft !== false,
           name: typeof params.name === "string" ? params.name : undefined
         });
+        invalidateSkillsPromptCache();
         return {
           content: [{ type: "text", text: `Promoted draft to skill: ${saved.filePath}` }],
           details: { filePath: saved.filePath }
@@ -203,6 +206,7 @@ export function createSkillManageTool(options: {
           throw new Error("filePath and content are required for update");
         }
         const saved = updateLiveSkill({ filePath, content });
+        invalidateSkillsPromptCache();
         return {
           content: [{ type: "text", text: `Updated skill: ${saved.filePath}` }],
           details: { filePath: saved.filePath }

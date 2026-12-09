@@ -13,6 +13,7 @@
   import Radio from "reicon-svelte/icons/Radio";
   import Check from "reicon-svelte/icons/Check";
   import ShieldCheck from "reicon-svelte/icons/ShieldCheck";
+  import Tuning from "reicon-svelte/icons/Tuning";
   import XCircle from "reicon-svelte/icons/XCircle";
   import Gear2 from "reicon-svelte/icons/Gear2";
   import { invoke } from "@tauri-apps/api/core";
@@ -37,8 +38,13 @@
   import ObservabilityHubSection from "./lib/settings/ObservabilityHubSection.svelte";
   import SystemHubSection from "./lib/settings/SystemHubSection.svelte";
   import {
+    DEVELOPER_SETTINGS_SECTIONS,
+    SETTINGS_MODE_STORAGE_KEY,
     SETTINGS_SEARCH_KEYWORDS,
+    isSettingsSectionVisible,
+    normalizeSettingsMode,
     resolveSettingsTarget,
+    type SettingsComplexityMode,
     type SettingsGroupId,
     type SettingsSection,
     type SettingsTabMap
@@ -602,6 +608,19 @@
   ];
 
   let settingsFilter = "";
+  let settingsMode: SettingsComplexityMode = normalizeSettingsMode(localStorage.getItem(SETTINGS_MODE_STORAGE_KEY));
+
+  function setSettingsMode(next: SettingsComplexityMode): void {
+    settingsMode = next;
+    try {
+      localStorage.setItem(SETTINGS_MODE_STORAGE_KEY, next);
+    } catch {}
+  }
+
+  function toggleSettingsMode(): void {
+    setSettingsMode(settingsMode === "developer" ? "basic" : "developer");
+  }
+
   $: localizedSettingsNav = SETTINGS_NAV.map((item) => ({
     ...item,
     label: sectionLabel(item.id, text),
@@ -610,6 +629,7 @@
   }));
   $: filteredSettingsNav = localizedSettingsNav.filter((item) => {
     const query = settingsFilter.trim().toLocaleLowerCase(locale);
+    if (!isSettingsSectionVisible(item.id, { mode: settingsMode, query, activeSection })) return false;
     return !query || `${item.label} ${item.id} ${item.keywords}`.toLocaleLowerCase(locale).includes(query);
   });
   $: localizedSettingsGroups = SETTINGS_GROUPS.map((group) => ({
@@ -1185,9 +1205,6 @@
     serviceEndpoint={status?.service.endpoint ?? null}
     serviceState={storageReady ? (status?.service.state ?? "disconnected") : "disconnected"}
     serviceOwnership={status?.service.ownership ?? null}
-    launchAtLogin={status?.launchAtLogin ?? false}
-    launchAtLoginBusy={busy}
-    setLaunchAtLogin={setLoginStart}
     onHapticCommit={commitHaptic}
     onCommandResult={publishCommandResult}
     onFeedback={publishFeedback}
@@ -1228,6 +1245,28 @@
           <p class="settings-search-empty">{text.settingsSearchEmpty}</p>
         {/each}
       </nav>
+      {#if !settingsFilter.trim()}
+        <div class="settings-mode-bar">
+          <button
+            type="button"
+            class="settings-mode-toggle"
+            class:active={settingsMode === "developer"}
+            aria-pressed={settingsMode === "developer"}
+            title={text.settingsDeveloperModeDescription}
+            onclick={toggleSettingsMode}
+          >
+            <span class="settings-mode-toggle-main">
+              <Tuning size={15} aria-hidden="true" />
+              <span>{text.settingsDeveloperMode}</span>
+            </span>
+            {#if settingsMode === "basic"}
+              <span class="settings-mode-pill">+{DEVELOPER_SETTINGS_SECTIONS.length}</span>
+            {:else}
+              <span class="settings-mode-pill active"><Check size={12} aria-hidden="true" /></span>
+            {/if}
+          </button>
+        </div>
+      {/if}
       <div class="settings-sidebar-footer">
         <AppFooterMark copy={text} serviceState={status?.service.state ?? "disconnected"} />
         <button type="button" class="settings-footer-agents" aria-label={text.goToAgents} title={text.goToAgents} onclick={openAgentsFromSettings}>
@@ -1284,6 +1323,13 @@
           </SettingRow>
           <SettingRow title={text.lowPerformanceMode} description={text.lowPerformanceModeDescription}>
             <IosSwitch checked={lowPerformance} ariaLabel={text.lowPerformanceMode} onCheckedChange={changePerformanceMode} />
+          </SettingRow>
+          <SettingRow title={text.settingsDeveloperMode} description={text.settingsDeveloperModeDescription}>
+            <IosSwitch
+              checked={settingsMode === "developer"}
+              ariaLabel={text.settingsDeveloperMode}
+              onCheckedChange={(checked) => setSettingsMode(checked ? "developer" : "basic")}
+            />
           </SettingRow>
         </SettingGroup>
 

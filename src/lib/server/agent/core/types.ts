@@ -8,6 +8,7 @@ import type { DurablePrefixEntry } from "$lib/server/agent/durable/types.js";
 import type { DurablePreflightDecision } from "$lib/server/agent/durable/preflight.js";
 import type { ConversationPlan } from "$lib/shared/types/message.js";
 import type { MiniAppResultCard } from "$lib/shared/miniappCard.js";
+import type { A2uiSurface } from "$lib/shared/a2ui/types.js";
 import type { SessionContextSnapshot } from "$lib/server/agent/session/session.js";
 
 export type AttachmentMediaType = "image" | "audio" | "video" | "file";
@@ -199,6 +200,8 @@ export type RunnerUiEvent =
       };
       /** Display-only Mini App shortcut card emitted by a successful Mini App tool call. */
       miniAppCard?: MiniAppResultCard;
+      /** Declarative A2UI surface emitted by a successful `render_ui` tool call. */
+      a2uiSurface?: A2uiSurface;
       finishedAt?: string;
       exitCode?: number;
       lineCount?: number;

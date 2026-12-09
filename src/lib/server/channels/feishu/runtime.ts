@@ -1124,112 +1124,135 @@ export class FeishuManager extends BaseChannelRuntime {
 
         this.running.add(scopeId);
 
-        const target = this.runners.resolveTarget(scopeId, activeSessionId);
-        const selectedProject = target.project;
-        const sessionThinkingOverride = target.store.getSessionThinkingLevelOverride(target.chatId, target.sessionId);
-        const projectConversation = selectedProject && target.conversationId
-            ? { projectId: selectedProject.id, conversationId: target.conversationId }
-            : undefined;
-
-        this.appendConversationMessage(
-            this.channelName,
-            target.conversationKey,
-            event.isEvent ? "system" : "user",
-            event.text,
-            "session_user_append_failed",
-            { chatId: scopeId, scopeId },
-            undefined,
-            event.platformMessageId,
-            projectConversation
-        );
-
-        const runner = target.pool.get(target.chatId, target.sessionId);
-        const settings = this.getSettings();
-        const feishuInstance = settings.channels?.feishu?.instances?.find((item) => item.id === this.instanceId);
-        const displayConfig = {
-            toolProgress: selectedProject?.toolProgress ?? feishuInstance?.display?.toolProgress ?? settings.display?.toolProgress ?? "all",
-            showReasoning: selectedProject?.showReasoning ?? feishuInstance?.display?.showReasoning ?? settings.display?.showReasoning ?? "off",
-            gatewayNotifyInterval: feishuInstance?.display?.gatewayNotifyInterval ?? settings.display?.gatewayNotifyInterval ?? 0
-        };
-        const streaming = new FeishuStreamingSession({
-            client: this.client,
-            chatId,
-            runId,
-            displayConfig,
-            ...this.replyOptionsForEvent(event),
-            onMessageSent: (messageId) => this.recordFeishuBotMessage(event, messageId)
-        });
-        // Show the "processing" emoji on the user's message right away, before
-        // any model output arrives.
-        void streaming.startStatusIndicator();
+        let streaming: FeishuStreamingSession | null = null;
         let threadEventCount = 0;
         let result: RunResult | null = null;
-
-        const ctx: MomContext = {
-            channel: "feishu",
-            message: event,
-            workspaceDir: this.workspaceDir,
-            chatDir: target.store.getChatDir(target.chatId),
-            project: selectedProject ? {
-                id: selectedProject.id,
-                name: selectedProject.name,
-                rootPath: selectedProject.rootPath,
-                instructions: selectedProject.instructions,
-                scratchDir: target.store.getScratchDir(target.chatId)
-            } : undefined,
-            modelKeyOverride: selectedProject?.modelKey,
-            thinkingLevelOverride: sessionThinkingOverride ?? selectedProject?.thinkingLevel,
-            respond: async (text, shouldLog = true) => {
-                await streaming.respond(text, shouldLog);
-            },
-            replaceMessage: async (text) => {
-                await streaming.replaceAnswer(text);
-            },
-            commitMainAnswer: async (text) => {
-                await streaming.commitMainAnswer(text);
-            },
-            sendSupplement: async (text) => {
-                await streaming.sendSupplement(text);
-            },
-            beginContinuationResponse: async (partialText, notice) => {
-                await streaming.beginContinuationResponse(partialText, notice);
-            },
-            respondInThread: async (text) => {
-                threadEventCount += 1;
-                await streaming.respondInThread(text);
-            },
-            setTyping: async () => {},
-            setWorking: async () => {},
-            deleteMessage: async () => {},
-            uploadFile: async (filePath, title) => {
-                const filename = resolveFeishuUploadFilename(filePath, title);
-                const bytes = readFileSync(filePath);
-                const sent = await sendFeishuFile(this.client, chatId, bytes, filename, this.replyOptionsForEvent(event));
-                this.recordFeishuBotMessage(event, sent?.message_id);
-            },
-            onRunnerEvent: async (runnerEvent) => {
-                if (runnerEvent.type === "tool_execution_end" && runnerEvent.hostBashApproval) {
-                    await this.sendHostToolApprovalCard(event, runnerEvent.hostBashApproval);
-                }
-                await streaming.handleRunnerEvent(runnerEvent);
-            }
-        };
+        let target!: ReturnType<typeof this.runners.resolveTarget>;
+        let projectConversation: { projectId: string; conversationId: string } | undefined;
+        let ctx: MomContext | undefined;
 
         try {
+            target = this.runners.resolveTarget(scopeId, activeSessionId);
+            const selectedProject = target.project;
+            const sessionThinkingOverride = target.store.getSessionThinkingLevelOverride(target.chatId, target.sessionId);
+            projectConversation = selectedProject && target.conversationId
+                ? { projectId: selectedProject.id, conversationId: target.conversationId }
+                : undefined;
+
+            this.appendConversationMessage(
+                this.channelName,
+                target.conversationKey,
+                event.isEvent ? "system" : "user",
+                event.text,
+                "session_user_append_failed",
+                { chatId: scopeId, scopeId },
+                undefined,
+                event.platformMessageId,
+                projectConversation
+            );
+
+            const runner = target.pool.get(target.chatId, target.sessionId);
+            const settings = this.getSettings();
+            const feishuInstance = settings.channels?.feishu?.instances?.find((item) => item.id === this.instanceId);
+            const displayConfig = {
+                toolProgress: selectedProject?.toolProgress ?? feishuInstance?.display?.toolProgress ?? settings.display?.toolProgress ?? "all",
+                showReasoning: selectedProject?.showReasoning ?? feishuInstance?.display?.showReasoning ?? settings.display?.showReasoning ?? "off",
+                gatewayNotifyInterval: feishuInstance?.display?.gatewayNotifyInterval ?? settings.display?.gatewayNotifyInterval ?? 0
+            };
+            streaming = new FeishuStreamingSession({
+                client: this.client,
+                chatId,
+                runId,
+                displayConfig,
+                ...this.replyOptionsForEvent(event),
+                onMessageSent: (messageId) => this.recordFeishuBotMessage(event, messageId)
+            });
+            const activeStreaming = streaming;
+            // Show the "processing" emoji on the user's message right away, before
+            // any model output arrives.
+            void activeStreaming.startStatusIndicator();
+
+            ctx = {
+                channel: "feishu",
+                message: event,
+                workspaceDir: this.workspaceDir,
+                chatDir: target.store.getChatDir(target.chatId),
+                project: selectedProject ? {
+                    id: selectedProject.id,
+                    name: selectedProject.name,
+                    rootPath: selectedProject.rootPath,
+                    instructions: selectedProject.instructions,
+                    scratchDir: target.store.getScratchDir(target.chatId)
+                } : undefined,
+                modelKeyOverride: selectedProject?.modelKey,
+                thinkingLevelOverride: sessionThinkingOverride ?? selectedProject?.thinkingLevel,
+                respond: async (text, shouldLog = true) => {
+                    await activeStreaming.respond(text, shouldLog);
+                },
+                replaceMessage: async (text) => {
+                    await activeStreaming.replaceAnswer(text);
+                },
+                commitMainAnswer: async (text) => {
+                    await activeStreaming.commitMainAnswer(text);
+                },
+                sendSupplement: async (text) => {
+                    await activeStreaming.sendSupplement(text);
+                },
+                beginContinuationResponse: async (partialText, notice) => {
+                    await activeStreaming.beginContinuationResponse(partialText, notice);
+                },
+                respondInThread: async (text) => {
+                    threadEventCount += 1;
+                    await activeStreaming.respondInThread(text);
+                },
+                setTyping: async () => {},
+                setWorking: async () => {},
+                deleteMessage: async () => {},
+                uploadFile: async (filePath, title) => {
+                    const filename = resolveFeishuUploadFilename(filePath, title);
+                    const bytes = readFileSync(filePath);
+                    const sent = await sendFeishuFile(this.client, chatId, bytes, filename, this.replyOptionsForEvent(event));
+                    this.recordFeishuBotMessage(event, sent?.message_id);
+                },
+                onRunnerEvent: async (runnerEvent) => {
+                    if (runnerEvent.type === "tool_execution_end" && runnerEvent.hostBashApproval) {
+                        await this.sendHostToolApprovalCard(event, runnerEvent.hostBashApproval);
+                    }
+                    await activeStreaming.handleRunnerEvent(runnerEvent);
+                }
+            };
+
             result = await runner.run(ctx);
         } catch (error) {
-            getTurnOrchestrator().failRunIfRunning(
-                runId,
-                error instanceof Error ? error.message : String(error)
-            );
+            try {
+                getTurnOrchestrator().failRunIfRunning(
+                    runId,
+                    error instanceof Error ? error.message : String(error)
+                );
+            } catch {
+                // Best-effort lock release.
+            }
             throw error;
         } finally {
             this.running.delete(scopeId);
-            await streaming.finalize(result ?? { runId, stopReason: "error", errorMessage: "Run did not complete." });
+            if (result?.stopReason !== "waiting_for_approval") {
+                try {
+                    getTurnOrchestrator().failRunIfRunning(runId, "Run did not complete.");
+                } catch {
+                    // Best-effort lock release.
+                }
+            }
+            if (streaming) {
+                try {
+                    await streaming.finalize(result ?? { runId, stopReason: "error", errorMessage: "Run did not complete." });
+                } catch {
+                    // Do not mask the primary error or leave cleanup incomplete.
+                }
+            }
         }
-        if (streaming.sentMessageId) ctx.recordDeliveredMessage?.(String(streaming.sentMessageId));
+        if (streaming?.sentMessageId) ctx?.recordDeliveredMessage?.(String(streaming.sentMessageId));
 
-        const finalText = streaming.finalText;
+        const finalText = streaming?.finalText;
         if (finalText) {
             const numericMessageId = Number(streaming.sentMessageId || Date.now());
             this.store.logBotResponse(scopeId, finalText, Number.isFinite(numericMessageId) ? numericMessageId : Date.now());

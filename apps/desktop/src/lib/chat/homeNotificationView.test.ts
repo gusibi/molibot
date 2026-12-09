@@ -114,3 +114,19 @@ test("session-completed notifications format title, category, action label and t
     title: "季度复盘梳理"
   });
 });
+
+test("failed memory-review notifications route primary action to logs when no reviews are pending", () => {
+  const failedOnly = makeNotification({
+    type: "memory-review",
+    payload: { localDate: "2026-12-09", failedTargets: 29, failedSessions: 6, pendingReviewCount: 0 }
+  });
+  assert.equal(openActionLabel(failedOnly, true), "查看日志");
+  assert.equal(openActionLabel(failedOnly, false), "View logs");
+
+  const failedWithPending = makeNotification({
+    type: "memory-review",
+    payload: { localDate: "2026-12-09", failedTargets: 2, pendingReviewCount: 3 }
+  });
+  assert.equal(openActionLabel(failedWithPending, true), "打开记忆中心");
+  assert.equal(openActionLabel(failedWithPending, false), "Open Memory Center");
+});

@@ -21,6 +21,7 @@
   import ChatInputArea from "./ChatInputArea.svelte";
   import { shouldSubmitComposer, resolveComposerThinking, thinkingSelectionLabel } from "./composerInput";
   import { formatMessageTime } from "./messageTime";
+  import { formatTurnCopyText } from "../a2ui/turnSurfaces";
   import { saveBlobAsFile } from "../saveFile";
   import ChatMessagesPane from "./ChatMessagesPane.svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
@@ -119,7 +120,11 @@
       void fetchDesktopRoomFileBlob(endpoint, selected, file.local).then(blob => saveBlobAsFile(blob, file.original)).catch(cause => error = String(cause));
     } };
   }
-  function copyMessage(message: TranscriptMessage) { void navigator.clipboard.writeText(message.content).then(() => copiedId = message.id ?? ""); }
+  function copyMessage(message: TranscriptMessage) {
+    const text = formatTurnCopyText(message);
+    if (!text) return;
+    void navigator.clipboard.writeText(text).then(() => copiedId = message.id ?? "");
+  }
   let replyToId = "";
   let input = "";
   let files: File[] = [];

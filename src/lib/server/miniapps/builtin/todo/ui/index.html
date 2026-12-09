@@ -114,13 +114,31 @@
       <!-- Status -->
       <div class="status-banner" id="status" role="status" aria-live="polite" hidden></div>
 
+      <div class="status-banner undo-banner" id="undo-banner" hidden>
+        <span role="status" data-i18n="completedFeedback">Task completed</span>
+        <button id="undo-completion" class="done-clear-btn" type="button" data-i18n="undo">Undo</button>
+      </div>
+
       <!-- Content -->
       <div class="content" id="content">
         <div class="boot-loading" id="boot-loading" role="status">
           <span class="boot-spinner" aria-hidden="true"></span>
           <span data-i18n="loading">Loading…</span>
         </div>
-        <section class="section" id="open-section" hidden>
+        <div class="agenda-controls" id="agenda-controls" role="group" aria-label="Task view" data-i18n-label="taskView" hidden>
+          <button type="button" id="today-view" aria-pressed="true" data-i18n="today">Today</button>
+          <button type="button" id="all-view" aria-pressed="false" data-i18n="allTasks">All tasks</button>
+        </div>
+        <section class="section" id="overdue-section" aria-labelledby="overdue-heading" hidden>
+          <div class="section-header-row">
+            <h2 id="overdue-heading" class="section-title" data-i18n="overdue">Overdue</h2>
+          </div>
+          <ul class="group-card" id="overdue-list"></ul>
+        </section>
+        <section class="section" id="open-section" aria-labelledby="open-heading" hidden>
+          <div class="section-header-row">
+            <h2 id="open-heading" class="section-title" data-i18n="dueToday">Due today</h2>
+          </div>
           <ul class="group-card" id="open-list"></ul>
           <div class="empty-state" id="open-empty" hidden>
             <div class="empty-icon-wrap">
@@ -129,7 +147,7 @@
                 <path d="M8.5 12.5L11 15L16 9" stroke="var(--md-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </div>
-            <p class="empty-text" data-i18n="noOpen">No to-dos</p>
+            <p class="empty-text" id="open-empty-text" data-i18n="noToday">Nothing due today</p>
           </div>
         </section>
         <section class="section done-section" id="done-section">

@@ -1,5 +1,5 @@
 import { addImageCost, type ImageCostTotals } from "$lib/shared/usageCosts";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 
@@ -280,8 +280,26 @@ export class AiUsageTracker {
   private refreshReceipts(): void {
     const size = existsSync(this.usageFile) ? statSync(this.usageFile).size : 0;
     if (size === this.receiptFileSize) return;
-    this.receipts.clear();
-    const raw = size ? readFileSync(this.usageFile, "utf8") : "";
+    let raw = "";
+    if (this.receiptFileSize > 0 && size > this.receiptFileSize) {
+      const deltaBytes = size - this.receiptFileSize;
+      const buf = Buffer.allocUnsafe(deltaBytes);
+      const fd = openSync(this.usageFile, "r");
+      let bytesRead = 0;
+      try {
+        while (bytesRead < deltaBytes) {
+          const n = readSync(fd, buf, bytesRead, deltaBytes - bytesRead, this.receiptFileSize + bytesRead);
+          if (n <= 0) break;
+          bytesRead += n;
+        }
+      } finally {
+        closeSync(fd);
+      }
+      raw = buf.subarray(0, bytesRead).toString("utf8");
+    } else {
+      this.receipts.clear();
+      raw = size ? readFileSync(this.usageFile, "utf8") : "";
+    }
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
       let record: AiUsageRecord;

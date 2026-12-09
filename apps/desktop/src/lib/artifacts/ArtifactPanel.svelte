@@ -1118,7 +1118,7 @@
                   deepLinkPath={appTab.deepLinkPath}
                   onComposerInsert={(text, mode) => requestMiniAppComposerInsertion(text, mode, scope)}
                   onComposerAttach={(path, name) => requestMiniAppComposerAttachment(appTab.appId, path, name, scope)}
-                  onOpenSession={(sessionId) => requestMiniAppSessionOpen(sessionId, scope)}
+                  onOpenSession={(sessionId, target) => requestMiniAppSessionOpen(sessionId, scope, target)}
                 />
               </div>
             {/each}

@@ -31,6 +31,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const FORWARDED_RESPONSE_HEADERS: &[&str] = &[
     "content-type",
     "cache-control",
+    "accept-ranges",
+    "content-range",
     "content-security-policy",
     "x-content-type-options",
     "x-molibot-miniapp-revision",
@@ -38,7 +40,7 @@ const FORWARDED_RESPONSE_HEADERS: &[&str] = &[
 
 /// Request headers worth forwarding. Deliberately excludes `cookie`,
 /// `authorization` and `origin`.
-const FORWARDED_REQUEST_HEADERS: &[&str] = &["accept", "accept-language", "content-type"];
+const FORWARDED_REQUEST_HEADERS: &[&str] = &["accept", "accept-language", "content-type", "range"];
 
 /// `^[a-z][a-z0-9-]{1,62}$`, matching the server's Mini App id rule.
 fn is_valid_app_id(value: &str) -> bool {
@@ -245,6 +247,15 @@ pub fn handle(request: Request<Vec<u8>>, endpoint: Option<String>, responder: Ur
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forwards_audio_ranges_without_forwarding_credentials() {
+        assert!(FORWARDED_REQUEST_HEADERS.contains(&"range"));
+        assert!(FORWARDED_RESPONSE_HEADERS.contains(&"accept-ranges"));
+        assert!(FORWARDED_RESPONSE_HEADERS.contains(&"content-range"));
+        assert!(!FORWARDED_REQUEST_HEADERS.contains(&"authorization"));
+        assert!(!FORWARDED_RESPONSE_HEADERS.contains(&"set-cookie"));
+    }
 
     const ENDPOINT: &str = "http://127.0.0.1:3117";
 

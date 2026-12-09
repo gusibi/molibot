@@ -1369,10 +1369,20 @@ test("validateProviderDraft accepts a complete draft and rejects each missing fi
   });
   assert.equal(badUrl.valid, false);
   assert.equal(badUrl.errors[0].field, "baseUrl");
+
+  const localOptional = validateProviderDraft({
+    name: "Ollama",
+    protocol: "openai-compatible",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:14b",
+    apiKeyPresent: false,
+    apiKeyOptional: true
+  });
+  assert.equal(localOptional.valid, true);
 });
 
-test("ONBOARDING_STEPS is ordered provider → agent → personalization → channels → launch → diagnostics", () => {
-  assert.deepEqual([...ONBOARDING_STEPS], ["provider", "agent", "personalization", "channels", "launch", "diagnostics"]);
+test("ONBOARDING_STEPS is ordered provider → ready (2-step flow)", () => {
+  assert.deepEqual([...ONBOARDING_STEPS], ["provider", "ready"]);
 });
 
 test("summarizeOnboardingChannels projects ordered rows and counts connected", () => {
@@ -1436,14 +1446,14 @@ test("summarizeOnboardingDiagnostics handles a null runtime summary", () => {
 });
 
 test("advanceOnboardingStep moves forward and returns null at the end", () => {
-  assert.equal(advanceOnboardingStep("provider"), "agent");
-  assert.equal(advanceOnboardingStep("diagnostics"), null);
+  assert.equal(advanceOnboardingStep("provider"), "ready");
+  assert.equal(advanceOnboardingStep("ready"), null);
 });
 
-test("resolveOnboardingStartStep sends profile-only repair directly to the agent step", () => {
+test("resolveOnboardingStartStep sends profile-only repair directly to the ready step", () => {
   assert.equal(
     resolveOnboardingStartStep({ hasModel: true, modelLabel: "Claude", profileCount: 0, hasProfile: false }),
-    "agent"
+    "ready"
   );
   assert.equal(
     resolveOnboardingStartStep({ hasModel: false, modelLabel: "", profileCount: 1, hasProfile: true }),

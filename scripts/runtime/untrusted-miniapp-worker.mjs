@@ -58,6 +58,7 @@ async function initialize(input) {
     },
     ai: {
       listTextModels: () => callHost("ai.listTextModels", {}, undefined),
+      transcriptionStatus: () => callHost("ai.transcriptionStatus", {}, undefined),
       generateText: (request) => {
         const {signal, onTextDelta, ...input} = request;
         return callHost("ai.generateText", input, signal, onTextDelta);

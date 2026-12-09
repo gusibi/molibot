@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS note_items (
   type TEXT NOT NULL DEFAULT 'text',
   color TEXT NOT NULL DEFAULT 'default',
   labels TEXT NOT NULL DEFAULT '[]',
+  source_json TEXT,
   is_pinned INTEGER NOT NULL DEFAULT 0,
   is_archived INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -29,6 +30,18 @@ function openDatabase(dataDir) {
   db.exec("PRAGMA busy_timeout = 5000");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(SCHEMA);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const columns = db.prepare("PRAGMA table_info(note_items)").all();
+    if (!columns.some((column) => column.name === "source_json")) {
+      db.exec("ALTER TABLE note_items ADD COLUMN source_json TEXT");
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    db.close();
+    throw error;
+  }
   return db;
 }
 
@@ -41,6 +54,19 @@ function parseLabels(raw) {
   }
 }
 
+function capturedMessageSource(source) {
+  const message = source?.message;
+  const isId = (value) =>
+    typeof value === "string" && value.length > 0 && value.length <= 200 &&
+    value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+  if (!isId(message?.sessionId) || !isId(message?.profileId) || !isId(message?.messageId)) return null;
+  const sessionTitle = typeof source.sessionTitle === "string" ? source.sessionTitle.trim().slice(0, 200) : "";
+  return {
+    ...(sessionTitle ? { sessionTitle } : {}),
+    message: { profileId: message.profileId, sessionId: message.sessionId, messageId: message.messageId }
+  };
+}
+
 function toRecord(row) {
   return {
     id: row.id,
@@ -49,6 +75,7 @@ function toRecord(row) {
     type: row.type ?? "text",
     color: row.color ?? "default",
     labels: parseLabels(row.labels),
+    ...(row.source_json ? { source: JSON.parse(row.source_json) } : {}),
     isPinned: row.is_pinned === 1,
     isArchived: row.is_archived === 1,
     createdAt: row.created_at,
@@ -105,7 +132,7 @@ class Store {
     return row ? toRecord(row) : null;
   }
 
-  create(data = {}) {
+  create(data = {}, source = null) {
     const title = this.#cleanTitle(data.title);
     const content = this.#cleanContent(data.content);
     if (!title && !content) {
@@ -124,10 +151,10 @@ class Store {
       this.db
         .prepare(
           `INSERT INTO note_items
-          (id, title, content, type, color, labels, is_pinned, is_archived, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+          (id, title, content, type, color, labels, source_json, is_pinned, is_archived, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
         )
-        .run(id, title, content, type, color, JSON.stringify(labels), isPinned, now, now);
+        .run(id, title, content, type, color, JSON.stringify(labels), source ? JSON.stringify(source) : null, isPinned, now, now);
     });
 
     return this.get(id);
@@ -269,7 +296,8 @@ export default function createApp(context) {
         const note = store.create(
           captured && !input.title && !input.content
             ? { ...input, content: captured, labels: [...(input.labels ?? []), "chat"] }
-            : input
+            : input,
+          captured ? capturedMessageSource(input.capture?.source) : null
         );
         return {
           ...text(`Created note: ${note.title || "(Untitled)"}`),

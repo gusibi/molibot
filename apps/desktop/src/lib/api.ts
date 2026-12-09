@@ -1,6 +1,7 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { sanitizeMiniAppResultCard } from "@molibot/shared/miniappCard";
 import { parseMiniAppDeepLink } from "@molibot/shared/miniappDeepLink";
+import { sanitizeA2uiSurface } from "@molibot/shared/a2ui/sanitize";
 import type {
   DesktopAgentsResponse,
   DesktopAgentActivityResponse,
@@ -2175,7 +2176,7 @@ export type DesktopMiniAppAudioRequest =
       appId: string;
       meetingId: string;
       trackId: string;
-      expectedLastSeq: number;
+      expectedLastSeq: number | null;
       endMs: number;
       captureError: string;
     };
@@ -2585,16 +2586,12 @@ export function summarizeOnboardingDiagnostics(
 }
 
 /**
- * The ordered §9.2 guided-setup steps. The Desktop onboarding flow walks a
- * fresh/broken-config user through these; `usable` configs skip straight to Chat.
+ * The ordered 2-step guided-setup flow. Step 1 connects a model provider (with
+ * one-click presets or OAuth); Step 2 confirms readiness and lands on Momo's desk.
  */
 export const ONBOARDING_STEPS = [
   "provider",
-  "agent",
-  "personalization",
-  "channels",
-  "launch",
-  "diagnostics"
+  "ready"
 ] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
@@ -2609,6 +2606,8 @@ export interface ProviderDraft {
   baseUrl: string;
   model: string;
   apiKeyPresent: boolean;
+  /** True for local runtimes such as Ollama where no API key is needed. */
+  apiKeyOptional?: boolean;
 }
 
 export interface ProviderDraftValidation {
@@ -2617,10 +2616,10 @@ export interface ProviderDraftValidation {
 }
 
 /**
- * Validates a guided-setup provider draft client-side (plan §9.2 step 1).
+ * Validates a guided-setup provider draft client-side (step 1).
  * Checks structure only — it does not contact the provider or handle the key.
- * `baseUrl` must look like an http(s) URL; `apiKeyPresent` must be true (a key
- * has been entered) but the key value never lives in this object.
+ * `baseUrl` must look like an http(s) URL; `apiKeyPresent` must be true unless
+ * `apiKeyOptional` is set (e.g. Ollama).
  */
 export function validateProviderDraft(draft: ProviderDraft): ProviderDraftValidation {
   const errors: ProviderDraftValidation["errors"] = [];
@@ -2639,7 +2638,7 @@ export function validateProviderDraft(draft: ProviderDraft): ProviderDraftValida
   if (!draft.model.trim()) {
     errors.push({ field: "model", message: "Model is required" });
   }
-  if (!draft.apiKeyPresent) {
+  if (!draft.apiKeyPresent && !draft.apiKeyOptional) {
     errors.push({ field: "apiKeyPresent", message: "API key is required" });
   }
   return { valid: errors.length === 0, errors };
@@ -2688,7 +2687,7 @@ export function summarizeOnboardingChannels(
 
 /** Starts a broken config at the missing prerequisite instead of replaying completed setup. */
 export function resolveOnboardingStartStep(readiness: DesktopReadiness): OnboardingStep {
-  return resolveOnboardingRepairTarget(readiness) === "profile" ? "agent" : "provider";
+  return resolveOnboardingRepairTarget(readiness) === "profile" ? "ready" : "provider";
 }
 
 export type OnboardingRepairTarget = "model" | "profile";
@@ -3114,8 +3113,8 @@ export async function searchDesktopConversations(
   );
 }
 
-export async function listDesktopSessionRuns(endpoint: string): Promise<DesktopSessionRunsResponse> {
-  return requestJson<DesktopSessionRunsResponse>(endpoint, "/api/desktop/session-runs");
+export async function listDesktopSessionRuns(endpoint: string, signal?: AbortSignal): Promise<DesktopSessionRunsResponse> {
+  return requestJson<DesktopSessionRunsResponse>(endpoint, "/api/desktop/session-runs", { signal });
 }
 
 export async function listDesktopSessions(
@@ -3556,6 +3555,7 @@ export function parseDesktopActivity(
       const miniAppCard = rawMiniAppCard && miniAppCardAppId
         ? sanitizeMiniAppResultCard(rawMiniAppCard, miniAppCardAppId)
         : null;
+      const a2uiSurface = item.a2uiSurface !== undefined ? sanitizeA2uiSurface(item.a2uiSurface) : null;
       const rawRetry = item.retry && typeof item.retry === "object" ? item.retry as Record<string, unknown> : null;
       const retry = rawRetry && ["scheduled", "countdown", "attempt_start", "recovered", "failed", "cancelled"].includes(String(rawRetry.phase))
         && [rawRetry.attempt, rawRetry.maxRetries, rawRetry.remainingSeconds].every(value => typeof value === "number" && Number.isInteger(value) && value >= 0)
@@ -3573,6 +3573,7 @@ export function parseDesktopActivity(
         ...(paths.length ? { paths, mutates: item.mutates === true } : {}),
         ...(outputPath && outputAction && outputRootKind ? { fileOutput: { path: outputPath, action: outputAction, rootKind: outputRootKind } } : {}),
         ...(miniAppCard ? { miniAppCard } : {}),
+        ...(a2uiSurface ? { a2uiSurface } : {}),
         ...(typeof item.startedAt === "string" ? { startedAt: item.startedAt } : {}),
         ...(typeof item.finishedAt === "string" ? { finishedAt: item.finishedAt } : {}),
         ...(Number.isFinite(item.durationMs) ? { durationMs: Number(item.durationMs) } : {}),
@@ -3656,13 +3657,18 @@ export async function streamDesktopChat(
   if (!response.ok) {
     const text = await response.text();
     let message = "";
+    let code: string | undefined;
     try {
-      const payload = JSON.parse(text) as { error?: string };
+      const payload = JSON.parse(text) as { error?: string; code?: string };
       message = String(payload.error ?? "");
+      code = payload.code;
     } catch {
       message = text;
     }
-    throw new DesktopChatRejectedError(message || `Stream failed (${response.status})`);
+    throw new DesktopChatRejectedError(
+      message || `Stream failed (${response.status})`,
+      response.status === 409 && code === "SESSION_BUSY"
+    );
   }
 
   onConnected?.();
@@ -3686,7 +3692,11 @@ export class DesktopStreamInterruptedError extends Error {
   }
 }
 
-export class DesktopChatRejectedError extends Error {}
+export class DesktopChatRejectedError extends Error {
+  constructor(message: string, readonly sessionBusy = false) {
+    super(message);
+  }
+}
 
 export class DesktopSseIdleTimeoutError extends Error {
   constructor(idleMs: number) {

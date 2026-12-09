@@ -16,6 +16,8 @@ import {
 import { hasPiProviderAuth } from "$lib/server/providers/piRuntime.js";
 import { imagePayloadLimitError, prepareImageForModel } from "$lib/server/agent/imageRecognition/modelImageInput.js";
 import { sanitizeMiniAppResultCard, type MiniAppResultCard } from "$lib/shared/miniappCard.js";
+import { sanitizeA2uiSurface, type A2uiSurface } from "$lib/shared/a2ui/index.js";
+import type { PromptMiniApp } from "$lib/server/agent/prompts/prompt.js";
 
 export function envVarForProvider(provider: string): string | null {
   switch (provider) {
@@ -478,14 +480,28 @@ export function injectExplicitSkillInvocationContext(
     : rendered;
 }
 
+export interface PromptRefreshKeyExtras {
+  discoverableSkillNames?: readonly string[];
+  miniApps?: readonly PromptMiniApp[];
+}
+
 export function buildPromptRefreshKey(
   settings: RuntimeSettings,
   channel: string,
-  workspaceDir: string
+  workspaceDir: string,
+  extras?: PromptRefreshKeyExtras
 ): string {
   const botId = basename(workspaceDir);
   const instances = settings.channels?.[channel]?.instances ?? [];
   const activeInstance = instances.find((instance) => instance.id === botId);
+  const discoverableSkillNames = extras?.discoverableSkillNames
+    ? [...extras.discoverableSkillNames].sort((a, b) => a.localeCompare(b))
+    : [];
+  const miniApps = extras?.miniApps
+    ? [...extras.miniApps]
+        .map((app) => [app.id, app.name, app.description ?? "", [...app.toolNames]] as const)
+        .sort((a, b) => a[0].localeCompare(b[0]))
+    : [];
   return JSON.stringify({
     channel,
     botId,
@@ -494,7 +510,9 @@ export function buildPromptRefreshKey(
     timezone: settings.timezone,
     systemPrompt: settings.systemPrompt,
     disabledSkillPaths: settings.disabledSkillPaths,
-    mcpServers: effectiveMcpServers(settings)
+    mcpServers: effectiveMcpServers(settings),
+    discoverableSkillNames,
+    miniApps
   });
 }
 
@@ -619,6 +637,26 @@ export function extractMiniAppResultCard(isError: boolean, result: unknown): Min
   const appId = typeof details.appId === "string" ? details.appId.trim() : "";
   if (!appId) return undefined;
   return sanitizeMiniAppResultCard(details.card, appId) ?? undefined;
+}
+
+/**
+ * Extracts a sanitized A2UI surface from a successful `render_ui` tool result,
+ * accepting both direct `details` and persisted `molibotExecution.details`.
+ */
+export function extractA2uiSurface(isError: boolean, result: unknown): A2uiSurface | undefined {
+  if (isError || !result || typeof result !== "object") return undefined;
+  const outer = (result as { details?: unknown }).details;
+  if (!outer || typeof outer !== "object") return undefined;
+  const record = outer as Record<string, unknown>;
+  const nested = record.molibotExecution && typeof record.molibotExecution === "object"
+    ? (record.molibotExecution as { details?: unknown }).details
+    : undefined;
+  const details = record.a2uiSurface !== undefined
+    ? record
+    : nested && typeof nested === "object"
+      ? nested as Record<string, unknown>
+      : record;
+  return sanitizeA2uiSurface(details.a2uiSurface) ?? undefined;
 }
 
 export function mapUnsupportedDeveloperRole(

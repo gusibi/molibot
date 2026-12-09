@@ -71,7 +71,7 @@ const copy = zh ? {
   sync: '同步',
   syncing: '同步中…',
   settings: '设置',
-  settingsSubtitle: '配置 pb.onlinestool.com API Key 以启用云端双向同步',
+  settingsSubtitle: '配置 API Key 后可拉取云端提示词并上传新建提示词。本机对已同步提示词的编辑和删除仅在本机生效。',
   apiKey: 'API Key',
   apiKeyPlaceholder: '输入 API Key',
   apiKeyDescription: '从 pb.onlinestool.com 获取的 API Key',
@@ -106,7 +106,7 @@ const copy = zh ? {
   configAndSync: '配置并同步',
   lastSynced: '上次同步',
   neverSynced: '未同步',
-  syncSuccessTwoWay: '同步完成：拉取 {pulled} 条，上传 {pushed} 条',
+  syncSuccessCloud: '已拉取 {pulled} 条，上传 {pushed} 条，保留本机编辑 {local} 条',
   syncSuccessLocal: '已刷新本地数据（配置 API Key 可开启云端同步）',
   syncFailed: '同步失败，请检查 API Key 和网络',
   saveSuccess: '已保存',
@@ -141,7 +141,7 @@ const copy = zh ? {
   sync: 'Sync',
   syncing: 'Syncing…',
   settings: 'Settings',
-  settingsSubtitle: 'Configure pb.onlinestool.com API Key for two-way sync',
+  settingsSubtitle: 'Set an API key to download cloud prompts and upload new prompts. Edits and deletions of synced prompts apply on this device only.',
   apiKey: 'API Key',
   apiKeyPlaceholder: 'Enter API Key',
   apiKeyDescription: 'API Key from pb.onlinestool.com',
@@ -176,7 +176,7 @@ const copy = zh ? {
   configAndSync: 'Config & Sync',
   lastSynced: 'Last synced',
   neverSynced: 'Never',
-  syncSuccessTwoWay: 'Synced: Pulled {pulled}, Pushed {pushed}',
+  syncSuccessCloud: 'Downloaded {pulled}, uploaded {pushed}, kept {local} local edits',
   syncSuccessLocal: 'Local prompts refreshed (Set API Key to enable cloud sync)',
   syncFailed: 'Sync failed. Please check API Key and network.',
   saveSuccess: 'Saved successfully',
@@ -383,12 +383,14 @@ function PromptBoxApp() {
           pulledCount: number;
           pushedCount: number;
           syncedCount: number;
+          skippedLocalEditsCount: number;
           lastSyncTime: string;
         }>('/sync', { method: 'POST' });
         showToast(
-          copy.syncSuccessTwoWay
+          copy.syncSuccessCloud
             .replace('{pulled}', String(res.pulledCount ?? 0))
             .replace('{pushed}', String(res.pushedCount ?? 0))
+            .replace('{local}', String(res.skippedLocalEditsCount ?? 0))
         );
       } else {
         showToast(copy.syncSuccessLocal);
@@ -414,13 +416,14 @@ function PromptBoxApp() {
       if (andSync && settingsFormKey) {
         setSyncing(true);
         try {
-          const syncRes = await api<{ success: boolean; pulledCount: number; pushedCount: number }>('/sync', {
+          const syncRes = await api<{ success: boolean; pulledCount: number; pushedCount: number; skippedLocalEditsCount: number }>('/sync', {
             method: 'POST'
           });
           showToast(
-            copy.syncSuccessTwoWay
+            copy.syncSuccessCloud
               .replace('{pulled}', String(syncRes.pulledCount ?? 0))
               .replace('{pushed}', String(syncRes.pushedCount ?? 0))
+              .replace('{local}', String(syncRes.skippedLocalEditsCount ?? 0))
           );
           await loadData();
         } catch (syncErr: any) {

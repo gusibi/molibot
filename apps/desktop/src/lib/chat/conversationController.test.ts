@@ -405,6 +405,46 @@ test("an unconfirmed submission rejects so the composer can restore input withou
   assert.equal(controller.sending, false);
 });
 
+test("a busy session restores the running composer and drains follow-ups in order after recovery", async t => {
+  let release!: () => void;
+  const finished = new Promise<void>(resolve => { release = resolve; });
+  const posted: string[] = [];
+  const accepted: string[] = [];
+  const rolledBack: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    if (input.endsWith("/api/stream")) {
+      const { message } = JSON.parse(String(init?.body)) as { message: string };
+      posted.push(message);
+      if (posted.length === 1) return new Response(JSON.stringify({ code: "SESSION_BUSY", error: "Already working" }), { status: 409 });
+      accepted.push(message);
+      return new Response(sseDone());
+    }
+    if (input.endsWith("/session-runs")) {
+      await finished;
+      return jsonResponse({ ok: true, runs: [] });
+    }
+    return jsonResponse({ ok: true, approvals: [] });
+  });
+  const controller = await createControllerHarness({
+    endpoint: () => "http://localhost:9999",
+    appendUserMessage: message => () => { rolledBack.push(message); },
+    setError: error => assert.fail(error)
+  }) as unknown as ConversationController;
+  try {
+    await controller.send({ message: "first" });
+    assert.equal(controller.sending, true);
+    assert.equal(controller.recovering, true);
+    assert.equal(controller.turnSessionId, "session");
+    assert.deepEqual(rolledBack, ["first"]);
+    await controller.send({ message: "second" });
+    assert.deepEqual(controller.queue, ["first", "second"]);
+    assert.deepEqual(posted, ["first"]);
+  } finally { release(); }
+  await until(() => accepted.length === 2 && !controller.sending);
+  assert.deepEqual(accepted, ["first", "second"]);
+  assert.deepEqual(controller.queue, []);
+});
+
 for (const [run, emptyApprovalChecks] of [
   [{ status: "waiting_for_approval", waitingApproval: false }, 0],
   [{ status: "running", waitingApproval: true }, 0],

@@ -18,6 +18,7 @@
     type DesktopSessionFile
   } from "@molibot/desktop-contract";
   import { formatMessageTime } from "../chat/messageTime";
+  import { formatTurnCopyText } from "../a2ui/turnSurfaces";
   import type { Translation } from "../i18n";
   import AudioPlayer from "../components/AudioPlayer.svelte";
   import ApprovalCard from "../chat/ApprovalCard.svelte";
@@ -554,9 +555,10 @@
   }
 
   async function copyMessageContent(msg: TranscriptMessage): Promise<void> {
-    if (!msg.content) return;
+    const text = formatTurnCopyText(msg);
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(msg.content);
+      await navigator.clipboard.writeText(text);
       copiedMessageId = msg.id ?? "";
       if (copiedMessageTimer) clearTimeout(copiedMessageTimer);
       copiedMessageTimer = setTimeout(() => {

@@ -241,9 +241,9 @@ test("Prompt Box save_prompt tool handles message capture and returns card", asy
   app.dispose();
 });
 
-test("Prompt Box two-way sync pushes local unsynced prompts and pulls remote items", async () => {
+test("Prompt Box uploads new prompts and pulls without overwriting local edits", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "molibot-prompt-box-twoway-sync-"));
-  const app = createPromptBox(contextOver(dataDir));
+  let app = createPromptBox(contextOver(dataDir));
 
   // Configure settings
   await app.handleHttp(
@@ -320,6 +320,20 @@ test("Prompt Box two-way sync pushes local unsynced prompts and pulls remote ite
 
     const cloudItem = listRes.body.prompts.find((p: any) => p.title === "Cloud Prompt 1");
     assert.equal(cloudItem.exampleImageUrl, "https://tutu.onlinestool.com/5012bc82.png");
+
+    await app.handleHttp(request(`/prompts/${cloudItem.id}`, "PATCH", { content: "Edited on this device." }));
+    mockRemotePrompts[0].content = "Edited independently in the cloud.";
+    pushedItems[0].content = "Cloud change on an unmodified prompt.";
+    app.dispose();
+    app = createPromptBox(contextOver(dataDir));
+    const secondSync = await app.handleHttp(request("/sync", "POST"));
+    const after = await app.handleHttp(request(`/prompts/${cloudItem.id}`));
+    assert.equal(after.body.prompt.content, "Edited on this device.");
+    assert.equal(secondSync.body.skippedLocalEditsCount, 1);
+    const unmodified = await app.handleHttp(request(`/prompts/${localUpdated.id}`));
+    assert.equal(unmodified.body.prompt.content, "Cloud change on an unmodified prompt.");
+    assert.equal(pushedItems.length, 1);
+
   } finally {
     globalThis.fetch = originalFetch;
     app.dispose();

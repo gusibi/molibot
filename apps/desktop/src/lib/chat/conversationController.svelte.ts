@@ -390,6 +390,7 @@ export class ConversationController {
     // vanished" freeze). Enqueue while a turn runs; throw for the states that
     // cannot accept a turn so the caller restores the composer and reports.
     if (this.sending) {
+      if (hasFiles || resumePlanId) throw new Error("This session is already running. Wait before sending attachments or resuming a plan.");
       this.enqueue(content);
       return;
     }
@@ -436,6 +437,7 @@ export class ConversationController {
     this.abort = abort;
     this.stopRequested = false;
     let recoverConnection = false;
+    let sessionBusy = false;
     try {
       await runDesktopConversationTurn({
         endpoint,
@@ -505,24 +507,36 @@ export class ConversationController {
       // server may even emit an SSE `error` frame before our own abort fires),
       // so the intent flag — not the error shape — decides whether to alarm.
       // Without a response, submission is ambiguous; reject so the caller restores the input instead of silently losing it.
-      if ((cause instanceof DesktopChatRejectedError || cause instanceof DesktopStreamInterruptedError && !cause.accepted) && !this.stopRequested && !abort.signal.aborted) {
+      if (cause instanceof DesktopChatRejectedError && cause.sessionBusy && !this.stopRequested && !abort.signal.aborted) {
+        rollbackUserMessage?.();
+        sessionBusy = true;
+        // This POST was rejected before admission. It precedes any follow-ups
+        // the user added while the request was in flight.
+        if (!hasFiles && !resumePlanId && content) this.queue = [content, ...this.queue];
+        else throw cause;
+      } else if ((cause instanceof DesktopChatRejectedError || cause instanceof DesktopStreamInterruptedError && !cause.accepted) && !this.stopRequested && !abort.signal.aborted) {
         if (cause instanceof DesktopChatRejectedError) rollbackUserMessage?.();
         if (cause instanceof DesktopStreamInterruptedError) cause.message = labels.submissionUnconfirmed ?? cause.message;
         this.host.setError(cause.message);
         throw cause;
+      } else {
+        recoverConnection = cause instanceof DesktopStreamInterruptedError && !this.stopRequested && !abort.signal.aborted;
+        if (!recoverConnection && !this.stopRequested && !isAbortCause(cause, abort.signal)) {
+          this.host.setError(cause instanceof Error ? cause.message : String(cause));
+        }
+        await this.host.reload(sessionId).catch(() => undefined);
       }
-      recoverConnection = cause instanceof DesktopStreamInterruptedError && !this.stopRequested && !abort.signal.aborted;
-      if (!recoverConnection && !this.stopRequested && !isAbortCause(cause, abort.signal)) {
-        this.host.setError(cause instanceof Error ? cause.message : String(cause));
-      }
-      await this.host.reload(sessionId).catch(() => undefined);
     } finally {
       this.resetStreamBuffers();
       if (!recoverConnection) this.settleRunningActivities();
       this.sending = false;
       this.stopRequested = false;
       this.abort = null;
+      if (sessionBusy) void this.recoverRunningTurn(sessionId).catch(cause => {
+        this.host.setError(cause instanceof Error ? cause.message : String(cause));
+      });
     }
+    if (sessionBusy) return;
     if (recoverConnection) {
       try { await this.recoverRunningTurn(sessionId); }
       catch (cause) { this.host.setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -609,7 +623,7 @@ export class ConversationController {
     this.recovering = true;
     this.sending = true;
     this.turnSessionId = sessionId;
-    this.activity = labels.resuming;
+    this.activity = labels.working;
     this.host.afterMutate?.();
     let unavailableSince: number | undefined;
     let terminalConfirmed = false;

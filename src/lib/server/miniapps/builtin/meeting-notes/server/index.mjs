@@ -4,14 +4,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 const DB_SCHEMA_VERSION = 2;
-const MAX_TRANSCRIPTIONS = 2;
+const MAX_AI_JOBS = 2;
+const NOTES_TIMEOUT_MS = 45_000;
 const MAX_TRACK_SEQ = 100_000;
 const SUMMARY_WINDOW_CHARS = 8_000;
 const SUMMARY_REDUCE_CHARS = 12_000;
 const LIVE_NOTES_INTERVAL_MS = 60_000;
 const LIVE_NOTES_EVIDENCE_CHARS = 6_000;
 const RETRY_DELAYS_MS = [1_000, 3_000];
-const RETRYABLE_AI_ERRORS = new Set(["provider_failed", "rate_limited"]);
+const RETRYABLE_AI_ERRORS = new Set(["provider_failed", "provider_timeout", "rate_limited"]);
 
 function text(value) { return String(value ?? "").trim(); }
 function now() { return new Date().toISOString(); }
@@ -160,6 +161,7 @@ export default function create(context) {
   let activeTranscriptions = 0;
   let retryTimer = null;
   const liveNoteJobs = new Set();
+  const summaryJobs = new Set();
 
   const meetingRow = (row) => row && ({
     id: row.id,
@@ -227,9 +229,7 @@ export default function create(context) {
   const getChunks = (id) => db.prepare("SELECT * FROM audio_chunks WHERE meeting_id=? ORDER BY start_ms, track_id, seq").all(id).map(chunkRow);
   const getUtterances = (id) => db.prepare("SELECT * FROM utterances WHERE meeting_id=? ORDER BY start_ms, end_ms, id").all(id).map(utteranceRow);
 
-  function completeness(meetingId) {
-    const tracks = getTracks(meetingId);
-    const chunks = getChunks(meetingId);
+  function completeness(meetingId, tracks = getTracks(meetingId), chunks = getChunks(meetingId)) {
     const byTrack = new Map();
     for (const chunk of chunks) {
       if (!byTrack.has(chunk.trackId)) byTrack.set(chunk.trackId, new Set());
@@ -253,12 +253,22 @@ export default function create(context) {
   function detail(id) {
     const meeting = getMeeting(id);
     if (!meeting) return null;
+    const tracks = getTracks(id);
+    const chunks = getChunks(id);
+    const utterances = getUtterances(id);
+    const coverage = completeness(id, tracks, chunks);
+    const processed = chunks.filter((chunk) => chunk.status === "complete").length;
+    const pending = coverage.pendingChunks.length;
+    const failed = coverage.failedChunks.length;
+    const status = pending ? "processing"
+      : failed || coverage.missingChunks.length ? (utterances.length ? "partial" : "failed")
+      : utterances.length ? "ready"
+      : processed ? "no_speech" : "waiting";
     return {
       ...meeting,
-      tracks: getTracks(id),
-      chunks: getChunks(id),
-      utterances: getUtterances(id),
-      completeness: completeness(id)
+      tracks, chunks, utterances,
+      completeness: coverage,
+      transcription: { status, processed, pending, failed, total: chunks.length }
     };
   }
 
@@ -361,7 +371,9 @@ export default function create(context) {
   }
 
   function scheduleRetryWakeup() {
-    if (disposed || retryTimer) return;
+    if (disposed) return;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
     const next = db.prepare("SELECT next_attempt_at FROM audio_chunks WHERE status='queued' AND next_attempt_at IS NOT NULL ORDER BY next_attempt_at LIMIT 1").get();
     if (!next?.next_attempt_at) return;
     const delay = Math.max(1, new Date(next.next_attempt_at).getTime() - Date.now());
@@ -383,7 +395,8 @@ export default function create(context) {
 
   function pump() {
     if (disposed) return;
-    while (activeTranscriptions < MAX_TRANSCRIPTIONS) {
+    const transcriptionSlots = MAX_AI_JOBS - liveNoteJobs.size - summaryJobs.size;
+    while (activeTranscriptions < transcriptionSlots) {
       const queued = nextQueuedChunk();
       if (!queued) break;
       const changed = db.prepare("UPDATE audio_chunks SET status='transcribing', attempts=attempts+1, next_attempt_at=NULL, error='', updated_at=? WHERE id=? AND status='queued'")
@@ -397,11 +410,14 @@ export default function create(context) {
           schedulePump();
         });
     }
-    scheduleRetryWakeup();
+    // A free slot can observe a future backoff. When all slots are busy their
+    // completion will wake the pump, so an already-due item must not spin.
+    if (activeTranscriptions < transcriptionSlots) scheduleRetryWakeup();
   }
 
   function scheduleLiveNotes(meetingId) {
-    if (disposed || liveNoteJobs.has(meetingId)) return;
+    if (disposed || liveNoteJobs.has(meetingId) || nextQueuedChunk() ||
+        activeTranscriptions + liveNoteJobs.size + summaryJobs.size > MAX_AI_JOBS) return;
     liveNoteJobs.add(meetingId);
     void updateLiveNotes(meetingId)
       .then(() => true)
@@ -414,6 +430,7 @@ export default function create(context) {
       })
       .then((succeeded) => {
         liveNoteJobs.delete(meetingId);
+        schedulePump();
         if (!succeeded || disposed) return;
         const meeting = getMeeting(meetingId);
         const latest = Number(db.prepare("SELECT COALESCE(MAX(end_ms),0) AS end_ms FROM utterances WHERE meeting_id=?").get(meetingId)?.end_ms ?? 0);
@@ -437,8 +454,10 @@ export default function create(context) {
     const result = await context.ai.generateText({
       system: "Maintain concise provisional meeting notes during a live meeting. Use Decisions, Action Items, and Open Questions. Only include evidence present in the input; never invent owners or deadlines.",
       prompt: `Meeting: ${meeting.title}\n\nPrevious provisional notes:\n${meeting.liveNotes.slice(-4_000) || "None yet."}\n\nNew transcript evidence:\n${evidence}`,
-      maxTokens: 700
+      maxTokens: 700,
+      signal: AbortSignal.timeout(NOTES_TIMEOUT_MS)
     });
+    if (disposed) return;
     db.prepare("UPDATE meetings SET live_notes=?, live_notes_through_ms=?, updated_at=? WHERE id=? AND status='recording'")
       .run(text(result.text), latest, now(), meetingId);
   }
@@ -449,25 +468,28 @@ export default function create(context) {
     try {
       const meeting = getMeeting(chunk.meetingId);
       const result = await context.ai.transcribe({ path: chunk.audioPath, language: meeting?.language || undefined });
+      if (disposed) return;
       const transcript = text(result.text);
-      if (!transcript) throw Object.assign(new Error("Transcription returned no text."), { code: "provider_failed" });
       const stamp = now();
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare("UPDATE audio_chunks SET status='complete', text=?, duration_seconds=?, error='', next_attempt_at=NULL, updated_at=? WHERE id=?")
           .run(transcript, Number(result.durationSeconds ?? 0), stamp, chunkId);
         db.prepare("DELETE FROM utterances WHERE chunk_id=?").run(chunkId);
-        db.prepare(`INSERT INTO utterances
-          (id,meeting_id,track_id,chunk_id,start_ms,end_ms,speaker_label,text,confidence,is_final,created_at,updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run(randomUUID(), chunk.meetingId, chunk.trackId, chunk.id, chunk.startMs, chunk.endMs, "", transcript, null, 1, stamp, stamp);
+        if (transcript) {
+          db.prepare(`INSERT INTO utterances
+            (id,meeting_id,track_id,chunk_id,start_ms,end_ms,speaker_label,text,confidence,is_final,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .run(randomUUID(), chunk.meetingId, chunk.trackId, chunk.id, chunk.startMs, chunk.endMs, "", transcript, null, 1, stamp, stamp);
+        }
         db.exec("COMMIT");
-        scheduleLiveNotes(chunk.meetingId);
+        if (transcript) scheduleLiveNotes(chunk.meetingId);
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
       }
     } catch (error) {
+      if (disposed) return;
       const current = chunkRow(db.prepare("SELECT * FROM audio_chunks WHERE id=?").get(chunkId));
       if (!current) return;
       const code = text(error?.code) || "transcription_failed";
@@ -479,7 +501,8 @@ export default function create(context) {
       });
       const retryIndex = current.attempts - 1;
       if (RETRYABLE_AI_ERRORS.has(code) && retryIndex < RETRY_DELAYS_MS.length) {
-        const nextAttemptAt = new Date(Date.now() + RETRY_DELAYS_MS[retryIndex]).toISOString();
+        const delay = code === "rate_limited" ? 60_000 : RETRY_DELAYS_MS[retryIndex];
+        const nextAttemptAt = new Date(Date.now() + delay).toISOString();
         db.prepare("UPDATE audio_chunks SET status='queued', next_attempt_at=?, error=?, updated_at=? WHERE id=?")
           .run(nextAttemptAt, code, now(), chunkId);
       } else {
@@ -507,8 +530,12 @@ export default function create(context) {
     try {
       for (const track of tracks) {
         const value = submitted.get(track.id);
-        const expectedLastSeq = int(value.expectedLastSeq, "expectedLastSeq", { max: MAX_TRACK_SEQ });
-        const endMs = int(value.endMs, "endMs", { min: 1, max: Number.MAX_SAFE_INTEGER });
+        const empty = value.expectedLastSeq === null && value.endMs === 0;
+        if (empty && db.prepare("SELECT 1 FROM audio_chunks WHERE track_id=? LIMIT 1").get(track.id)) {
+          throw Object.assign(new Error("Capture completion cannot omit received audio."), { status: 409 });
+        }
+        const expectedLastSeq = empty ? null : int(value.expectedLastSeq ?? undefined, "expectedLastSeq", { max: MAX_TRACK_SEQ });
+        const endMs = empty ? 0 : int(value.endMs, "endMs", { min: 1, max: Number.MAX_SAFE_INTEGER });
         db.prepare("UPDATE tracks SET expected_last_seq=?, end_ms=?, updated_at=? WHERE id=?")
           .run(expectedLastSeq, endMs, stamp, track.id);
       }
@@ -527,9 +554,10 @@ export default function create(context) {
   async function summarizeWindow(parts, title) {
     const prompt = `Meeting title: ${title}\n\nFinal transcript evidence:\n\n${parts.join("\n\n")}`;
     const result = await context.ai.generateText({
-      system: "Create evidence-grounded Markdown meeting notes. Use Summary, Key Decisions, Action Items, and Open Questions. Preserve source markers. Never invent names, owners, deadlines, or facts.",
+      system: "Create evidence-grounded Markdown meeting notes. Use Summary, Key Decisions, Action Items, and Open Questions. Cite each decision and action item with an exact [u:...] marker from the transcript. Never invent names, owners, deadlines, or facts.",
       prompt,
-      maxTokens: 1400
+      maxTokens: 1400,
+      signal: AbortSignal.timeout(NOTES_TIMEOUT_MS)
     });
     return text(result.text);
   }
@@ -543,7 +571,8 @@ export default function create(context) {
         const result = await context.ai.generateText({
           system: "Merge these evidence-grounded partial meeting notes into concise Markdown. Keep Summary, Key Decisions, Action Items, and Open Questions. Preserve source markers and do not invent details.",
           prompt: `Meeting title: ${title}\n\nPartial notes:\n\n${group.join("\n\n---\n\n")}`,
-          maxTokens: 1800
+          maxTokens: 1800,
+          signal: AbortSignal.timeout(NOTES_TIMEOUT_MS)
         });
         next.push(text(result.text));
       }
@@ -562,41 +591,62 @@ export default function create(context) {
     try {
       const utterances = getUtterances(meetingId);
       const evidence = utterances.map((item) => `[u:${item.id} ${item.startMs}-${item.endMs}ms] ${item.speakerLabel ? `${item.speakerLabel}: ` : ""}${item.text}`);
-      let summary = "# Summary\n\nNo transcript was available.\n\n# Key Decisions\n\n- None captured.\n\n# Action Items\n\n- None captured.\n\n# Open Questions\n\n- None captured.";
-      if (evidence.length) {
-        const windows = groupBounded(evidence, SUMMARY_WINDOW_CHARS);
-        const partials = [];
-        for (const window of windows) partials.push(await summarizeWindow(window, meeting.title));
-        summary = await reduceSummaries(partials, meeting.title);
+      const coverage = completeness(meetingId);
+      const partial = coverage.missingChunks.length > 0 || coverage.failedChunks.length > 0 || Boolean(meeting.captureWarning);
+      if (!evidence.length) {
+        const error = coverage.failedChunks.length ? "no_transcript"
+          : !getChunks(meetingId).length ? "no_audio" : "";
+        db.prepare("UPDATE meetings SET status=?, summary_completeness='none', error=?, updated_at=? WHERE id=? AND status='summarizing'")
+          .run(error ? "failed" : partial ? "partial" : "ready", error, now(), meetingId);
+        return;
       }
-      const state = completeness(meetingId);
-      const partial = state.missingChunks.length > 0 || state.failedChunks.length > 0 || Boolean(meeting.captureWarning);
-      db.prepare("UPDATE meetings SET status=?, summary=?, summary_completeness=?, error='', updated_at=? WHERE id=?")
+
+      const windows = groupBounded(evidence, SUMMARY_WINDOW_CHARS);
+      const partials = [];
+      for (const window of windows) {
+        if (disposed || getMeeting(meetingId)?.status !== "summarizing") return;
+        partials.push(await summarizeWindow(window, meeting.title));
+      }
+      if (disposed || getMeeting(meetingId)?.status !== "summarizing") return;
+      const summary = await reduceSummaries(partials, meeting.title);
+      if (!summary) throw Object.assign(new Error("No meeting notes returned."), { code: "provider_response" });
+      if (disposed) return;
+      const changed = db.prepare("UPDATE meetings SET status=?, summary=?, summary_completeness=?, error='', updated_at=? WHERE id=? AND status='summarizing'")
         .run(partial ? "partial" : "ready", summary, partial ? "partial" : "complete", now(), meetingId);
-      announceReady();
+      if (changed.changes) announceReady();
     } catch (error) {
+      if (disposed) return;
       const code = text(error?.code) || "summary_failed";
-      context.logger?.error?.("meeting_notes_summary_failed", { meetingId, code });
-      db.prepare("UPDATE meetings SET status='failed', error=?, updated_at=? WHERE id=?")
+      context.logger?.warn?.("meeting_notes_summary_failed", { meetingId, code });
+      // A text-model failure does not downgrade independently persisted speech.
+      db.prepare("UPDATE meetings SET status='partial', error=?, updated_at=? WHERE id=? AND status='summarizing'")
         .run(code, now(), meetingId);
     }
   }
 
   async function maybeFinalize(meetingId) {
-    if (disposed) return;
+    if (disposed || summaryJobs.has(meetingId)) return;
     const meeting = getMeeting(meetingId);
     if (!meeting || meeting.status !== "finalizing") return;
     const pending = db.prepare("SELECT COUNT(*) AS count FROM audio_chunks WHERE meeting_id=? AND status IN ('queued','transcribing')").get(meetingId).count;
     if (Number(pending) > 0) return;
     const changed = db.prepare("UPDATE meetings SET status='summarizing', updated_at=? WHERE id=? AND status='finalizing'").run(now(), meetingId);
     if (!changed.changes) return;
-    await summarizeMeeting(meetingId);
+    summaryJobs.add(meetingId);
+    try {
+      await summarizeMeeting(meetingId);
+    } finally {
+      summaryJobs.delete(meetingId);
+      schedulePump();
+      if (!disposed && getMeeting(meetingId)?.status === "finalizing") void maybeFinalize(meetingId);
+    }
   }
 
   function regenerate(meetingId) {
     const meeting = getMeeting(meetingId);
     if (!meeting) throw Object.assign(new Error("Meeting not found."), { status: 404 });
     if (["recording", "paused"].includes(meeting.status)) throw Object.assign(new Error("Stop the active recording before regenerating notes."), { status: 409 });
+    if (summaryJobs.has(meetingId)) return detail(meetingId);
     db.prepare("UPDATE meetings SET status='finalizing', summary_completeness='none', error='', updated_at=? WHERE id=?")
       .run(now(), meetingId);
     void maybeFinalize(meetingId);
@@ -627,6 +677,7 @@ export default function create(context) {
   function retryChunk(chunkId) {
     const chunk = chunkRow(db.prepare("SELECT * FROM audio_chunks WHERE id=?").get(chunkId));
     if (!chunk) throw Object.assign(new Error("Chunk not found."), { status: 404 });
+    if (chunk.status !== "failed") return chunk;
     if (!fs.existsSync(path.join(context.dataDir, chunk.audioPath))) throw Object.assign(new Error("Retained audio is missing."), { status: 409 });
     db.prepare("UPDATE audio_chunks SET status='queued', attempts=0, next_attempt_at=NULL, error='', updated_at=? WHERE id=?")
       .run(now(), chunkId);
@@ -641,6 +692,11 @@ export default function create(context) {
     if (!meeting) throw Object.assign(new Error("Meeting not found."), { status: 404 });
     const failedChunks = db.prepare("SELECT id FROM audio_chunks WHERE meeting_id=? AND status='failed'").all(meetingId);
     for (const row of failedChunks) {
+      const chunk = chunkRow(db.prepare("SELECT * FROM audio_chunks WHERE id=?").get(row.id));
+      if (!fs.existsSync(path.join(context.dataDir, chunk.audioPath))) {
+        db.prepare("UPDATE audio_chunks SET error='audio_missing', updated_at=? WHERE id=?").run(now(), row.id);
+        continue;
+      }
       retryChunk(row.id);
     }
     return detail(meetingId);
@@ -735,6 +791,9 @@ export default function create(context) {
   async function route(request) {
     const parts = request.path.split("/").filter(Boolean);
     try {
+      if (request.path === "/transcription-status" && request.method === "GET") {
+        return { body: await context.ai.transcriptionStatus?.() ?? { configured: null } };
+      }
       if (request.path === "/meetings" && request.method === "GET") return { body: { meetings: list(request.query.q?.[0]) } };
       if (request.path === "/meetings" && request.method === "POST") return { status: 201, body: createMeeting(request.body), changed: true };
       if (parts[0] === "meetings" && parts[1] && parts.length === 2 && request.method === "GET") return { body: { meeting: detail(parts[1]) } };
@@ -743,12 +802,7 @@ export default function create(context) {
         if (!audioBuf) return { status: 404, body: { error: "Audio not found." } };
         return {
           status: 200,
-          headers: {
-            "content-type": "audio/wav",
-            "content-length": String(audioBuf.byteLength),
-            "accept-ranges": "bytes",
-            "cache-control": "private, max-age=3600"
-          },
+          headers: { "content-type": "audio/wav" },
           body: audioBuf
         };
       }
@@ -776,11 +830,7 @@ export default function create(context) {
         const data = fs.readFileSync(chunkPath);
         return {
           status: 200,
-          headers: {
-            "content-type": chunk.mime || "audio/wav",
-            "content-length": String(data.byteLength),
-            "accept-ranges": "bytes"
-          },
+          headers: { "content-type": chunk.mime || "audio/wav" },
           body: data
         };
       }

@@ -83,3 +83,15 @@ test("adapter body-limit failures are reported as an upload-size error", async (
   assert.equal(response.status, 413);
   assert.deepEqual(await response.json(), { ok: false, error: "Audio upload exceeded the service request limit." });
 });
+
+test("a capture with no samples can finish and release the recorder", async () => {
+  const target = host();
+  const response = await _handleMiniAppAudioRequest(request({
+    action: "finish", appId: "meeting-notes", meetingId: "meeting_1", trackId: "microphone",
+    expectedLastSeq: null, endMs: 0
+  }), target as never);
+  assert.equal(response.status, 202);
+  assert.deepEqual((await target.calls[0].request.json()).tracks, [
+    { id: "microphone", expectedLastSeq: null, endMs: 0 }
+  ]);
+});

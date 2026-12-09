@@ -1394,7 +1394,7 @@ test("a reply keeps at most one head row and carries its information under the b
   assert.doesNotMatch(styles, /assistant-identity|\.message-read\b/);
   // Head: the turn's state icon and the process entry, only when the turn ran
   // something or has a state worth showing. A plain answer has no head at all.
-  assert.match(transcript, /showHead = turnSections\.process\.length > 0 \|\| hasHeadIcon/);
+  assert.match(transcript, /showHead = turnSections\.process\.length > 0 \|\| message\.stopReason === "running" \|\| hasHeadIcon/);
   assert.match(transcript, /\{#if showHead\}\s*<div class="turn-head">/);
   assert.match(styles, /\.turn-head \{[^}]*display: flex/s);
   // The information row sits under the body — stamp and time first, then the
@@ -1578,7 +1578,9 @@ test("Chat glass density stays inside the band where it reads as glass", () => {
 // precisely because it was added last.
 test("Every glass degradation tier flattens every glass tier", () => {
   const blockOf = (selector) => {
-    const start = styles.indexOf(selector);
+    // Anchor on the rule itself, not the first selector prefix that mentions it:
+    // A2UI degradation rules also start with `:root[data-performance="low"]`.
+    const start = styles.indexOf(`\n${selector} {`);
     assert.notEqual(start, -1, `${selector} must exist`);
     // The block's own close is `\n}`; nested closes are indented.
     return styles.slice(start, styles.indexOf("\n}", start));
@@ -3174,7 +3176,10 @@ test("every Desktop audio surface uses the one shared player", () => {
 
 test("completed turns and the Artifact Panel share one flat final-file list", () => {
   assert.match(transcript, /collectTurnFiles/);
-  assert.match(transcript, /<TurnFilesCard/);
+  assert.match(transcript, /collectTurnA2uiSurfaces/);
+  assert.match(transcript, /<A2uiSurface/);
+  const a2uiFileList = read("./lib/a2ui/components/A2uiFileList.svelte");
+  assert.match(a2uiFileList, /<TurnFilesCard/);
   assert.match(turnFilesCard, /<TurnFileList/);
   assert.match(turnFileList, /turnFileCreated/);
   assert.match(turnFileList, /turnFileModified/);
@@ -4445,14 +4450,15 @@ test("built-in provider configuration reuses saved Web settings without pollutin
   assert.match(sections.providers, /builtinProviderIds/);
   assert.match(sections.providers, /customProviders\s*\.filter\(\(provider\) => !builtinProviderIds\.has\(provider\.id\)\)/);
   assert.doesNotMatch(sections.providers, /return item\.kind === "builtin" \|\| item\.provider\.enabled/);
-  // Built-in providers hide protocol/base-URL fields the built-in transport owns.
-  assert.match(sections.providers, /\{#if !editor\.isBuiltin\}[\s\S]{0,400}session\.text\.providerBaseUrlLabel/);
+  // Pi built-ins hide protocol/base-URL fields their transport owns; Molibot's
+  // own built-ins (domestic clouds, Ollama) expose the base URL for overrides.
+  assert.match(sections.providers, /\{#if !editor\.isBuiltin \|\| editor\.builtinSource === "molibot"\}[\s\S]{0,400}session\.text\.providerBaseUrlLabel/);
   // Built-in model discovery uses the packaged Pi catalog and does not require a key or base URL.
   assert.match(
     sections.providers,
     /let canDiscoverModels = \$derived\(\s*Boolean\(editor\)\s*&&\s*\(editor!\.isBuiltin \|\| hasEditBaseUrl\)\s*&&\s*\(editor!\.isBuiltin \|\| hasEditApiKey\)/
   );
-  assert.match(sections.providers, /editor\.isBuiltin \? "Pi" : providerProtocolLabel\(editor\.protocol\)/);
+  assert.match(sections.providers, /editor\.isBuiltin \? \(editor\.builtinSource === "molibot" \? "Molibot" : "Pi"\) : providerProtocolLabel\(editor\.protocol\)/);
   assert.match(styles, /\.provider-pane\s*\{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;/s);
   assert.match(styles, /\.provider-pane-body\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s);
   assert.match(styles, /\.settings-content \.settings-footbar\s*\{[^}]*position:\s*absolute;[^}]*bottom:\s*0;/s);
@@ -5468,8 +5474,8 @@ test("the Mini App transport pins its upstream and marks every forwarded request
   assert.match(miniAppProtocol, /builder = builder\.header\(PROXY_HEADER, PROXY_VALUE\)/);
   assert.match(miniAppProtocol, /redirect\(reqwest::redirect::Policy::none\(\)\)/);
   // Cookies and credentials are never forwarded.
-  assert.doesNotMatch(miniAppProtocol, /FORWARDED_REQUEST_HEADERS[^;]*"cookie"/s);
-  assert.doesNotMatch(miniAppProtocol, /FORWARDED_REQUEST_HEADERS[^;]*"authorization"/s);
+  assert.doesNotMatch(miniAppProtocol, /const FORWARDED_REQUEST_HEADERS[^;]*"cookie"/s);
+  assert.doesNotMatch(miniAppProtocol, /const FORWARDED_REQUEST_HEADERS[^;]*"authorization"/s);
   assert.match(tauriCargo, /reqwest = \{ version = "0\.12", default-features = false \}/);
 });
 
@@ -6857,6 +6863,7 @@ test("agent home exposes notification history secondary page with filters and ev
   assert.match(chatView, /markSessionNotificationRead\(/);
   assert.match(chatView, /\{:else if agentNotificationsActive\}/);
   assert.match(chatView, /<AgentNotificationsPage[\s\S]*onClose=\{closeAgentNotifications\}[\s\S]*onCountChange=/);
+  assert.match(chatView, /onOpenLogs=\{\(\) => openSettings\("logs"\)\}/);
   assert.match(chatView, /onNotifications=\{\(\) =>\s*openAgentNotifications\(selectedAgentId\)\}/);
   assert.match(page, /loadDesktopNotifications\(target, QUERY_OPTIONS\)/);
   assert.match(page, /QUERY_OPTIONS = \{ status: "all", limit: 200 \}/);
@@ -6865,6 +6872,8 @@ test("agent home exposes notification history secondary page with filters and ev
   assert.match(page, /resolveSessionCompletedTarget/);
   assert.match(page, /resolveActionOpenTarget/);
   assert.match(page, /matchesNotificationCategory/);
+  assert.match(page, /memoryReviewOpensLogs/);
+  assert.match(page, /notification-error-link/);
   assert.match(page, /notification-card/);
   assert.match(page, /notification-icon-tile/);
   assert.match(page, /<ArrowLeft/);
@@ -6872,4 +6881,5 @@ test("agent home exposes notification history secondary page with filters and ev
   assert.match(page, /<Check/);
   assert.match(styles, /\.sidebar-titlebar-dot/);
   assert.match(styles, /\.notification-icon-tile\[data-type="session-completed"\]/);
+  assert.match(styles, /\.notification-error-link/);
 });

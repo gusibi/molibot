@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import { formatProjectFileReference } from "@molibot/shared/projectFileReference";
-import type { MiniAppComposerInsertMode } from "@molibot/shared/miniappBridge";
+import type { MiniAppComposerInsertMode, MiniAppMessageLocator } from "@molibot/shared/miniappBridge";
 import type { TurnFileItem } from "../chat/turnFiles";
 
 /**
@@ -55,11 +55,12 @@ export interface MiniAppComposerAttachment {
 const miniAppAttachment = writable<MiniAppComposerAttachment | null>(null);
 export const miniAppComposerAttachment = { subscribe: miniAppAttachment.subscribe };
 
-/** A bridge v2 `chat.openSession` request. */
+/** Navigation requested by a Mini App. A target identifies a specific chat message. */
 export interface MiniAppSessionOpen {
   id: number;
   sessionId: string;
   scope: "session" | "project";
+  target?: MiniAppMessageLocator;
 }
 
 const miniAppSessionOpen = writable<MiniAppSessionOpen | null>(null);
@@ -146,8 +147,12 @@ export function requestMiniAppComposerAttachment(
   miniAppAttachment.set({ id: ++sequence, appId, path, name, scope });
 }
 
-export function requestMiniAppSessionOpen(sessionId: string, scope: "session" | "project"): void {
-  miniAppSessionOpen.set({ id: ++sequence, sessionId, scope });
+export function requestMiniAppSessionOpen(
+  sessionId: string,
+  scope: "session" | "project",
+  target?: MiniAppMessageLocator
+): void {
+  miniAppSessionOpen.set({ id: ++sequence, sessionId, scope, target });
 }
 
 export function requestMiniAppDeepLinkOpen(link: string): void {

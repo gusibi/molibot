@@ -91,3 +91,23 @@ test("built-in model discovery returns the Pi catalog without endpoint credentia
   assert.ok(models.length > 0);
   assert.ok(models.every((model) => model.trim().length > 0));
 });
+
+test("builtinProviders includes both Pi native and Molibot domestic/local built-ins without duplicates", () => {
+  const summary = buildDesktopProvidersSummary(settings());
+  const ids = summary.builtinProviders.map((item) => item.id);
+  assert.equal(new Set(ids).size, ids.length, "builtinProviders must not have duplicate IDs");
+
+  const deepseek = summary.builtinProviders.find((item) => item.id === "deepseek");
+  assert.equal(deepseek?.source, "pi");
+
+  for (const id of ["dashscope", "volcengine", "zhipu", "siliconflow", "ollama"]) {
+    const entry = summary.builtinProviders.find((item) => item.id === id);
+    assert.ok(entry, `Missing Molibot built-in provider: ${id}`);
+    assert.equal(entry.source, "molibot");
+    assert.match(entry.baseUrl ?? "", /^https?:\/\//);
+    assert.ok(entry.models.length > 0);
+  }
+
+  assert.equal(summary.builtinProviders.find((item) => item.id === "ollama")?.requiresApiKey, false);
+  assert.ok(getBuiltinProviderModelIds("dashscope").includes("qwen-plus"));
+});

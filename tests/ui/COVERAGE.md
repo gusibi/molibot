@@ -10,6 +10,24 @@
 - 本次改动需要的验证：`pnpm verify:feature`
 - 原生 App 核心测试：`pnpm test:app`（尚未建设，见下）
 
+## 会议纪要转写与回听（2026-12-10）
+
+| 场景 | 状态 | 负责层 | 用例 |
+|---|---|---|---|
+| 模拟录音经原生收包入口进入语音模型。纪要失败时保留逐字稿，只重试失败段，行动项可回听并填入 Todo 草稿 | 已实现 | Chromium、隔离运行时和本地模型 | `miniapp-meeting.spec.ts` |
+| WAV 字节跨小程序进程返回，媒体请求支持字节范围。识别无语音时跳过纪要生成 | 已实现 | 隔离子进程、HTTP 与临时 SQLite | `src/lib/server/miniapps/httpRoute.test.ts`、`src/lib/server/miniapps/meetingNotes.test.ts` |
+| 实际麦克风权限、外部语音模型与 Tauri 窗口回听 | 待验证 | 原生 App 与已配置模型 | — |
+
+## 内置小程序数据可靠性（2026-12-09）
+
+| 场景 | 状态 | 负责层 | 用例 |
+|---|---|---|---|
+| Todo 分开显示逾期和今天到期，完成后可撤销，新增无日期任务后可在全部待办中找到 | 已实现 | Chromium + 隔离 HTTP 服务与 SQLite | `miniapp-todo.spec.ts` |
+| Note 在聊天中保存消息，再从笔记返回原消息 | 已实现 | Chromium + 模拟桌面 iframe 传输、隔离 HTTP 服务与 SQLite | `miniapp-note.spec.ts` |
+| Note 新建或编辑遇到 503 后保留输入，重试成功并在服务重启后保留一条记录 | 已实现 | Chromium + 隔离 HTTP 服务与 SQLite | `miniapp-note.spec.ts` |
+| Prompt Box 拉取云端数据时保留已同步提示词的本地编辑，并报告保留数量 | 已实现 | 模拟云端接口 + 临时 SQLite | `src/lib/server/miniapps/promptBox.test.ts` |
+| MD Preview 保留正文仍引用的图片和已上传映射，详情返回缺失图片引用 | 已实现 | 临时 SQLite + 暂存图片与模拟上传 | `src/lib/server/miniapps/mdPreview.test.ts` |
+
 ## Agent 首页「Momo 的办公桌」（2026-11-26）
 
 | 场景 | 状态 | 负责层 | 用例 |

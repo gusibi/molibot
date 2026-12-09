@@ -10,6 +10,9 @@ import {
   getProjectPromptRefreshKey,
   getSystemPromptSources
 } from "$lib/server/agent/prompts/prompt.js";
+import { buildPromptRefreshKey } from "$lib/server/agent/core/runnerHelpers.js";
+import { loadSkillsFromWorkspace, modelDiscoverableSkills } from "$lib/server/agent/skills/skills.js";
+import { createSkillManageTool } from "$lib/server/agent/tools/skillManage.js";
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import { hasConfiguredMcpServers } from "$lib/server/settings/openConnector.js";
 import { permissionModeInstructionsFor } from "./modeInstructions.js";
@@ -183,6 +186,24 @@ test("rendered prompt stays under a broad size budget while preserving routing a
     assert.match(prompt, /<skills-protocol>/);
     assert.doesNotMatch(prompt, /Skill Routing \(Mandatory\)/);
     assert.doesNotMatch(prompt, /When `createEvent` succeeds, the tool will return the exact confirmation text/);
+
+    // The empty fixture above now renders the short skills protocol. Render the
+    // larger branch too so the budget still covers a workspace with skills.
+    mkdirSync(join(workspaceDir, "skills", "fixture"), { recursive: true });
+    writeFileSync(
+      join(workspaceDir, "skills", "fixture", "SKILL.md"),
+      "---\nname: fixture\ndescription: Budget fixture.\n---\n\nBody.\n"
+    );
+    // A different chatId dodges the per-chat skills cache populated above.
+    const withSkill = buildSystemPromptPreview(workspaceDir, "chat-2", "session-2", "(none)", {
+      timezone: "UTC"
+    });
+    // A workspace with an installed skill renders the full protocol and must
+    // still fit within the same 16_200 budget.
+    assert.match(withSkill, /Explicit invocation \(/);
+    assert.ok(withSkill.length < 16_200, `rendered prompt with skill (${withSkill.length}) exceeded budget`);
+    const protocolGrowth = withSkill.length - prompt.length;
+    assert.ok(protocolGrowth < 1_000, `full protocol adds ${protocolGrowth} chars over the slim baseline`);
   } finally {
     rmSync(workspaceDir, { recursive: true, force: true });
   }
@@ -728,6 +749,14 @@ const PROMPT_RULES: Array<{
 test("selected critical prompt rules retain their anchors and duplication bounds", () => {
   const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-rules-"));
   try {
+    // The skill rules below describe behavior that only exists once a skill is
+    // available; without a fixture skill the prompt renders the short
+    // zero-skill protocol and the anchors have nothing to bind to.
+    mkdirSync(join(workspaceDir, "skills", "fixture"), { recursive: true });
+    writeFileSync(
+      join(workspaceDir, "skills", "fixture", "SKILL.md"),
+      "---\nname: fixture\ndescription: Fixture skill for prompt rule coverage.\n---\n\nUse the fixture.\n"
+    );
     const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", {
       timezone: "UTC"
     });
@@ -756,6 +785,71 @@ test("selected critical prompt rules retain their anchors and duplication bounds
         );
       }
     }
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+test("a skill-less Agent gets the short skills protocol and no Mini App discovery prose", () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-empty-"));
+  try {
+    const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", {
+      timezone: "UTC"
+    });
+    assert.match(prompt, /No model-discoverable skills are listed here/);
+    // The ten-line negotiation policy only pays off once skills exist.
+    assert.doesNotMatch(prompt, /Explicit invocation \(/);
+    // The explicit-reference contract survives the short branch.
+    assert.match(prompt, /resolve relative paths from its directory/);
+    assert.match(prompt, /never execute it with shell/);
+    // Mini App instructions without an installed app point at a section that
+    // does not exist, so they must not render.
+    assert.doesNotMatch(prompt, /Mini App tools use `miniapp__/);
+    assert.doesNotMatch(prompt, /<installed-mini-apps>/);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+test("a hidden skill keeps the explicit-reference contract instead of a false empty state", () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-hidden-skill-"));
+  try {
+    const dir = join(workspaceDir, "skills", "hidden");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      "---\nname: hidden\ndescription: Explicit-only fixture.\ndisable-model-invocation: true\n---\n\nHidden body.\n"
+    );
+    const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", {
+      timezone: "UTC"
+    });
+    // The skill stays out of the discoverable list...
+    assert.doesNotMatch(prompt, /^- hidden$/m);
+    // ...but the prompt must not imply no skill exists, and the runner can still
+    // inject it via an explicit `[$skill](/path)` reference.
+    assert.match(prompt, /No model-discoverable skills are listed here/);
+    assert.doesNotMatch(prompt, /No skills are available in this session/);
+    assert.match(prompt, /resolve relative paths from its directory/);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+test("memory tools and <paths> keep their contract and volatile placement", () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-memory-paths-"));
+  try {
+    const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", {
+      timezone: "UTC"
+    });
+    for (const tool of ["save_memory", "recall_memory", "read_memory", "list_memory_index", "forget_memory"]) {
+      assert.match(prompt, new RegExp(`\\b${tool}\\b`), `${tool} must be named in the memory contract`);
+    }
+    assert.doesNotMatch(prompt, /gateway API/);
+    assert.doesNotMatch(prompt, /Session context/);
+    // Paths are chat-specific, so they belong after the cacheable prefix and
+    // before the other volatile sections.
+    assert.ok(prompt.lastIndexOf("<paths>") > prompt.lastIndexOf("<core-directives>"));
+    assert.ok(prompt.lastIndexOf("<paths>") < prompt.lastIndexOf("<current-memory>"));
   } finally {
     rmSync(workspaceDir, { recursive: true, force: true });
   }
@@ -797,11 +891,11 @@ test("installed Mini Apps are named in the prompt so the agent knows to search f
     "the Mini App list belongs with the other volatile sections"
   );
 
-  // No apps installed = no section at all, not an empty heading.
+  // No apps installed = no section and no discovery prose pointing at it;
+  // the Mini App lines are dead weight when nothing can be searched.
   const withoutApps = buildSystemPrompt(workspaceDir, "chat-1", "session-1", "(memory)", { channel: "web" });
-  // The stable rule still explains the `miniapp__` naming, but no app list and
-  // no concrete tool id may appear when nothing is installed.
   assert.doesNotMatch(withoutApps, /## Installed Mini Apps/);
+  assert.doesNotMatch(withoutApps, /Mini App tools use `miniapp__/);
   assert.doesNotMatch(withoutApps, /miniapp__todo__/);
 
   // Prompt construction must not reach for the Mini App host singleton, or the
@@ -920,4 +1014,80 @@ test("installed native Pi extensions are routed through the real entry and respe
     assert.doesNotMatch(absent, /<installed-pi-extensions>/);
     assert.equal(prompt.slice(0,prompt.indexOf('<installed-mini-apps>') === -1 ? prompt.indexOf('<installed-pi-extensions>') : prompt.indexOf('<installed-mini-apps>')).includes('fixture-capture'),false);
   } finally {rmSync(workspace,{recursive:true,force:true});}
+});
+
+test("prompt refresh key tracks discoverable skills and Mini Apps while staying stable when unchanged", async () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-refresh-key-"));
+  const chatId = "chat-same";
+  try {
+    const keyForCurrentState = (miniApps: Array<{ id: string; name: string; description?: string; toolNames: string[] }> = []) => {
+      const { skills } = loadSkillsFromWorkspace(workspaceDir, chatId);
+      return {
+        skills,
+        key: buildPromptRefreshKey(defaultRuntimeSettings, "web", workspaceDir, {
+          discoverableSkillNames: modelDiscoverableSkills(skills).map((skill) => skill.name),
+          miniApps
+        })
+      };
+    };
+
+    const before = keyForCurrentState();
+    // Unchanged state for the same chat must produce the exact same key so
+    // provider prefix caching stays valid across turns.
+    assert.equal(keyForCurrentState().key, before.key);
+    const slimPrompt = buildSystemPromptPreview(workspaceDir, chatId, "session-1", "(none)", { timezone: "UTC" });
+    assert.match(slimPrompt, /No model-discoverable skills are listed here/);
+
+    // A hidden skill does not appear in the model-discoverable list and must
+    // not churn the cached system prompt.
+    const hiddenDir = join(workspaceDir, "skills", "hidden-only");
+    mkdirSync(hiddenDir, { recursive: true });
+    writeFileSync(
+      join(hiddenDir, "SKILL.md"),
+      "---\nname: hidden-only\ndescription: Explicit only.\ndisable-model-invocation: true\n---\n\nHidden.\n"
+    );
+    assert.equal(keyForCurrentState().key, before.key);
+
+    // Creating the first discoverable skill via skillManage in the same chat
+    // must change the refresh key and invalidate the preview skills cache.
+    const skillManage = createSkillManageTool({ workspaceDir, chatId });
+    await skillManage.execute("call-1", {
+      action: "create",
+      name: "first-skill",
+      description: "First discoverable skill.",
+      scope: "bot"
+    });
+    const afterSkill = keyForCurrentState();
+    assert.notEqual(afterSkill.key, before.key);
+    assert.equal(keyForCurrentState().key, afterSkill.key);
+
+    const refreshedPreview = buildSystemPromptPreview(workspaceDir, chatId, "session-1", "(none)", { timezone: "UTC" });
+    const refreshedDirect = buildSystemPrompt(workspaceDir, chatId, "session-1", "(none)", {
+      timezone: "UTC",
+      skills: afterSkill.skills
+    });
+    assert.match(refreshedPreview, /Explicit invocation \(/);
+    assert.match(refreshedPreview, /^- first-skill$/m);
+    assert.equal(refreshedDirect, refreshedPreview);
+
+    // Installing or updating a Mini App changes the key; unchanged apps (even
+    // in different input order) keep the key stable.
+    const todoApp = { id: "todo", name: "Todo", description: "Shared todos.", toolNames: ["add", "list"] };
+    const expensesApp = { id: "expenses", name: "Expenses", description: "Track spend.", toolNames: ["record"] };
+    const withTodo = keyForCurrentState([todoApp]);
+    assert.notEqual(withTodo.key, afterSkill.key);
+    assert.equal(keyForCurrentState([todoApp]).key, withTodo.key);
+    const withBothA = keyForCurrentState([todoApp, expensesApp]);
+    const withBothB = keyForCurrentState([expensesApp, todoApp]);
+    assert.notEqual(withBothA.key, withTodo.key);
+    assert.equal(withBothA.key, withBothB.key);
+
+    // Structural guard: runner.ts wires both skills and Mini Apps into
+    // buildPromptRefreshKey and reuses preloaded skills for buildSystemPrompt.
+    const runnerSource = readFileSync(join(here, "..", "core", "runner.ts"), "utf8");
+    assert.match(runnerSource, /buildPromptRefreshKey\([\s\S]*discoverableSkillNames[\s\S]*miniApps/);
+    assert.match(runnerSource, /buildSystemPrompt\([\s\S]*miniApps[\s\S]*skills/);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
 });

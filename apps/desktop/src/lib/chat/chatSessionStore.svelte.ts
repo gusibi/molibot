@@ -300,11 +300,12 @@ export class ChatSessionStore {
     if (!endpoint) return 0;
     let runs: DesktopSessionRun[] = [];
     try {
-      const res = await listDesktopSessionRuns(endpoint);
+      const res = await listDesktopSessionRuns(endpoint, AbortSignal.timeout(5_000));
       runs = res.runs;
     } catch {
       return 0;
     }
+    if (this.deps !== deps || deps.endpoint() !== endpoint) return 0;
     let recovering = 0;
     for (const run of runs) {
       if (!run.profileId || !run.sessionId || !run.runId) continue;

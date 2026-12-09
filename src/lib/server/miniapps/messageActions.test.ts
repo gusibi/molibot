@@ -69,3 +69,14 @@ test("message action invocation only calls a contributed active tool with host-o
     }
   });
 });
+
+test("message captures preserve only a complete source-message locator", () => {
+  const message = { profileId: "personal", sessionId: "session-1", messageId: "message-1" };
+  const input = { text: "Captured text", role: "user", source: { sessionTitle: "Planning", message } };
+  assert.deepEqual(buildMessageCaptureContext(input, { channel: "desktop" }).source, {
+    sessionTitle: "Planning", channel: "desktop", message
+  });
+  assert.equal(buildMessageCaptureContext({
+    ...input, source: { message: { ...message, messageId: " " } }
+  }, { channel: "desktop" }).source.message, undefined);
+});

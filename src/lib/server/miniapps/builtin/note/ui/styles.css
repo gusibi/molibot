@@ -1319,6 +1319,19 @@ body {
   gap: 14px;
 }
 
+.note-source:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--md-outline-variant);
+  color: var(--md-on-surface-variant);
+  font-size: var(--md-body-md-size);
+  line-height: var(--md-body-md-lh);
+  overflow-wrap: anywhere;
+}
+
 .editor-edit-fields {
   display: flex;
   flex-direction: column;

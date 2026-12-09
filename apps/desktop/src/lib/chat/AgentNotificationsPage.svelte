@@ -41,6 +41,7 @@
     executionId,
     failureText,
     matchesNotificationCategory,
+    memoryReviewOpensLogs,
     memoryReviewSummary,
     notificationTitle,
     notificationTypeLabel,
@@ -77,6 +78,7 @@
     onFiles,
     onResultFile,
     onOpenMemory,
+    onOpenLogs,
   }: {
     endpoint: string;
     locale: string;
@@ -104,6 +106,7 @@
     onFiles: () => void;
     onResultFile: (sessionId: string, file: TurnFileItem) => void;
     onOpenMemory: () => void;
+    onOpenLogs?: () => void;
   } = $props();
 
   let notifications = $state<DesktopHomeNotification[]>([]);
@@ -302,6 +305,10 @@
       return;
     }
     if (item.type === "memory-review") {
+      if (memoryReviewOpensLogs(item) && onOpenLogs) {
+        onOpenLogs();
+        return;
+      }
       onOpenMemory();
       return;
     }
@@ -325,6 +332,16 @@
       return;
     }
     onTasks();
+  }
+  function openReflectionLogs(item: DesktopHomeNotification): void {
+    if (item.status === "unread" && !stale) {
+      void read(item);
+    }
+    if (onOpenLogs) {
+      onOpenLogs();
+      return;
+    }
+    onOpenMemory();
   }
 </script>
 
@@ -550,11 +567,26 @@
                   <p class="notification-preview">{summary}</p>
                 {/if}
                 {#if reflectionFailureCount(item) > 0}
-                  <p class="notification-error">
-                    {zh
-                      ? `${reflectionFailureCount(item)} 个反思目标失败，详情见日志`
-                      : `${reflectionFailureCount(item)} reflection target(s) failed`}
-                  </p>
+                  {#if onOpenLogs}
+                    <button
+                      class="notification-error notification-error-link"
+                      type="button"
+                      onclick={() => openReflectionLogs(item)}
+                    >
+                      <span>
+                        {zh
+                          ? `${reflectionFailureCount(item)} 个反思目标失败，查看日志`
+                          : `${reflectionFailureCount(item)} reflection target(s) failed · View logs`}
+                      </span>
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </button>
+                  {:else}
+                    <p class="notification-error">
+                      {zh
+                        ? `${reflectionFailureCount(item)} 个反思目标失败，详情见日志`
+                        : `${reflectionFailureCount(item)} reflection target(s) failed`}
+                    </p>
+                  {/if}
                 {/if}
               {:else if item.type === "plan-completed"}
                 {@const progress = planProgressText(item, zh)}

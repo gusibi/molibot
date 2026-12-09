@@ -36,10 +36,9 @@
   import FileContextMenu from "../projects/FileContextMenu.svelte";
   import ChatMarkdown from "./ChatMarkdown.svelte";
   import { chatImageResolver, unreferencedMediaAttachments } from "./markdownImages";
-  import TurnFilesCard from "./TurnFilesCard.svelte";
   import { collectTurnFiles, type TurnFileItem } from "./turnFiles";
-  import MiniAppResultCard from "../miniapps/MiniAppResultCard.svelte";
-  import { collectTurnMiniAppCards } from "./turnMiniAppCards";
+  import A2uiSurface from "../a2ui/A2uiSurface.svelte";
+  import { collectExplicitA2uiSurfaces, collectTurnA2uiSurfaces } from "../a2ui/turnSurfaces";
 
   export let messages: TranscriptMessage[];
   export let showUnresolvedStatus = false;
@@ -178,7 +177,8 @@
   {@const invocation = message.role === "user" ? classifyComposerInvocation(displayContent) : null}
   {@const canForkAssistant = Boolean(message.role === "assistant" && message.id && messageActions?.onForkAssistant && !message.id.startsWith("pending-"))}
   {@const resolveImage = imageResolvers[index]}
-  {@const canShowActions = Boolean(messageActions && (displayContent || message.attachments?.length || canForkAssistant))}
+  {@const hasExplicitA2ui = message.role === "assistant" && collectExplicitA2uiSurfaces(message).length > 0}
+  {@const canShowActions = Boolean(messageActions && (displayContent || hasExplicitA2ui || message.attachments?.length || canForkAssistant))}
   {@const isCopied = Boolean(message.id && messageActions?.copiedId === message.id)}
   {@const isEditing = Boolean(message.id && messageActions?.editingId === message.id)}
   {@const isForking = Boolean(message.id && messageActions?.forkingId === message.id)}
@@ -204,10 +204,11 @@
   {@const awaitsDecision = message.stopReason === "waiting_for_approval" ||
     turnSections.response.some(block => block.kind === "plan" && block.plan.status === "proposed")}
   {@const turnFiles = message.role === "assistant" ? collectTurnFiles(message, attachmentActions?.filesByLocal) : []}
-  {@const turnMiniAppCards = message.role === "assistant" ? collectTurnMiniAppCards(message) : []}
   {@const responseMarkdown = message.role === "assistant" ? turnSections.response.map((block) => block.kind === "result" ? block.content : "").join("\n") : ""}
   {@const inlineMediaAttachments = message.role === "assistant" ? unreferencedMediaAttachments(message, responseMarkdown) : []}
   {@const nonMediaTurnFiles = inlineMediaAttachments.length ? turnFiles.filter((file) => !inlineMediaAttachments.some((att) => att.local === file.path || att.original === file.name)) : turnFiles}
+  {@const turnA2uiSurfaces = message.role === "assistant" ? collectTurnA2uiSurfaces(message, { nonMediaTurnFiles, includeTurnFiles: Boolean(onOpenTurnFiles) }) : []}
+  {@const turnFilesByKey = nonMediaTurnFiles.length ? new Map(nonMediaTurnFiles.map((file) => [file.key, file])) : undefined}
   {@const turnTokensLabel = message.role === "assistant" ? formatTurnTokens(message.usage) : ""}
   {@const turnTokensTitle = turnTokensLabel ? formatTurnTokensTitle(message.usage, session.locale) : ""}
   {@const hasDeskStamp = Boolean(deskAuthor && turnStatuses.get(index)?.state === "complete" &&
@@ -390,16 +391,17 @@
         {#if inlineMediaAttachments.length && turnFiles.length && onOpenTurnFiles}
           <TranscriptAttachments attachments={inlineMediaAttachments} {message} {copy} actions={attachmentActions} />
         {/if}
-        {#if nonMediaTurnFiles.length && onOpenTurnFiles}
-          <TurnFilesCard files={nonMediaTurnFiles} {copy} onOpen={onOpenTurnFiles} />
-        {/if}
-        {#if turnMiniAppCards.length}
-          <div class="turn-miniapp-cards">
-            {#each turnMiniAppCards as card, cardIndex (`${card.link ?? card.title}:${cardIndex}`)}
-              <MiniAppResultCard
-                {card}
-                openLabel={copy.miniAppCardOpen}
-                onOpenLink={messageActions?.onOpenMiniAppLink ?? null}
+        {#if turnA2uiSurfaces.length}
+          <div class="a2ui-turn-surfaces">
+            {#each turnA2uiSurfaces as surface, surfaceIndex (`${surface.surfaceId}:${surfaceIndex}`)}
+              <A2uiSurface
+                {surface}
+                ctx={{
+                  copy,
+                  onOpenMiniAppLink: messageActions?.onOpenMiniAppLink ?? null,
+                  onOpenTurnFiles: onOpenTurnFiles ?? null,
+                  turnFilesByKey
+                }}
               />
             {/each}
           </div>

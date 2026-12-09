@@ -51,6 +51,9 @@ export default function create(context) {
         write(request.body.todos);
         return { body: { todos: read() }, changed: true };
       }
+      if (request.path === "/audio") {
+        return { body: Buffer.from("RIFFpayload"), headers: { "content-type": "audio/wav", "set-cookie": "not-forwarded" } };
+      }
       if (request.path === "/echo") {
         return { body: { method: request.method, path: request.path, query: request.query, body: request.body } };
       }
@@ -434,4 +437,20 @@ test("an unsupported method on an asset path is a 405, not a route miss", async 
     proxied("http://127.0.0.1:3000/miniapps/todo/app.js", { method: "POST", body: "{}" })
   );
   assert.equal(response.status, 405);
+});
+
+test("audio remains binary across the worker and supports playback byte ranges", async () => {
+  const harness = makeHarness();
+  const url = "http://127.0.0.1:3000/miniapps/todo/api/audio";
+  const complete = await call(harness, "api/audio", proxied(url));
+  assert.equal(complete.headers.get("content-type"), "audio/wav");
+  assert.equal(complete.headers.get("set-cookie"), null);
+  assert.equal(await complete.text(), "RIFFpayload");
+  const range = await call(harness, "api/audio", proxied(url, { headers: { range: "bytes=0-3" } }));
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get("content-range"), "bytes 0-3/11");
+  assert.equal(await range.text(), "RIFF");
+  const invalid = await call(harness, "api/audio", proxied(url, { headers: { range: "bytes=20-" } }));
+  assert.equal(invalid.status, 416);
+  assert.equal(invalid.headers.get("content-range"), "bytes */11");
 });

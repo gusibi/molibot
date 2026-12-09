@@ -248,6 +248,16 @@ export function createMiniAppAiFacade(options: CreateFacadeOptions): MiniAppAiFa
   const executeText = options.executeText
     ?? ((input: TextExecutionInput) => executeTextWithProvider(input, options.completeText, options.streamText));
 
+  function transcriptionRoute() {
+    const current = options.getSettings();
+    const routeKey = current.plugins.miniApps.ai.transcriptionModelKey;
+    const settings = routeKey
+      ? { ...current, modelRouting: { ...current.modelRouting, sttModelKey: routeKey } }
+      : current;
+    const requireExplicitRoute = Boolean(routeKey);
+    return { settings, requireExplicitRoute, target: resolveSttTarget(settings, requireExplicitRoute) };
+  }
+
   function enterLimit(): void {
     const now = Date.now();
     while (starts.length > 0 && starts[0] <= now - 60_000) starts.shift();
@@ -332,6 +342,11 @@ export function createMiniAppAiFacade(options: CreateFacadeOptions): MiniAppAiFa
         }))
       };
     },
+    async transcriptionStatus() {
+      if (!options.capabilities.includes("transcription")) return { configured: false };
+      const { target } = transcriptionRoute();
+      return target ? { configured: true, model: target.model } : { configured: false };
+    },
     generateText: (input) => runText(validateTextInput(input)),
     chat: (input) => runText(validateChatInput(input)),
     async transcribe(input) {
@@ -377,12 +392,7 @@ export function createMiniAppAiFacade(options: CreateFacadeOptions): MiniAppAiFa
       enterLimit();
       const startedAt = Date.now();
       try {
-        const current = options.getSettings();
-        const routeKey = current.plugins.miniApps.ai.transcriptionModelKey;
-        const settings = routeKey
-          ? { ...current, modelRouting: { ...current.modelRouting, sttModelKey: routeKey } }
-          : current;
-        const target = resolveSttTarget(settings);
+        const { settings, requireExplicitRoute, target } = transcriptionRoute();
         if (!target) {
           throw new MiniAppAiError("capability_unavailable", "Transcription is not configured.");
         }
@@ -393,11 +403,18 @@ export function createMiniAppAiFacade(options: CreateFacadeOptions): MiniAppAiFa
           filename: path.basename(audioPath),
           mimeType,
           maxAttempts: 1,
-          signal: input.signal,
+          signal: input.signal
+            ? AbortSignal.any([input.signal, AbortSignal.timeout(45_000)])
+            : AbortSignal.timeout(45_000),
           language,
+          allowEmptyText: true,
+          requireExplicitRoute,
           metadata: { appId: options.appId, capability: "transcription" }
         });
-        if (!result.text) throw new MiniAppAiError("provider_failed", "The transcription provider could not complete the request.");
+        if (result.text === null) {
+          if (input.signal?.aborted) throw new MiniAppAiError("aborted", "The AI request was aborted.");
+          throw new MiniAppAiError(result.failureCode ?? "provider_failed", "The transcription provider could not complete the request.");
+        }
         options.usageTracker?.record({
           channel: "miniapp", botId: "miniapp", agentId: "miniapp", appId: options.appId, capability: "transcription",
           status: "success", durationMs: Date.now() - startedAt, audioSeconds: durationSeconds,

@@ -887,6 +887,38 @@ html, body {
   -webkit-overflow-scrolling: touch;
 }
 
+.agenda-controls:not([hidden]) {
+  display: inline-flex;
+  gap: 2px;
+  margin: 4px 0 12px;
+  padding: 2px;
+  border-radius: var(--md-shape-sm);
+  background: var(--md-surface-container-high);
+}
+
+.agenda-controls button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--md-shape-xs);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font: inherit;
+  cursor: pointer;
+}
+
+.agenda-controls button[aria-pressed="true"] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font-weight: 600;
+}
+
+.undo-banner:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .section { margin-bottom: 24px; }
 .section:last-child { margin-bottom: 0; }
 

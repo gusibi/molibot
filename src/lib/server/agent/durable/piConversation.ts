@@ -79,6 +79,7 @@ export class PiConversationRuntime {
   private projectedChildUsage = new Set<number>();
   private childParents = new Map<number, string>();
   private childStops = new Map<number, (cause: Error) => void>();
+  private childBudgetStores = new Map<number, RunBudgetStore>();
   private timer?: ReturnType<typeof setInterval>;
   private ownershipError?: unknown;
   private aborting?: Promise<void>;
@@ -301,17 +302,28 @@ export class PiConversationRuntime {
     if (policy?.deadlineAt && Date.now() >= policy.deadlineAt) throw new Error("Subagent exceeded its original time budget.");
   }
 
+  private getChildBudgetStore(conversationId: number): RunBudgetStore | undefined {
+    if (!this.options.childBudgetLimits) return undefined;
+    let store = this.childBudgetStores.get(conversationId);
+    if (!store) {
+      store = new RunBudgetStore(
+        join(dirname(this.options.storagePath), "child-budgets.sqlite"),
+        `${this.options.storagePath}:${conversationId}`,
+        this.options.childBudgetLimits
+      );
+      this.childBudgetStores.set(conversationId, store);
+    }
+    return store;
+  }
+
   private childBudget(api: import("@earendil-works/pi-durable").HookApi, kind: "model" | "tool" | "result" | "failure", isError = false): void {
-    if (!this.options.childBudgetLimits) return;
-    const store = new RunBudgetStore(join(dirname(this.options.storagePath), "child-budgets.sqlite"),
-      `${this.options.storagePath}:${api.conversationId}`, this.options.childBudgetLimits);
-    try {
-      const budget = new RunBudget(this.options.childBudgetLimits, store);
-      if (kind === "model" && budget.getExceededReason()) throw new Error(budget.getExceededReason());
-      const id = String(api.taskId);
-      const result = kind === "model" ? budget.tryStartModelTurn(id) : kind === "tool" ? budget.tryStartTool(id) : kind === "failure" ? budget.tryRecordModelFailure(id) : budget.recordToolResult(isError, id);
-      if (!result.ok && kind !== "result" && kind !== "failure") throw new Error(result.reason);
-    } finally { store.close(); }
+    const store = this.getChildBudgetStore(api.conversationId);
+    if (!store || !this.options.childBudgetLimits) return;
+    const budget = new RunBudget(this.options.childBudgetLimits, store);
+    if (kind === "model" && budget.getExceededReason()) throw new Error(budget.getExceededReason());
+    const id = String(api.taskId);
+    const result = kind === "model" ? budget.tryStartModelTurn(id) : kind === "tool" ? budget.tryStartTool(id) : kind === "failure" ? budget.tryRecordModelFailure(id) : budget.recordToolResult(isError, id);
+    if (!result.ok && kind !== "result" && kind !== "failure") throw new Error(result.reason);
   }
 
   private async projectChildUsage(child: Conversation, compactionOnly = false): Promise<void> {
@@ -479,8 +491,8 @@ export class PiConversationRuntime {
       }
       state.usage = usage;
       if (this.options.childBudgetLimits) {
-        const store = new RunBudgetStore(join(dirname(this.options.storagePath), "child-budgets.sqlite"), `${this.options.storagePath}:${child.id}`, this.options.childBudgetLimits);
-        try { state.budget = new RunBudget(this.options.childBudgetLimits, store).snapshot(); } finally { store.close(); }
+        const store = this.getChildBudgetStore(child.id);
+        if (store) state.budget = new RunBudget(this.options.childBudgetLimits, store).snapshot();
       }
     };
     await refresh();
@@ -529,9 +541,8 @@ export class PiConversationRuntime {
           settleStop();
         });
         const readBudget = () => {
-          if (!this.options.childBudgetLimits) return undefined;
-          const store = new RunBudgetStore(join(dirname(this.options.storagePath), "child-budgets.sqlite"), `${this.options.storagePath}:${child.id}`, this.options.childBudgetLimits);
-          try { return store.read(); } finally { store.close(); }
+          const store = this.getChildBudgetStore(child.id);
+          return store ? store.read() : undefined;
         };
         try {
           const execute = async () => {
@@ -757,8 +768,9 @@ export class PiConversationRuntime {
   }
 
   private serializeProjection(work: () => Promise<void>): Promise<void> {
-    this.projection = this.projection.then(work);
-    return this.projection;
+    const run = this.projection.catch(() => undefined).then(work);
+    this.projection = run.catch(() => undefined);
+    return run;
   }
 
   private async project(entries: readonly EntryRecord[]): Promise<void> {
@@ -839,6 +851,10 @@ export class PiConversationRuntime {
         const failures = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
         if (failures.length) throw new AggregateError(failures, "Prepared tool cleanup failed.");
       } finally {
+        for (const store of this.childBudgetStores.values()) {
+          try { store.close(); } catch { /* Best-effort child budget store cleanup. */ }
+        }
+        this.childBudgetStores.clear();
         try { if (harness) await harness.close(BACKGROUND_CONTEXT); }
         finally { this.harness = undefined; this.conversation = undefined; this.releaseStorage?.(); this.releaseStorage = undefined; }
       }

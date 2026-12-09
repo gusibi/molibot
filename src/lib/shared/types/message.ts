@@ -1,4 +1,5 @@
 import type { MiniAppResultCard } from "../miniappCard.js";
+import type { A2uiSurface } from "../a2ui/types.js";
 
 export type Channel = "telegram" | "cli" | "web" | "feishu" | "qq" | "weixin";
 export type Role = "user" | "assistant" | "system";
@@ -78,6 +79,8 @@ export interface ConversationActivity {
   fileOutput?: ConversationFileOutput;
   /** Display-only Mini App shortcut card emitted by a successful Mini App tool call. */
   miniAppCard?: MiniAppResultCard;
+  /** Declarative A2UI surface emitted by a successful `render_ui` tool call. */
+  a2uiSurface?: A2uiSurface;
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;

@@ -463,7 +463,12 @@ class DocumentStore {
           "INSERT INTO documents (id, title, markdown, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, markdown = excluded.markdown, updated_at = excluded.updated_at"
         )
         .run(id, derivedTitle, trimmed, now, now);
-      this.db.prepare("DELETE FROM assets WHERE doc_id = ?").run(id);
+      const existingAssets = new Map(this.assetRows(id).map((asset) => [asset.ref, asset]));
+      const retainedRefs = new Set(refs.map((entry) => entry.ref));
+      const deleteAsset = this.db.prepare("DELETE FROM assets WHERE id = ?");
+      for (const asset of existingAssets.values()) {
+        if (!retainedRefs.has(asset.ref)) deleteAsset.run(asset.id);
+      }
 
       const insertAsset = this.db.prepare(
         "INSERT INTO assets (id, doc_id, ref, staged_path, original_name, mime, bytes, sha256, uploaded_url, uploaded_key, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -477,15 +482,21 @@ class DocumentStore {
       // Resolved refs leave the map, so "still in the map" cannot distinguish
       // "matched" from "never had a candidate" - track resolution explicitly.
       for (const entry of refs) {
+        const existing = existingAssets.get(entry.ref);
         if (entry.remote) {
+          if (existing) continue;
           insertAsset.run(randomUUID(), id, entry.ref, null, null, null, null, null, null, null, null);
           continue;
         }
         const staged = byBaseName.get(entry.baseName);
-        if (!staged) continue; // unresolved; reported below, never stored half-way
+        if (!staged) {
+          if (existing) resolvedRefs.add(entry.ref);
+          continue;
+        }
         resolvedRefs.add(entry.ref);
         const sha256 = sha256OfStaged(this.dataDir, staged.path);
         const prior = sha256 ? findPriorUpload.get(sha256) : null;
+        if (existing) deleteAsset.run(existing.id);
         insertAsset.run(
           randomUUID(), id, entry.ref, staged.path ?? null, staged.name ?? null,
           staged.mime ?? null, staged.bytes ?? null, sha256,
@@ -652,7 +663,12 @@ export default function createMdPreviewApp(context) {
       if (method === "GET") {
         const document = store.getDocument(id);
         if (!document) throw new PreviewError("No document with that id.", 404);
-        return { body: { document, assets: store.getAssets(id) } };
+        const assets = store.getAssets(id);
+        const mappedRefs = new Set(assets.map((asset) => asset.ref));
+        const unresolvedRefs = scanImageRefs(document.markdown)
+          .filter((entry) => !entry.remote && !mappedRefs.has(entry.ref))
+          .map((entry) => entry.ref);
+        return { body: { document, assets, unresolvedRefs } };
       }
       if (method === "PATCH") {
         const existing = store.getDocument(id);

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { parseMiniAppMessageLocator } from "$lib/shared/miniappBridge.js";
 import type { MiniAppHost } from "$lib/server/miniapps/host.js";
 import { stageIncomingResource, validateIncomingResource } from "$lib/server/miniapps/incomingResources.js";
 import {
@@ -77,6 +78,7 @@ export function buildMessageCaptureContext(
   const sessionTitle = typeof source.sessionTitle === "string"
     ? source.sessionTitle.trim().slice(0, 200)
     : "";
+  const message = parseMiniAppMessageLocator(source.message);
 
   return {
     text: sliceUtf8(raw.text, MAX_MESSAGE_CAPTURE_BYTES),
@@ -86,6 +88,7 @@ export function buildMessageCaptureContext(
     capturedAt: (authority.now ?? new Date()).toISOString(),
     source: {
       ...(sessionTitle ? { sessionTitle } : {}),
+      ...(message ? { message } : {}),
       channel: String(authority.channel ?? "").trim() || "desktop"
     }
   };

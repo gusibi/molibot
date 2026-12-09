@@ -14,6 +14,7 @@ import { promises as fs } from "node:fs";
 import { dirname as pathDirname, basename, join } from "node:path";
 import type { MemoryGateway } from "$lib/server/memory/gateway.js";
 import { createAttachTool } from "$lib/server/agent/tools/attach.js";
+import { createRenderUiTool } from "$lib/server/agent/tools/renderUi.js";
 import { getBashToolDefinition } from "$lib/server/agent/tools/bash.js";
 import { resolveHostBashOwner } from "$lib/server/hostBash/index.js";
 import { decideBashToolPolicy } from "$lib/server/agent/tools/bashPolicy.js";
@@ -1088,7 +1089,8 @@ export function createMomTools(options: {
       allowedAgents: permissionMode === "plan" ? ["scout", "planner"] : undefined,
       excludedTools: permissionMode === "plan" ? ["bash"] : undefined
     }),
-    createAttachTool({ ...options, source: { channel: options.channel, botId: options.store.getBotId(), chatId: options.chatId }, artifactDir })
+    createAttachTool({ ...options, source: { channel: options.channel, botId: options.store.getBotId(), chatId: options.chatId }, artifactDir }),
+    ...(options.channel === "web" ? [createRenderUiTool()] : [])
   ].map((tool) => wrapSerializedTool(tool));
 
   if (options.exposeLoadMcpTool) {

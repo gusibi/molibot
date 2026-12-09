@@ -1,6 +1,11 @@
 import type { CustomProviderConfig, RuntimeSettings } from "$lib/server/settings/schema";
 import { getPiCatalogModels as getModels } from "$lib/server/providers/piRuntime.js";
 import { getPiProviders } from "$lib/server/providers/piRegistry.js";
+import {
+  findMolibotBuiltinProvider,
+  getMolibotBuiltinProviders,
+  toDesktopBuiltinProviderSummary
+} from "$lib/server/providers/molibotBuiltins.js";
 import type {
   DesktopProviderModel,
   DesktopProviderModelRole,
@@ -33,7 +38,9 @@ function coerceProtocol(value: unknown): DesktopProviderProtocol {
 }
 
 export function getBuiltinProviderModelIds(providerId: string): string[] {
-  return getModels(providerId).map((model) => model.id);
+  const piModels = getModels(providerId).map((model) => model.id);
+  if (piModels.length > 0) return piModels;
+  return [...(findMolibotBuiltinProvider(providerId)?.models ?? [])];
 }
 
 /**
@@ -66,16 +73,22 @@ export function buildDesktopProviderItem(
 export function buildDesktopProvidersSummary(settings: RuntimeSettings): DesktopProvidersSummary {
   const providerMode: DesktopProviderMode = settings.providerMode === "custom" ? "custom" : "pi";
   const providers = Array.isArray(settings.customProviders) ? settings.customProviders : [];
+  const piBuiltins = getPiProviders().map((provider) => ({
+    id: provider.id,
+    name: provider.name,
+    models: provider.models.map((model) => model.id),
+    source: "pi" as const
+  }));
+  const piIds = new Set<string>(piBuiltins.map((provider) => provider.id));
+  const molibotBuiltins = getMolibotBuiltinProviders()
+    .filter((provider) => !piIds.has(provider.id))
+    .map(toDesktopBuiltinProviderSummary);
   return {
     providerMode,
     piProvider: settings.piModelProvider ?? "",
     piModel: settings.piModelName ?? "",
     defaultCustomProviderId: settings.defaultCustomProviderId ?? "",
-    builtinProviders: getPiProviders().map((provider) => ({
-      id: provider.id,
-      name: provider.name,
-      models: provider.models.map((model) => model.id)
-    })),
+    builtinProviders: [...piBuiltins, ...molibotBuiltins],
     customProviders: providers.map((provider) =>
       buildDesktopProviderItem(provider, settings.defaultCustomProviderId ?? "")
     )

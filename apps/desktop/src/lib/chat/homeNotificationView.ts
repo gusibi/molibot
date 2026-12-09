@@ -81,7 +81,9 @@ export function openActionLabel(item: DesktopHomeNotification, zh: boolean): str
     case "plan-completed":
       return zh ? "查看计划" : "View plan";
     case "memory-review":
-      return zh ? "打开记忆中心" : "Open Memory Center";
+      return memoryReviewOpensLogs(item)
+        ? (zh ? "查看日志" : "View logs")
+        : (zh ? "打开记忆中心" : "Open Memory Center");
     case "materials":
       return zh ? "打开文件与附件" : "Open files and attachments";
     case "cross-channel":
@@ -122,6 +124,12 @@ export function executionId(item: DesktopHomeNotification): string {
 
 export function reflectionFailureCount(item: DesktopHomeNotification): number {
   return numberField(item.payload.failedTargets) ?? 0;
+}
+
+export function memoryReviewOpensLogs(item: DesktopHomeNotification): boolean {
+  return item.type === "memory-review"
+    && reflectionFailureCount(item) > 0
+    && (numberField(item.payload.pendingReviewCount) ?? 0) === 0;
 }
 
 export function memoryReviewSummary(item: DesktopHomeNotification, zh: boolean): string {

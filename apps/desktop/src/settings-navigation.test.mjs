@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { resolveSettingsTarget } from "./lib/settings/settingsNavigation.ts";
+import {
+  BASIC_SETTINGS_SECTIONS,
+  DEVELOPER_SETTINGS_SECTIONS,
+  isDeveloperSettingsSection,
+  isSettingsSectionVisible,
+  normalizeSettingsMode,
+  resolveSettingsTarget
+} from "./lib/settings/settingsNavigation.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -53,4 +60,39 @@ test("legacy deep links resolve to merged settings tabs or promoted workspaces",
   assert.deepEqual(resolveSettingsTarget("runtimeEnv"), { kind: "settings", section: "system", tab: "service" });
   assert.deepEqual(resolveSettingsTarget("memory"), { kind: "settings", section: "memory" });
   assert.deepEqual(resolveSettingsTarget("skills"), { kind: "workspace", pane: "skills", openSettings: true });
+});
+
+test("basic and developer tiers partition all settings sections without overlap", () => {
+  const navSource = read("./lib/settings/settingsNavigation.ts");
+  const union = navSource.match(/export type SettingsSection =([^;]+);/);
+  assert.ok(union, "SettingsSection union not found");
+  const declared = [...union[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+
+  const combined = [...BASIC_SETTINGS_SECTIONS, ...DEVELOPER_SETTINGS_SECTIONS];
+  assert.equal(new Set(combined).size, combined.length, "Duplicate section across basic/developer tiers");
+  assert.deepEqual([...declared].sort(), [...combined].sort(), "Basic + Developer tiers must cover all sections");
+  assert.equal(BASIC_SETTINGS_SECTIONS.length, 6);
+  assert.equal(DEVELOPER_SETTINGS_SECTIONS.length, 7);
+});
+
+test("settings complexity mode hides developer sections in basic mode except during search or active deep link", () => {
+  assert.equal(normalizeSettingsMode(null), "basic");
+  assert.equal(normalizeSettingsMode("unknown"), "basic");
+  assert.equal(normalizeSettingsMode("developer"), "developer");
+
+  assert.equal(isDeveloperSettingsSection("providers"), false);
+  assert.equal(isDeveloperSettingsSection("extensions"), true);
+
+  // Basic mode hides developer sections when idle on a basic section
+  assert.equal(isSettingsSectionVisible("providers", { mode: "basic", query: "", activeSection: "general" }), true);
+  assert.equal(isSettingsSectionVisible("extensions", { mode: "basic", query: "", activeSection: "general" }), false);
+
+  // Search reveals developer sections even in basic mode
+  assert.equal(isSettingsSectionVisible("extensions", { mode: "basic", query: "mcp", activeSection: "general" }), true);
+
+  // Deep link / active section stays visible even in basic mode
+  assert.equal(isSettingsSectionVisible("extensions", { mode: "basic", query: "", activeSection: "extensions" }), true);
+
+  // Developer mode reveals everything
+  assert.equal(isSettingsSectionVisible("extensions", { mode: "developer", query: "", activeSection: "general" }), true);
 });

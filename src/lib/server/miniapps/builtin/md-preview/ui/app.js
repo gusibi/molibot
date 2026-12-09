@@ -44,6 +44,8 @@ const STRINGS = {
     uploading: "正在上传图片…",
     uploaded: "已成功上传 {n} 张图片",
     uploadNone: "所有本地图片已就绪",
+    missingImageCount: "{n} 张缺失",
+    missingFiles: "找不到以下本地图片。请补齐文件后再复制到公众号：{refs}",
     confirmMissing: "有 {n} 张本地图片尚未上传至图床，直接复制在公众号中将无法显示。",
     confirmUploadFirst: "立即上传并复制",
     confirmCopyAnyway: "直接复制",
@@ -89,6 +91,8 @@ const STRINGS = {
     uploading: "Uploading images…",
     uploaded: "Uploaded {n} image(s)",
     uploadNone: "All images are ready",
+    missingImageCount: "{n} missing",
+    missingFiles: "Local images not found. Supply these files before copying to WeChat: {refs}",
     confirmMissing: "{n} local image(s) not uploaded. WeChat cannot display them after copy.",
     confirmUploadFirst: "Upload and Copy",
     confirmCopyAnyway: "Copy Anyway",
@@ -128,6 +132,7 @@ const state = {
   docId: null,
   document: null,
   assets: [],
+  unresolvedRefs: [],
   imageCache: new Map(),
   themeId: DEFAULT_THEME_ID,
   view: "preview"
@@ -269,6 +274,7 @@ async function openDocument(id) {
   state.docId = id;
   state.document = data.document;
   state.assets = data.assets;
+  state.unresolvedRefs = data.unresolvedRefs;
   state.imageCache.clear();
   renderChrome();
   await renderPreview();
@@ -278,6 +284,7 @@ function clearDocument() {
   state.docId = null;
   state.document = null;
   state.assets = [];
+  state.unresolvedRefs = [];
   state.imageCache.clear();
   renderChrome();
   renderPreview();
@@ -345,7 +352,11 @@ async function renderPreview() {
   const readTime = Math.max(1, Math.ceil(words / 300));
   if (el.statWords) el.statWords.textContent = t.wordCount.replace("{n}", String(words));
   if (el.statReadTime) el.statReadTime.textContent = t.readTime.replace("{n}", String(readTime));
-  if (el.statImages) el.statImages.textContent = t.imageCount.replace("{n}", String(state.assets.length));
+  if (el.statImages) {
+    const missing = state.unresolvedRefs.length;
+    const total = t.imageCount.replace("{n}", String(state.assets.length + missing));
+    el.statImages.textContent = missing ? `${total} · ${t.missingImageCount.replace("{n}", String(missing))}` : total;
+  }
 
   // Prewarm images
   await Promise.all(state.assets.map((asset) => previewSrc(asset.ref)));
@@ -460,15 +471,23 @@ async function copyWeChatRichText() {
   closeAllPopovers();
   if (!state.document) return;
 
+  const docId = state.docId;
+  if (state.unresolvedRefs.length > 0) {
+    await confirmDialog(t.missingFiles.replace("{refs}", state.unresolvedRefs.join(", ")), [[t.cancel, ""]]);
+    return;
+  }
+
   const missing = state.assets.filter((a) => !a.remote && !a.uploadedUrl);
   if (missing.length > 0) {
     const choice = await confirmDialog(
       t.confirmMissing.replace("{n}", String(missing.length)),
       [[t.confirmUploadFirst, "primary"], [t.confirmCopyAnyway, ""], [t.cancel, ""]]
     );
+    if (state.docId !== docId) return;
     if (choice === t.confirmUploadFirst) {
       showToast(t.uploading);
       await uploadPending();
+      if (state.docId !== docId) return;
       const stillMissing = state.assets.filter((a) => !a.remote && !a.uploadedUrl);
       if (stillMissing.length > 0) {
         showToast(stillMissing.map((a) => a.ref).join(", "), "error");
@@ -585,14 +604,17 @@ async function uploadPending() {
 }
 
 async function runUploadPending() {
-  if (!state.docId) return;
+  const docId = state.docId;
+  if (!docId) return;
   showToast(t.uploading);
-  const result = await api(`/documents/${encodeURIComponent(state.docId)}/upload`, {
+  const result = await api(`/documents/${encodeURIComponent(docId)}/upload`, {
     method: "POST",
     body: "{}"
   });
-  const data = await api(`/documents/${encodeURIComponent(state.docId)}`);
+  const data = await api(`/documents/${encodeURIComponent(docId)}`);
+  if (state.docId !== docId) return;
   state.assets = data.assets;
+  state.unresolvedRefs = data.unresolvedRefs;
   renderChrome();
   await renderPreview();
   if (result.failures?.length > 0) {
@@ -600,7 +622,11 @@ async function runUploadPending() {
     return;
   }
   const count = result.uploaded?.length ?? 0;
-  showToast(count > 0 ? t.uploaded.replace("{n}", String(count)) : t.uploadNone, count > 0 ? "success" : "info");
+  if (state.unresolvedRefs.length > 0) {
+    showToast(t.missingImageCount.replace("{n}", String(state.unresolvedRefs.length)), "error");
+  } else {
+    showToast(count > 0 ? t.uploaded.replace("{n}", String(count)) : t.uploadNone, count > 0 ? "success" : "info");
+  }
 }
 
 // - Dialog Modal -
@@ -754,7 +780,7 @@ el.copyBtn.addEventListener("click", (e) => {
 });
 
 // Copy Menu Items
-el.menuCopyWechat.addEventListener("click", () => void copyWeChatRichText());
+el.menuCopyWechat.addEventListener("click", () => void copyWeChatRichText().catch((cause) => showToast(String(cause), "error")));
 el.menuCopyHtml.addEventListener("click", () => void copyHtmlCode());
 el.menuCopyMd.addEventListener("click", () => void copyRawMarkdown());
 

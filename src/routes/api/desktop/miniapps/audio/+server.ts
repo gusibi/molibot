@@ -63,7 +63,10 @@ export async function _handleMiniAppAudioRequest(request: Request, host: AudioIn
   }
 
   if (raw.action === "finish") {
-    if (!Number.isInteger(raw.expectedLastSeq) || Number(raw.expectedLastSeq) < 0 || !Number.isInteger(raw.endMs) || Number(raw.endMs) < 0) {
+    const empty = raw.expectedLastSeq === null && raw.endMs === 0;
+    const hasAudio = Number.isInteger(raw.expectedLastSeq) && Number(raw.expectedLastSeq) >= 0
+      && Number.isInteger(raw.endMs) && Number(raw.endMs) > 0;
+    if (!empty && !hasAudio) {
       return json(400, { ok: false, error: "Capture completion is invalid." });
     }
     return host.handleHttp(raw.appId, new Request(`http://miniapp.local/api/meetings/${raw.meetingId}/finish`, {

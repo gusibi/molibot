@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import createNote from "./builtin/note/server/index.mjs";
 import { getBuiltinMiniApp } from "$lib/server/miniapps/bootstrap.js";
 import { materializeBuiltinMiniApp } from "$lib/server/miniapps/builtinPackage.js";
 
@@ -115,3 +117,54 @@ test("Note editor modal supports Markdown preview toggle and view container", ()
   assert.match(style, /\.note-card \.card-content/);
 });
 
+
+test("Note migrates existing records and keeps a captured message link across edits and restart", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "molibot-note-source-"));
+  const oldDb = new DatabaseSync(join(dataDir, "note.sqlite"));
+  oldDb.exec(`
+    CREATE TABLE note_items (
+      id TEXT PRIMARY KEY, title TEXT, content TEXT, type TEXT, color TEXT,
+      labels TEXT, is_pinned INTEGER, is_archived INTEGER, created_at TEXT, updated_at TEXT
+    );
+    INSERT INTO note_items VALUES (
+      'old', 'Older note', 'Before the upgrade', 'text', 'default',
+      '[]', 0, 0, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'
+    );
+  `);
+  oldDb.close();
+
+  const context = { appId: "note", dataDir, logger: { info() {} } };
+  const readNote = async (app: ReturnType<typeof createNote>, id: string) => {
+    const { body } = await app.handleHttp({ method: "GET", path: `/notes/${id}`, query: {}, body: undefined });
+    assert.ok("note" in body && body.note);
+    return body.note;
+  };
+  let app = createNote(context);
+  try {
+    const oldNote = await readNote(app, "old");
+    assert.equal(oldNote.content, "Before the upgrade");
+    assert.equal(oldNote.source, undefined);
+    const source = {
+      sessionTitle: "Planning",
+      message: { profileId: "personal", sessionId: "session-1", messageId: "message-1" }
+    };
+    const captured = await app.tools.create_note({
+      capture: { text: "From the conversation", selection: "Selected text", source }
+    });
+    assert.ok(captured.structuredContent);
+    const { id, content } = captured.structuredContent;
+    assert.equal(content, "Selected text");
+    await app.handleHttp({
+      method: "PATCH", path: `/notes/${id}`, query: {},
+      body: { content: "Edited", source: { message: { ...source.message, messageId: "changed" } } }
+    });
+    app.dispose();
+    app = createNote(context);
+    const reopened = await readNote(app, id);
+    assert.equal(reopened.content, "Edited");
+    assert.deepEqual(reopened.source, source);
+  } finally {
+    app.dispose();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

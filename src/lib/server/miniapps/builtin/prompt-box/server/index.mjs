@@ -166,8 +166,6 @@ class Store {
       : (changes.example_image_url !== undefined
           ? this.#cleanUrl(changes.example_image_url)
           : (this.#extractImageUrl(changes) || existing.exampleImageUrl || null));
-    const remoteId = changes.remoteId !== undefined ? (changes.remoteId ? String(changes.remoteId) : null) : (existing.remoteId ?? null);
-    const syncedAt = changes.syncedAt !== undefined ? changes.syncedAt : (existing.syncedAt ?? null);
     const updatedAt = new Date().toISOString();
 
     if (!title && !content) {
@@ -176,18 +174,31 @@ class Store {
 
     this.db.prepare(`
       UPDATE prompts
-      SET remote_id = ?, title = ?, content = ?, description = ?, tags = ?, example_image_url = ?, updated_at = ?, synced_at = ?
+      SET title = ?, content = ?, description = ?, tags = ?, example_image_url = ?, updated_at = ?, synced_at = NULL
       WHERE id = ?
-    `).run(remoteId, title, content, description, JSON.stringify(tags), exampleImageUrl, updatedAt, syncedAt, id);
+    `).run(title, content, description, JSON.stringify(tags), exampleImageUrl, updatedAt, id);
 
     return this.get(id);
+  }
+
+  recordRemotePush(snapshot, remoteId) {
+    const current = this.get(snapshot.id);
+    if (!current || current.remoteId) return false;
+    const edited = current.title !== snapshot.title
+      || current.content !== snapshot.content
+      || current.description !== snapshot.description
+      || current.exampleImageUrl !== snapshot.exampleImageUrl
+      || JSON.stringify(current.tags) !== JSON.stringify(snapshot.tags);
+    this.db.prepare("UPDATE prompts SET remote_id = ?, synced_at = ? WHERE id = ?")
+      .run(String(remoteId), edited ? null : new Date().toISOString(), snapshot.id);
+    return true;
   }
 
   upsertFromRemote(remoteItem) {
     const remoteId = remoteItem.id ? String(remoteItem.id) : null;
     // A tombstoned remote item was deleted by the owner on this device; it must
-    // never come back through a pull. Returns null so sync can skip counting it.
-    if (this.isRemotelyDeleted(remoteId)) return null;
+    // never come back through a pull.
+    if (this.isRemotelyDeleted(remoteId)) return "deleted";
     const title = this.#cleanString(remoteItem.title, 300);
     const content = this.#cleanString(remoteItem.content, 10000);
     const description = this.#cleanString(remoteItem.description, 1000);
@@ -199,8 +210,12 @@ class Store {
 
     // Check if we already have this prompt by remote_id or by exact title & content
     let existing = remoteId ? this.getByRemoteId(remoteId) : null;
+    // Older versions kept synced_at on edit. Preserve those edits too.
+    if (existing && (!existing.syncedAt || Date.parse(existing.updatedAt) > Date.parse(existing.syncedAt))) {
+      return "local-edit";
+    }
     if (!existing && title) {
-      const match = this.db.prepare("SELECT * FROM prompts WHERE title = ? AND content = ? LIMIT 1").get(title, content);
+      const match = this.db.prepare("SELECT * FROM prompts WHERE remote_id IS NULL AND title = ? AND content = ? LIMIT 1").get(title, content);
       if (match) existing = toRecord(match);
     }
 
@@ -210,15 +225,14 @@ class Store {
         SET remote_id = ?, title = ?, content = ?, description = ?, tags = ?, example_image_url = ?, updated_at = ?, synced_at = ?
         WHERE id = ?
       `).run(remoteId, title, content, description, JSON.stringify(tags), exampleImageUrl || existing.exampleImageUrl || null, updatedAt, now, existing.id);
-      return this.get(existing.id);
     } else {
       const id = randomUUID();
       this.db.prepare(`
         INSERT INTO prompts (id, remote_id, title, content, description, tags, example_image_url, created_at, updated_at, synced_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, remoteId, title, content, description, JSON.stringify(tags), exampleImageUrl, createdAt, updatedAt, now);
-      return this.get(id);
     }
+    return "pulled";
   }
 
   delete(id) {
@@ -294,11 +308,7 @@ class Store {
     const unsyncedLocals = this.db.prepare("SELECT * FROM prompts WHERE remote_id IS NULL").all().map(toRecord);
     for (const local of unsyncedLocals) {
       const remote = await this.pushToRemote(local, fetchImpl);
-      if (remote?.id) {
-        this.db.prepare("UPDATE prompts SET remote_id = ?, synced_at = ? WHERE id = ?")
-          .run(String(remote.id), new Date().toISOString(), local.id);
-        pushedCount++;
-      }
+      if (remote?.id && this.recordRemotePush(local, remote.id)) pushedCount++;
     }
 
     // Step 2: Pull remote prompts and merge into local
@@ -326,11 +336,13 @@ class Store {
 
     let pulledCount = 0;
     let skippedDeletedCount = 0;
+    let skippedLocalEditsCount = 0;
     for (const item of rawList) {
       if (item && typeof item === "object" && (item.title || item.content)) {
-        const upserted = this.upsertFromRemote(item);
-        if (upserted) pulledCount++;
-        else skippedDeletedCount++;
+        const outcome = this.upsertFromRemote(item);
+        if (outcome === "pulled") pulledCount++;
+        else if (outcome === "deleted") skippedDeletedCount++;
+        else skippedLocalEditsCount++;
       }
     }
 
@@ -342,6 +354,7 @@ class Store {
       pushedCount,
       pulledCount,
       skippedDeletedCount,
+      skippedLocalEditsCount,
       syncedCount: pulledCount + pushedCount,
       lastSyncTime: now
     };
@@ -492,7 +505,7 @@ export default function createPromptBox(context) {
         store.pushToRemote(prompt).then((remote) => {
           if (remote?.id) {
             try {
-              store.update(prompt.id, { remoteId: remote.id, syncedAt: new Date().toISOString() });
+              store.recordRemotePush(prompt, remote.id);
             } catch {}
           }
         }).catch(() => {});
@@ -563,7 +576,7 @@ export default function createPromptBox(context) {
       sync_prompts: async () => {
         const result = await store.syncWithRemote();
         return {
-          content: [{ type: "text", text: `Successfully synced ${result.syncedCount} prompt(s) with remote server at ${result.lastSyncTime}.` }],
+          content: [{ type: "text", text: `Synced ${result.syncedCount} prompt(s) at ${result.lastSyncTime}. Kept ${result.skippedLocalEditsCount} edited prompt(s) on this device.` }],
           structuredContent: result,
           changed: true
         };
@@ -604,7 +617,7 @@ async function route(store, request) {
       store.pushToRemote(prompt).then((remote) => {
         if (remote?.id) {
           try {
-            store.update(prompt.id, { remoteId: remote.id, syncedAt: new Date().toISOString() });
+            store.recordRemotePush(prompt, remote.id);
           } catch {}
         }
       }).catch(() => {});

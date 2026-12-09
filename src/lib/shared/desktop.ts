@@ -1,3 +1,4 @@
+import type { MiniAppMessageLocator } from "./miniappBridge";
 import type { ImageCostTotals } from "./usageCosts";
 export interface DesktopProfileSummary {
   id: string;
@@ -1762,6 +1763,8 @@ export interface DesktopConversationActivity {
   };
   /** Display-only Mini App shortcut card emitted by a successful Mini App tool call. */
   miniAppCard?: DesktopMiniAppResultCard;
+  /** Declarative A2UI surface emitted by a successful `render_ui` tool call. */
+  a2uiSurface?: import("./a2ui/types.js").A2uiSurface;
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;
@@ -1992,13 +1995,27 @@ export interface DesktopProviderItem {
   models: DesktopProviderModel[];
 }
 
+export interface DesktopBuiltinProviderSummary {
+  id: string;
+  name: string;
+  models: string[];
+  /** "pi" for Pi SDK built-in providers; "molibot" for Molibot's built-in presets. */
+  source?: "pi" | "molibot";
+  protocol?: DesktopProviderProtocol;
+  baseUrl?: string;
+  path?: string;
+  thinkingFormat?: DesktopProviderThinkingFormat | null;
+  contextWindow?: number;
+  requiresApiKey?: boolean;
+}
+
 export interface DesktopProvidersSummary {
   providerMode: DesktopProviderMode;
   piProvider: string;
   piModel: string;
   defaultCustomProviderId: string;
   customProviders: DesktopProviderItem[];
-  builtinProviders: Array<{ id: string; name: string; models: string[] }>;
+  builtinProviders: DesktopBuiltinProviderSummary[];
 }
 
 export interface DesktopProvidersResponse {
@@ -3603,7 +3620,7 @@ export interface DesktopMiniAppInvokeRequest {
     text: string;
     selection?: string;
     role: "assistant" | "user";
-    source?: { sessionTitle?: string };
+    source?: { sessionTitle?: string; message?: MiniAppMessageLocator };
   };
   resources?: DesktopMiniAppResourceLocator[];
 }

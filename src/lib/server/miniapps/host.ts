@@ -1151,6 +1151,11 @@ export class MiniAppHost {
       const result: MiniAppHttpResult = await runtime.handleHttp(appRequest);
       if (result?.changed) slot.revision += 1;
       const status = Number.isInteger(result?.status) ? (result.status as number) : 200;
+      const audioType = result?.headers?.["content-type"];
+      if (status === 200 && method === "GET" && result.body instanceof Uint8Array &&
+          audioType && /^audio\/[a-z0-9.+-]+$/i.test(audioType)) {
+        return audioResponse(result.body, audioType, request.headers.get("range"));
+      }
       return jsonResponse(status, result?.body ?? null, slot.revision);
     } catch (cause) {
       if (cause instanceof MiniAppError) return miniAppErrorResponse(cause);
@@ -1184,6 +1189,36 @@ function normalizeApiPath(rawPath: string): string | null {
   const segments = trimmed.split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return null;
   return `/${segments.join("/")}`;
+}
+
+// Leave native WebView transport and IPC overhead room within the response cap.
+const MAX_AUDIO_RANGE_BYTES = 4 * 1024 * 1024;
+
+function audioResponse(body: Uint8Array, type: string, range: string | null): Response {
+  const headers = new Headers({
+    "content-type": type,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "accept-ranges": "bytes"
+  });
+  if (!range) return new Response(new Uint8Array(body), { status: 200, headers });
+
+  const length = body.byteLength;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const left = match?.[1];
+  const right = match?.[2];
+  const start = left ? Number(left) : Math.max(0, length - Number(right));
+  const end = left && right ? Number(right) : length - 1;
+  if (!match || (!left && !right) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+      start >= length || end < start) {
+    headers.set("content-range", `bytes */${length}`);
+    return new Response(null, { status: 416, headers });
+  }
+
+  const last = Math.min(length - 1, end, start + MAX_AUDIO_RANGE_BYTES - 1);
+  headers.set("content-range", `bytes ${start}-${last}/${length}`);
+  headers.set("content-length", String(last - start + 1));
+  return new Response(new Uint8Array(body.subarray(start, last + 1)), { status: 206, headers });
 }
 
 function jsonResponse(status: number, body: unknown, revision?: number): Response {

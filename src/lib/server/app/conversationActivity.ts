@@ -169,6 +169,7 @@ export class ConversationActivityCollector {
       ...(diff ? { diff: diff.slice(0, MAX_DIFF_LENGTH) } : {}),
       ...(event.fileOutput ? { fileOutput: { ...event.fileOutput } } : {}),
       ...(event.miniAppCard ? { miniAppCard: { ...event.miniAppCard, fields: event.miniAppCard.fields.map((field) => ({ ...field })) } } : {}),
+      ...(event.a2uiSurface ? { a2uiSurface: structuredClone(event.a2uiSurface) } : {}),
       ...(started?.paths?.length ? { paths: started.paths, mutates: started.mutates === true } : {})
     };
 

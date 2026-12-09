@@ -11,6 +11,7 @@
   import type { Translation } from "../i18n";
   import { saveBlobAsFile } from "../saveFile";
   import { formatMessageTime } from "../chat/messageTime";
+  import { formatTurnCopyText } from "../a2ui/turnSurfaces";
   import ConversationTranscript from "../chat/ConversationTranscript.svelte";
   import type { TranscriptAttachmentActions, TranscriptMessage } from "../chat/transcript";
   import Dialog from "../components/ui/Dialog.svelte";
@@ -261,9 +262,10 @@
   } satisfies TranscriptAttachmentActions);
 
   async function copyPreviewMessage(message: TranscriptMessage): Promise<void> {
-    if (!message.content) return;
+    const text = formatTurnCopyText(message);
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(message.content);
+      await navigator.clipboard.writeText(text);
       previewCopiedId = message.id ?? "";
       if (previewCopiedTimer) clearTimeout(previewCopiedTimer);
       previewCopiedTimer = setTimeout(() => {

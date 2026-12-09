@@ -63,9 +63,9 @@ export function createPiToolRegistry(options: PiToolRegistryOptions, suspend: (r
         if (startedCalls.has(event.toolCallId)) return eventDelivery;
         startedCalls.add(event.toolCallId);
       } else if (event.type === "tool_execution_end") startedCalls.delete(event.toolCallId);
-      eventDelivery = eventDelivery.then(async () => { await options.onEvent?.(event); });
-      void eventDelivery.catch(() => {});
-      return eventDelivery;
+      const delivery = eventDelivery.catch(() => undefined).then(async () => { await options.onEvent?.(event); });
+      eventDelivery = delivery.catch(() => undefined);
+      return delivery;
     };
     const makeTool = (tool: AgentTool) => defineTool({
       name: tool.name, description: tool.description, parameters: tool.parameters,

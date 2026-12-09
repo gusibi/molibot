@@ -176,6 +176,26 @@ test("assets resolve for panel + preview: local data URI, remote flag, unresolve
   });
 });
 
+test("document edits retain referenced assets and report unresolved local images", async () => {
+  await withApp(async (app, dataDir) => {
+    const tool = await openFixture(app, dataDir);
+    const path = `/documents/${structuredContentOf(tool).documentId}`;
+    const before = await app.handleHttp(request(path));
+    const original = assetsBody(before).find((asset: { ref: string }) => asset.ref === "assets/shot.png");
+    assert.ok(original);
+
+    await app.handleHttp(request(path, {
+      method: "PATCH",
+      body: { markdown: "# Revised\n![shot](assets/shot.png)\n![missing](assets/missing.jpg)" }
+    }));
+
+    const after = await app.handleHttp(request(path));
+    assert.deepEqual(assetsBody(after), [original]);
+    assert.ok("unresolvedRefs" in after.body);
+    assert.deepEqual(after.body.unresolvedRefs, ["assets/missing.jpg"]);
+  });
+});
+
 test("upload mutates the mapping, never the stored markdown; the key is content-addressed", async (t) => {
   await withApp(async (app, dataDir) => {
     const tool = await openFixture(app, dataDir);
@@ -218,6 +238,13 @@ test("upload mutates the mapping, never the stored markdown; the key is content-
     const local = assetsBody(detail).find((asset: { ref: string }) => asset.ref === "assets/shot.png");
     assert.equal(local.uploadedUrl, `https://img.example.com/wechat/${sha}.png`);
     assert.match(documentBody(detail).markdown, /!\[本地图\]\(assets\/shot\.png\)/);
+
+    await app.handleHttp(request(`/documents/${docId}`, {
+      method: "PATCH",
+      body: { markdown: "# Edited\n![shot](assets/shot.png)" }
+    }));
+    const edited = await app.handleHttp(request(`/documents/${docId}`));
+    assert.deepEqual(assetsBody(edited), [local]);
   });
 });
 

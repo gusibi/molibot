@@ -11,7 +11,6 @@
       <header class="app-bar">
         <div>
           <h1 class="app-bar-title" data-i18n="title">Meeting Notes</h1>
-          <p class="app-bar-subtitle" data-i18n="subtitle">A calm record of every conversation.</p>
         </div>
         <nav id="view-tabs" class="view-tabs" role="tablist" aria-label="Meeting Notes">
           <button id="live-tab" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view" data-i18n="live">Live</button>
@@ -23,11 +22,10 @@
 
       <section id="live-view" class="view" role="tabpanel" aria-labelledby="live-tab">
         <div id="live-empty" class="empty-state">
-          <div class="standby-orbit" aria-hidden="true"><span></span><i></i></div>
-          <h2 data-i18n="readyTitle">Ready when you are</h2>
-          <p data-i18n="readyBody">Record an in-person meeting. Audio is saved safely as you speak.</p>
-          <button id="new" class="btn btn-primary btn-large" type="button" data-i18n="newMeeting">Start meeting</button>
-          <span class="privacy-note" data-i18n="privacy">Audio stays on this device until it is processed.</span>
+          <h2 data-i18n="readyTitle">Record a meeting</h2>
+          <p id="transcription-setup" class="transcription-setup" role="status"></p>
+          <button id="new" class="btn btn-primary btn-large" type="button" data-i18n="newMeeting">Start recording</button>
+          <span class="privacy-note" data-i18n="privacy">Audio is saved locally and sent to the configured speech model for transcription.</span>
         </div>
 
         <article id="live-session" class="live-session" hidden>

@@ -360,12 +360,15 @@
       (editor!.isBuiltin || hasEditApiKey) &&
       !providersStore.discovering
   );
+  let isPiBuiltinEditor = $derived(Boolean(editor?.isBuiltin && editor.builtinSource !== "molibot"));
   let canSaveEditor = $derived(
     Boolean(editor) &&
       !providersStore.saving &&
       editor!.id.trim().length > 0 &&
       editor!.name.trim().length > 0 &&
-      (editor!.isBuiltin || (editor!.baseUrl.trim().length > 0 && (!editor!.isNew || providersStore.editApiKey.trim().length > 0)))
+      (isPiBuiltinEditor ||
+        (editor!.baseUrl.trim().length > 0 &&
+          (!editor!.isNew || editor!.requiresApiKey === false || providersStore.editApiKey.trim().length > 0)))
   );
 
   let baseUrlPreview = $derived.by(() => {
@@ -673,10 +676,12 @@
           ariaLabel={session.text.providersPiProvider}
           options={[
             { value: "", label: "—" },
-            ...providersStore.providers.builtinProviders.map((provider) => ({
-              value: provider.id,
-              label: providerLabel(provider.name, provider.id)
-            }))
+            ...providersStore.providers.builtinProviders
+              .filter((provider) => provider.source !== "molibot")
+              .map((provider) => ({
+                value: provider.id,
+                label: providerLabel(provider.name, provider.id)
+              }))
           ]}
           technicalId={providersStore.globals.piProvider}
           technicalLabel={session.text.technicalDetails}
@@ -801,7 +806,7 @@
             <h3>{providerName}</h3>
             <div class="provider-pane-meta">
               <code>{editor.id}</code>
-              <span class="provider-chip">{editor.isBuiltin ? "Pi" : providerProtocolLabel(editor.protocol)}</span>
+              <span class="provider-chip">{editor.isBuiltin ? (editor.builtinSource === "molibot" ? "Molibot" : "Pi") : providerProtocolLabel(editor.protocol)}</span>
               {#if savedSelectedProvider?.isDefault}<span class="provider-chip accent">{session.text.providersDefault}</span>{/if}
               <span class="provider-chip">{editor.models.length} {session.text.providerModels}</span>
             </div>
@@ -916,7 +921,7 @@
             {/if}
           </section>
 
-          {#if !editor.isBuiltin}
+          {#if !editor.isBuiltin || editor.builtinSource === "molibot"}
             <section class="provider-field">
               <div class="provider-field-head"><span class="provider-field-label">{session.text.providerBaseUrlLabel}</span></div>
               <input class="provider-input" value={editor.baseUrl} autocomplete="off" aria-label={session.text.providerBaseUrlLabel} placeholder="https://…" spellcheck="false" oninput={(event) => updateProviderEdit((draft) => ({ ...draft, baseUrl: (event.currentTarget as HTMLInputElement).value }))} />

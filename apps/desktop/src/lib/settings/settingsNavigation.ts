@@ -13,6 +13,55 @@ export type SettingsSection =
   | "observability"
   | "system";
 
+export type SettingsComplexityMode = "basic" | "developer";
+
+export const SETTINGS_MODE_STORAGE_KEY = "molibot-desktop-settings-mode";
+
+/** Everyday settings visible in Simple mode. */
+export const BASIC_SETTINGS_SECTIONS: readonly SettingsSection[] = [
+  "general",
+  "appearance",
+  "providers",
+  "agents",
+  "channels",
+  "memory"
+] as const;
+
+/** Power-user / engineering settings revealed in Developer mode, search, or direct deep link. */
+export const DEVELOPER_SETTINGS_SECTIONS: readonly SettingsSection[] = [
+  "models",
+  "media",
+  "extensions",
+  "permissions",
+  "data",
+  "observability",
+  "system"
+] as const;
+
+const DEVELOPER_SECTION_SET = new Set<SettingsSection>(DEVELOPER_SETTINGS_SECTIONS);
+
+export function isDeveloperSettingsSection(section: SettingsSection): boolean {
+  return DEVELOPER_SECTION_SET.has(section);
+}
+
+export function normalizeSettingsMode(value: string | null | undefined): SettingsComplexityMode {
+  return value === "developer" ? "developer" : "basic";
+}
+
+export function isSettingsSectionVisible(
+  section: SettingsSection,
+  options: {
+    mode: SettingsComplexityMode;
+    query: string;
+    activeSection: SettingsSection;
+  }
+): boolean {
+  if (options.mode === "developer") return true;
+  if (options.query.trim().length > 0) return true;
+  if (section === options.activeSection) return true;
+  return !DEVELOPER_SECTION_SET.has(section);
+}
+
 export type SettingsGroupId =
   | "general"
   | "models"

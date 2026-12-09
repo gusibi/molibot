@@ -3,6 +3,7 @@ import path from "node:path";
 import { getRuntime } from "$lib/server/app/runtime";
 import { appendTaskConversationMessage, kanbanConversationSendAction, sendToKanbanTask } from "$lib/server/app/kanbanConversation.js";
 import { RunnerPool } from "$lib/server/agent/core/runnerPool";
+import { getTurnOrchestrator } from "$lib/server/agent/core/turnOrchestrator";
 import { MomRuntimeStore } from "$lib/server/agent/session/store";
 import { storagePaths } from "$lib/server/infra/db/storage";
 import { DEFAULT_AGENT_ID } from "$lib/server/settings/schema";
@@ -128,7 +129,21 @@ export function stopWebRunner(input: {
   });
   const { pool } = getRuntimeContextForConversation(identity.profileId, conversationId);
   const runner = pool.get(resolveRunnerChatId(conversationId, identity.externalUserId), conversationId);
-  if (!runner.isRunning()) return { ok: true, stopped: false };
+  if (!runner.isRunning()) {
+    // Self-heal stale/orphaned DB turn locks when no live in-memory runner is active.
+    if (input.recoveryRunId !== undefined) {
+      const cleared = getTurnOrchestrator().failRunIfRunning(
+        input.recoveryRunId,
+        "Stopped stale running turn from Web controls."
+      );
+      return { ok: true, stopped: cleared };
+    }
+    const cleared = getTurnOrchestrator().abortRunningTurnsForSession(
+      conversationId,
+      "Stopped stale running turn from Web controls."
+    );
+    return { ok: true, stopped: cleared > 0 };
+  }
   if (input.recoveryRunId !== undefined) {
     return { ok: true, stopped: runner.abortRun({ runId: input.recoveryRunId, source: "orphan_recovery" }) };
   }

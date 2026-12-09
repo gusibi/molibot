@@ -41,7 +41,7 @@ import { createPiExtensionModelCatalog } from "$lib/server/plugins/piExtensions/
 import { getMcpServerStatuses, getMcpToolsForRuntime } from "$lib/server/agent/tools/mcp.js";
 import { effectiveMcpServers, hasConfiguredMcpServers } from "$lib/server/settings/openConnector.js";
 import { resolveEffectiveExecutionPolicy, type ExecutionTarget } from "$lib/server/agent/permissions/resolvePermissionMode.js";
-import { findExplicitlyInvokedSkills, loadSkillsFromWorkspace, type LoadedSkill } from "$lib/server/agent/skills/skills.js";
+import { findExplicitlyInvokedSkills, loadSkillsFromWorkspace, modelDiscoverableSkills, type LoadedSkill } from "$lib/server/agent/skills/skills.js";
 import { pathCompareKey, resolveToolPath } from "$lib/server/agent/tools/path.js";
 import { countTextTokens, estimateContextTokens, shouldCompactContext, type CompactionUsageReceipt } from "$lib/server/agent/session/compaction.js";
 import {
@@ -169,6 +169,7 @@ import {
   extractTextFromResult,
   extractHostBashApprovalPrompt,
   extractMiniAppResultCard,
+  extractA2uiSurface,
   extractToolDiff,
   mapUnsupportedDeveloperRole,
   moveAnthropicSystemMessagesToTopLevel
@@ -898,6 +899,21 @@ export class MomRunner implements RunnerLike {
     return true;
   }
 
+  private recordUsageSafely(input: Parameters<AiUsageTracker["record"]>[0]): void {
+    try {
+      this.usageTracker.record(input);
+    } catch (error) {
+      momWarn("runner", "usage_record_failed", {
+        chatId: this.chatId,
+        sessionId: this.sessionId,
+        requestId: input.requestId,
+        provider: input.provider,
+        model: input.model,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
   async compact(options?: {
     reason?: "threshold" | "manual";
     trigger?: string;
@@ -947,7 +963,7 @@ export class MomRunner implements RunnerLike {
           ...options,
           onUsage: (receipt) => {
             usageReceipt = receipt;
-            this.usageTracker.record({
+            this.recordUsageSafely({
               requestId: `pi:${this.sessionId}:compaction:${Date.now()}`,
               channel: this.channel,
               botId: this.store.getBotId(),
@@ -1071,14 +1087,28 @@ export class MomRunner implements RunnerLike {
       runStartedAt = turn.startedAt;
     }
 
+    // Turn-lock heartbeat lease. Started inside the main try block and stopped
+    // first in finally so no cleanup failure can leak a heartbeat and hold the
+    // session lock alive forever.
+    let stopTurnHeartbeat: (() => void) | undefined;
+    let stopReason: "stop" | "aborted" | "error" | "waiting_for_approval" = "stop";
+    let errorMessage: string | undefined;
+    let activeBudget: RunBudget | undefined;
+    let innerFinallyCompleted = false;
+
+    try {
     const turnDecision = this.turnOrchestratorFactory().beginTurnDecision(runId,
       { ...resolveTurnDecisionPolicy(this.getSettings(), { request: ctx.thinkingLevelOverride }),
         ...(ctx.thinkingStrategySource ? { source: ctx.thinkingStrategySource } : {}) });
 
     const isIsolatedAutomationRun = ctx.message.isEvent === true && ctx.message.sessionMode === "fresh";
     const recoveryStore = new PiRecoveryStore(resolveDataRootFromWorkspacePath(this.store.getWorkspaceDir()));
-    const nativeRecovery = recoveryStore.read(runId);
-    recoveryStore.close();
+    let nativeRecovery: ReturnType<PiRecoveryStore["read"]>;
+    try {
+      nativeRecovery = recoveryStore.read(runId);
+    } finally {
+      recoveryStore.close();
+    }
     const savedSuspension = this.store.readLatestRuntimeEvent?.(this.chatId, "PI_APPROVAL_SUSPENDED", this.sessionId)?.details;
     const recoveringSuspension = matchesSuspendedRun(savedSuspension, runId, ctx.message.userId) ? savedSuspension : undefined;
     this.activeRetryPolicy = nativeRecovery?.context.retryPolicy ?? recoveringSuspension?.retryPolicy as MomContext["retryPolicy"]
@@ -1109,12 +1139,6 @@ export class MomRunner implements RunnerLike {
         this.loadedContextStamp = currentStamp;
       }
     }
-
-    // Turn-lock heartbeat lease. Started inside the main try block (so the
-    // paired finally always stops it — a leaked heartbeat would keep a dead
-    // run's lock alive forever); until then the lock rides on the initial
-    // last_heartbeat written by prepareTurn.
-    let stopTurnHeartbeat: (() => void) | undefined;
 
     const botId = this.store.getBotId();
     const uiSessionId = ctx.message.uiSessionId?.trim() || undefined;
@@ -1148,8 +1172,6 @@ export class MomRunner implements RunnerLike {
       isEvent: Boolean(ctx.message.isEvent),
       taskPreview
     });
-    let stopReason: "stop" | "aborted" | "error" | "waiting_for_approval" = "stop";
-    let errorMessage: string | undefined;
     let hookRunFinished = false;
     const finishHookRun = async (): Promise<void> => {
       const hookContext = this.activeHookContext;
@@ -1218,6 +1240,7 @@ export class MomRunner implements RunnerLike {
       join(resolveDataRootFromWorkspacePath(this.store.getWorkspaceDir()), "runtime", "run-budgets.sqlite"),
       JSON.stringify([this.store.getWorkspaceDir(), this.chatId, ctx.message.budgetId ?? runId]), budgetLimits
     ));
+    activeBudget = budget;
     const usedToolNames: string[] = [];
     const failedToolNames: string[] = [];
     const successfulFileMutationReceipts = new Map<string, FileMutationReceipt>();
@@ -1440,14 +1463,26 @@ export class MomRunner implements RunnerLike {
       if (!miniAppInvocation && !executionPolicy.readOnly && permissionMode !== "plan") piInvocation = resolvePiExtensionInvocation(ctx.message.text, getPiExtensionHost().getNativeExtensions(settings, botId));
     } catch (error) { piInvocationError = error; }
     const selectedNativeToolCall = nativeRecovery?.context.nativeToolCall ?? ctx.nativeToolCall ?? (piInvocation ? {name: "piExtensionRun", args: {prompt: enrichedText}} : undefined);
-    const nextPromptKey = buildPromptRefreshKey(settings, this.channel, this.store.getBotProfileDir());
+    const { skills } = loadSkillsFromWorkspace(this.store.getWorkspaceDir(), this.chatId, {
+      disabledSkillPaths: settings.disabledSkillPaths,
+      agentDisabledSkillPaths: settings.agents.find(agent => agent.id === this.runtimeIdentity?.agentId)?.disabledSkillPaths,
+      workspaceId,
+      projectRoot: ctx.project?.rootPath
+    });
+    const miniApps = promptMiniApps();
+    const piExtensions = getPiExtensionHost().getNativeExtensions(settings, this.store.getBotId());
+    const discoverableSkillNames = modelDiscoverableSkills(skills).map((skill) => skill.name);
+    const nextPromptKey = buildPromptRefreshKey(settings, this.channel, this.store.getBotProfileDir(), {
+      discoverableSkillNames,
+      miniApps
+    });
     // The per-turn memory snapshot and query are intentionally NOT part of this
     // key: the snapshot travels in the user-message envelope, so the system
-    // prompt only changes when settings/channel/project actually change and
-    // provider prefix caching stays valid across turns.
+    // prompt only changes when settings/channel/project/skills/miniApps actually
+    // change and provider prefix caching stays valid across turns.
     const runPromptKey = JSON.stringify({
       base: nextPromptKey,
-      piExtensions: getPiExtensionHost().getNativeExtensions(settings, this.store.getBotId()).map(extension => [extension.id, extension.name, extension.description, extension.commandNames]),
+      piExtensions: piExtensions.map(extension => [extension.id, extension.name, extension.description, extension.commandNames]),
       agentId: this.runtimeIdentity?.agentId,
       project: ctx.project ? getProjectPromptRefreshKey(ctx.project) : null
     });
@@ -1464,8 +1499,9 @@ export class MomRunner implements RunnerLike {
           agentId: this.runtimeIdentity?.agentId,
           botProfileDir: this.store.getBotProfileDir(),
           project: ctx.project,
-          miniApps: promptMiniApps(),
-          piExtensions: getPiExtensionHost().getNativeExtensions(settings, this.store.getBotId())
+          miniApps,
+          piExtensions,
+          skills
         },
       );
       if (this.activeHookContext) {
@@ -1522,12 +1558,6 @@ export class MomRunner implements RunnerLike {
       });
     }
 
-    const { skills } = loadSkillsFromWorkspace(this.store.getWorkspaceDir(), this.chatId, {
-      disabledSkillPaths: settings.disabledSkillPaths,
-      agentDisabledSkillPaths: settings.agents.find(agent => agent.id === this.runtimeIdentity?.agentId)?.disabledSkillPaths,
-      workspaceId,
-      projectRoot: ctx.project?.rootPath
-    });
     this.activeRunSkillManifest = new Map(
       skills.map((skill) => [pathCompareKey(skill.filePath), skill])
     );
@@ -1654,7 +1684,7 @@ export class MomRunner implements RunnerLike {
       if (receipt.kind === "generateImages") return; // Media tasks own image usage and provenance.
       const usage = receipt.usage as { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number; cost?: { total?: number } } | undefined;
       if (!usage) return;
-      this.usageTracker.record({ requestId: `pi:${runId}:model:${receipt.id}`,
+      this.recordUsageSafely({ requestId: `pi:${runId}:model:${receipt.id}`,
         channel: this.channel, botId, agentId: this.usageAgentId, roomId: this.runtimeIdentity?.roomId,
         sessionId: accountingSessionId, provider: receipt.provider, model: receipt.model, api: receipt.api, estimatedCostUsd: usage.cost?.total,
         inputTokens: usage.input ?? 0, outputTokens: usage.output ?? 0, cacheReadTokens: usage.cacheRead ?? 0,
@@ -1686,7 +1716,7 @@ export class MomRunner implements RunnerLike {
       if (message.stopReason === "deferred") return;
     const usage = message.usage as { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number; cost?: { total?: number } } | undefined;
     if (usage) {
-      this.usageTracker.record({ requestId: modelAttemptId,
+      this.recordUsageSafely({ requestId: modelAttemptId,
         channel: this.channel, botId, agentId: this.usageAgentId, roomId: this.runtimeIdentity?.roomId,
         sessionId: accountingSessionId, provider: message.provider, model: message.model, api: message.api, estimatedCostUsd: usage.cost?.total,
         inputTokens: usage.input ?? 0, outputTokens: usage.output ?? 0, cacheReadTokens: usage.cacheRead ?? 0,
@@ -1744,7 +1774,7 @@ export class MomRunner implements RunnerLike {
     recordUsage: (model, raw, callId) => {
       const usage = raw as { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number; cost?: { total?: number } } | undefined;
       if (!usage) return;
-      this.usageTracker.record({ requestId: `pi:${runId}:extension:model:${callId}`,
+      this.recordUsageSafely({ requestId: `pi:${runId}:extension:model:${callId}`,
         channel: this.channel, botId, agentId: this.usageAgentId, roomId: this.runtimeIdentity?.roomId,
         sessionId: accountingSessionId, provider: model.provider, model: model.id, api: model.api,
         estimatedCostUsd: usage.cost?.total, inputTokens: usage.input ?? 0, outputTokens: usage.output ?? 0,
@@ -2183,6 +2213,7 @@ export class MomRunner implements RunnerLike {
                 }
               : undefined,
             miniAppCard: extractMiniAppResultCard(event.isError, event.result),
+            a2uiSurface: extractA2uiSurface(event.isError, event.result),
             finishedAt: new Date().toISOString(),
             exitCode: (() => {
               const match = body.match(/(?:exited with code|exit(?:ed)?\s+)(-?\d+)/i);
@@ -2353,7 +2384,7 @@ export class MomRunner implements RunnerLike {
           // projecting the aggregate again would double-count it.
           const syntheticCommandMessage = msg.provider === "molibot" && msg.model === "extension-command";
           if (!syntheticCommandMessage) {
-            this.usageTracker.record({
+            this.recordUsageSafely({
               requestId: assistantSourceEntryId,
               channel: this.channel,
               botId,
@@ -2469,7 +2500,7 @@ export class MomRunner implements RunnerLike {
           await ctx.setWorking(true);
         },
         onChildUsage: receipt => {
-          this.usageTracker.record({ requestId: receipt.id, channel: this.channel, botId,
+          this.recordUsageSafely({ requestId: receipt.id, channel: this.channel, botId,
             agentId: this.usageAgentId, roomId: this.runtimeIdentity?.roomId,
             sessionId: accountingSessionId, provider: receipt.provider, model: receipt.model, api: receipt.api,
             inputTokens: receipt.usage.input, outputTokens: receipt.usage.output, cacheReadTokens: receipt.usage.cacheRead,
@@ -2705,7 +2736,7 @@ export class MomRunner implements RunnerLike {
         }
         if (adaptiveResolution.usage) {
           const selectedDecisionModel = adaptiveSettings.decisionModels.find((m) => m.id === adaptiveSettings.selectedDecisionModelId);
-          this.usageTracker.record({
+          this.recordUsageSafely({
             requestId: `pi:${runId}:adaptive_thinking`,
             channel: this.channel,
             botId,
@@ -3984,7 +4015,7 @@ export class MomRunner implements RunnerLike {
           workspaceDir: this.store.getWorkspaceDir(),
           chatId: this.chatId,
           settings, executionPolicy, signal: this.agent.signal,
-          onChildUsage: receipt => this.usageTracker.record({ requestId: receipt.id, channel: this.channel, botId,
+          onChildUsage: receipt => this.recordUsageSafely({ requestId: receipt.id, channel: this.channel, botId,
             agentId: this.usageAgentId, roomId: this.runtimeIdentity?.roomId, sessionId: accountingSessionId,
             provider: receipt.provider, model: receipt.model, api: receipt.api, inputTokens: receipt.usage.input, outputTokens: receipt.usage.output,
             cacheReadTokens: receipt.usage.cacheRead, cacheWriteTokens: receipt.usage.cacheWrite, totalTokens: receipt.usage.totalTokens }),
@@ -4104,9 +4135,17 @@ export class MomRunner implements RunnerLike {
         subagentReport: stoppedSubagentReport(subagentTaskRecords, message)
       });
       // Earlier assistant entries may be progress/tool calls, not a closing answer.
-      const exceptionEntryId = appendRunContextMessage(createAssistantErrorMessage({ text: partialText, errorMessage: message, model: activeSelection.model }));
-      assistantMessagePersisted = true;
-      if (partialText.trim()) this.store.markSessionMessageDelivery(this.chatId, this.sessionId, exceptionEntryId, "partial");
+      try {
+        const exceptionEntryId = appendRunContextMessage(createAssistantErrorMessage({ text: partialText, errorMessage: message, model: activeSelection.model }));
+        assistantMessagePersisted = true;
+        if (partialText.trim()) this.store.markSessionMessageDelivery(this.chatId, this.sessionId, exceptionEntryId, "partial");
+      } catch (persistError) {
+        momWarn("runner", "exception_context_persist_failed", {
+          runId,
+          chatId: this.chatId,
+          error: persistError instanceof Error ? persistError.message : String(persistError)
+        });
+      }
       momError("runner", "run_exception", {
         runId,
         chatId: this.chatId,
@@ -4139,7 +4178,15 @@ export class MomRunner implements RunnerLike {
         }) : undefined,
         errorMessage: message
       };
-      this.turnOrchestratorFactory().commitTurn(this.chatId, failedSummary, this.store);
+      try {
+        this.turnOrchestratorFactory().commitTurn(this.chatId, failedSummary, this.store);
+      } catch (commitError) {
+        momWarn("runner", "failed_turn_commit_failed", {
+          runId,
+          chatId: this.chatId,
+          error: commitError instanceof Error ? commitError.message : String(commitError)
+        });
+      }
       logRunDetail({ type: "final", summary: message, isError: true });
       try {
         await ctx.setWorking(false);
@@ -4150,18 +4197,26 @@ export class MomRunner implements RunnerLike {
       }
       return { runId, workspaceId, stopReason: "error", errorMessage: message, usage: finalUsage };
     } finally {
-      clearPiExtensionRunHost(runId);
-      ctx.clientSignal?.removeEventListener("abort", onClientDisconnect);
-      const owners = new PiRecoveryStore(resolveDataRootFromWorkspacePath(this.store.getWorkspaceDir()));
-      try { if (stopReason !== "waiting_for_approval") owners.remove(runId); }
-      finally { owners.close(); }
       stopTurnHeartbeat?.();
+      stopTurnHeartbeat = undefined;
+      try { clearPiExtensionRunHost(runId); } catch { /* ignore cleanup error */ }
+      try { ctx.clientSignal?.removeEventListener("abort", onClientDisconnect); } catch { /* ignore cleanup error */ }
+      try {
+        const owners = new PiRecoveryStore(resolveDataRootFromWorkspacePath(this.store.getWorkspaceDir()));
+        try { if (stopReason !== "waiting_for_approval") owners.remove(runId); }
+        finally { owners.close(); }
+      } catch (cause) {
+        momWarn("runner", "pi_recovery_cleanup_failed", { runId, error: String(cause) });
+      }
       try { await this.agent.close(); }
       catch (cause) { momWarn("runner", "pi_close_failed", { runId, error: String(cause) }); }
-      unsubscribe();
-      unsubscribeHooks();
+      try { unsubscribe(); } catch { /* ignore cleanup error */ }
+      try { unsubscribeHooks(); } catch { /* ignore cleanup error */ }
       try { await finishHookRun(); }
-      finally { this.activeRunBudget = undefined; budget.close(); }
+      catch (cause) { momWarn("runner", "hook_finish_failed", { runId, error: String(cause) }); }
+      this.activeRunBudget = undefined;
+      try { budget.close(); } catch { /* ignore cleanup error */ }
+      activeBudget = undefined;
       this.activeHookContext = undefined;
       this.activeModelPromptContext = undefined;
       this.activeModelCallContext = undefined;
@@ -4195,6 +4250,49 @@ export class MomRunner implements RunnerLike {
         this.activeRunAcceptedSteering = [];
       }
       this.running = false;
+      innerFinallyCompleted = true;
+    }
+    } finally {
+      stopTurnHeartbeat?.();
+      stopTurnHeartbeat = undefined;
+      if (stopReason !== "waiting_for_approval") {
+        try {
+          const orchestrator = this.turnOrchestratorFactory();
+          if (stopReason === "aborted") {
+            if (orchestrator.getRunStatus(runId) === "running") {
+              orchestrator.updateRunStatus(runId, "aborted", errorMessage || "Stopped by user.");
+            }
+          } else {
+            orchestrator.failRunIfRunning(runId, errorMessage || "Run exited without committing terminal status.");
+          }
+        } catch (cause) {
+          momWarn("runner", "turn_lock_release_failed", { runId, error: String(cause) });
+        }
+      }
+      if (!innerFinallyCompleted) {
+        this.activeRunBudget = undefined;
+        try { activeBudget?.close(); } catch { /* ignore cleanup error */ }
+        activeBudget = undefined;
+        this.activeHookContext = undefined;
+        this.activeModelPromptContext = undefined;
+        this.activeModelCallContext = undefined;
+        this.activeMemoryWriteReceipts = [];
+        this.activeMemoryToolHits = [];
+        this.activeRunnerEventSink = undefined;
+        this.activeRetryPolicy = undefined;
+        this.activePayloadContext = undefined;
+        this.activeRunSkillManifest.clear();
+        this.pendingReadPaths.clear();
+        this.activeRunLoadedSkills.clear();
+        this.pendingToolSignals.clear();
+        this.activeSkillLoadSeq = 0;
+        this.submittedVideoTaskId = undefined;
+        this.activeProject = undefined;
+        this.activeWorkingDirOverride = undefined;
+        this.abortRequested = false;
+        this.activeRunAcceptedSteering = [];
+        this.running = false;
+      }
     }
   }
 

@@ -12,7 +12,7 @@ const STRINGS = {
     add: "Save",
     close: "Close",
     cancel: "Cancel",
-    saveEdit: "Save changes",
+    saveEdit: "Save",
     takeNote: "Take a note...",
     tabActive: "Notes",
     tabArchived: "Archive",
@@ -23,6 +23,8 @@ const STRINGS = {
     loading: "Loading…",
     disabled: "This Mini App is switched off.",
     unavailable: "The app could not start.",
+    openSource: "View original message",
+    chatSource: "From chat",
     offline: "Molibot is not reachable.",
     toggleView: "Toggle view (Cards / List)",
     toggleTheme: "Switch theme",
@@ -72,6 +74,8 @@ const STRINGS = {
     loading: "加载中…",
     disabled: "该 Mini App 已被禁用。",
     unavailable: "应用启动失败。",
+    openSource: "查看原消息",
+    chatSource: "来自聊天",
     offline: "无法连接 Molibot。",
     toggleView: "切换视图 (卡片 / 列表)",
     toggleTheme: "切换主题",
@@ -200,6 +204,10 @@ const elements = {
   modalPinBtn: document.getElementById("modal-pin-btn"),
   modalBackBtn: document.getElementById("modal-back-btn"),
   modalSaveBtn: document.getElementById("modal-save-btn"),
+  modalStatus: document.getElementById("modal-status"),
+  noteSource: document.getElementById("note-source"),
+  noteSourceTitle: document.getElementById("note-source-title"),
+  noteSourceOpen: document.getElementById("note-source-open"),
   modalShareBtn: document.getElementById("modal-share-btn"),
   modalColorDots: document.querySelectorAll(".modal-color-dot"),
   editorWordCount: document.getElementById("editor-word-count"),
@@ -227,6 +235,7 @@ for (const node of document.querySelectorAll("[data-i18n-title]")) {
 let halted = false;
 let currentTab = "active";
 let editingNoteId = null;
+let editingSourceMessage = null;
 let editingIsPinned = false;
 let editingColor = "default";
 let openDropdown = null;
@@ -302,12 +311,10 @@ async function api(path, init) {
   if (response.status === 403) {
     halted = true;
     setStatus(t.disabled, "error");
-    throw new Error("disabled");
+    throw new Error(t.disabled);
   }
   if (response.status === 503) {
-    halted = true;
-    setStatus(t.unavailable, "error");
-    throw new Error("unavailable");
+    throw new Error(t.unavailable);
   }
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
@@ -446,6 +453,12 @@ if (elements.modalPreviewBtn) {
 function openEditModal(note) {
   closeAllDropdowns();
   editingNoteId = note.id;
+  editingSourceMessage = note.source?.message ?? null;
+  elements.noteSource.hidden = !editingSourceMessage;
+  elements.noteSourceTitle.textContent = note.source?.sessionTitle
+    ? `${t.chatSource} · ${note.source.sessionTitle}`
+    : t.chatSource;
+  setModalStatus("");
   editingIsPinned = note.isPinned;
   editingColor = note.color || "default";
 
@@ -472,7 +485,18 @@ function closeEditModal() {
   elements.editLabels.blur();
   setPreviewMode(false);
   editingNoteId = null;
+  editingSourceMessage = null;
 }
+
+elements.noteSourceOpen.addEventListener("click", () => {
+  if (!editingSourceMessage) return;
+  window.parent.postMessage({
+    protocol: "molibot-miniapp",
+    version: 3,
+    action: "chat.openMessage",
+    payload: editingSourceMessage
+  }, "*");
+});
 
 if (elements.modalBackBtn) {
   elements.modalBackBtn.addEventListener("click", closeEditModal);
@@ -1096,8 +1120,12 @@ elements.modalColorDots.forEach((dot) => {
   });
 });
 
-// The save lock blocks double-clicks from firing two PATCHes; mutate() swallows
-// its own errors, so the lock releases in the then() that always runs.
+function setModalStatus(message) {
+  elements.modalStatus.textContent = message;
+  elements.modalStatus.hidden = !message;
+}
+
+// Prevent overlapping saves while the write is in flight.
 let savingEdit = false;
 elements.modalSaveBtn.addEventListener("click", () => {
   if (savingEdit || !editingNoteId) return;
@@ -1108,8 +1136,11 @@ elements.modalSaveBtn.addEventListener("click", () => {
 
   if (!title && !content) return;
 
+  const noteId = editingNoteId;
   savingEdit = true;
-  void mutate(() => api(`/notes/${encodeURIComponent(editingNoteId)}`, {
+  elements.modalSaveBtn.disabled = true;
+  setModalStatus("");
+  void mutate(() => api(`/notes/${encodeURIComponent(noteId)}`, {
     method: "PATCH",
     body: JSON.stringify({
       title,
@@ -1118,9 +1149,13 @@ elements.modalSaveBtn.addEventListener("click", () => {
       labels,
       is_pinned: editingIsPinned
     })
-  })).then(() => {
+  }), (message) => {
+    if (editingNoteId === noteId) setModalStatus(message);
+  }).then((saved) => {
+    if (saved && editingNoteId === noteId) closeEditModal();
+  }).finally(() => {
     savingEdit = false;
-    closeEditModal();
+    elements.modalSaveBtn.disabled = false;
   });
 });
 
@@ -1396,17 +1431,27 @@ async function loadNotes() {
   followDeepLink();
 }
 
-async function mutate(run) {
-  if (halted) return;
+async function mutate(run, onWriteError = (message) => setStatus(message, "error")) {
+  if (halted) {
+    onWriteError(t.disabled);
+    return false;
+  }
   try {
     await run();
-    setStatus(null);
+  } catch (error) {
+    onWriteError(error.message);
+    return false;
+  }
+
+  setStatus(null);
+  try {
     const revision = await currentRevision();
     await loadNotes();
     lastRevision = revision;
   } catch (error) {
     if (!halted) setStatus(error.message, "error");
   }
+  return true;
 }
 
 elements.composer.addEventListener("submit", (event) => {
@@ -1425,8 +1470,8 @@ elements.composer.addEventListener("submit", (event) => {
     method: "POST",
     body: JSON.stringify({ title, content, color, labels, is_pinned })
   }))
-    .then(() => {
-      collapseComposer();
+    .then((saved) => {
+      if (saved) collapseComposer();
     })
     .finally(() => {
       elements.submit.disabled = false;

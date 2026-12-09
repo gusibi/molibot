@@ -30,6 +30,9 @@ const STRINGS = {
     overdue: "Overdue", noDate: "No date", insertIntoComposer: "Insert into composer",
     clearCompleted: "Clear", clearCompletedConfirm: "Clear all completed items?",
     clearCompletedTitle: "Clear completed items", confirm: "Confirm",
+    taskView: "Task view", allTasks: "All tasks", dueToday: "Due today", noToday: "Nothing due today",
+    completedFeedback: "Task completed", undo: "Undo", reopen: "Reopen", complete: "Complete",
+    remindHint: "Shows a badge on the Todo icon",
     deleteArmed: "Tap again to delete", loading: "Loading…"
   },
   zh: {
@@ -47,6 +50,9 @@ const STRINGS = {
     overdue: "已逾期", noDate: "无日期", insertIntoComposer: "填入输入框",
     clearCompleted: "清空", clearCompletedConfirm: "确定清空已完成的待办任务吗？",
     clearCompletedTitle: "清空已完成的任务", confirm: "确认",
+    taskView: "待办视图", allTasks: "全部待办", dueToday: "今天到期", noToday: "今天没有到期的待办",
+    completedFeedback: "已完成待办", undo: "撤销", reopen: "重新打开", complete: "完成",
+    remindHint: "到时在 Todo 图标上显示角标",
     deleteArmed: "再次点击确认删除", loading: "加载中…"
   },
 };
@@ -84,12 +90,25 @@ for (const node of document.querySelectorAll("[data-i18n-title]")) {
   node.title = t[node.dataset.i18nTitle] ?? node.title;
 }
 
+for (const node of document.querySelectorAll("[data-i18n-label]")) {
+  node.setAttribute("aria-label", t[node.dataset.i18nLabel]);
+}
+
 const $ = (id) => document.getElementById(id);
 
 const el = {
   backdrop: $("backdrop"),
   bootLoading: $("boot-loading"),
   openSection: $("open-section"),
+  openHeading: $("open-heading"),
+  openEmptyText: $("open-empty-text"),
+  agendaControls: $("agenda-controls"),
+  todayView: $("today-view"),
+  allView: $("all-view"),
+  overdueSection: $("overdue-section"),
+  overdueList: $("overdue-list"),
+  undoBanner: $("undo-banner"),
+  undoCompletion: $("undo-completion"),
   currentListName: $("current-list-name"),
   openCount: $("open-count"),
   listPicker: $("list-picker"),
@@ -124,6 +143,10 @@ const el = {
 
 let lists = [];
 let activeList = "";
+let agendaView = pendingDeepLink ? "all" : "today";
+let nextDeadlineRefresh = Infinity;
+let completedForUndo = null;
+const completionWrites = new Set();
 let lastRevision = null;
 let halted = false;
 let pollTimer = null;
@@ -131,6 +154,8 @@ let searchDebounce = null;
 let composerPriority = 2;
 let composerPinned = false;
 let pickerOpen = false;
+
+el.remindAt.title = t.remindHint;
 
 const PRIORITY_CYCLE = [2, 1, 3];
 const PRIORITY_META = {
@@ -361,8 +386,12 @@ el.composerForm.addEventListener("submit", (e) => {
   if (el.remindAt.value) payload.remindAt = el.remindAt.value;
 
   void mutate(() => api("/todos", { method: "POST", body: JSON.stringify(payload) }))
-    .then(() => {
-      adding = false;
+    .then(async (saved) => {
+      if (!saved) return;
+      if (agendaView === "today" && !["overdue", "soon"].includes(dueChipMeta(saved.todo)?.tone)) {
+        agendaView = "all";
+        await loadList();
+      }
       el.title.value = "";
       composerPriority = 2; composerPinned = false;
       el.priDot.className = "opt-dot pri-normal";
@@ -370,6 +399,8 @@ el.composerForm.addEventListener("submit", (e) => {
       el.optPin.classList.remove("active");
       resetComposerSchedule();
       el.title.focus();
+    }).finally(() => {
+      adding = false;
     });
 });
 
@@ -474,6 +505,7 @@ function renderPicker() {
 
     item.addEventListener("click", () => {
       activeList = l.id;
+      agendaView = "all";
       togglePicker(false);
       updateTopbar();
       void loadList();
@@ -613,12 +645,13 @@ function renderItem(todo, index) {
   const check = document.createElement("button");
   check.type = "button";
   check.className = "check-circle";
-  check.setAttribute("aria-label", todo.completed ? "Reopen" : "Complete");
+  check.setAttribute("aria-label", todo.completed ? t.reopen : t.complete);
   check.innerHTML = todo.completed ? SVG_CHECK_DONE : SVG_CHECK_EMPTY;
+  check.disabled = completionWrites.has(todo.id);
   check.addEventListener("click", () => {
-    void mutate(() => api(`/todos/${encodeURIComponent(todo.id)}`, {
-      method: "PATCH", body: JSON.stringify({ completed: !todo.completed }),
-    }));
+    if (completionWrites.has(todo.id)) return;
+    check.disabled = true;
+    void changeCompletion(todo.id, !todo.completed);
   });
   li.appendChild(check);
 
@@ -730,6 +763,7 @@ function renderItem(todo, index) {
 
   const remindInput = document.createElement("input");
   remindInput.type = "datetime-local";
+  remindInput.title = t.remindHint;
   remindInput.className = "sched-input";
   if (todo.remindAt) remindInput.value = localDateTimeValue(new Date(todo.remindAt));
 
@@ -939,6 +973,44 @@ function followDeepLink() {
 
 let loadListSeq = 0;
 
+function selectAgenda(view) {
+  agendaView = view;
+  activeList = "";
+  updateTopbar();
+  void loadList();
+}
+
+el.todayView.addEventListener("click", () => selectAgenda("today"));
+el.allView.addEventListener("click", () => selectAgenda("all"));
+
+async function changeCompletion(id, completed) {
+  if (completionWrites.has(id)) return;
+  completionWrites.add(id);
+  try {
+    const saved = await mutate(() => api(`/todos/${encodeURIComponent(id)}`, {
+      method: "PATCH", body: JSON.stringify({ completed })
+    }));
+    if (!saved) return;
+    if (completed) completedForUndo = id;
+    else if (completedForUndo === id) completedForUndo = null;
+    el.undoBanner.hidden = !completedForUndo;
+  } finally {
+    completionWrites.delete(id);
+    const button = document.querySelector(`.todo-item[data-id="${CSS.escape(id)}"] .check-circle`);
+    if (button) button.disabled = false;
+  }
+}
+
+el.undoCompletion.addEventListener("click", async () => {
+  if (!completedForUndo) return;
+  el.undoCompletion.disabled = true;
+  try {
+    await changeCompletion(completedForUndo, false);
+  } finally {
+    el.undoCompletion.disabled = false;
+  }
+});
+
 async function loadList() {
   // Sequence guard: only the newest request may paint the shared lists, so a
   // slow response from a superseded filter can never overwrite newer state.
@@ -951,40 +1023,65 @@ async function loadList() {
 
   try {
     const { todos } = await api(`/todos?${sp}`);
-    if (seq !== loadListSeq) return;
-    const open = todos.filter((x) => !x.completed);
-    const done = todos.filter((x) => x.completed);
+    if (seq !== loadListSeq) return false;
+    const today = agendaView === "today";
+    const now = Date.now();
+    const midnight = new Date(now);
+    midnight.setHours(24, 0, 0, 0);
+    nextDeadlineRefresh = midnight.getTime();
 
-    el.openList.replaceChildren(...open.map((t, i) => renderItem(t, i)));
-    el.doneList.replaceChildren(...done.map((t, i) => renderItem(t, i)));
+    const overdue = [];
+    const open = [];
+    const done = [];
+    for (const todo of todos) {
+      if (todo.completed) {
+        if (!today) done.push(todo);
+        continue;
+      }
+      if (todo.dueMs !== null && todo.dueMs >= now) {
+        nextDeadlineRefresh = Math.min(nextDeadlineRefresh, todo.dueMs + 1);
+      }
+      if (!today) open.push(todo);
+      else if (todo.dueMs !== null && todo.dueMs < now) overdue.push(todo);
+      else if (todo.dueMs !== null && todo.dueMs < midnight.getTime()) open.push(todo);
+    }
 
-    // Show/hide empty state
+    el.todayView.setAttribute("aria-pressed", String(today));
+    el.allView.setAttribute("aria-pressed", String(!today));
+    el.overdueList.replaceChildren(...overdue.map(renderItem));
+    el.overdueSection.hidden = overdue.length === 0;
+    el.openHeading.textContent = today ? t.dueToday : t.open;
+    el.openEmptyText.textContent = today ? t.noToday : t.noOpen;
+    el.openList.replaceChildren(...open.map(renderItem));
     el.openEmpty.hidden = open.length > 0;
-
-    // Show/hide done section via class
+    el.doneList.replaceChildren(...done.map(renderItem));
     el.doneSection.classList.toggle("visible", done.length > 0);
 
-    // Count
-    el.openCount.textContent = open.length > 0 ? open.length : "";
-    el.openCount.style.visibility = open.length > 0 ? "" : "hidden";
+    const visibleOpenCount = overdue.length + open.length;
+    el.openCount.textContent = visibleOpenCount || "";
+    el.openCount.style.visibility = visibleOpenCount ? "" : "hidden";
 
     followDeepLink();
 
     setStatus(null);
+    return true;
   } catch (err) {
-    if (!halted) setStatus(err.message, "error");
+    if (seq === loadListSeq && !halted) setStatus(err.message, "error");
+    return false;
   }
 }
 
 async function mutate(run) {
   if (halted) return;
   try {
-    await run();
+    const result = await run();
     setStatus(null);
     // Sequential: lists first, then todos — no race on the server
     await loadLists();
-    await loadList();
-    lastRevision = await currentRevision();
+    // Snapshot before loading, then commit only after a successful refresh.
+    const revision = await currentRevision().catch(() => null);
+    lastRevision = await loadList() ? revision : null;
+    return result;
   } catch (err) {
     if (!halted) setStatus(err.message, "error");
   }
@@ -1000,12 +1097,13 @@ async function poll() {
   try {
     const rev = await currentRevision();
     if (rev !== lastRevision) {
-      lastRevision = rev;
       await loadLists();
+      if (await loadList()) lastRevision = rev;
+    } else if (Date.now() >= nextDeadlineRefresh) {
       await loadList();
     }
-    setStatus(null);
   } catch {
+    lastRevision = null;
     if (!halted) setStatus(t.offline, "error");
   }
 }
@@ -1051,16 +1149,16 @@ window.addEventListener("focus", acknowledgeReminders);
 // — Start —
 async function start() {
   try {
+    const revision = await currentRevision();
     await loadLists();
-    await loadList();
-    lastRevision = await currentRevision();
-    setStatus(null);
+    if (await loadList()) lastRevision = revision;
     acknowledgeReminders();
   } catch (err) {
     if (!halted) setStatus(err.message, "error");
   } finally {
     if (el.bootLoading) el.bootLoading.hidden = true;
     el.openSection.hidden = false;
+    el.agendaControls.hidden = false;
   }
   pollTimer = setInterval(() => void poll(), POLL_INTERVAL_MS);
 }

@@ -11,6 +11,7 @@ import {
   updateDesktopProviderGlobals
 } from "../api";
 import type {
+  DesktopBuiltinProviderSummary,
   DesktopProviderCreateRequest,
   DesktopProviderGlobalsRequest,
   DesktopProviderModel,
@@ -26,7 +27,12 @@ export const PROVIDER_MODEL_ROLES: DesktopProviderModelRole[] = ["system", "user
 export const PROVIDER_THINKING_FORMATS = ["openai", "openrouter", "anthropic", "deepseek", "zai", "qwen", "qwen-chat-template"] as const;
 export const PROVIDERS_CHANGED_EVENT = "molibot:providers-changed";
 
-export type ProviderEditor = DesktopProviderUpdateRequest & { isNew: boolean; isBuiltin: boolean };
+export type ProviderEditor = DesktopProviderUpdateRequest & {
+  isNew: boolean;
+  isBuiltin: boolean;
+  builtinSource?: "pi" | "molibot";
+  requiresApiKey?: boolean;
+};
 
 export const providersStore = $state({
   providers: null as DesktopProvidersSummary | null,
@@ -189,28 +195,38 @@ export function beginProviderEdit(providerId: string): void {
   markProviderEditPristine();
 }
 
-export function beginBuiltinProviderEdit(provider: { id: string; name: string; models: string[] }): void {
+export function beginBuiltinProviderEdit(provider: DesktopBuiltinProviderSummary): void {
   const saved = providersStore.providers?.customProviders.find((item) => item.id === provider.id);
+  const builtinSource = provider.source ?? "pi";
   providersStore.providerEdit = saved
-    ? { ...providerItemToUpdateRequest(saved), isNew: false, isBuiltin: true }
+    ? {
+        ...providerItemToUpdateRequest(saved),
+        isNew: false,
+        isBuiltin: true,
+        builtinSource,
+        requiresApiKey: provider.requiresApiKey
+      }
     : {
         isNew: true,
         isBuiltin: true,
+        builtinSource,
+        requiresApiKey: provider.requiresApiKey,
         id: provider.id,
         name: provider.name,
         enabled: false,
-        protocol: "openai-compatible",
-        baseUrl: "",
+        protocol: provider.protocol ?? "openai-compatible",
+        baseUrl: provider.baseUrl ?? "",
         models: provider.models.map((id) => ({
           id,
-          tags: ["text"],
+          tags: ["text", "tool"],
           supportedRoles: ["system", "user", "assistant", "tool"],
+          ...(provider.contextWindow ? { contextWindow: provider.contextWindow } : {}),
           enabled: true,
           verification: {}
         })),
         defaultModel: provider.models[0] ?? "",
-        path: "/v1/chat/completions",
-        thinkingFormat: null
+        path: provider.path ?? "/v1/chat/completions",
+        thinkingFormat: provider.thinkingFormat ?? null
       };
   providersStore.editApiKey = "";
   providersStore.editClearApiKey = false;
@@ -313,11 +329,12 @@ export async function saveProviderEdit(): Promise<void> {
   providersStore.actionMessage = "";
   providersStore.actionFailed = false;
   try {
-    const { isNew, isBuiltin, ...draft } = providersStore.providerEdit;
+    const { isNew, isBuiltin, builtinSource, requiresApiKey, ...draft } = providersStore.providerEdit;
     if (isNew) {
+      const apiKey = providersStore.editApiKey.trim() || (builtinSource === "molibot" && requiresApiKey === false ? "ollama" : "");
       const request: DesktopProviderCreateRequest = {
         ...draft,
-        apiKey: providersStore.editApiKey.trim()
+        apiKey
       };
       const result = await createDesktopProvider(endpoint, request);
       if (!result.ok) throw new Error(result.error || "Provider save failed");

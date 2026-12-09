@@ -34,8 +34,14 @@ export class PiRecoveryStore {
     const file = join(dataRoot, 'runtime', 'pi-recovery.sqlite');
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(file);
-    chmodSync(file, 0o600);
-    this.db.exec('CREATE TABLE IF NOT EXISTS owners (run_id TEXT PRIMARY KEY, record TEXT NOT NULL)');
+    try {
+      chmodSync(file, 0o600);
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+      this.db.exec('CREATE TABLE IF NOT EXISTS owners (run_id TEXT PRIMARY KEY, record TEXT NOT NULL)');
+    } catch (cause) {
+      this.db.close();
+      throw cause;
+    }
   }
   read(runId: string): PiRecoveryRecord | undefined {
     const row = this.db.prepare('SELECT record FROM owners WHERE run_id = ?').get(runId) as { record: string } | undefined;

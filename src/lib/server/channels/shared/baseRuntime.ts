@@ -663,8 +663,9 @@ export abstract class BaseChannelRuntime {
     };
 
     // Prepare turn metadata via TurnOrchestrator
+    let turn: { runId: string };
     try {
-      getTurnOrchestrator().prepareTurn({
+      turn = getTurnOrchestrator().prepareTurn({
         chatId: scopeId,
         sessionId: activeSessionId,
         message: event
@@ -676,179 +677,197 @@ export abstract class BaseChannelRuntime {
 
     this.running.add(scopeId);
 
-    const target = this.runners.resolveTarget(scopeId, activeSessionId, event.projectId);
-    if (event.projectId && target.project?.id !== event.projectId) {
-      this.running.delete(scopeId);
-      restorePreviousActiveSession();
-      throw new Error("Explicit Project runtime target is unavailable.");
-    }
-    const selectedProject = target.project;
-    // Kanban member runs reuse the Room member construction rules (spec 155):
-    // the member Agent's model and permission resolve live from settings at
-    // every dispatch — the frozen task snapshot never carries authorization
-    // (spec 164), so a deleted or disabled member fails the dispatch.
-    const kanbanMemberRun = event.isEvent
-      && typeof event.agentId === "string" && event.agentId.length > 0
-      && typeof event.taskId === "string" && event.taskId.startsWith("kanban:");
-    const memberAgent = kanbanMemberRun
-      ? this.getSettings().agents.find(agent => agent.id === event.agentId)
-      : undefined;
-    if (kanbanMemberRun && (!memberAgent || memberAgent.enabled === false)) {
-      this.running.delete(scopeId);
-      restorePreviousActiveSession();
-      throw new Error(`Kanban member Agent ${event.agentId} 不存在或已被禁用，本轮无法执行。`);
-    }
-    const memberPolicy = memberAgent
-      ? resolveEffectiveExecutionPolicy({ getSettings: this.getSettings, agentId: event.agentId })
-      : undefined;
-    const sessionThinkingOverride = target.store.getSessionThinkingLevelOverride(target.chatId, target.sessionId);
-    if (event.runId && target.conversationId) {
-      getEventExecutionLeaseStore().attachSessionByRunId(event.runId, target.conversationId);
-    }
-    options.onTargetResolved?.(target);
-
-    this.appendConversationMessage(
-      this.channelName,
-      target.conversationKey,
-      options.role ?? "user",
-      event.text,
-      "session_user_append_failed",
-      { chatId: event.chatId, scopeId },
-      event.isEvent ? "automation" : undefined,
-      event.platformMessageId,
-      selectedProject && target.conversationId
-        ? { projectId: selectedProject.id, conversationId: target.conversationId }
-        : undefined
-    );
-
-    // Non-web channels enter through this shared seam. Apply the same narrow
-    // deterministic activation used by the Web API before creating a normal
-    // Runner turn; lazy promotion remains a tool-boundary concern.
-    if (!event.isEvent) {
-      let durable;
-      try {
-        durable = await activateDurableExecution({
-          settings: this.getSettings(),
-          message: event.text,
-          ownerId: "owner",
-          botId: this.instanceId,
-          sourceChannel: this.channelName,
-          sourceChatId: scopeId,
-          sourceUiSessionId: activeSessionId,
-          sourceProjectId: selectedProject?.id
-        });
-      } catch (error) {
-        if (!(error instanceof DurableExecutionQuotaError)) throw error;
-        const notice = "Unfinished durable-execution quota reached. Finish or cancel an existing task before starting another automatic task.";
-        this.appendConversationMessage(
-          this.channelName,
-          target.conversationKey,
-          "assistant",
-          notice,
-          "durable_activation_quota_notice_failed",
-          { chatId: scopeId, scopeId },
-          undefined,
-          undefined,
-          selectedProject && target.conversationId
-            ? { projectId: selectedProject.id, conversationId: target.conversationId }
-            : undefined
-        );
-        await options.response.sendText(notice);
-        this.running.delete(scopeId);
-        return { stopReason: "error", errorMessage: notice };
-      }
-      if (durable) {
-        const notice = formatDurableActivationAcknowledgement(durable.item, isChineseLocale(this.getSettings().locale));
-        this.appendConversationMessage(
-          this.channelName,
-          target.conversationKey,
-          "assistant",
-          notice,
-          "durable_activation_notice_failed",
-          { chatId: scopeId, scopeId },
-          undefined,
-          undefined,
-          selectedProject && target.conversationId
-            ? { projectId: selectedProject.id, conversationId: target.conversationId }
-            : undefined
-        );
-        await options.response.sendText(notice);
-        this.running.delete(scopeId);
-        return { stopReason: "stop" };
-      }
-    }
-
-    const runner = target.pool.get(target.chatId, target.sessionId);
-    let threadEventCount = 0;
-    const uiSessionId = event.uiSessionId?.trim();
-    const uiProjectConversation = selectedProject && uiSessionId
-      ? this.sessions.getProjectConversation(selectedProject.id, uiSessionId)
-      : null;
-    const scratchChatId = uiProjectConversation?.externalUserId || target.chatId;
-    const ctx = buildTextChannelContext({
-      channel: this.channelName as Channel,
-      event,
-      workspaceDir: target.store.getWorkspaceDir(),
-      deliveryWorkspaceDir: this.workspaceDir,
-      chatDir: target.store.getChatDir(target.chatId),
-      store: target.store,
-      sessions: this.sessions,
-      instanceId: this.instanceId,
-      activeSessionId,
-      project: buildRunnerProjectContext(selectedProject, target.store.getScratchDir(scratchChatId)),
-      workingDirOverride: event.workingDir,
-      modelKeyOverride: memberAgent?.modelRouting?.textModelKey || selectedProject?.modelKey,
-      thinkingLevelOverride: sessionThinkingOverride ?? selectedProject?.thinkingLevel,
-      projectConversation: selectedProject && target.conversationId
-        ? { projectId: selectedProject.id, conversationId: target.conversationId }
-        : undefined,
-      conversationKey: target.conversationKey,
-      response: {
-        ...options.response,
-        respondInThread: options.response.respondInThread
-          ? async (text) => {
-            threadEventCount += 1;
-            await options.response.respondInThread!(text);
-          }
-          : undefined
-      },
-      createBotMessageId: options.createBotMessageId,
-      normalizeText: options.normalizeText,
-      replaceWithoutEdit: options.replaceWithoutEdit,
-      deleteWithoutHandle: options.deleteWithoutHandle,
-      uploadWithoutHandle: options.uploadWithoutHandle,
-      onRunnerEvent: options.onRunnerEvent,
-      onToolSideEffectPreflight: options.onToolSideEffectPreflight,
-      onToolSideEffectReceipt: options.onToolSideEffectReceipt,
-      // An unattended automation run must never block waiting for a person.
-      // Blocking holds the execution lease in `running`, which reads as a live
-      // owner, and `hasActiveForTask` then suppresses every later run of that
-      // task as `task_already_running` — the task goes quiet permanently
-      // (docs/pitfalls.md pitfall 23). Suspending instead is the product decision of
-      // 2026-08-10: the run ends cleanly as `waiting_for_approval`, the lease
-      // settles, and an approval resumes it out of band.
-      //
-      // A caller that supplied its own handler keeps it: the Durable attempt
-      // path already defers and needs to record the request as it passes.
-      onApprovalRequest: options.onApprovalRequest
-        ?? (event.isEvent ? async () => "defer" as const : undefined),
-      consumeDurableApproval: options.consumeDurableApproval,
-      readDurableEvidence: options.readDurableEvidence,
-      submitKanbanReceipt: options.submitKanbanReceipt,
-      onSessionAppendWarning: options.onSessionAppendWarning
-    });
-
     let runStopReason: "stop" | "aborted" | "error" | "waiting_for_approval" | undefined;
     let runResult: RunResult | undefined;
     try {
+      const target = this.runners.resolveTarget(scopeId, activeSessionId, event.projectId);
+      if (event.projectId && target.project?.id !== event.projectId) {
+        throw new Error("Explicit Project runtime target is unavailable.");
+      }
+      const selectedProject = target.project;
+      // Kanban member runs reuse the Room member construction rules (spec 155):
+      // the member Agent's model and permission resolve live from settings at
+      // every dispatch — the frozen task snapshot never carries authorization
+      // (spec 164), so a deleted or disabled member fails the dispatch.
+      const kanbanMemberRun = event.isEvent
+        && typeof event.agentId === "string" && event.agentId.length > 0
+        && typeof event.taskId === "string" && event.taskId.startsWith("kanban:");
+      const memberAgent = kanbanMemberRun
+        ? this.getSettings().agents.find(agent => agent.id === event.agentId)
+        : undefined;
+      if (kanbanMemberRun && (!memberAgent || memberAgent.enabled === false)) {
+        throw new Error(`Kanban member Agent ${event.agentId} 不存在或已被禁用，本轮无法执行。`);
+      }
+      const memberPolicy = memberAgent
+        ? resolveEffectiveExecutionPolicy({ getSettings: this.getSettings, agentId: event.agentId })
+        : undefined;
+      const sessionThinkingOverride = target.store.getSessionThinkingLevelOverride(target.chatId, target.sessionId);
+      if (event.runId && target.conversationId) {
+        getEventExecutionLeaseStore().attachSessionByRunId(event.runId, target.conversationId);
+      }
+      options.onTargetResolved?.(target);
+
+      this.appendConversationMessage(
+        this.channelName,
+        target.conversationKey,
+        options.role ?? "user",
+        event.text,
+        "session_user_append_failed",
+        { chatId: event.chatId, scopeId },
+        event.isEvent ? "automation" : undefined,
+        event.platformMessageId,
+        selectedProject && target.conversationId
+          ? { projectId: selectedProject.id, conversationId: target.conversationId }
+          : undefined
+      );
+
+      // Non-web channels enter through this shared seam. Apply the same narrow
+      // deterministic activation used by the Web API before creating a normal
+      // Runner turn; lazy promotion remains a tool-boundary concern.
+      if (!event.isEvent) {
+        let durable;
+        try {
+          durable = await activateDurableExecution({
+            settings: this.getSettings(),
+            message: event.text,
+            ownerId: "owner",
+            botId: this.instanceId,
+            sourceChannel: this.channelName,
+            sourceChatId: scopeId,
+            sourceUiSessionId: activeSessionId,
+            sourceProjectId: selectedProject?.id
+          });
+        } catch (error) {
+          if (!(error instanceof DurableExecutionQuotaError)) throw error;
+          const notice = "Unfinished durable-execution quota reached. Finish or cancel an existing task before starting another automatic task.";
+          this.appendConversationMessage(
+            this.channelName,
+            target.conversationKey,
+            "assistant",
+            notice,
+            "durable_activation_quota_notice_failed",
+            { chatId: scopeId, scopeId },
+            undefined,
+            undefined,
+            selectedProject && target.conversationId
+              ? { projectId: selectedProject.id, conversationId: target.conversationId }
+              : undefined
+          );
+          await options.response.sendText(notice);
+          getTurnOrchestrator().failRunIfRunning(turn.runId, notice);
+          runStopReason = "error";
+          return { stopReason: "error", errorMessage: notice };
+        }
+        if (durable) {
+          const notice = formatDurableActivationAcknowledgement(durable.item, isChineseLocale(this.getSettings().locale));
+          this.appendConversationMessage(
+            this.channelName,
+            target.conversationKey,
+            "assistant",
+            notice,
+            "durable_activation_notice_failed",
+            { chatId: scopeId, scopeId },
+            undefined,
+            undefined,
+            selectedProject && target.conversationId
+              ? { projectId: selectedProject.id, conversationId: target.conversationId }
+              : undefined
+          );
+          await options.response.sendText(notice);
+          getTurnOrchestrator().updateRunStatus(turn.runId, "completed");
+          runStopReason = "stop";
+          return { stopReason: "stop" };
+        }
+      }
+
+      const runner = target.pool.get(target.chatId, target.sessionId);
+      let threadEventCount = 0;
+      const uiSessionId = event.uiSessionId?.trim();
+      const uiProjectConversation = selectedProject && uiSessionId
+        ? this.sessions.getProjectConversation(selectedProject.id, uiSessionId)
+        : null;
+      const scratchChatId = uiProjectConversation?.externalUserId || target.chatId;
+      const ctx = buildTextChannelContext({
+        channel: this.channelName as Channel,
+        event,
+        workspaceDir: target.store.getWorkspaceDir(),
+        deliveryWorkspaceDir: this.workspaceDir,
+        chatDir: target.store.getChatDir(target.chatId),
+        store: target.store,
+        sessions: this.sessions,
+        instanceId: this.instanceId,
+        activeSessionId,
+        project: buildRunnerProjectContext(selectedProject, target.store.getScratchDir(scratchChatId)),
+        workingDirOverride: event.workingDir,
+        modelKeyOverride: memberAgent?.modelRouting?.textModelKey || selectedProject?.modelKey,
+        thinkingLevelOverride: sessionThinkingOverride ?? selectedProject?.thinkingLevel,
+        projectConversation: selectedProject && target.conversationId
+          ? { projectId: selectedProject.id, conversationId: target.conversationId }
+          : undefined,
+        conversationKey: target.conversationKey,
+        response: {
+          ...options.response,
+          respondInThread: options.response.respondInThread
+            ? async (text) => {
+              threadEventCount += 1;
+              await options.response.respondInThread!(text);
+            }
+            : undefined
+        },
+        createBotMessageId: options.createBotMessageId,
+        normalizeText: options.normalizeText,
+        replaceWithoutEdit: options.replaceWithoutEdit,
+        deleteWithoutHandle: options.deleteWithoutHandle,
+        uploadWithoutHandle: options.uploadWithoutHandle,
+        onRunnerEvent: options.onRunnerEvent,
+        onToolSideEffectPreflight: options.onToolSideEffectPreflight,
+        onToolSideEffectReceipt: options.onToolSideEffectReceipt,
+        // An unattended automation run must never block waiting for a person.
+        // Blocking holds the execution lease in `running`, which reads as a live
+        // owner, and `hasActiveForTask` then suppresses every later run of that
+        // task as `task_already_running` — the task goes quiet permanently
+        // (docs/pitfalls.md pitfall 23). Suspending instead is the product decision of
+        // 2026-08-10: the run ends cleanly as `waiting_for_approval`, the lease
+        // settles, and an approval resumes it out of band.
+        //
+        // A caller that supplied its own handler keeps it: the Durable attempt
+        // path already defers and needs to record the request as it passes.
+        onApprovalRequest: options.onApprovalRequest
+          ?? (event.isEvent ? async () => "defer" as const : undefined),
+        consumeDurableApproval: options.consumeDurableApproval,
+        readDurableEvidence: options.readDurableEvidence,
+        submitKanbanReceipt: options.submitKanbanReceipt,
+        onSessionAppendWarning: options.onSessionAppendWarning
+      });
+
       Object.assign(ctx, options.execution);
       if (memberPolicy) ctx.executionPolicy = memberPolicy;
       const result = await runner.run(ctx);
       runResult = result;
       runStopReason = result.stopReason;
       await options.onRunComplete?.(result, { activeSessionId, threadEventCount });
+    } catch (error) {
+      try {
+        getTurnOrchestrator().failRunIfRunning(
+          turn.runId,
+          error instanceof Error ? error.message : String(error)
+        );
+      } catch {
+        // Best-effort lock release on pre-run or runner failure.
+      }
+      throw error;
     } finally {
       this.running.delete(scopeId);
+      if (runStopReason !== "waiting_for_approval") {
+        try {
+          getTurnOrchestrator().failRunIfRunning(
+            turn.runId,
+            "Run exited without committing terminal status."
+          );
+        } catch {
+          // Best-effort lock release.
+        }
+      }
       if (
         previousActiveSessionId
         && previousActiveSessionId !== activeSessionId

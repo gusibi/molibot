@@ -60,8 +60,8 @@ test("rejects unknown protocol fields, actions, versions, and oversized text", (
 test("v1 apps keep working after the bump", () => {
   // Existing installs were scaffolded against v1; bumping the protocol must not
   // require every one of them to be edited.
-  assert.equal(MINIAPP_BRIDGE_VERSION, 2);
-  assert.deepEqual([...MINIAPP_BRIDGE_SUPPORTED_VERSIONS], [1, 2]);
+  assert.equal(MINIAPP_BRIDGE_VERSION, 3);
+  assert.deepEqual([...MINIAPP_BRIDGE_SUPPORTED_VERSIONS], [1, 2, 3]);
   assert.equal(parseMiniAppBridgeMessage({
     protocol: "molibot-miniapp",
     version: 1,
@@ -187,4 +187,18 @@ test("the bridge still has no action that sends or writes anything", () => {
       payload: { text: "x" }
     }), { ok: false, reason: "unsupported_action" });
   }
+});
+
+test("source-message navigation requires v3 and a complete conversation locator", () => {
+  const locator = { profileId: "personal", sessionId: "session-1", messageId: "message-1" };
+  const intent = { protocol: "molibot-miniapp", version: 3, action: "chat.openMessage", payload: locator };
+  assert.deepEqual(parseMiniAppBridgeMessage(intent), {
+    ok: true, value: { action: "chat.openMessage", target: locator }
+  });
+  assert.deepEqual(parseMiniAppBridgeMessage({ ...intent, version: 2 }), {
+    ok: false, reason: "unsupported_action"
+  });
+  assert.deepEqual(parseMiniAppBridgeMessage({ ...intent, payload: { ...locator, messageId: "" } }), {
+    ok: false, reason: "invalid_payload"
+  });
 });

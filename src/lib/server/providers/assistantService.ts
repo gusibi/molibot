@@ -1,5 +1,6 @@
 import { Agent } from "@earendil-works/pi-agent-core";
 import { getPiCatalogModels as getModels, streamWithPiRuntime } from "$lib/server/providers/piRuntime.js";
+import { resolveApiKeyForModel, resolveModelSelection } from "$lib/server/agent/routing/modelRouting.js";
 import { isKnownProvider, type CustomProviderConfig, type RuntimeSettings } from "$lib/server/settings/index.js";
 import type { ConversationMessage } from "$lib/shared/types/message.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
@@ -195,10 +196,14 @@ async function callPiMono(
   history: ConversationMessage[],
   input: string,
   settings: RuntimeSettings,
-  memoryContext: string
+  memoryContext: string,
+  piStreamFn: typeof streamWithPiRuntime = streamWithPiRuntime
 ): Promise<ProviderReply> {
-  const models = getModels(settings.piModelProvider);
-  const model = models.find((m) => m.id === settings.piModelName) ?? models[0];
+  const selection = resolveModelSelection(settings, "text");
+  const model = selection.source === "pi"
+    ? selection.model
+    : (getModels(settings.piModelProvider).find((m) => m.id === settings.piModelName)
+      ?? getModels(settings.piModelProvider)[0]);
   if (!model) {
     throw new Error(`No models available for provider '${settings.piModelProvider}'`);
   }
@@ -210,9 +215,10 @@ async function callPiMono(
     },
     transport: resolvePreferredTransport(model),
     maxRetryDelayMs: DEFAULT_AGENT_MAX_RETRY_DELAY_MS,
+    getApiKey: async () => await resolveApiKeyForModel(model, settings),
     // See runner.ts: pi 0.82 renamed this option to `streamFn`; the old name is
     // silently ignored and falls back to pi's built-in stream.
-    streamFn: streamWithPiRuntime
+    streamFn: piStreamFn
   });
 
   let streamed = "";
@@ -243,6 +249,8 @@ async function callPiMono(
     api?: string;
     provider?: string;
     model?: string;
+    stopReason?: string;
+    errorMessage?: string;
     usage?: {
       input?: number;
       output?: number;
@@ -254,7 +262,7 @@ async function callPiMono(
   }>;
   const lastAssistant = [...stateMessages].reverse().find((msg) => msg.role === "assistant");
 
-  const direct = extractText(result);
+  const direct = extractText(result) ?? extractText(lastAssistant);
   if (direct && direct.trim().length > 0) {
     return {
       text: direct.trim(),
@@ -273,6 +281,10 @@ async function callPiMono(
       api: lastAssistant?.api ?? model.api,
       usage: lastAssistant?.usage
     };
+  }
+
+  if (lastAssistant?.stopReason === "error" && lastAssistant.errorMessage?.trim()) {
+    throw new Error(lastAssistant.errorMessage.trim());
   }
 
   throw new Error("pi-mono returned empty assistant response");
@@ -331,11 +343,16 @@ export interface AssistantReplyResult extends AssistantReplyMeta {
 }
 
 export class AssistantService {
+  private readonly piStreamFn: typeof streamWithPiRuntime;
+
   constructor(
     private readonly getSettings: () => RuntimeSettings,
     private readonly usageTracker?: AiUsageTracker,
-    private readonly modelErrorTracker?: ModelErrorTracker
-  ) {}
+    private readonly modelErrorTracker?: ModelErrorTracker,
+    options?: { piStreamFn?: typeof streamWithPiRuntime }
+  ) {
+    this.piStreamFn = options?.piStreamFn ?? streamWithPiRuntime;
+  }
 
   async replyWithMeta(
     history: ConversationMessage[],
@@ -365,13 +382,15 @@ export class AssistantService {
     memoryContext = "",
     options: { modelKey?: string; sessionId?: string; onReplyMeta?: (meta: AssistantReplyMeta) => void } = {}
   ): Promise<string> {
-    const settings = overrideSettingsForModelKey(this.getSettings(), options.modelKey);
+    const baseSettings = this.getSettings();
+    const effectiveModelKey = options.modelKey?.trim() || baseSettings.modelRouting?.textModelKey?.trim() || undefined;
+    const settings = overrideSettingsForModelKey(baseSettings, effectiveModelKey);
     let reply: ProviderReply;
     try {
       if (settings.providerMode === "custom") {
         reply = await callCustomProvider(history, settings, memoryContext, options.sessionId);
       } else {
-        reply = await callPiMono(history, input, settings, memoryContext);
+        reply = await callPiMono(history, input, settings, memoryContext, this.piStreamFn);
       }
     } catch (error) {
       const failure = (error as { providerFailure?: ProviderAttemptFailure }).providerFailure;

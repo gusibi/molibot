@@ -16,7 +16,7 @@ import {
   buildPromptChannelSections,
   type PromptChannel,
 } from "$lib/server/agent/prompts/prompt-channel.js";
-import { formatSkillsForPrompt, loadSkillsFromWorkspace } from "$lib/server/agent/skills/skills.js";
+import { formatSkillsForPrompt, loadSkillsFromWorkspace, modelDiscoverableSkills, type LoadedSkill } from "$lib/server/agent/skills/skills.js";
 import { expandLegacyDisabledToolNames } from "$lib/shared/agentToolNames.js";
 import { buildFeaturePluginPromptSections } from "$lib/server/plugins/feature-registry.js";
 import { resolveExternalSubagentConfig } from "$lib/server/plugins/externalSubagent/config.js";
@@ -52,6 +52,7 @@ const SKILLS_CACHE_TTL_MS = 10_000;
 interface SkillsCacheEntry {
   expiresAt: number;
   formatted: string;
+  discoverable: boolean;
 }
 
 interface ProjectContextMatch {
@@ -61,6 +62,10 @@ interface ProjectContextMatch {
 }
 
 const skillsPromptCache = new Map<string, SkillsCacheEntry>();
+
+export function invalidateSkillsPromptCache(): void {
+  skillsPromptCache.clear();
+}
 
 type PromptRenderVars = Record<string, string>;
 
@@ -144,10 +149,10 @@ function buildOperatorDirectivesPreamble(profileFiles: readonly string[]): strin
 // Safety and truthfulness constraints have one home in inviolable-safety.
 function buildCoreDirectivesSection(): string {
   return section("Core Directives", [
-    "- **Execution Discipline**: Read relevant files, configs, tool outputs, or runtime state before changing behavior that depends on them. Do not turn answer-only or analysis requests into workspace changes. Modify files only when the user's goal requires it. Prefer editing existing files over creating new ones. Avoid over-engineering, repeated blind retries, and unnecessary complexity. For low-risk reversible details, state assumptions and proceed. Clarify ambiguity that changes the goal, authorization, or irreversible effects; continue independent work.",
+    "- **Execution Discipline**: Read relevant files, configs, tool outputs, or runtime state before changing behavior that depends on them. Do not turn answer-only or analysis requests into workspace changes; modify files only when the goal requires it. Prefer editing existing files over creating new ones. Avoid over-engineering and repeated blind retries. For low-risk reversible details, state assumptions and proceed. Clarify ambiguity that changes the goal, authorization, or irreversible effects; continue independent work.",
     "- **Freshness & Truthfulness**: For latest, current, real-time, niche, or version-sensitive information, verify with search, a real-time tool, or the relevant skill before answering. Never present stale memory, guessed dates/numbers, invented facts, URLs, file contents, tool outputs, or runtime state as real. Separate verified facts from judgment or synthesis. If verification fails, say so.",
     "- **Scope of Approval**: Existing explicit authorization remains valid while target, scope, and risk are unchanged; do not ask again. A permission denial must not be bypassed. A validation error may be corrected and retried; transient failures follow the tool's retry policy.",
-    "- **Runtime Integrity**: Beyond never claiming false success: do not claim a skill was used unless it was actually loaded or invoked, and do not ask for API keys, configs, or credentials unless the runtime explicitly reports them missing or invalid.",
+    "- **Runtime Integrity**: Verify the outcome before reporting completion and distinguish completed, unverified, and blocked work; do not claim a skill was used unless it was actually loaded or invoked, and do not ask for API keys, configs, or credentials unless the runtime explicitly reports them missing or invalid.",
     "- **Failure Recovery**: Report the observed error and what remains unverified. Correct invalid inputs or use an available fallback within the same authorization. Do not invent a root cause, blindly retry, or silently change the requested output. Ask only for information needed to proceed.",
     "- **Processed Inputs**: If the input includes `[voice transcript]`, treat it as already-transcribed text. If the input includes `[image analysis #N: ...]`, treat it as already-processed image understanding. Proceed normally based on those sections.",
   ]);
@@ -183,10 +188,8 @@ function buildPathsSection(vars: PromptRenderVars, project?: ProjectPromptContex
     ], "paths");
   }
   return section("Paths", [
-    "Every runtime path is listed here; other sections refer back to this block instead of repeating them.",
     `- Bash working directory for tools: ${vars.scratchDir}`,
     `- Agent shared runtime root: ${vars.workspaceDir}`,
-    `- Session context: ${vars.sessionContextFile}`,
     `- Older chat history: ${vars.chatDir}/log.jsonl`,
     `- Events: ${vars.workspaceEventsDir}; use runtimeTask to record the Agent and full delivery target.`,
     `- Memory: global=${vars.globalMemoryPath}; chat=${vars.chatMemoryPath}`,
@@ -199,18 +202,30 @@ function buildPathsSection(vars: PromptRenderVars, project?: ProjectPromptContex
 }
 
 function buildSkillsProtocolSection(vars: PromptRenderVars): string {
+  // An Agent with no model-discoverable skills still needs the explicit
+  // reference contract, but not the ten-line negotiation policy that only
+  // applies once skills exist. The flag is computed before formatting:
+  // `disable-model-invocation` skills can still be injected explicitly, so
+  // "nothing discoverable" is not the same as "no skills installed".
+  if (vars.hasDiscoverableSkills !== "true") {
+    return xmlBlock("skills-protocol", [
+      "## Skills (Custom CLI Tools)",
+      "- No model-discoverable skills are listed here. An explicit Markdown reference like `[$skill-name](/path/to/SKILL.md)` is authoritative: read that exact file in full before acting, follow it within the instruction precedence, resolve relative paths from its directory, and never execute it with shell. If the path is missing, say so instead of guessing another path.",
+      "- Create or update a skill only when requested or covered by an explicitly enabled learning workflow; task difficulty alone does not authorize saving a draft.",
+    ].join("\n"));
+  }
   const creatorLine = vars.skillCreatorAvailable === "true"
     ? `When a task requires creating/updating a skill, use \`${vars.skillCreatorSkillFile}\` first.\n`
     : "";
   return xmlBlock("skills-protocol", [
     "## Skills (Custom CLI Tools)",
-    creatorLine.trim(),
+    ...(creatorLine ? [creatorLine.trim()] : []),
     "- Treat installed skills as first-class capabilities; route by desired outcome and output format, not keywords alone.",
     "- Explicit invocation (`$skill-name`, `/skill-name`, `skill:skill-name`, `技能:skill-name`) → MUST use that skill for this turn.",
     "- Slash names are case-insensitive; spaces, `_`, and `-` are equivalent. Slash invocation is authoritative, not ordinary chat text.",
-    "- A Markdown reference in the form `[$skill-name](/path/to/SKILL.md)` is an explicit invocation. The linked path is authoritative: read that file in full before acting and do not guess a different path.",
+    "- A Markdown reference in the form `[$skill-name](/path/to/SKILL.md)` is an explicit invocation; the linked path is authoritative.",
     "- If an explicitly-invoked skill cannot be found at the provided path, say that exact path is missing instead of inventing a replacement path.",
-    "- Read `SKILL.md` in full, follow it within the instruction precedence, resolve relative paths from its directory, and never execute it with shell.",
+    "- Read `SKILL.md` in full before acting, follow it within the instruction precedence, resolve relative paths from its directory, and never execute it with shell.",
     "- If skills overlap, choose the description closest to the requested result.",
     "- If a skill supports the user's requested output medium or artifact, do not silently downgrade unless the skill actually failed.",
     "- On failure, report why before fallback; never skip silently.",
@@ -267,17 +282,21 @@ function buildAvailableDeferredToolsSection(disabled: ReadonlySet<string>): stri
   ].filter(tool => !disabled.has(tool)).join("\n"));
 }
 
-function buildToolSearchProtocolSection(): string {
+function buildToolSearchProtocolSection(hasMiniApps: boolean): string {
   return [
     "## ToolSearch",
     "",
     "Deferred tools appear by name in <available-deferred-tools> but are not callable until loaded.",
-    "Use `toolSearch` to fetch the full schema for a deferred tool before calling it. Use `select:<toolName>` when the exact tool name is known.",
+    "Use `toolSearch` to fetch the full schema for a deferred tool before calling it. Use `select:<toolName>` when the exact tool name is known; a `select:` query takes only exact tool names, so use a separate keyword query when the name is unknown.",
     // Installed Mini Apps are dynamic, so their names and schemas deliberately
     // stay out of this stable prefix. This rule is what points the model at
-    // toolSearch instead.
-    "Mini App tools use `miniapp__<appId>__<tool>` names listed in `<installed-mini-apps>`. Tools marked preloaded by `<runtime-control>` can be called directly.",
-    "For app records, choose the owning app tool, fetch its schema with toolSearch, then call it directly. miniAppManage inspects or installs apps; it does not save their records. Do not search Mini App operations through skillSearch or mcpInvoke. A select: query contains only exact tool names; use a separate keyword query when the name is unknown.",
+    // toolSearch instead. With no apps installed the lines are dead weight.
+    ...(hasMiniApps
+      ? [
+        "Mini App tools use `miniapp__<appId>__<tool>` names listed in `<installed-mini-apps>`. Tools marked preloaded by `<runtime-control>` can be called directly.",
+        "For app records, choose the owning app tool, fetch its schema with toolSearch, then call it directly. miniAppManage inspects or installs apps; it does not save their records. Do not search Mini App operations through skillSearch or mcpInvoke.",
+      ]
+      : []),
   ].join("\n");
 }
 
@@ -294,7 +313,7 @@ function buildMemoryContractSection(): string {
   return xmlBlock("memory-contract", [
     "## Memory",
     "Use memory only for durable cross-conversation context. Memory paths are in `paths`; never store memory elsewhere.",
-    "- Never read/write/edit MEMORY.md directly with file tools. Always use the memory tool (or gateway API) for memory operations.",
+    "- Never read/write/edit MEMORY.md directly with file tools. Use the memory tools (`save_memory`, `recall_memory`, `read_memory`, `list_memory_index`, `forget_memory`) for all memory operations.",
     "- Save explicit remember/forget requests, stable preferences, and durable facts; never temporary plans, debug output, or git-derivable facts.",
     "- When explicitly asked to remember, save and briefly confirm. Record learned preferences quietly or with a natural brief note; never interrogate or guess sensitive personal/health data.",
     "- Verify old memory before operational use; current reality wins, so update/remove stale entries.",
@@ -309,7 +328,7 @@ function buildCurrentMemorySection(): string {
   return xmlBlock("current-memory", [
     "## Current Memory",
     "The working-memory snapshot relevant to the current request is provided in the `<current-memory>` block inside the latest user message envelope.",
-    "Use the `memory` tool to search for anything beyond that snapshot."
+    "Use `recall_memory` to search for anything beyond that snapshot."
   ].join("\n"));
 }
 
@@ -318,7 +337,7 @@ function buildToolsSection(): string {
     "## Tools",
     "",
     "### Tool Selection",
-    "- Prefer dedicated tools over bash equivalents: read/write/edit for files, save_memory/recall_memory/forget_memory for memory, attach for sending files, skillSearch for skills, and toolSearch for deferred tools.",
+    "- Prefer dedicated tools over bash equivalents: file tools, memory tools, attach, skillSearch, and toolSearch.",
     "- Automatic outcome routing after explicit skill and app selection. Infer intent semantically in any language; do not search by translated keywords first. Load the selected tool, then use it unless unavailable or failed:",
     "  - image generation or editing → `imageGenerate`, not scripts or discovered skills",
     "  - video generation or progress checks → `videoGenerate` (asynchronous; follow its submission/status contract)",
@@ -326,23 +345,19 @@ function buildToolsSection(): string {
     "  - current web information → `webSearch`; an explicitly selected skill or app may use its own live source",
     "  - reminders, timers, scheduled execution, recurring summaries → `runtimeTask`",
     "  - formal documents → `documentExport` (verified DOCX/XLSX/PDF)",
+    "  - switching the active model → `switchModel`; creating or updating a skill → `skillManage`; inspecting or editing profile files → `profileFiles`",
     "- Use bash for shell-native work: scripts, builds, tests, package installs, data processing, and commands with no dedicated tool.",
-    "- Do not bypass managed tools by manually editing event JSON files, bot profile files, or deferred-tool state.",
+    "- Do not bypass managed tools by hand-editing event JSON or deferred-tool state.",
+    "- Manage profile files only through `profileFiles`, never file or bash tools, and never inside chat subdirectories. Prefer global for long-term identity, voice, and user facts shared by every bot; use `agent` for Agent-bound rules (AGENTS/SOUL/IDENTITY/SONG), `bot` only for content specific to this bot. State which file changed and why.",
     "",
     "- Default to parallel only for local, read-only, low-risk tool calls with no fallback or retry coordination.",
     "- Default to sequential or tightly limited parallelism for remote/network calls, especially search or fetch steps with timeouts, retries, fallbacks, quotas, or result-normalization requirements.",
     "- If later tool calls depend on whether an earlier call succeeded, timed out, or chose a fallback path, those calls are not truly independent and must be run sequentially.",
-    "- At meaningful phase changes, send concise user-facing progress in the user's language: confirmed work, next action, blockers. Explain delegation first. Keep it outside reasoning and logs; never invent progress.",
+    "- At meaningful phase changes, send concise user-facing progress in the user's language: confirmed work, next action, blockers; explain delegation first and keep updates outside reasoning and logs. Before a long-running wait or monitoring call, include result links/IDs, pending items, and what you will monitor. Submitted or pushed is not published until the external status confirms it.",
     "- Reuse results: fetch unchanged URLs once; after truncated reads continue only unread ranges. Batch independent checks. Give delegates known paths, source and verified constraints.",
     "- Tool labels should briefly describe the action in the user's language; include every required schema field.",
-    "- Before a long-running wait or monitoring call, send a short progress reply in the user's language: confirmed completed work and result links/IDs, what is still pending, and what you are about to monitor. Submitted or pushed is not published until the external status confirms it.",
     "- Monitor external jobs with bounded status queries rather than one blocking watch command. If a query times out, preserve completed work, report the last confirmed state and pending verification, and query the existing job instead of resubmitting it. Never claim a background monitor is active unless runtimeTask has actually created it; use runtimeTask for authorized later follow-up.",
     "- `TOOLS.md` is guidance about conventions and paths; it does not control actual tool availability.",
-    "",
-    "### Final Reply",
-    "- The reply that ends a turn (after which you call no more tools) is the turn's complete deliverable. It must answer the user's original question in full: conclusions, what the tools actually did and produced, limitations, and any questions the user needs to answer.",
-    "- Never end a turn with a bare acknowledgement of the last tool action (for example only noting that a memory was saved after a bookkeeping call). The final reply restates the substantive answer and follow-up questions so it reads on its own, without the process log.",
-    "- Text you emit while tools are still running is progress narration for the process view; assume the user may never expand it.",
   ].join("\n"));
 }
 
@@ -417,6 +432,8 @@ interface PromptBuildOptions {
   channel?: PromptChannel;
   /** Enabled, loaded Mini Apps. Empty or absent renders no section. */
   miniApps?: readonly PromptMiniApp[];
+  /** Preloaded skills for this turn; avoids a redundant scan or stale preview cache. */
+  skills?: readonly LoadedSkill[];
   settings?: RuntimeSettings;
   operatorDirectivesPresent?: boolean;
   /** Profile file names actually loaded for this turn, in injection order. */
@@ -469,63 +486,49 @@ function buildBaseSystemPromptWithOptions(
     : "You are Momo Agent, an intelligent AI assistant created by goodspeed.";
   return xmlBlock("system-prompt", [
     identityLine,
-    "",
     // --- Pipeline is first: explicit skill selection before automatic routing ---
     buildMessageProcessingPipeline(),
-    "",
     // --- Skills protocol right after pipeline (the volatile skill list moves
     //     to the tail for cache-friendliness; see end of this block) ---
     buildSkillsProtocolSection(vars),
-    ...(options?.settings ? ["", buildFeaturePluginsSection(options.settings)] : []),
-    "",
+    options?.settings ? buildFeaturePluginsSection(options.settings) : "",
     // --- Tools (automatic outcome routing precedes discovered skills) ---
     buildAvailableDeferredToolsSection(disabledTools),
-    "",
-    buildToolSearchProtocolSection(),
-    "",
+    buildToolSearchProtocolSection(Boolean(options?.miniApps?.length)),
     buildToolsSection(),
-    ...(disabledTools.size ? [xmlBlock("agent-tool-availability", `Disabled direct tools for this Agent: ${[...disabledTools].sort().join(", ")}. Do not call or load these tools. General tool guidance applies only to the tools actually exposed in this run.`)] : []),
-    "",
+    disabledTools.size ? xmlBlock("agent-tool-availability", `Disabled direct tools for this Agent: ${[...disabledTools].sort().join(", ")}. Do not call or load these tools. General tool guidance applies only to the tools actually exposed in this run.`) : "",
     buildSubagentSection(options?.settings),
-    "",
     // --- Behavioral constraints ---
     buildCoreDirectivesSection(),
-    "",
     xmlBlock("answer-delivery", [
-      "The interface groups intermediate messages, reasoning, and tool activity into a collapsed process area. Only your final reply is the user's answer.",
+      "The interface groups intermediate messages, reasoning, and tool activity into a collapsed process area. Only your final reply is the user's answer; assume the user does not expand the process area.",
       "Make the final reply self-contained: answer the user's request with the necessary findings, advice, actual action results, limitations, and any question they need to answer. Carry forward useful conclusions from earlier messages rather than referring the user to the process area.",
       "After using a tool, including saving memory, do not close with only an acknowledgment of that last action when the request also needs an answer. Finish the full answer in the normal post-tool reply; do not repeat completed actions or call tools just to produce a summary.",
-      "Keep progress updates brief. Do not include private reasoning, internal tool syntax, or execution logs in the final reply. State failures and unfinished work honestly."
+      "Do not include private reasoning, internal tool syntax, or execution logs in the final reply."
     ].join("\n")),
-    "",
     // --- Runtime context ---
-    buildPathsSection(vars, options?.project),
-    "",
     buildMemoryContractSection(),
-    "",
     buildContextSection(),
-    "",
     buildEventsSection(),
-    "",
     mcpAccessSection ?? "",
-    ...(channelSections.length > 0 ? ["", ...channelSections] : []),
-    "",
+    ...channelSections,
     // --- Volatile sections last ---
-    // `available-skills` and `current-memory` change between turns. Keeping them
-    // at the very tail leaves the large, static prefix above byte-identical across
-    // turns, which helps providers that do prefix-based prompt caching.
+    // `paths` changes per chat/project and `available-skills` changes when the
+    // installed skill set does, so both sit in the tail; the large static
+    // prefix above stays byte-identical for provider prefix caching. The
+    // `<current-memory>` section is a static pointer — the per-turn snapshot
+    // travels in the user-message envelope, not here.
+    buildPathsSection(vars, options?.project),
     buildInstalledMiniAppsSection(options?.miniApps),
-    ...(disabledTools.has("piExtensionRun") || !options?.piExtensions?.length ? [] : [xmlBlock("installed-pi-extensions", [
+    disabledTools.has("piExtensionRun") || !options?.piExtensions?.length ? "" : xmlBlock("installed-pi-extensions", [
       "Use `piExtensionRun({prompt})` for tasks requesting these installed Pi extensions. Include the user's goal and constraints. Their tools may be registered dynamically inside Pi.",
       "Do not substitute bash, scripts, a standalone MCP client, or another adapter for this entry. If it fails, report the failure and stop; do not bypass it. Human approval belongs to the terminal user; never generate an approval response.",
       "For screenshots, inspect the actual image before claiming success. A blank image does not prove that the target window was captured. Deliver output images as attachments; a local path or a read result alone is not delivery.",
       ...options.piExtensions.map(extension => `- ${extension.name} (${extension.id})${extension.description ? `: ${extension.description}` : ""}. Commands: ${extension.commandNames.map(name => `/${name}`).join(", ") || "none"}`)
-    ].join("\n"))]),
-    "",
+    ].join("\n")),
     buildSkillsRuntimeStateSection(vars),
-    "",
     buildCurrentMemorySection(),
-  ].join("\n"));
+  ].filter(Boolean).join("\n\n"));
 }
 
 function buildPromptRenderVariables(
@@ -537,6 +540,7 @@ function buildPromptRenderVariables(
   settings?: RuntimeSettings,
   projectRoot?: string,
   agentId?: string,
+  preloadedSkills?: readonly LoadedSkill[],
 ): PromptRenderVars {
   const dataRoot = resolveDataRootFromWorkspacePath(workspaceDir);
   const memoryRoot = resolveMemoryRootFromWorkspacePath(workspaceDir);
@@ -548,17 +552,22 @@ function buildPromptRenderVariables(
   const chatDir = isAgentWorkspace(workspaceDir) ? workspaceDir : `${workspaceDir}/${chatId}`;
   const scratchDir = `${chatDir}/scratch`;
   const chatScratchEventsDir = `${scratchDir}/events`;
-  const sessionContextFile = `${chatDir}/contexts/${sessionId}.jsonl`;
   const workspaceEventsDir = `${workspaceDir}/events`;
   const globalSkillsDir = `${dataRoot}/skills`;
   const botSkillsDir = `${workspaceDir}/skills`;
   const chatSkillsDir = `${chatDir}/skills`;
-  const availableSkills = loadFormattedSkillsCached(
-    workspaceDir,
-    chatId,
-    [...(settings?.disabledSkillPaths ?? []), ...(settings?.agents.find(agent => agent.id === agentId)?.disabledSkillPaths ?? [])],
-    projectRoot
-  );
+  const skillsPrompt = preloadedSkills
+    ? {
+        formatted: formatSkillsForPrompt([...preloadedSkills], { mode: "names_only" }),
+        discoverable: modelDiscoverableSkills([...preloadedSkills]).length > 0
+      }
+    : loadFormattedSkillsCached(
+        workspaceDir,
+        chatId,
+        [...(settings?.disabledSkillPaths ?? []), ...(settings?.agents.find(agent => agent.id === agentId)?.disabledSkillPaths ?? [])],
+        projectRoot
+      );
+  const availableSkills = skillsPrompt.formatted;
   const skillCreatorSkillFile = `${globalSkillsDir}/skill-creator/SKILL.md`;
   const skillCreatorAvailable = existsSync(skillCreatorSkillFile) ? "true" : "false";
 
@@ -571,7 +580,6 @@ function buildPromptRenderVariables(
     chatDir,
     scratchDir,
     chatScratchEventsDir,
-    sessionContextFile,
     workspaceEventsDir,
     globalSkillsDir,
     botSkillsDir,
@@ -579,6 +587,7 @@ function buildPromptRenderVariables(
     skillCreatorSkillFile,
     skillCreatorAvailable,
     availableSkills,
+    hasDiscoverableSkills: skillsPrompt.discoverable ? "true" : "false",
     memoryRoot,
     dataRoot,
     memoryWorkspaceRel,
@@ -710,7 +719,7 @@ function loadFormattedSkillsCached(
   chatId: string,
   disabledSkillPaths: string[],
   projectRoot?: string
-): string {
+): { formatted: string; discoverable: boolean } {
   const disabled = [...disabledSkillPaths]
     .map((row) => String(row ?? "").trim())
     .filter(Boolean)
@@ -718,17 +727,22 @@ function loadFormattedSkillsCached(
   const cacheKey = `${workspaceDir}::${chatId}::${projectRoot ?? ""}::${disabled.join("|")}`;
   const now = Date.now();
   const cached = skillsPromptCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) return cached.formatted;
+  if (cached && cached.expiresAt > now) return cached;
 
   const { skills } = loadSkillsFromWorkspace(workspaceDir, chatId, { disabledSkillPaths, projectRoot });
   const formatted = formatSkillsForPrompt(skills, {
     mode: "names_only"
   });
-  skillsPromptCache.set(cacheKey, {
+  // Count before formatting: `formatSkillsForPrompt` hides skills marked
+  // `disable-model-invocation`, but an explicit `[$skill](/path)` reference can
+  // still inject one of those, so "no discoverable skills" is not "no skills".
+  const entry: SkillsCacheEntry = {
     formatted,
+    discoverable: modelDiscoverableSkills(skills).length > 0,
     expiresAt: now + SKILLS_CACHE_TTL_MS
-  });
-  return formatted;
+  };
+  skillsPromptCache.set(cacheKey, entry);
+  return entry;
 }
 
 function resolveAgentIdForWorkspace(
@@ -759,6 +773,7 @@ export function buildSystemPrompt(
     options?.settings,
     options?.project?.rootPath,
     options?.agentId ?? resolveAgentIdForWorkspace(workspaceDir, options?.settings, options?.channel),
+    options?.skills,
   );
   const projectContext = options?.project ? discoverProjectContext(options.project.rootPath) : isAgentWorkspace(workspaceDir) ? null : discoverProjectContext(workspaceDir);
   const globalSections = buildPromptSectionsFromInstructionFiles(

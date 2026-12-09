@@ -18,6 +18,7 @@
   import Sidebar from "reicon-svelte/icons/Sidebar";
   import X from "reicon-svelte/icons/X";
   import { emptyQuickStarts } from "./lib/chat/emptyQuickStarts";
+  import { formatTurnCopyText } from "./lib/a2ui/turnSurfaces";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -62,9 +63,7 @@
   import IosSwitch from "./lib/components/ui/IosSwitch.svelte";
   import SelectControl from "./lib/components/ui/SelectControl.svelte";
   import {
-    buildOnboardingHealthCheck,
     classifyFirstLaunch,
-    createDesktopProvider,
     desktopFileContentUrl,
     fetchDesktopFileBlob,
     deleteDesktopConversation,
@@ -77,7 +76,6 @@
     listDesktopSessionFiles,
     loadDesktopAgents,
     loadDesktopAgentActivity,
-    loadDesktopAgentFiles,
     loadDesktopBootstrap,
     loadDesktopChannels,
     loadDesktopExternalTranscript,
@@ -95,15 +93,10 @@
     loadDesktopRuntimeEnv,
     loadDesktopSession,
     loadDesktopWebProfiles,
-    ONBOARDING_STEPS,
-    patchDesktopWebProfile,
     resolveOnboardingAgentSelection,
     resolveOnboardingRepairTarget,
     resolveOnboardingStartStep,
-    saveDesktopAgentFiles,
     summarizeDesktopReadiness,
-    summarizeOnboardingChannels,
-    summarizeOnboardingDiagnostics,
     loadDesktopSessionModel,
     saveDesktopSessionModel,
     loadDesktopModelRouting,
@@ -115,15 +108,11 @@
     saveDesktopSessionPermission,
     resolveDesktopPlan,
     submitDesktopMemoryTraceFeedback,
-    testDesktopProvider,
-    type OnboardingChannelsView,
-    type OnboardingDiagnostics,
     type FirstLaunchClassification,
     type OnboardingStep,
     type OnboardingRepairTarget,
-    type ProviderDraft,
-    validateProviderDraft,
   } from "./lib/api";
+  import OnboardingModal from "./lib/onboarding/OnboardingModal.svelte";
 
   type PermissionMode = "plan" | "manual" | "accept_edits" | "auto";
   type PermissionSource =
@@ -318,9 +307,6 @@
   export let openStartupDiagnostics: () => void = () => {};
   export let openStartupLogs: () => void = () => {};
   export let serviceOwnership: "managed" | "external" | null = null;
-  export let launchAtLogin: boolean;
-  export let launchAtLoginBusy: boolean;
-  export let setLaunchAtLogin: (enabled: boolean) => Promise<boolean>;
   export let onHapticCommit: (gestureId: string) => void = () => {};
   export let onCommandResult: (result: CommandExecution) => void = () => {};
   export let onFeedback: (event: FeedbackEvent) => void = () => {};
@@ -332,10 +318,6 @@
   const LAST_SESSION_KEY = "molibot-desktop-last-session";
   const FIRST_LAUNCH_SEEN_KEY = "molibot-desktop-first-launch-seen";
   const NATIVE_COMMAND_EVENT = "native-command";
-  const PERSONALIZATION_MARKER_START =
-    "<!-- molibot:onboarding-personalization:start -->";
-  const PERSONALIZATION_MARKER_END =
-    "<!-- molibot:onboarding-personalization:end -->";
 
   // The per-session runtime registry + active-session bridge (plan §4/§5). The
   // registry owns a pinned ConversationController per session so background turns
@@ -1606,31 +1588,6 @@
   let onboardingMode: FirstLaunchClassification = "new";
   let onboardingRepairTarget: OnboardingRepairTarget | null = null;
   let onboardingStep: OnboardingStep = "provider";
-  let providerDraft: ProviderDraft = {
-    name: "",
-    protocol: "openai-compatible",
-    baseUrl: "",
-    model: "",
-    apiKeyPresent: false,
-  };
-  let onboardingProviderModels: DesktopProviderModel[] = [
-    {
-      id: "",
-      tags: ["text"],
-      supportedRoles: ["system", "user", "assistant", "tool"],
-      enabled: true,
-      verification: {},
-    },
-  ];
-  const onboardingProviderTags: DesktopProviderModelTag[] = [
-    "text",
-    "vision",
-    "audio_input",
-    "stt",
-    "tts",
-    "tool",
-  ];
-  let providerApiKeyInput = "";
   let agentNavigation: DesktopAgentNavigation = {
     expandedAgentIds: [],
     page: "agent",
@@ -1953,86 +1910,6 @@
   let onboardingProfiles: DesktopWebProfile[] = [];
   let onboardingProfileId = "";
   let onboardingAgentId = "";
-  let onboardingAgentSaving = false;
-  let onboardingAgentSaved = false;
-  let onboardingAgentError = "";
-  let onboardingUserName = "";
-  let onboardingAiStyle: "concise" | "patient" | "rigorous" | "natural" =
-    "concise";
-  let onboardingPersonalizationSaving = false;
-  let onboardingPersonalizationSaved = false;
-  let onboardingPersonalizationError = "";
-  let onboardingLaunchError = "";
-  let onboardingChannels: OnboardingChannelsView = {
-    rows: [],
-    connectedCount: 0,
-  };
-  let onboardingDiagnostics: OnboardingDiagnostics = {
-    serviceReady: false,
-    depsInstalled: 0,
-    depsTotal: 0,
-    missingDependencyNames: [],
-  };
-  let onboardingLaunchChoice = launchAtLogin;
-  let onboardingLaunchTouched = false;
-  let onboardingLaunchChanging = false;
-  let providerSubmitting = false;
-  let providerSubmitError = "";
-  let providerSubmitted = false;
-  let providerSubmittedId = "";
-  let providerTesting = false;
-  let providerTestResult: "" | "ok" | "fail" = "";
-  let providerTestError = "";
-  $: providerValidation = validateProviderDraft({
-    ...providerDraft,
-    model: onboardingProviderModels.some((model) => model.id.trim())
-      ? "configured"
-      : "",
-  });
-  $: onboardingStepIndex = ONBOARDING_STEPS.indexOf(onboardingStep);
-  $: onboardingIsGuided =
-    onboardingMode === "new" || onboardingMode === "broken";
-  $: onboardingStepLabels = {
-    provider: copy.onboardingStepProvider,
-    agent: copy.onboardingStepAgent,
-    personalization: copy.onboardingStepPersonalization,
-    channels: copy.onboardingStepChannels,
-    launch: copy.onboardingStepLaunch,
-    diagnostics: copy.onboardingStepDiagnostics,
-  } satisfies Record<OnboardingStep, string>;
-  $: onboardingTitle =
-    onboardingMode === "usable"
-      ? copy.onboardingTitleUsable
-      : onboardingMode === "broken"
-        ? copy.onboardingTitleBroken
-        : copy.onboardingTitleNew;
-  $: onboardingHint =
-    onboardingMode === "usable"
-      ? copy.onboardingHintUsable
-      : onboardingMode === "broken"
-        ? onboardingRepairTarget === "model"
-          ? copy.onboardingHintBrokenModel
-          : copy.onboardingHintBrokenProfile
-        : copy.onboardingHintNew;
-  $: onboardingStepOfText = copy.onboardingStepOf
-    .replace("{n}", String(onboardingStepIndex + 1))
-    .replace("{total}", String(ONBOARDING_STEPS.length));
-  $: onboardingEnabledAgents = onboardingAgents.filter(
-    (agent) => agent.enabled,
-  );
-  $: onboardingAgentCanConfirm = Boolean(
-    onboardingProfileId && onboardingAgentId && !onboardingAgentSaving,
-  );
-  $: if (!onboardingLaunchTouched && !onboardingLaunchChanging) {
-    onboardingLaunchChoice = launchAtLogin;
-  }
-  $: onboardingHealthCheck = buildOnboardingHealthCheck(readinessSummary, {
-    modelReady: copy.healthCheckModel,
-    modelMissing: copy.healthCheckModelMissing,
-    profileReady: (count) =>
-      copy.healthCheckProfileReady.replace("{count}", String(count)),
-    profileMissing: copy.healthCheckProfileMissing,
-  });
 
   // Active-session live state, bridged through the store (plan §5). One store
   // subscription; downstream `$:` re-derive the fields the template needs.
@@ -2401,26 +2278,8 @@
     onboardingProfiles = [];
     onboardingAgents = [];
     hasUnassignedHistory = false;
-    onboardingChannels = { rows: [], connectedCount: 0 };
-    onboardingDiagnostics = {
-      serviceReady: false,
-      depsInstalled: 0,
-      depsTotal: 0,
-      missingDependencyNames: [],
-    };
     onboardingProfileId = "";
     onboardingAgentId = "";
-    onboardingAgentSaved = false;
-    onboardingAgentError = "";
-    onboardingUserName = "";
-    onboardingAiStyle = "concise";
-    onboardingPersonalizationSaving = false;
-    onboardingPersonalizationSaved = false;
-    onboardingPersonalizationError = "";
-    onboardingLaunchError = "";
-    onboardingLaunchTouched = false;
-    onboardingLaunchChanging = false;
-    onboardingLaunchChoice = launchAtLogin;
     onboardingMode = "new";
     onboardingRepairTarget = null;
     onboardingStep = "provider";
@@ -2774,14 +2633,9 @@
       }
       if (nextChannels) {
         channelSummary = nextChannels;
-        onboardingChannels = summarizeOnboardingChannels(nextChannels);
       }
       if (nextRuntimeEnv) {
         requestBodyLimitBytes = nextRuntimeEnv.requestBodyLimitBytes;
-        onboardingDiagnostics = summarizeOnboardingDiagnostics(
-          nextRuntimeEnv,
-          true,
-        );
       }
 
       const nextReadiness = summarizeDesktopReadiness(nextProfiles, modelState);
@@ -2853,12 +2707,7 @@
             ),
         );
       channelSummary = nextChannels;
-      onboardingChannels = summarizeOnboardingChannels(nextChannels);
       requestBodyLimitBytes = nextRuntimeEnv?.requestBodyLimitBytes;
-      onboardingDiagnostics = summarizeOnboardingDiagnostics(
-        nextRuntimeEnv,
-        true,
-      );
       const onboardingSelection = resolveOnboardingAgentSelection(
         nextWebProfiles,
         nextAgents.items,
@@ -2866,9 +2715,6 @@
       );
       onboardingProfileId = onboardingSelection.profileId;
       onboardingAgentId = onboardingSelection.agentId;
-      onboardingAgentSaved = false;
-      onboardingAgentError = "";
-      onboardingLaunchError = "";
       const nextReadiness = summarizeDesktopReadiness(nextProfiles, modelState);
       onboardingMode = classifyFirstLaunch(nextReadiness);
       onboardingRepairTarget = resolveOnboardingRepairTarget(nextReadiness);
@@ -2944,6 +2790,8 @@
         },
       });
 
+      await chatStore.reconnect();
+      if (generation !== connectionGeneration) return;
       connectionReady = true;
       loading = false;
       void loadRooms();
@@ -2972,7 +2820,6 @@
               initialNavigationPending = false;
           });
       }
-      void chatStore.reconnect();
       startReconnectPoll();
     } catch (cause) {
       if (generation === connectionGeneration) {
@@ -3568,7 +3415,7 @@
     openWorkspacePane(pane);
   }
 
-  function openSession(item: DesktopConversationItem): void {
+  function openSession(item: DesktopConversationItem): Promise<void> | void {
     notificationsReturnState = null;
     closeAgentSettings();
     agentFilesActive = false;
@@ -3610,9 +3457,10 @@
     viewMode = "local";
     projectPaneActive = false;
     closeExternalTranscript();
-    chatStore.selectSession(item.botId, item.sessionId);
+    const selected = chatStore.selectSession(item.botId, item.sessionId);
     persistSelected(item.botId, item.sessionId);
     void refreshFiles(item.botId, item.sessionId);
+    return selected;
   }
 
   // Opens a kanban task's member child session. Child sessions are excluded
@@ -3880,275 +3728,29 @@
     localStorage.setItem(FIRST_LAUNCH_SEEN_KEY, "1");
   }
 
-  function onApiKeyInput(event: Event): void {
-    const input = event.currentTarget as HTMLInputElement;
-    providerApiKeyInput = input.value;
-    providerDraft = {
-      ...providerDraft,
-      apiKeyPresent: input.value.trim().length > 0,
-    };
+  async function handleOnboardingProviderSaved(): Promise<void> {
+    if (!connectedEndpoint) return;
+    const modelState = await loadDesktopModels(connectedEndpoint, "text");
+    modelOptions = modelState.options;
+    globalModelKey = modelState.currentKey;
+    activeModelKey =
+      resolveSessionModelKey(activeSessionId) || modelState.currentKey;
   }
 
-  function addOnboardingProviderModel(): void {
-    onboardingProviderModels = [
-      ...onboardingProviderModels,
-      {
-        id: "",
-        tags: ["text"],
-        supportedRoles: ["system", "user", "assistant", "tool"],
-        enabled: true,
-        verification: {},
-      },
-    ];
+  async function handleOnboardingProfileConfirmed(): Promise<void> {
+    if (!connectedEndpoint) return;
+    const [nextProfiles, nextWebProfiles] = await Promise.all([
+      loadDesktopBootstrap(connectedEndpoint),
+      loadDesktopWebProfiles(connectedEndpoint),
+    ]);
+    profiles = nextProfiles;
+    onboardingProfiles = nextWebProfiles;
   }
 
-  function updateOnboardingProviderModel(
-    index: number,
-    patch: Partial<DesktopProviderModel>,
-  ): void {
-    onboardingProviderModels = onboardingProviderModels.map(
-      (model, modelIndex) =>
-        modelIndex === index ? { ...model, ...patch } : model,
-    );
-  }
-
-  function toggleOnboardingProviderTag(
-    index: number,
-    tag: DesktopProviderModelTag,
-  ): void {
-    const model = onboardingProviderModels[index];
-    if (!model) return;
-    const tags = model.tags.includes(tag)
-      ? model.tags.filter((item) => item !== tag)
-      : [...model.tags, tag];
-    updateOnboardingProviderModel(index, {
-      tags: tags.length > 0 ? tags : ["text"],
-    });
-  }
-
-  function removeOnboardingProviderModel(index: number): void {
-    if (onboardingProviderModels.length === 1) {
-      updateOnboardingProviderModel(0, {
-        id: "",
-        tags: ["text"],
-        contextWindow: undefined,
-      });
-      return;
-    }
-    onboardingProviderModels = onboardingProviderModels.filter(
-      (_, modelIndex) => modelIndex !== index,
-    );
-  }
-
-  async function saveOnboardingProvider(): Promise<void> {
-    if (!providerValidation.valid || providerSubmitting) return;
-    providerSubmitting = true;
-    providerSubmitError = "";
-    providerTestResult = "";
-    providerTestError = "";
-    try {
-      const models = onboardingProviderModels
-        .filter((model) => model.id.trim())
-        .map((model) => ({ ...model, id: model.id.trim() }));
-      const request: DesktopProviderCreateRequest = {
-        id: `desktop-${Date.now()}`,
-        name: providerDraft.name,
-        enabled: true,
-        protocol: providerDraft.protocol,
-        baseUrl: providerDraft.baseUrl,
-        apiKey: providerApiKeyInput,
-        models,
-        defaultModel: models[0]?.id ?? "",
-        path:
-          providerDraft.protocol === "anthropic"
-            ? "/v1/messages"
-            : "/v1/chat/completions",
-        thinkingFormat: null,
-      };
-      const result = await createDesktopProvider(connectedEndpoint, request);
-      if (!result.ok) throw new Error(result.error ?? "Unknown error");
-      providerSubmitted = true;
-      providerSubmittedId = result.providerId ?? "";
-      const modelState = await loadDesktopModels(connectedEndpoint, "text");
-      modelOptions = modelState.options;
-      globalModelKey = modelState.currentKey;
-      activeModelKey =
-        resolveSessionModelKey(activeSessionId) || modelState.currentKey;
-    } catch (cause) {
-      providerSubmitError =
-        cause instanceof Error ? cause.message : String(cause);
-    } finally {
-      providerSubmitting = false;
-    }
-  }
-
-  async function testOnboardingProvider(): Promise<void> {
-    if (!providerSubmittedId || providerTesting) return;
-    providerTesting = true;
-    providerTestResult = "";
-    providerTestError = "";
-    try {
-      const result = await testDesktopProvider(
-        connectedEndpoint,
-        providerSubmittedId,
-      );
-      if (result.ok) {
-        providerTestResult = "ok";
-      } else {
-        providerTestResult = "fail";
-        providerTestError = result.error ?? result.message ?? "Unknown error";
-      }
-    } catch (cause) {
-      providerTestResult = "fail";
-      providerTestError =
-        cause instanceof Error ? cause.message : String(cause);
-    } finally {
-      providerTesting = false;
-    }
-  }
-
-  function nextOnboardingStep(): void {
-    if (onboardingStep === "provider" && !providerSubmitted) return;
-    if (onboardingStep === "agent" && !onboardingAgentSaved) return;
-    if (onboardingStep === "personalization" && !onboardingPersonalizationSaved)
-      return;
-    const next = ONBOARDING_STEPS[onboardingStepIndex + 1] ?? null;
-    if (next) onboardingStep = next;
-  }
-
-  function prevOnboardingStep(): void {
-    const prev = ONBOARDING_STEPS[onboardingStepIndex - 1] ?? null;
-    if (prev) onboardingStep = prev;
-  }
-
-  function changeOnboardingProfile(value: string): void {
-    onboardingProfileId = value;
-    const profile = onboardingProfiles.find(
-      (item) => item.id === onboardingProfileId,
-    );
-    if (
-      profile &&
-      onboardingEnabledAgents.some((agent) => agent.id === profile.agentId)
-    ) {
-      onboardingAgentId = profile.agentId;
-    }
-    onboardingAgentSaved = false;
-    onboardingAgentError = "";
-    onboardingPersonalizationSaved = false;
-    onboardingPersonalizationError = "";
-  }
-
-  function changeOnboardingAgent(value: string): void {
-    onboardingAgentId = value;
-    onboardingAgentSaved = false;
-    onboardingAgentError = "";
-    onboardingPersonalizationSaved = false;
-    onboardingPersonalizationError = "";
-  }
-
-  async function confirmOnboardingAgent(): Promise<void> {
-    if (!connectedEndpoint || !onboardingAgentCanConfirm) return;
-    onboardingAgentSaving = true;
-    onboardingAgentError = "";
-    try {
-      const updated = await patchDesktopWebProfile(
-        connectedEndpoint,
-        onboardingProfileId,
-        {
-          agentId: onboardingAgentId,
-          enabled: true,
-        },
-      );
-      onboardingProfiles = onboardingProfiles.map((profile) =>
-        profile.id === updated.id ? updated : profile,
-      );
-      profiles = await loadDesktopBootstrap(connectedEndpoint);
-      onboardingAgentSaved = true;
-    } catch (cause) {
-      onboardingAgentError =
-        cause instanceof Error ? cause.message : String(cause);
-      onboardingAgentSaved = false;
-    } finally {
-      onboardingAgentSaving = false;
-    }
-  }
-
-  function replacePersonalizationSection(
-    existing: string,
-    body: string,
-  ): string {
-    const section = `${PERSONALIZATION_MARKER_START}\n${body.trim()}\n${PERSONALIZATION_MARKER_END}`;
-    const pattern = new RegExp(
-      `${PERSONALIZATION_MARKER_START}[\\s\\S]*?${PERSONALIZATION_MARKER_END}`,
-    );
-    if (pattern.test(existing)) return existing.replace(pattern, section);
-    const trimmed = existing.trimEnd();
-    return `${trimmed}${trimmed ? "\n\n" : ""}${section}\n`;
-  }
-
-  function onboardingStyleInstruction(): string {
-    if (onboardingAiStyle === "patient")
-      return "Use a patient, explanatory style. Explain assumptions and next steps clearly.";
-    if (onboardingAiStyle === "rigorous")
-      return "Use a rigorous, direct style. Surface tradeoffs, weak assumptions, and verification steps.";
-    if (onboardingAiStyle === "natural")
-      return "Use a natural conversational style. Keep answers warm, clear, and practical.";
-    return "Use a concise, practical style. Lead with the answer and avoid unnecessary detail.";
-  }
-
-  async function saveOnboardingPersonalization(): Promise<void> {
-    if (
-      !connectedEndpoint ||
-      !onboardingAgentId ||
-      onboardingPersonalizationSaving
-    )
-      return;
-    onboardingPersonalizationSaving = true;
-    onboardingPersonalizationError = "";
-    try {
-      const currentFiles = await loadDesktopAgentFiles(
-        connectedEndpoint,
-        onboardingAgentId,
-      );
-      const userLines = [
-        "# User Preferences",
-        "",
-        `Preferred name: ${onboardingUserName.trim() || "Not specified"}`,
-      ];
-      const soulLines = ["# Assistant Style", "", onboardingStyleInstruction()];
-      await saveDesktopAgentFiles(connectedEndpoint, onboardingAgentId, {
-        "USER.md": replacePersonalizationSection(
-          currentFiles["USER.md"] ?? "",
-          userLines.join("\n"),
-        ),
-        "SOUL.md": replacePersonalizationSection(
-          currentFiles["SOUL.md"] ?? "",
-          soulLines.join("\n"),
-        ),
-      });
-      onboardingPersonalizationSaved = true;
-    } catch (cause) {
-      onboardingPersonalizationError =
-        cause instanceof Error ? cause.message : String(cause);
-      onboardingPersonalizationSaved = false;
-    } finally {
-      onboardingPersonalizationSaving = false;
-    }
-  }
-
-  async function toggleOnboardingLaunch(): Promise<void> {
-    if (launchAtLoginBusy || onboardingLaunchChanging) return;
-    onboardingLaunchError = "";
-    onboardingLaunchChanging = true;
-    onboardingLaunchTouched = true;
-    try {
-      onboardingLaunchChoice = await setLaunchAtLogin(!onboardingLaunchChoice);
-    } catch (cause) {
-      onboardingLaunchError =
-        cause instanceof Error ? cause.message : String(cause);
-      onboardingLaunchTouched = false;
-    } finally {
-      onboardingLaunchChanging = false;
+  function handleOnboardingStartPrompt(prompt: string): void {
+    dismissOnboarding();
+    if (prompt.trim()) {
+      fillEmptyPrompt(prompt);
     }
   }
 
@@ -4377,6 +3979,14 @@
         {
           selection,
           sessionTitle: activeHeaderTitle,
+          ...(action.appId === "note" && viewMode === "local" && !projectPaneActive &&
+              !roomPaneActive && inspectorProfileId && inspectorSessionId && message.id && !message.id.startsWith("pending-")
+            ? { sourceMessage: {
+                profileId: inspectorProfileId,
+                sessionId: inspectorSessionId,
+                messageId: message.id,
+              } }
+            : {}),
           ...(file
             ? {
                 resource: {
@@ -4574,9 +4184,10 @@
   }
 
   async function copyMessageContent(message: TranscriptMessage): Promise<void> {
-    if (!message.content) return;
+    const text = formatTurnCopyText(message);
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(message.content);
+      await navigator.clipboard.writeText(text);
       copiedMessageId = message.id ?? "";
       if (copiedMessageTimer) clearTimeout(copiedMessageTimer);
       copiedMessageTimer = setTimeout(() => {
@@ -4728,27 +4339,61 @@
     }
   }
 
-  $: applyMiniAppSessionOpen($miniAppSessionOpenRequest);
-  function applyMiniAppSessionOpen(
+  $: void applyMiniAppSessionOpen($miniAppSessionOpenRequest);
+  async function applyMiniAppSessionOpen(
     request: import("./lib/projects/composerBridge").MiniAppSessionOpen | null,
-  ): void {
+  ): Promise<void> {
     if (
       !request ||
-      request.scope !== "session" ||
+      (request.scope !== "session" && !request.target) ||
       request.id === appliedMiniAppSessionOpenId
     )
       return;
     appliedMiniAppSessionOpenId = request.id;
-    const match = Object.values(channelItems)
-      .flat()
-      .find((item) => item.sessionId === request.sessionId);
-    // An App may hold a session id that has since been deleted; say so rather
-    // than leaving the click looking ignored.
-    if (!match) {
-      showMiniAppFeedback(copy.miniAppSessionNotFound);
-      return;
+    const { target } = request;
+    const matchesSession = (item: DesktopConversationItem): boolean =>
+      item.sessionId === request.sessionId &&
+      (!target || (item.botId === target.profileId && item.channel === "web" && !item.readOnly && !item.roomId));
+
+    let match = Object.values(channelItems).flat().find(matchesSession);
+    try {
+      // The sidebar holds one page per channel. Resolve older sessions by ID.
+      if (!match && target && connectedEndpoint) {
+        const result = await listDesktopConversations(connectedEndpoint, {
+          channel: "web",
+          sessionId: target.sessionId,
+          botId: target.profileId,
+          allAgents: true,
+          limit: 1,
+        });
+        match = result.items.find(matchesSession);
+      }
+      if (request.id !== appliedMiniAppSessionOpenId) return;
+      if (!match) {
+        showMiniAppFeedback(copy.miniAppSessionNotFound);
+        return;
+      }
+      if (target) inspectorMaximized = false;
+      await openSession(match);
+      if (!target || request.id !== appliedMiniAppSessionOpenId) return;
+      await tick();
+      const active = chatStore.registry.active;
+      if (active?.sessionId !== target.sessionId || active.profileId !== target.profileId) return;
+      const row = messagesElement?.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(target.messageId)}"]`,
+      );
+      if (!row) {
+        showMiniAppFeedback(copy.miniAppMessageNotFound);
+        return;
+      }
+      row.tabIndex = -1;
+      row.scrollIntoView({ block: "center", behavior: "auto" });
+      row.focus({ preventScroll: true });
+    } catch (cause) {
+      if (request.id === appliedMiniAppSessionOpenId) {
+        showMiniAppFeedback(cause instanceof Error ? cause.message : String(cause));
+      }
     }
-    openSession(match);
   }
 
   /**
@@ -6553,6 +6198,7 @@
                   openTurnFiles([file], file.key);
               }}
               onOpenMemory={() => openSettings("memory")}
+              onOpenLogs={() => openSettings("logs")}
             />
           {:else if agentFilesActive}
             <AgentFilesPage
@@ -7119,487 +6765,25 @@
   />
 
   {#if showOnboarding}
-    <div
-      class="onboarding-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="onboarding-title"
-    >
-      <div class="onboarding-card">
-        <h2 id="onboarding-title">{onboardingTitle}</h2>
-        <p class="onboarding-hint">{onboardingHint}</p>
-
-        {#if onboardingIsGuided}
-          <p class="onboarding-step-of">
-            {onboardingStepOfText} · {onboardingStepLabels[onboardingStep]}
-          </p>
-          <ol class="onboarding-steps">
-            {#each ONBOARDING_STEPS as step, i (step)}
-              <li
-                class:active={i === onboardingStepIndex}
-                class:done={i < onboardingStepIndex}
-              >
-                {#if i < onboardingStepIndex}<CheckCircle
-                    size={14}
-                    aria-hidden="true"
-                  />{/if}{onboardingStepLabels[step]}
-              </li>
-            {/each}
-          </ol>
-
-          {#if onboardingStep === "provider"}
-            <p class="onboarding-hint">{copy.onboardingProviderHint}</p>
-            <label class="onboarding-field">
-              <span>{copy.onboardingProviderName}</span>
-              <input
-                type="text"
-                bind:value={providerDraft.name}
-                autocomplete="off"
-                placeholder="My Provider…"
-              />
-              {#if providerValidation.errors.some((e) => e.field === "name")}
-                <small class="onboarding-error"
-                  >{providerValidation.errors.find((e) => e.field === "name")
-                    ?.message}</small
-                >
-              {/if}
-            </label>
-            <label class="onboarding-field">
-              <span>{copy.onboardingProviderProtocol}</span>
-              <SelectControl
-                value={providerDraft.protocol}
-                ariaLabel={copy.onboardingProviderProtocol}
-                options={[
-                  {
-                    value: "openai-compatible",
-                    label: copy.protocolOpenaiCompatible,
-                  },
-                  { value: "anthropic", label: copy.protocolAnthropic },
-                ]}
-                onChange={(value) =>
-                  (providerDraft.protocol =
-                    value as typeof providerDraft.protocol)}
-              />
-            </label>
-            <label class="onboarding-field">
-              <span>{copy.onboardingProviderBaseUrl}</span>
-              <input
-                type="text"
-                bind:value={providerDraft.baseUrl}
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="https://api.example.com/v1…"
-              />
-              {#if providerValidation.errors.some((e) => e.field === "baseUrl")}
-                <small class="onboarding-error"
-                  >{providerValidation.errors.find((e) => e.field === "baseUrl")
-                    ?.message}</small
-                >
-              {/if}
-            </label>
-            <div class="onboarding-model-registry">
-              <div class="onboarding-model-toolbar">
-                <strong>{copy.providerModelRegistry}</strong>
-                <button
-                  type="button"
-                  class="secondary-button"
-                  disabled={providerSubmitted}
-                  onclick={addOnboardingProviderModel}
-                  >{copy.providerAddModel}</button
-                >
-              </div>
-              {#each onboardingProviderModels as model, index (index)}
-                <div class="onboarding-model-card">
-                  <div class="onboarding-model-fields">
-                    <label class="onboarding-field">
-                      <span>{copy.providerModelId}</span>
-                      <input
-                        type="text"
-                        value={model.id}
-                        disabled={providerSubmitted}
-                        autocomplete="off"
-                        spellcheck="false"
-                        placeholder="gpt-4o…"
-                        oninput={(event) =>
-                          updateOnboardingProviderModel(index, {
-                            id: event.currentTarget.value,
-                          })}
-                      />
-                    </label>
-                    <label class="onboarding-field onboarding-context-field">
-                      <span>{copy.providerModelContext}</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={model.contextWindow ?? ""}
-                        disabled={providerSubmitted}
-                        autocomplete="off"
-                        placeholder="128000…"
-                        oninput={(event) => {
-                          const value = Number(event.currentTarget.value);
-                          updateOnboardingProviderModel(index, {
-                            contextWindow:
-                              Number.isFinite(value) && value > 0
-                                ? value
-                                : undefined,
-                          });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <div
-                    class="onboarding-model-tags"
-                    aria-label={copy.providerModelTags}
-                  >
-                    {#each onboardingProviderTags as tag (tag)}
-                      <button
-                        type="button"
-                        class:active={model.tags.includes(tag)}
-                        disabled={providerSubmitted}
-                        onclick={() => toggleOnboardingProviderTag(index, tag)}
-                        >{tag}</button
-                      >
-                    {/each}
-                  </div>
-                  <button
-                    type="button"
-                    class="onboarding-model-remove"
-                    disabled={providerSubmitted}
-                    onclick={() => removeOnboardingProviderModel(index)}
-                    >{copy.providerModelRemove}</button
-                  >
-                </div>
-              {/each}
-              {#if providerValidation.errors.some((e) => e.field === "model")}
-                <small class="onboarding-error"
-                  >{providerValidation.errors.find((e) => e.field === "model")
-                    ?.message}</small
-                >
-              {/if}
-            </div>
-            <label class="onboarding-field">
-              <span>{copy.onboardingProviderApiKey}</span>
-              <input
-                type="password"
-                value={providerApiKeyInput}
-                oninput={onApiKeyInput}
-                placeholder="sk-…"
-                autocomplete="new-password"
-                spellcheck="false"
-              />
-              <small
-                >{providerDraft.apiKeyPresent
-                  ? copy.onboardingProviderApiKeyEntered
-                  : copy.onboardingProviderApiKeyEmpty}</small
-              >
-              {#if providerValidation.errors.some((e) => e.field === "apiKeyPresent")}
-                <small class="onboarding-error"
-                  >{providerValidation.errors.find(
-                    (e) => e.field === "apiKeyPresent",
-                  )?.message}</small
-                >
-              {/if}
-            </label>
-            <div class="onboarding-actions onboarding-provider-actions">
-              <button
-                type="button"
-                class="secondary-button"
-                disabled={!providerValidation.valid ||
-                  providerSubmitting ||
-                  providerSubmitted}
-                onclick={saveOnboardingProvider}
-              >
-                {providerSubmitting
-                  ? copy.onboardingProviderSaving
-                  : providerSubmitted
-                    ? copy.onboardingProviderSaved
-                    : copy.onboardingProviderSave}
-              </button>
-              {#if providerSubmitted}
-                <button
-                  type="button"
-                  class="secondary-button"
-                  disabled={providerTesting}
-                  onclick={testOnboardingProvider}
-                >
-                  {providerTesting
-                    ? copy.onboardingProviderTesting
-                    : copy.onboardingProviderTest}
-                </button>
-              {/if}
-            </div>
-            {#if providerSubmitError}
-              <p class="onboarding-error">
-                {copy.onboardingProviderSaveError}: {providerSubmitError}
-              </p>
-            {/if}
-            {#if providerTestResult === "ok"}
-              <p class="health-check-status">{copy.onboardingProviderTestOk}</p>
-            {:else if providerTestResult === "fail"}
-              <p class="onboarding-error">
-                {copy.onboardingProviderTestFail}: {providerTestError}
-              </p>
-            {/if}
-          {:else if onboardingStep === "agent"}
-            <p class="onboarding-hint">{copy.onboardingAgentHint}</p>
-            {#if onboardingProfiles.length === 0}
-              <p class="onboarding-error">{copy.onboardingAgentNoProfiles}</p>
-            {:else if onboardingEnabledAgents.length === 0}
-              <p class="onboarding-error">{copy.onboardingAgentNoAgents}</p>
-            {:else}
-              <label class="onboarding-field">
-                <span>{copy.profile}</span>
-                <SelectControl
-                  value={onboardingProfileId}
-                  ariaLabel={copy.profile}
-                  options={onboardingProfiles.map((profile) => ({
-                    value: profile.id,
-                    label: profile.name,
-                  }))}
-                  onChange={changeOnboardingProfile}
-                />
-              </label>
-              <label class="onboarding-field">
-                <span>{copy.onboardingStepAgent}</span>
-                <SelectControl
-                  value={onboardingAgentId}
-                  ariaLabel={copy.onboardingStepAgent}
-                  options={onboardingEnabledAgents.map((agent) => ({
-                    value: agent.id,
-                    label: agent.name,
-                  }))}
-                  onChange={changeOnboardingAgent}
-                />
-              </label>
-              <button
-                type="button"
-                class="secondary-button"
-                disabled={!onboardingAgentCanConfirm}
-                onclick={confirmOnboardingAgent}
-              >
-                {onboardingAgentSaving
-                  ? copy.onboardingAgentSaving
-                  : copy.onboardingAgentConfirm}
-              </button>
-              {#if onboardingAgentSaved}
-                <p class="health-check-status">{copy.onboardingAgentSaved}</p>
-              {:else if onboardingAgentError}
-                <p class="onboarding-error">{onboardingAgentError}</p>
-              {/if}
-            {/if}
-          {:else if onboardingStep === "personalization"}
-            <p class="onboarding-hint">{copy.onboardingPersonalizationHint}</p>
-            <label class="onboarding-field">
-              <span>{copy.onboardingUserName}</span>
-              <input
-                type="text"
-                bind:value={onboardingUserName}
-                autocomplete="off"
-                placeholder={copy.onboardingUserNamePlaceholder}
-              />
-            </label>
-            <label class="onboarding-field">
-              <span>{copy.onboardingAiStyle}</span>
-              <SelectControl
-                value={onboardingAiStyle}
-                ariaLabel={copy.onboardingAiStyle}
-                options={[
-                  { value: "concise", label: copy.onboardingAiStyleConcise },
-                  { value: "patient", label: copy.onboardingAiStylePatient },
-                  { value: "rigorous", label: copy.onboardingAiStyleRigorous },
-                  { value: "natural", label: copy.onboardingAiStyleNatural },
-                ]}
-                onChange={(value) =>
-                  (onboardingAiStyle = value as typeof onboardingAiStyle)}
-              />
-            </label>
-            <button
-              type="button"
-              class="secondary-button"
-              disabled={onboardingPersonalizationSaving || !onboardingAgentId}
-              onclick={saveOnboardingPersonalization}
-            >
-              {onboardingPersonalizationSaving
-                ? copy.onboardingProviderSaving
-                : onboardingPersonalizationSaved
-                  ? copy.onboardingPersonalizationSaved
-                  : copy.onboardingPersonalizationSave}
-            </button>
-            {#if onboardingPersonalizationSaved}
-              <p class="health-check-status">
-                {copy.onboardingPersonalizationSaved}
-              </p>
-            {:else if onboardingPersonalizationError}
-              <p class="onboarding-error">{onboardingPersonalizationError}</p>
-            {/if}
-          {:else if onboardingStep === "launch"}
-            <p class="onboarding-hint">{copy.onboardingLaunchHint}</p>
-            <div class="onboarding-choice">
-              <div>
-                <strong>{copy.launchAtLogin}</strong>
-                <p>{copy.launchAtLoginDescription}</p>
-              </div>
-              <IosSwitch
-                checked={onboardingLaunchChoice}
-                ariaLabel={copy.launchAtLogin}
-                disabled={launchAtLoginBusy || onboardingLaunchChanging}
-                onCheckedChange={async (checked) => {
-                  if (launchAtLoginBusy || onboardingLaunchChanging) return;
-                  onboardingLaunchError = "";
-                  onboardingLaunchChanging = true;
-                  onboardingLaunchTouched = true;
-                  try {
-                    onboardingLaunchChoice = await setLaunchAtLogin(checked);
-                  } catch (cause) {
-                    onboardingLaunchError =
-                      cause instanceof Error ? cause.message : String(cause);
-                    onboardingLaunchTouched = false;
-                  } finally {
-                    onboardingLaunchChanging = false;
-                  }
-                }}
-              />
-            </div>
-            <p class="health-check-status">
-              {onboardingLaunchChoice
-                ? copy.onboardingLaunchEnabled
-                : copy.onboardingLaunchDisabled}
-            </p>
-            {#if onboardingLaunchError}
-              <p class="onboarding-error">{onboardingLaunchError}</p>
-            {/if}
-          {:else if onboardingStep === "channels"}
-            <p class="onboarding-hint">{copy.onboardingChannelsHint}</p>
-            {#if onboardingChannels.rows.length === 0}
-              <p class="onboarding-deferred">{copy.onboardingChannelsNone}</p>
-            {:else}
-              <ul class="onboarding-channels">
-                {#each onboardingChannels.rows as row (row.channel)}
-                  <li>
-                    <span>{row.channel}</span>
-                    <span class="diag-value"
-                      >{copy.channelsEnabledOfTotal
-                        .replace("{enabled}", String(row.enabled))
-                        .replace("{total}", String(row.total))}</span
-                    >
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-            <p class="health-check-status">
-              {copy.onboardingChannelsConnected.replace(
-                "{count}",
-                String(onboardingChannels.connectedCount),
-              )}
-            </p>
-            <p class="onboarding-deferred">{copy.onboardingChannelsManage}</p>
-          {:else if onboardingStep === "diagnostics"}
-            <p class="onboarding-hint">{copy.onboardingDiagnosticsHint}</p>
-            <ul class="onboarding-channels">
-              <li>
-                <span>{copy.onboardingDiagnosticsService}</span>
-                <span class="diag-value"
-                  >{onboardingDiagnostics.serviceReady
-                    ? copy.healthCheckReady
-                    : copy.healthCheckNotReady}</span
-                >
-              </li>
-              <li>
-                <span>{copy.runtimeEnv}</span>
-                <span class="diag-value"
-                  >{copy.onboardingDiagnosticsDeps
-                    .replace(
-                      "{installed}",
-                      String(onboardingDiagnostics.depsInstalled),
-                    )
-                    .replace(
-                      "{total}",
-                      String(onboardingDiagnostics.depsTotal),
-                    )}</span
-                >
-              </li>
-            </ul>
-            {#if onboardingDiagnostics.missingDependencyNames.length > 0}
-              <p class="health-check-status">
-                {copy.onboardingDiagnosticsMissing.replace(
-                  "{names}",
-                  onboardingDiagnostics.missingDependencyNames.join(", "),
-                )}
-              </p>
-            {/if}
-            <p class="onboarding-deferred">
-              {copy.onboardingDiagnosticsManage}
-            </p>
-          {:else}
-            <p class="onboarding-hint">{copy.onboardingProviderHint}</p>
-            <p class="onboarding-deferred">
-              {copy.onboardingProviderSubmitDeferred}
-            </p>
-          {/if}
-        {/if}
-
-        {#if onboardingMode === "usable"}
-          <div
-            class="health-check-card"
-            data-ready={onboardingHealthCheck.ready}
-          >
-            <ul class="health-check-lines">
-              {#each onboardingHealthCheck.lines as line}
-                <li>{line}</li>
-              {/each}
-            </ul>
-            <p class="health-check-status">
-              {onboardingHealthCheck.ready
-                ? copy.healthCheckReady
-                : copy.healthCheckNotReady}
-            </p>
-          </div>
-        {/if}
-
-        <div class="onboarding-actions">
-          {#if onboardingIsGuided && onboardingStepIndex > 0}
-            <button
-              type="button"
-              class="secondary-button"
-              onclick={prevOnboardingStep}>{copy.onboardingBack}</button
-            >
-          {/if}
-          <button
-            type="button"
-            class="secondary-button"
-            onclick={() => openSettings()}>{copy.openSettings}</button
-          >
-          {#if onboardingMode === "usable"}
-            <button
-              type="button"
-              class="primary-button"
-              onclick={dismissOnboarding}>{copy.onboardingContinue}</button
-            >
-          {:else if onboardingIsGuided && onboardingStepIndex < ONBOARDING_STEPS.length - 1}
-            <button
-              type="button"
-              class="primary-button"
-              disabled={(onboardingStep === "provider" && !providerSubmitted) ||
-                (onboardingStep === "agent" && !onboardingAgentSaved) ||
-                (onboardingStep === "personalization" &&
-                  !onboardingPersonalizationSaved)}
-              onclick={nextOnboardingStep}>{copy.onboardingNext}</button
-            >
-          {:else}
-            <button
-              type="button"
-              class="primary-button"
-              onclick={dismissOnboarding}>{copy.onboardingFinish}</button
-            >
-          {/if}
-          <button
-            type="button"
-            class="secondary-button"
-            onclick={dismissOnboarding}>{copy.onboardingDontShowAgain}</button
-          >
-        </div>
-      </div>
-    </div>
+    <OnboardingModal
+      {locale}
+      {copy}
+      mode={onboardingMode}
+      repairTarget={onboardingRepairTarget}
+      step={onboardingStep}
+      endpoint={connectedEndpoint}
+      {readinessSummary}
+      profiles={onboardingProfiles}
+      agents={onboardingAgents}
+      initialProfileId={onboardingProfileId}
+      initialAgentId={onboardingAgentId}
+      onStepChange={(next) => (onboardingStep = next)}
+      onProviderSaved={handleOnboardingProviderSaved}
+      onProfileConfirmed={handleOnboardingProfileConfirmed}
+      onOpenSettings={(section) => openSettings(section)}
+      onStartPrompt={handleOnboardingStartPrompt}
+      onFinish={dismissOnboarding}
+    />
   {/if}
 </main>
 

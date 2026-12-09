@@ -349,6 +349,9 @@ export class PiRunSession {
         if (this.binding.nativeToolCall) await this.runtime.runToolCall(this.binding.nativeToolCall);
         else await this.runtime.runInput(async () => { this.primaryAdmitted = true; await this.flushQueued(); });
         await this.refresh();
+      } catch (error) {
+        void this.runtime?.abort().catch(() => undefined);
+        throw error;
       } finally { this.controller.signal.removeEventListener("abort", abort); await this.emit({ type: "agent_end", messages: this.state.messages }); }
     } else {
       const admitted = this.runtime.admittedInput;

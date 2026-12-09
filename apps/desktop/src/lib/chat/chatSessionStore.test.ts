@@ -83,7 +83,7 @@ test("recovering an in-flight session keeps its persisted history visible while 
     assert.equal(await store.reconnect(), 1);
     await store.selectSession("default", "s-recover");
     assert.equal(store.registry.active?.controller.sending, true);
-    assert.equal(store.registry.active?.controller.activity, "已处理，正在继续…");
+    assert.equal(store.registry.active?.controller.activity, "Working");
     assert.deepEqual(
       store.registry.active?.messages.map((m) => m.content),
       ["first turn", "first reply"],

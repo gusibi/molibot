@@ -34,7 +34,7 @@ export type AudioCaptureView = NativeCaptureStatus & { uploadError: string };
 let current: NativeCaptureStatus | null = null;
 let uploadError = "";
 let polling: ReturnType<typeof setInterval> | null = null;
-let pumping = false;
+let pumping: Promise<void> | null = null;
 
 async function nativeStatus(): Promise<NativeCaptureStatus | null> {
   current = await invoke<NativeCaptureStatus | null>("meeting_capture_status");
@@ -42,39 +42,40 @@ async function nativeStatus(): Promise<NativeCaptureStatus | null> {
 }
 
 async function pumpOne(): Promise<boolean> {
-  if (!current || !session.endpoint) return false;
-  const chunk = await invoke<NativeCaptureChunk | null>("next_meeting_capture_chunk", { captureId: current.captureId });
+  const capture = current;
+  const endpoint = session.endpoint;
+  if (!capture || !endpoint) return false;
+  const chunk = await invoke<NativeCaptureChunk | null>("next_meeting_capture_chunk", { captureId: capture.captureId });
   if (!chunk) return false;
-  await postDesktopMiniAppAudio(session.endpoint, {
+  await postDesktopMiniAppAudio(endpoint, {
     action: "chunk",
-    appId: current.appId,
-    meetingId: current.meetingId,
-    trackId: current.trackId,
+    appId: capture.appId,
+    meetingId: capture.meetingId,
+    trackId: capture.trackId,
     seq: chunk.seq,
     startMs: chunk.startMs,
     endMs: chunk.endMs,
     mimeType: chunk.mimeType,
     audioBase64: chunk.audioBase64
   });
-  await invoke("acknowledge_meeting_capture_chunk", { captureId: current.captureId, seq: chunk.seq });
+  await invoke("acknowledge_meeting_capture_chunk", { captureId: capture.captureId, seq: chunk.seq });
   uploadError = "";
   return true;
 }
 
-async function pumpAvailable(): Promise<void> {
-  if (pumping) return;
-  pumping = true;
+async function drainChunks(): Promise<void> {
   try {
     while (await pumpOne()) {
-      // Drain in order. Native acknowledgement gives uploads at-least-once;
-      // the Mini App's `(trackId, seq)` key makes a replay idempotent.
+      // A lost acknowledgement replays the same (trackId, seq).
     }
     await nativeStatus();
   } catch (cause) {
     uploadError = cause instanceof Error ? cause.message : String(cause);
-  } finally {
-    pumping = false;
   }
+}
+
+function pumpAvailable(): Promise<void> {
+  return pumping ??= drainChunks().finally(() => { pumping = null; });
 }
 
 function ensurePolling(): void {
@@ -144,11 +145,15 @@ export async function stopMiniAppAudioCapture(appId: string): Promise<AudioCaptu
   }
   await pumpAvailable();
   status = await nativeStatus();
+  // A poll already in flight may have checked before native stop sealed the tail.
+  if (status && status.pendingChunks > 0 && !uploadError) {
+    await pumpAvailable();
+    status = await nativeStatus();
+  }
   if (!status) throw new Error("Audio capture ended unexpectedly.");
   if (status.pendingChunks > 0 || uploadError) {
     throw new Error(uploadError || "Audio chunks are still waiting to upload.");
   }
-  if (status.expectedLastSeq === null) throw new Error("No audio was captured.");
   if (!session.endpoint) throw new Error("Molibot service is unavailable.");
   await postDesktopMiniAppAudio(session.endpoint, {
     action: "finish",

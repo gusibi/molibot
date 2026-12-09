@@ -1,3 +1,4 @@
+import type { MiniAppMessageLocator } from "$lib/shared/miniappBridge.js";
 /**
  * Mini App platform types.
  *
@@ -108,6 +109,7 @@ export interface MessageCaptureContext {
   capturedAt: string;
   source: {
     sessionTitle?: string;
+    message?: MiniAppMessageLocator;
     channel: string;
   };
   resources?: MessageCaptureResource[];
@@ -276,6 +278,8 @@ export interface MiniAppHttpRequest {
 export interface MiniAppHttpResult {
   status?: number;
   body?: unknown;
+  /** Binary audio responses declare a media type. The host owns forwarded headers. */
+  headers?: { "content-type"?: string };
   changed?: boolean;
 }
 
@@ -296,6 +300,10 @@ export type MiniAppAiErrorCode =
   | "invalid_request"
   | "rate_limited"
   | "provider_failed"
+  | "provider_auth"
+  | "provider_endpoint"
+  | "provider_response"
+  | "provider_timeout"
   | "aborted";
 
 export class MiniAppAiError extends Error {
@@ -327,6 +335,7 @@ export interface MiniAppAiModelState {
 
 export interface MiniAppAiFacade {
   listTextModels(): Promise<MiniAppAiModelState>;
+  transcriptionStatus?(): Promise<{ configured: boolean; model?: string }>;
   generateText(input: {
     prompt: string;
     system?: string;
@@ -343,6 +352,7 @@ export interface MiniAppAiFacade {
     signal?: AbortSignal;
     onTextDelta?: (delta: string) => void;
   }): Promise<MiniAppAiTextResult>;
+  /** A successful response may have empty text when the provider recognizes no speech. */
   transcribe(input: {
     path: string;
     language?: string;

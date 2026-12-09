@@ -8,9 +8,9 @@
  * ## Versioning
  *
  * v1 shipped with exactly one action, `composer.insert`. v2 adds
- * `composer.attach` and `chat.openSession`.
+ * `composer.attach` and `chat.openSession`. v3 adds `chat.openMessage`.
  *
- * Both versions stay supported, and the *action set is gated per version*
+ * Earlier versions stay supported, and the *action set is gated per version*
  * rather than the version merely being waved through. Two reasons: apps built
  * against v1 (including everything scaffolded by `miniapp-creator` before 1.4.0)
  * keep working untouched, and a v1 app cannot reach a v2 action by accident —
@@ -22,10 +22,10 @@
 export const MINIAPP_BRIDGE_PROTOCOL = "molibot-miniapp" as const;
 
 /** The newest version the host understands. Apps should send this. */
-export const MINIAPP_BRIDGE_VERSION = 2 as const;
+export const MINIAPP_BRIDGE_VERSION = 3 as const;
 
 /** Every version still accepted, oldest first. */
-export const MINIAPP_BRIDGE_SUPPORTED_VERSIONS = [1, 2] as const;
+export const MINIAPP_BRIDGE_SUPPORTED_VERSIONS = [1, 2, 3] as const;
 
 export const MINIAPP_BRIDGE_MAX_TEXT_BYTES = 32 * 1024;
 /** An attachment path is an app-relative locator, never a long blob. */
@@ -37,7 +37,8 @@ export type MiniAppBridgeVersion = (typeof MINIAPP_BRIDGE_SUPPORTED_VERSIONS)[nu
 /** Which actions each version may use. A version's set is frozen once shipped. */
 const ACTIONS_BY_VERSION: Record<MiniAppBridgeVersion, readonly string[]> = {
   1: ["composer.insert"],
-  2: ["composer.insert", "composer.attach", "chat.openSession"]
+  2: ["composer.insert", "composer.attach", "chat.openSession"],
+  3: ["composer.insert", "composer.attach", "chat.openSession", "chat.openMessage"]
 };
 
 export type MiniAppComposerInsertMode = "append" | "replace";
@@ -65,10 +66,17 @@ export interface MiniAppChatOpenSession {
   sessionId: string;
 }
 
+export interface MiniAppMessageLocator {
+  profileId: string;
+  sessionId: string;
+  messageId: string;
+}
+
 export type MiniAppBridgeAction =
   | MiniAppComposerInsert
   | MiniAppComposerAttach
-  | MiniAppChatOpenSession;
+  | MiniAppChatOpenSession
+  | { action: "chat.openMessage"; target: MiniAppMessageLocator };
 
 export type MiniAppBridgeParseFailure =
   | "invalid_protocol"
@@ -83,6 +91,17 @@ export type MiniAppBridgeParseResult =
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function parseMiniAppMessageLocator(value: unknown): MiniAppMessageLocator | null {
+  if (!isPlainRecord(value)) return null;
+  const { profileId, sessionId, messageId } = value;
+  const isId = (id: unknown): id is string =>
+    typeof id === "string" && id.length > 0 && id.length <= MINIAPP_BRIDGE_MAX_SESSION_ID_LENGTH &&
+    id.trim() === id && !/[\u0000-\u001f\u007f]/.test(id);
+  return isId(profileId) && isId(sessionId) && isId(messageId)
+    ? { profileId, sessionId, messageId }
+    : null;
 }
 
 function isSupportedVersion(value: unknown): value is MiniAppBridgeVersion {
@@ -153,6 +172,12 @@ export function parseMiniAppBridgeMessage(value: unknown): MiniAppBridgeParseRes
         return { ok: false, reason: "invalid_payload" };
       }
       return { ok: true, value: { action: "chat.openSession", sessionId } };
+    }
+    case "chat.openMessage": {
+      const target = parseMiniAppMessageLocator(payload);
+      return target
+        ? { ok: true, value: { action: "chat.openMessage", target } }
+        : { ok: false, reason: "invalid_payload" };
     }
     default:
       // Unreachable while the allow-list above and this switch agree; kept as a

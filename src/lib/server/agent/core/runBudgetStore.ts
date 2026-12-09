@@ -17,7 +17,8 @@ export class RunBudgetStore implements RunBudgetPersistence {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(this.path);
     try {
-      db.exec(`PRAGMA busy_timeout=5000;
+      db.exec(`PRAGMA journal_mode=WAL;
+        PRAGMA busy_timeout=5000;
         CREATE TABLE IF NOT EXISTS run_budgets (
           run_id TEXT PRIMARY KEY, max_tools INTEGER NOT NULL, max_failures INTEGER NOT NULL,
           max_models INTEGER NOT NULL, tools INTEGER NOT NULL DEFAULT 0,

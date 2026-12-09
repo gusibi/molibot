@@ -443,6 +443,61 @@ test("meeting audio streaming and batch retry transcription routes work correctl
   runtime.dispose();
 });
 
+test("a text-model failure leaves the saved transcript independently usable", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "molibot-meeting-summary-failure-"));
+  const runtime = createMeetingNotes(contextOver(dataDir, {
+    transcribe: async () => ({ text: "Review the brief on Friday.", durationSeconds: 5 }),
+    generateText: async () => { throw Object.assign(new Error("Unavailable"), { code: "provider_failed" }); }
+  }));
+  const { meeting, track } = await createMeeting(runtime);
+  try {
+    await addChunk(runtime, meeting.id, track.id, 0, 0, 5_000);
+    await runtime.handleHttp(request(`/meetings/${meeting.id}/finish`, {
+      method: "POST", body: { tracks: [{ id: track.id, expectedLastSeq: 0, endMs: 5_000 }] }
+    }));
+    const result = await waitFor(
+      async () => meetingBody(await runtime.handleHttp(request(`/meetings/${meeting.id}`))),
+      (value) => value.status === "partial" || value.status === "failed"
+    );
+    assert.equal(result.status, "partial");
+    assert.equal(result.transcription.status, "ready");
+    assert.equal(result.utterances[0].text, "Review the brief on Friday.");
+    assert.equal(result.error, "provider_failed");
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test("a successful speech response with no spoken text is terminal and skips notes generation", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "molibot-meeting-silence-"));
+  let summaryCalls = 0;
+  const runtime = createMeetingNotes(contextOver(dataDir, {
+    transcribe: async () => ({ text: "", durationSeconds: 5 }),
+    generateText: async () => {
+      summaryCalls++;
+      return { text: "No notes required", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
+    }
+  }));
+  const { meeting, track } = await createMeeting(runtime);
+  try {
+    await addChunk(runtime, meeting.id, track.id, 0, 0, 5_000);
+    await runtime.handleHttp(request(`/meetings/${meeting.id}/finish`, {
+      method: "POST", body: { tracks: [{ id: track.id, expectedLastSeq: 0, endMs: 5_000 }] }
+    }));
+    const result = await waitFor(
+      async () => meetingBody(await runtime.handleHttp(request(`/meetings/${meeting.id}`))),
+      (value) => !["finalizing", "summarizing"].includes(value.status)
+    );
+    assert.equal(result.transcription.status, "no_speech");
+    assert.equal(result.chunks[0].attempts, 1);
+    assert.equal(result.completeness.failedChunks.length, 0);
+    assert.equal(result.summary, "");
+    assert.equal(summaryCalls, 0);
+  } finally {
+    runtime.dispose();
+  }
+});
+
 test("meeting UI does not use modal dialogs and provides audio playback & export controls", () => {
   const source = readFileSync(new URL("./builtin/meeting-notes/ui/app.js", import.meta.url), "utf8");
   const markup = readFileSync(new URL("./builtin/meeting-notes/ui/index.html", import.meta.url), "utf8");

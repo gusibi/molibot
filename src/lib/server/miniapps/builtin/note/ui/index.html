@@ -208,8 +208,14 @@
           </div>
         </header>
 
+        <p class="note-status" id="modal-status" data-tone="error" role="alert" hidden></p>
+
         <!-- 编辑主内容区 / Editor Body with Paper ruled lines -->
         <div class="editor-page-body">
+          <div class="note-source" id="note-source" hidden>
+            <span id="note-source-title"></span>
+            <button class="note-btn-text" id="note-source-open" type="button" data-i18n="openSource">View original message</button>
+          </div>
           <div id="editor-edit-fields" class="editor-edit-fields">
             <input id="edit-title" class="note-input note-input-title editor-title-input" type="text" placeholder="标题" data-i18n-placeholder="titlePlaceholder" />
             <textarea id="edit-content" class="note-input note-input-content editor-textarea" placeholder="笔记内容..." data-i18n-placeholder="contentPlaceholder"></textarea>
