@@ -36,7 +36,7 @@ test("custom model key selects the provider and overrides its default model", ()
   assert.equal(base.customProviders[0].defaultModel, "small-a");
 });
 
-test("AssistantService.reply falls back to modelRouting.textModelKey and resolves built-in provider apiKey when explicit modelKey is empty", async () => {
+test("background replies use the text model and Pi sends the OpenCode session header", async (t) => {
   const base = structuredClone(defaultRuntimeSettings);
   base.providerMode = "custom";
   base.defaultCustomProviderId = "cli-proxy-api";
@@ -67,33 +67,25 @@ test("AssistantService.reply falls back to modelRouting.textModelKey and resolve
     } as (typeof base.customProviders)[number]
   ];
 
-  let seenProvider = "";
-  let seenModel = "";
-  let seenApiKey = "";
-  const mockStreamFn = (model: { provider: string; id: string; api: string }, _context: unknown, options?: { apiKey?: string }) => {
-    seenProvider = model.provider;
-    seenModel = model.id;
-    seenApiKey = options?.apiKey ?? "";
-    const message = {
-      role: "assistant",
-      api: model.api,
-      provider: model.provider,
-      model: model.id,
-      stopReason: "stop",
-      content: [{ type: "text", text: "{\"noUsefulInformation\":true}" }],
-      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      timestamp: Date.now()
-    };
-    return {
-      async *[Symbol.asyncIterator]() {
-        yield { type: "text_delta", contentIndex: 0, delta: "{\"noUsefulInformation\":true}", partial: message };
-        yield { type: "done", reason: "stop", message };
-      },
-      result: async () => message
-    };
-  };
+  const jsonReply = JSON.stringify({ noUsefulInformation: true });
+  const requests: Array<{ sessionId: string | null; authorization: string | null }> = [];
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const sessionId = headers.get("x-opencode-session");
+    requests.push({ sessionId, authorization: headers.get("authorization") });
+    if (!sessionId) {
+      return new Response(JSON.stringify({ error: { type: "MissingSessionID" } }), { status: 400 });
+    }
+    const chunks = [
+      { id: "fixture", choices: [{ index: 0, delta: { content: jsonReply }, finish_reason: null }] },
+      { id: "fixture", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
+    ];
+    return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" }
+    });
+  });
 
-  const service = new AssistantService(() => base, undefined, undefined, { piStreamFn: mockStreamFn as never });
+  const service = new AssistantService(() => base);
   const reply = await service.replyWithMeta(
     [{ id: "m-1", conversationId: "c-1", role: "user", content: "hi", createdAt: new Date().toISOString() }],
     "hi",
@@ -101,10 +93,8 @@ test("AssistantService.reply falls back to modelRouting.textModelKey and resolve
     { modelKey: undefined, sessionId: "c-1" }
   );
 
-  assert.equal(seenProvider, "opencode-go");
-  assert.equal(seenModel, "deepseek-v4.1-flash");
-  assert.equal(seenApiKey, "built-in-provider-key");
-  assert.equal(reply.text, "{\"noUsefulInformation\":true}");
+  assert.deepEqual(requests, [{ sessionId: "c-1", authorization: "Bearer built-in-provider-key" }]);
+  assert.equal(reply.text, jsonReply);
   assert.equal(reply.provider, "opencode-go");
   assert.equal(reply.model, "deepseek-v4.1-flash");
 });

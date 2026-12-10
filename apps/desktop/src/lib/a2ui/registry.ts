@@ -12,6 +12,20 @@ import A2uiTimeline from "./components/A2uiTimeline.svelte";
 import A2uiTabs from "./components/A2uiTabs.svelte";
 import A2uiText from "./components/A2uiText.svelte";
 import A2uiChart from "./components/A2uiChart.svelte";
+import A2uiProgress from "./components/A2uiProgress.svelte";
+import A2uiComparison from "./components/A2uiComparison.svelte";
+import A2uiAccordion from "./components/A2uiAccordion.svelte";
+import A2uiTagList from "./components/A2uiTagList.svelte";
+import A2uiLinkCard from "./components/A2uiLinkCard.svelte";
+import A2uiAgenda from "./components/A2uiAgenda.svelte";
+import A2uiImageGallery from "./components/A2uiImageGallery.svelte";
+import A2uiEntityCard from "./components/A2uiEntityCard.svelte";
+import A2uiFollowUp from "./components/A2uiFollowUp.svelte";
+import A2uiChoicePicker from "./components/A2uiChoicePicker.svelte";
+import A2uiButtonGroup from "./components/A2uiButtonGroup.svelte";
+import A2uiWeatherCard from "./components/A2uiWeatherCard.svelte";
+import A2uiFlightCard from "./components/A2uiFlightCard.svelte";
+import A2uiProductCard from "./components/A2uiProductCard.svelte";
 import A2uiMiniAppCard from "./components/A2uiMiniAppCard.svelte";
 import A2uiFileList from "./components/A2uiFileList.svelte";
 
@@ -63,6 +77,21 @@ export const defaultA2uiRegistry: A2uiCatalogRegistry = createA2uiRegistry({
   tabs: A2uiTabs,
   text: A2uiText,
   chart: A2uiChart,
+  progress: A2uiProgress,
+  comparison: A2uiComparison,
+  accordion: A2uiAccordion,
+  tag_list: A2uiTagList,
+  link_card: A2uiLinkCard,
+  agenda: A2uiAgenda,
+  image_gallery: A2uiImageGallery,
+  image_grid: A2uiImageGallery,
+  entity_card: A2uiEntityCard,
+  follow_up: A2uiFollowUp,
+  choice_picker: A2uiChoicePicker,
+  button_group: A2uiButtonGroup,
+  weather_card: A2uiWeatherCard,
+  flight_card: A2uiFlightCard,
+  product_card: A2uiProductCard,
   miniapp_card: A2uiMiniAppCard,
   file_list: A2uiFileList
 });

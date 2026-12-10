@@ -99,6 +99,7 @@
 
   const THEME_RECIPE_BY_FAMILY: Record<DesktopThemeFamily, ThemeRecipe> = {
     "macos": "native",
+    "copilotkit": "product",
     "rose-pine": "native",
     "catppuccin": "native",
     "midnight": "native",
@@ -476,6 +477,7 @@
     value: DesktopThemeFamily;
     labelKey:
       | "themeFamilyMacos"
+      | "themeFamilyCopilotKit"
       | "themeFamilyRosePine"
       | "themeFamilyCatppuccin"
       | "themeFamilyMidnight"
@@ -502,6 +504,7 @@
       | "themeFamilyFeishu";
     lightVariantKey:
       | "themeVariantMacosLight"
+      | "themeVariantCopilotKitLight"
       | "themeVariantDawn"
       | "themeVariantLatte"
       | "themeVariantDaybreak"
@@ -528,6 +531,7 @@
       | "themeVariantFeishuLight";
     darkVariantKey:
       | "themeVariantMacosDark"
+      | "themeVariantCopilotKitDark"
       | "themeVariantMoon"
       | "themeVariantMacchiato"
       | "themeVariantMidnight"
@@ -554,6 +558,7 @@
       | "themeVariantFeishuDark";
   }[] = [
     { value: "macos", labelKey: "themeFamilyMacos", lightVariantKey: "themeVariantMacosLight", darkVariantKey: "themeVariantMacosDark" },
+    { value: "copilotkit", labelKey: "themeFamilyCopilotKit", lightVariantKey: "themeVariantCopilotKitLight", darkVariantKey: "themeVariantCopilotKitDark" },
     { value: "rose-pine", labelKey: "themeFamilyRosePine", lightVariantKey: "themeVariantDawn", darkVariantKey: "themeVariantMoon" },
     { value: "catppuccin", labelKey: "themeFamilyCatppuccin", lightVariantKey: "themeVariantLatte", darkVariantKey: "themeVariantMacchiato" },
     { value: "midnight", labelKey: "themeFamilyMidnight", lightVariantKey: "themeVariantDaybreak", darkVariantKey: "themeVariantMidnight" },

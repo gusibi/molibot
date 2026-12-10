@@ -265,6 +265,7 @@ export class AiUsageTracker {
   private readonly usageFile: string;
   private ledgerFingerprint = "";
   private ledgerCache: AiUsageRecord[] = [];
+  private ledgerSessionUsage = new Map<string, SessionUsageSummary>();
   private receiptFileSize = -1;
   private readonly receipts = new Map<string, string>();
 
@@ -385,19 +386,47 @@ export class AiUsageTracker {
     }
     mkdirSync(this.usageDir, { recursive: true });
     appendFileSync(this.usageFile, `${JSON.stringify(record)}\n`, "utf8");
+    const nextStat = statSync(this.usageFile);
     if (record.requestId) {
       this.receipts.set(this.receiptKey(record), this.receiptFact(record));
-      this.receiptFileSize = statSync(this.usageFile).size;
+      this.receiptFileSize = nextStat.size;
+    }
+    if (this.ledgerFingerprint) {
+      this.ledgerCache.push(record);
+      this.accumulateSessionUsage(this.ledgerSessionUsage, record);
+      this.ledgerFingerprint = `${nextStat.ino}:${nextStat.size}:${nextStat.mtimeMs}:${nextStat.ctimeMs}`;
     }
   }
 
-  list(): AiUsageRecord[] {
+  private accumulateSessionUsage(index: Map<string, SessionUsageSummary>, record: AiUsageRecord): void {
+    const sid = String(record.sessionId ?? "").trim();
+    if (!sid) return;
+    let entry = index.get(sid);
+    if (!entry) {
+      entry = { ...emptyTotals(), coverageStart: record.ts };
+      index.set(sid, entry);
+    } else if (entry.coverageStart === null || record.ts < entry.coverageStart) {
+      entry.coverageStart = record.ts;
+    }
+    addTotals(entry, record);
+  }
+
+  private ensureLedgerCache(): void {
     const stat = existsSync(this.usageFile) ? statSync(this.usageFile) : null;
     const fingerprint = stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : "missing";
     if (fingerprint !== this.ledgerFingerprint) {
       this.ledgerCache = this.readLedger();
+      const index = new Map<string, SessionUsageSummary>();
+      for (const record of this.ledgerCache) {
+        this.accumulateSessionUsage(index, record);
+      }
+      this.ledgerSessionUsage = index;
       this.ledgerFingerprint = fingerprint;
     }
+  }
+
+  list(): AiUsageRecord[] {
+    this.ensureLedgerCache();
     // Image accounting is live; callers receive owned rows rather than the cached ledger.
     return [...this.ledgerCache, ...(this.options.imageUsageSource?.() ?? [])]
       .map(record => ({ ...record })).sort((a, b) => a.ts.localeCompare(b.ts));
@@ -543,8 +572,14 @@ export class AiUsageTracker {
     const wanted = String(sessionId ?? "").trim();
     const totals = emptyTotals();
     if (!wanted) return { ...totals, coverageStart: null };
-    let coverageStart: string | null = null;
-    for (const record of this.list()) {
+    this.ensureLedgerCache();
+    const cached = this.ledgerSessionUsage.get(wanted);
+    let coverageStart: string | null = cached?.coverageStart ?? null;
+    if (cached) {
+      const { coverageStart: _ignored, ...cachedTotals } = cached;
+      Object.assign(totals, cachedTotals);
+    }
+    for (const record of this.options.imageUsageSource?.() ?? []) {
       if (record.sessionId !== wanted) continue;
       addTotals(totals, record);
       if (coverageStart === null || record.ts < coverageStart) coverageStart = record.ts;

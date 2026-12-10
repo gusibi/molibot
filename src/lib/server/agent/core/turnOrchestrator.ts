@@ -265,6 +265,73 @@ export class TurnOrchestrator {
     return (this.getDb().prepare("SELECT status FROM runs WHERE id = ?").get(runId) as { status: string } | undefined)?.status;
   }
 
+  listActiveRunRows(): Array<{
+    id: string;
+    session_id: string;
+    channel_id: string;
+    status: string;
+    started_at: string;
+    error: string | null;
+  }> {
+    return this.getDb()
+      .prepare(
+        "SELECT id, session_id, channel_id, status, started_at, error FROM runs WHERE status IN ('running','waiting_for_approval','recovery_review')"
+      )
+      .all() as Array<{
+        id: string;
+        session_id: string;
+        channel_id: string;
+        status: string;
+        started_at: string;
+        error: string | null;
+      }>;
+  }
+
+  /**
+   * Reconciles `waiting_for_approval` runs that no longer have a live pending
+   * approval in either ApprovalBroker or HostBashStore. Without this, expired
+   * or crash-orphaned waiting rows stay parked forever and drive reconnect
+   * polling storms on desktop clients.
+   */
+  cleanupOrphanedWaitingApprovals(options: {
+    activeApprovalSessionIds: ReadonlySet<string>;
+    now?: Date;
+    graceMs?: number;
+    preserveRunIds?: ReadonlySet<string>;
+  }): number {
+    const now = options.now ?? new Date();
+    const graceMs = Math.max(0, options.graceMs ?? 30_000);
+    const cutoff = now.getTime() - graceMs;
+    const db = this.getDb();
+    const rows = db
+      .prepare("SELECT id, session_id, started_at, last_heartbeat FROM runs WHERE status = 'waiting_for_approval'")
+      .all() as Array<{ id: string; session_id: string; started_at: string; last_heartbeat: string | null }>;
+    if (rows.length === 0) return 0;
+
+    const update = db.prepare(
+      "UPDATE runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'waiting_for_approval'"
+    );
+    const finishedAt = now.toISOString();
+    let cleaned = 0;
+
+    for (const row of rows) {
+      if (options.preserveRunIds?.has(row.id)) continue;
+      if (options.activeApprovalSessionIds.has(row.session_id)) continue;
+      if (graceMs > 0) {
+        const aliveAtMs = Date.parse(row.last_heartbeat ?? row.started_at);
+        if (Number.isFinite(aliveAtMs) && aliveAtMs > cutoff) continue;
+      }
+      const res = update.run(
+        "Approval request expired or no longer pending.",
+        finishedAt,
+        row.id
+      );
+      if (Number(res.changes ?? 0) > 0) cleaned += 1;
+    }
+
+    return cleaned;
+  }
+
   getWaitingApprovalRun(sessionId: string): { id: string; started_at: string } | undefined {
     return this.getDb().prepare("SELECT id, started_at FROM runs WHERE session_id = ? AND status = 'waiting_for_approval' ORDER BY started_at DESC LIMIT 1")
       .get(sessionId) as { id: string; started_at: string } | undefined;

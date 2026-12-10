@@ -53,7 +53,7 @@ import {
   sanitizeToolSandboxSettings
 } from "$lib/server/settings/index.js";
 import { isAbsolute } from "node:path";
-import { normalizeProviderConfigRows } from "./providerIdentity.js";
+import { normalizeProviderConfigRows, selectDefaultCustomProvider } from "./providerIdentity.js";
 import { expandLegacyDisabledToolNames } from "$lib/shared/agentToolNames.js";
 import { deriveToolFailureBudget } from "$lib/server/agent/core/runtimeBudget.js";
 import { resolveMcpAuthConfig } from "$lib/server/settings/mcpAuth.js";
@@ -880,6 +880,9 @@ export function sanitizeMemoryPluginSettings(
     reflectionTime: validTime(source.reflectionTime)
       ? String(source.reflectionTime)
       : (current.reflectionTime || "03:00"),
+    reflectionModelKey: typeof source.reflectionModelKey === "string"
+      ? source.reflectionModelKey.trim()
+      : (current.reflectionModelKey ?? ""),
     reflectionNotifications: source.reflectionNotifications === undefined
       ? (current.reflectionNotifications ?? true)
       : Boolean(source.reflectionNotifications),
@@ -1795,15 +1798,9 @@ export function sanitizeSettings(input: { [K in keyof RuntimeSettings]?: unknown
     });
   }
   next.customProviders = customProviders;
-  next.defaultCustomProviderId = String(next.defaultCustomProviderId ?? "").trim();
-  const selectableCustomProviders = next.customProviders.filter((p) =>
-    !isKnownProvider(p.id) &&
-    p.models.some((model) => Array.isArray(model.tags) ? model.tags.includes("text") : true)
-  );
-  const enabledCustomProviders = selectableCustomProviders.filter((p) => p.enabled !== false);
-  if (!enabledCustomProviders.some((p) => p.id === next.defaultCustomProviderId)) {
-    next.defaultCustomProviderId = enabledCustomProviders[0]?.id ?? selectableCustomProviders[0]?.id ?? "";
-  }
+  next.defaultCustomProviderId = selectDefaultCustomProvider(
+    customProviders, String(next.defaultCustomProviderId ?? "").trim()
+  )?.id ?? "";
 
   next.modelRouting = {
     textModelKey: String((next as { modelRouting?: { textModelKey?: unknown } }).modelRouting?.textModelKey ?? "").trim(),

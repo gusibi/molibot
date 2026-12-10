@@ -15,6 +15,8 @@ Molibot is built for an Agent that works with you over time, not a chat that sta
 2. In Desktop, the default Agent appears first. Global New chat uses it; each enabled Agent’s + button starts that Agent’s draft. Select an Agent to open its home, then send the first message to create a Session. Expand its history independently, or open Full history for archived sessions and source filters. Web continues to use configured Web Profiles.
 3. Review saved and pending memories from the Memory settings area.
 
+In Desktop, enable **Developer mode** in Settings and open **Extensions → Plugins → Memory Backend → Memory reflection** to choose the text model for daily reflection and idle extraction. The default follows the compaction model when configured, then the global text model.
+
 ## Desktop Agent overview
 
 The Overview opens in Atelier by default. Each group shows up to 10 Agents in the room. Momo appears as a pug. The cast also includes robots and aliens, and Agents retain their character across activity changes. Working Agents appear at one of ten desks in the foreground. Idle Agents use the lounge at the back of the same room. They relax on seats, play with a ball, play table tennis in pairs, or ride the exercise bike. Their activities change as Agents leave for work or return. Each active task shows its summary and current action when the activity feed provides them. Waiting approvals have a count above the scene. Select an Agent to inspect its activity or open its chat.

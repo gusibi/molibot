@@ -783,6 +783,13 @@
         successfulContributionKey: miniAppActionSuccessKey,
         onOpenMiniApp: (appId) => requestMiniAppDeepLinkOpen(formatMiniAppDeepLink(appId)),
         onOpenMiniAppLink: requestMiniAppDeepLinkOpen,
+        onA2uiAction: (action) => {
+          if (action.kind === "open_url") return;
+          message = action.prompt;
+          if (action.kind === "send_prompt" && !sending) {
+            void sendMessage();
+          }
+        },
         onRunContribution: (action, transcriptMessage, selection) => void runMiniAppMessageAction(action, transcriptMessage, selection),
         onResolvePlan: (transcriptMessage, plan, decision, edits) => void resolvePlan(transcriptMessage, plan, decision, edits)
       } satisfies TranscriptMessageActions;

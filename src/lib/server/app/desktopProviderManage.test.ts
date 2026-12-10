@@ -66,13 +66,17 @@ test("provider update can replace or explicitly clear a key", () => {
 });
 
 test("provider patch changes only the selected provider and repairs a disabled default", () => {
+  const speechProvider = provider("speech", {
+    models: [{ ...provider().models[0], tags: ["stt"] }]
+  });
   const settings = {
-    customProviders: [provider("p1"), provider("p2")],
+    customProviders: [provider("p1"), speechProvider, provider("p2")],
     defaultCustomProviderId: "p1"
   } as RuntimeSettings;
   const patch = buildProviderUpdatePatch(settings, request({ enabled: false }));
   assert.equal(patch.customProviders[0].enabled, false);
-  assert.equal(patch.customProviders[1].apiKey, "sk-existing-secret");
+  assert.deepEqual(patch.customProviders[1], speechProvider);
+  assert.equal(patch.customProviders[2].apiKey, "sk-existing-secret");
   assert.equal(patch.defaultCustomProviderId, "p2");
 });
 

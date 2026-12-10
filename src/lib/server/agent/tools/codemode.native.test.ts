@@ -69,7 +69,7 @@ test("official search ranks separate query terms and the native store commits on
     assert.doesNotMatch(JSON.stringify(results[2].content), /99/);
     assert.match(JSON.stringify(results[3].content), new RegExp("full-output-" + "x".repeat(6000)));
     const rendered = JSON.stringify(requests[0]);
-    assert.match(rendered, /searchTools/);
+    assert.match(rendered, /return await api\(/);
     assert.match(rendered, /"constrainedSampling":\{"type":"grammar"/);
     assert.match(rendered, /getModelsOfType|store\(key/);
     assert.doesNotMatch(rendered, /models\.list/);

@@ -1,13 +1,18 @@
 import { test, expect } from "./support/fixtures";
 import { openChat, openSettings } from "./support/actions";
+import type { Page } from "@playwright/test";
+
+async function openPlugins(page: Page): Promise<void> {
+  await openSettings(page);
+  const extensions = page.getByRole("button", { name: "Extensions", exact: true });
+  if (!await extensions.isVisible()) {
+    await page.getByRole("button", { name: /^Developer mode/ }).click();
+  }
+  await extensions.click();
+  await page.getByRole("tab", { name: "Plugins", exact: true }).click();
+}
 
 test("built-in plugin settings open, save, and reload after a service restart", async ({ page, instance }) => {
-  const openPlugins = async () => {
-    await openSettings(page);
-    await page.getByRole("button", { name: "Extensions", exact: true }).click();
-    await page.getByRole("tab", { name: "Plugins", exact: true }).click();
-  };
-
   const plugins = [
     { name: "Memory Backend", label: "Daily reflection time", time: "04:15" },
     { name: "Daily Materials / Review", label: "Daily run time", time: "22:45" }
@@ -16,15 +21,23 @@ test("built-in plugin settings open, save, and reload after a service restart", 
     await page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
   };
   const backToPlugins = page.getByRole("button", { name: "Back to plugins", exact: true });
+  const reflectionModel = page.getByRole("button", { name: "Reflection model", exact: true });
+  const inheritedModel = "Follow compaction or text model";
+  const fixtureModel = "[Custom] UI Test / fixture";
 
   await openChat(page);
-  await openPlugins();
+  await openPlugins(page);
 
   for (const { name, label, time } of plugins) {
     await openPlugin(name);
     const field = page.getByLabel(label, { exact: true });
     await expect(field).toBeVisible({ timeout: 5000 });
     await field.fill(time);
+    if (name === "Memory Backend") {
+      await expect(reflectionModel).toHaveText(inheritedModel);
+      await reflectionModel.click();
+      await page.getByRole("option", { name: fixtureModel, exact: true }).click();
+    }
     await page.getByRole("button", { name: "Save Settings", exact: true }).click();
     await expect(page.getByText("Plugin settings saved", { exact: true }).first()).toBeVisible();
     await expect(field).toHaveValue(time);
@@ -33,11 +46,23 @@ test("built-in plugin settings open, save, and reload after a service restart", 
 
   await instance.restartService();
   await openChat(page);
-  await openPlugins();
+  await openPlugins(page);
 
   for (const { name, label, time } of plugins) {
     await openPlugin(name);
     await expect(page.getByLabel(label, { exact: true })).toHaveValue(time);
+    if (name === "Memory Backend") {
+      await expect(reflectionModel).toHaveText(fixtureModel);
+      const rejected = await page.request.put(instance.endpoint + "/api/settings/plugins/core/memory", {
+        data: { reflectionModelKey: "custom|missing|unconfigured" }
+      });
+      expect(rejected.status()).toBe(400);
+      await reflectionModel.click();
+      await page.getByRole("option", { name: inheritedModel, exact: true }).click();
+      await page.getByRole("button", { name: "Save Settings", exact: true }).click();
+      await expect(page.getByText("Plugin settings saved", { exact: true }).first()).toBeVisible();
+      await expect(reflectionModel).toHaveText(inheritedModel);
+    }
     await backToPlugins.click();
   }
 });
@@ -50,9 +75,7 @@ test("memory settings show the configured embedding model and open its settings"
   });
 
   await openChat(page);
-  await openSettings(page);
-  await page.getByRole("button", { name: "Extensions", exact: true }).click();
-  await page.getByRole("tab", { name: "Plugins", exact: true }).click();
+  await openPlugins(page);
   await page.getByRole("button", { name: /^Memory Backend/ }).click();
   await expect(page.getByText("Configured model · BAAI/bge-m3 (QA Vector Lane)", { exact: true })).toBeVisible({ timeout: 5000 });
 
@@ -62,17 +85,12 @@ test("memory settings show the configured embedding model and open its settings"
 });
 
 test("memory task notification destination is shared and persists across a service restart", async ({ page, instance }) => {
-  const openPlugins = async () => {
-    await openSettings(page);
-    await page.getByRole("button", { name: "Extensions", exact: true }).click();
-    await page.getByRole("tab", { name: "Plugins", exact: true }).click();
-  };
   const notificationTarget = page.getByRole("button", { name: "Memory task notification target", exact: true });
   const feishu = "Feishu · Test Feishu · oc_test";
   const telegram = "Telegram · Test Telegram · 12345";
 
   await openChat(page);
-  await openPlugins();
+  await openPlugins(page);
   await page.getByRole("button", { name: /^Memory Backend/ }).click();
   await expect(page.getByText("No authorized Feishu or Telegram chat available")).toBeVisible({ timeout: 5000 });
 
@@ -103,7 +121,7 @@ test("memory task notification destination is shared and persists across a servi
 
   await instance.restartService();
   await openChat(page);
-  await openPlugins();
+  await openPlugins(page);
   await page.getByRole("button", { name: /^Daily Materials \/ Review/ }).click();
   await expect(notificationTarget).toHaveText(feishu);
   await notificationTarget.click();

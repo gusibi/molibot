@@ -91,12 +91,73 @@
   function xForCategory(index: number): number {
     const count = node.labels.length;
     if (count <= 1) return PAD_LEFT + PLOT_W / 2;
-    if (node.kind === "line") {
+    if (node.kind === "line" || node.kind === "area") {
       return PAD_LEFT + (index / (count - 1)) * PLOT_W;
     }
     const slot = PLOT_W / count;
     return PAD_LEFT + slot * index + slot / 2;
   }
+
+  const PIE_COLORS = [
+    "var(--accent)",
+    "var(--chart-green, var(--online))",
+    "var(--chart-teal, #007e88)",
+    "var(--chart-orange, var(--warning))",
+    "var(--chart-red, var(--danger))",
+    "var(--chart-blue, #0085bc)",
+    "var(--chart-indigo, #7046cf)"
+  ];
+
+  const PIE_R = 64;
+  const PIE_CX = 84;
+  const PIE_CY = 84;
+
+  let pieSlices = $derived.by(() => {
+    if (node.kind !== "pie") return { total: 0, slices: [] as Array<{ idx: number; label: string; value: number; pct: number; color: string; path: string }> };
+    const first = node.series[0];
+    if (!first) return { total: 0, slices: [] };
+    const raw = node.labels
+      .map((label, idx) => ({
+        idx,
+        label,
+        value: typeof first.values[idx] === "number" && Number.isFinite(first.values[idx]) ? Math.max(0, first.values[idx] as number) : 0
+      }))
+      .filter((entry) => entry.value > 0);
+    const total = raw.reduce((sum, entry) => sum + entry.value, 0);
+    if (total <= 0) return { total: 0, slices: [] };
+    const innerR = node.donut === false ? 0 : 40;
+    let angle = -Math.PI / 2;
+    const slices = raw.map((entry, sliceIdx) => {
+      const sweep = (entry.value / total) * Math.PI * 2;
+      const start = angle;
+      const end = angle + sweep;
+      angle = end;
+      const largeArc = sweep > Math.PI ? 1 : 0;
+      const safeSweep = Math.min(sweep, Math.PI * 1.999);
+      const safeEnd = start + safeSweep;
+      const x1 = PIE_CX + PIE_R * Math.cos(start);
+      const y1 = PIE_CY + PIE_R * Math.sin(start);
+      const x2 = PIE_CX + PIE_R * Math.cos(safeEnd);
+      const y2 = PIE_CY + PIE_R * Math.sin(safeEnd);
+      let path: string;
+      if (innerR > 0) {
+        const ix1 = PIE_CX + innerR * Math.cos(safeEnd);
+        const iy1 = PIE_CY + innerR * Math.sin(safeEnd);
+        const ix2 = PIE_CX + innerR * Math.cos(start);
+        const iy2 = PIE_CY + innerR * Math.sin(start);
+        path = `M${x1.toFixed(2)},${y1.toFixed(2)} A${PIE_R},${PIE_R} 0 ${largeArc} 1 ${x2.toFixed(2)},${y2.toFixed(2)} L${ix1.toFixed(2)},${iy1.toFixed(2)} A${innerR},${innerR} 0 ${largeArc} 0 ${ix2.toFixed(2)},${iy2.toFixed(2)} Z`;
+      } else {
+        path = `M${PIE_CX},${PIE_CY} L${x1.toFixed(2)},${y1.toFixed(2)} A${PIE_R},${PIE_R} 0 ${largeArc} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z`;
+      }
+      return {
+        ...entry,
+        pct: (entry.value / total) * 100,
+        color: PIE_COLORS[sliceIdx % PIE_COLORS.length],
+        path
+      };
+    });
+    return { total, slices };
+  });
 
   function buildLinePath(values: Array<number | null>): string {
     let d = "";
@@ -128,6 +189,18 @@
     const lastX = xForCategory(validIndices[validIndices.length - 1]).toFixed(1);
     const base = zeroY.toFixed(1);
     return `${line} L${lastX},${base} L${firstX},${base} Z`;
+  }
+
+  const uid = `a2c-${Math.random().toString(36).slice(2, 8)}`;
+
+  function toneColorVar(tone: A2uiTone): string {
+    switch (tone) {
+      case "positive": return "var(--online)";
+      case "warning": return "var(--warning)";
+      case "danger": return "var(--danger)";
+      case "neutral": return "var(--label-secondary)";
+      default: return "var(--accent)";
+    }
   }
 
   // Decide label stride so X-axis labels never collide on dense series
@@ -172,7 +245,54 @@
     </div>
   </div>
 
-  {#if node.kind === "horizontal_bar"}
+  {#if node.kind === "pie"}
+    <div class="a2ui-pie-layout">
+      <svg
+        class="a2ui-pie-svg"
+        viewBox="0 0 168 168"
+        role="img"
+        aria-label={node.title || "Pie chart"}
+        onmouseleave={() => { activeIndex = null; }}
+      >
+        {#each pieSlices.slices as slice (slice.idx)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <path
+            class="a2ui-pie-slice"
+            class:active={activeIndex === slice.idx}
+            class:dimmed={activeIndex !== null && activeIndex !== slice.idx}
+            d={slice.path}
+            fill={slice.color}
+            onmouseenter={() => { activeIndex = slice.idx; }}
+          />
+        {/each}
+        {#if node.donut !== false}
+          {@const activeSlice = activeIndex !== null ? pieSlices.slices.find((s) => s.idx === activeIndex) : null}
+          <text class="a2ui-pie-center-val tnum" x={PIE_CX} y={PIE_CY - 2} text-anchor="middle">
+            {activeSlice ? `${activeSlice.pct.toFixed(1)}%` : formatNumber(pieSlices.total)}
+          </text>
+          <text class="a2ui-pie-center-label" x={PIE_CX} y={PIE_CY + 14} text-anchor="middle">
+            {activeSlice ? activeSlice.label.slice(0, 12) : (node.unit || "Total")}
+          </text>
+        {/if}
+      </svg>
+      <div class="a2ui-pie-legend">
+        {#each pieSlices.slices as slice (slice.idx)}
+          <div
+            class="a2ui-pie-legend-row"
+            class:active={activeIndex === slice.idx}
+            role="group"
+            onmouseenter={() => { activeIndex = slice.idx; }}
+            onmouseleave={() => { activeIndex = null; }}
+          >
+            <span class="a2ui-pie-dot" style={`background:${slice.color}`} aria-hidden="true"></span>
+            <span class="a2ui-pie-name" title={slice.label}>{slice.label}</span>
+            <span class="a2ui-pie-val tnum">{formatNumber(slice.value)}{node.unit ? ` ${node.unit}` : ""}</span>
+            <span class="a2ui-pie-pct tnum">{slice.pct.toFixed(1)}%</span>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {:else if node.kind === "horizontal_bar"}
     <div class="a2ui-hbar-list">
       {#each node.labels as label, idx (label + idx)}
         <div
@@ -211,6 +331,15 @@
         aria-label={node.title || "Chart"}
         onmouseleave={() => { activeIndex = null; }}
       >
+        <defs>
+          {#each node.series as s, sIndex (s.name + sIndex)}
+            {@const tone = seriesTone(sIndex, s.tone)}
+            <linearGradient id={`${uid}-grad-${sIndex}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color={toneColorVar(tone)} stop-opacity={node.kind === "area" ? "0.28" : "0.18"} />
+              <stop offset="100%" stop-color={toneColorVar(tone)} stop-opacity="0.01" />
+            </linearGradient>
+          {/each}
+        </defs>
         <!-- Horizontal grid lines + Y-axis labels -->
         {#each bounds.ticks as tick (tick)}
           {@const y = yFor(tick)}
@@ -266,7 +395,7 @@
                     y={barY}
                     width={barW}
                     height={barH}
-                    rx="3"
+                    rx="5"
                   />
                   {#if showInlineBarValues}
                     <text
@@ -297,10 +426,10 @@
 
           {#each node.series as s, sIndex (s.name + sIndex)}
             {@const tone = seriesTone(sIndex, s.tone)}
-            {#if node.series.length === 1}
+            {#if node.kind === "area" || node.series.length === 1}
               {@const area = buildAreaPath(s.values)}
               {#if area}
-                <path class="a2ui-chart-area" data-tone={tone} d={area} />
+                <path class="a2ui-chart-area" fill={`url(#${uid}-grad-${sIndex})`} d={area} />
               {/if}
             {/if}
             <path class="a2ui-chart-line" data-tone={tone} d={buildLinePath(s.values)} />

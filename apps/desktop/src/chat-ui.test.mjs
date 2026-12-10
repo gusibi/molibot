@@ -7,7 +7,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 // the concatenation so a rule can move between the shared sheet and a family
 // file without rewriting every assertion; the guard test below also pins the
 // split itself (every family has a file, every file is imported).
-const THEME_FAMILIES = ["macos", "rose-pine", "catppuccin", "midnight", "win98", "terminal", "brutalism", "raft", "blueprint", "system6", "cyberpunk", "ios", "android", "office", "wps", "whatsapp", "wechat", "telegram", "discord", "qq", "candy", "cartoon", "facebook", "google", "feishu"];
+const THEME_FAMILIES = ["macos", "copilotkit", "rose-pine", "catppuccin", "midnight", "win98", "terminal", "brutalism", "raft", "blueprint", "system6", "cyberpunk", "ios", "android", "office", "wps", "whatsapp", "wechat", "telegram", "discord", "qq", "candy", "cartoon", "facebook", "google", "feishu"];
 const THEME_RECIPES = ["material", "messenger", "retro"];
 const baseStyles = read("./styles.css");
 const themeStyles = THEME_FAMILIES.map((family) => read(`./themes/${family}.css`)).join("\n");
@@ -517,7 +517,7 @@ test("appearance and theme family remain independent persisted controls", () => 
   assert.match(app, /function changeThemeFamily\(value: DesktopThemeFamily\)/);
   assert.match(app, /appearance-segmented/);
   assert.match(app, /theme-family-grid/);
-  for (const family of ["macos", "rose-pine", "catppuccin", "midnight", "win98", "terminal", "brutalism", "raft", "blueprint", "system6", "cyberpunk", "ios", "android", "office", "wps", "whatsapp", "wechat", "telegram", "discord", "qq", "candy", "cartoon", "facebook", "google", "feishu"]) {
+  for (const family of THEME_FAMILIES) {
     assert.match(app, new RegExp(`value: "${family}"`));
   }
   for (const appearance of ["light", "dark", "system"]) {
@@ -612,6 +612,19 @@ test("theme families live in their own files, are imported, and each ships paire
   assert.match(win98, /:root\[data-theme-family="win98"\] \.composer textarea \{[\s\S]*box-shadow: var\(--win98-bevel-sunken\)/);
   assert.match(win98, /:root\[data-theme-family="win98"\] \.composer-highlight \{[\s\S]*padding: 4px 6px/);
   assert.doesNotMatch(baseStyles, /win98-bevel/, "the Windows 98 bevel must stay inside its family file");
+
+  // CopilotKit keeps its cool-violet charcoal ramp above pure black, ships
+  // opaque surfaces with dark-mode top-edge sheen, and scopes chrome adaptation
+  // to documented region hooks.
+  const copilotkit = read("./themes/copilotkit.css");
+  const copilotkitDark = copilotkit.match(/:root\[data-theme-family="copilotkit"\]\[data-resolved-appearance="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  assert.doesNotMatch(copilotkitDark, /:(?:\s*)#000000\b|:(?:\s*)#0a0a0a\b|:(?:\s*)#08080a\b/i, "copilotkit dark must not use pure/near-black structural surfaces");
+  assert.match(copilotkitDark, /--glass-edge:\s*inset 0 1px 0 /);
+  assert.match(copilotkitDark, /--glass-surface-bg:\s*#141418/);
+  assert.doesNotMatch(copilotkit, /\[data-theme-region="header"\]::before/, "copilotkit must keep the shared translucent session-head glass backdrop");
+  assert.match(copilotkit, /:root\[data-theme-family="copilotkit"\] \[data-theme-region="composer"\] \.composer::before \{[^}]*inset 0 0 0 1px var\(--control-border-strong\)/);
+  assert.match(copilotkit, /:root\[data-theme-family="copilotkit"\] \[data-theme-region="composer"\] \.composer:focus-within::before/);
+  assert.match(copilotkit, /:root\[data-theme-family="copilotkit"\] \[data-theme-region="sidebar"\] \.nav-item\.active/);
 });
 
 test("families never paint a rest-state background behind session-list section heads", () => {
@@ -1918,8 +1931,8 @@ test("@ trigger lists Mini Apps and every invocation surface knows the miniapp k
   assert.match(styles, /\.composer-token\[data-kind="file"\]/);
   // Pitfall 4: an undefined var() fails silently, so both invocation hues must
   // exist as real tokens in the light AND dark declarations of every family.
-  assert.equal(styles.match(/--miniapp-accent:/g)?.length, 51);
-  assert.equal(styles.match(/--skill-accent:/g)?.length, 51);
+  assert.equal(styles.match(/--miniapp-accent:/g)?.length, 53);
+  assert.equal(styles.match(/--skill-accent:/g)?.length, 53);
   assert.doesNotMatch(styles, /--purple-700/);
   // Pitfall 12: the catalog now carries Mini Apps, so every catalog mutation
   // must invalidate the composer's cache or `@` keeps advertising a stale set.
@@ -5863,10 +5876,9 @@ test("user message actions wait for hover, 思考 states the turn's own duration
   // One centred sentence: session totals, then the ring, then how full the
   // current context window is — the answer to "how much room is left".
   assert.doesNotMatch(styles, /\.composer-meta \.composer-context-menu \{\s*margin-left: auto;/);
-  // The line sits lower without moving the composer: the wrap gives back the
-  // gap the ledger adds, so only the ledger travels down.
-  assert.match(styles, /\.composer-meta \{[^}]*margin-top: 8px;/s);
-  assert.match(styles, /\.composer-wrap:has\(> \.composer-meta\) \{\s*padding-bottom: 8px;/);
+  // Keep the ledger compact beneath the composer without excess bottom air.
+  assert.match(styles, /\.composer-meta \{[^}]*margin-top: 5px;/s);
+  assert.match(styles, /\.composer-wrap:has\(> \.composer-meta\) \{\s*padding-bottom: 4px;/);
   assert.match(styles, /\.composer-meta-context \{[^}]*font-variant-numeric: tabular-nums;/s);
   assert.match(chatInputArea, /<span class="composer-meta-window">\s*<ComposerContextMenu[^>]*\/>\s*\{#if contextLabel\}<span class="composer-meta-context" title=\{contextExact\}>\{contextLabel\}<\/span>/);
   assert.match(chatInputArea, /composerStatsContext\s*\.replace\("\{used\}"/);

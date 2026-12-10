@@ -4,7 +4,8 @@ import {
   sanitizeModelFallback,
   sanitizeModelRoutingConfig
 } from "../sanitize.js";
-import { isKnownProvider, type RuntimeSettings } from "../schema.js";
+import { selectDefaultCustomProvider } from "../providerIdentity.js";
+import type { RuntimeSettings } from "../schema.js";
 import { validateTimezonePatch } from "../validators.js";
 import type { SettingsAccessor } from "./locale.js";
 
@@ -41,16 +42,10 @@ export function updateAiRoutingConfig(runtime: SettingsAccessor, patch: Partial<
   const current = runtime.getSettings();
   const sanitized = sanitizeAiRoutingConfig(patch, current);
 
-  const selectable = (current.customProviders ?? []).filter((p) =>
-    !isKnownProvider(p.id) &&
-    p.models.some((m) => Array.isArray(m.tags) ? m.tags.includes("text") : true)
-  );
-  const enabledCustom = selectable.filter((p) => p.enabled !== false);
   if (sanitized.defaultCustomProviderId !== undefined) {
-    const target = String(sanitized.defaultCustomProviderId ?? "").trim();
-    if (target && !enabledCustom.some((p) => p.id === target)) {
-      sanitized.defaultCustomProviderId = enabledCustom[0]?.id ?? selectable[0]?.id ?? "";
-    }
+    sanitized.defaultCustomProviderId = selectDefaultCustomProvider(
+      current.customProviders, sanitized.defaultCustomProviderId
+    )?.id ?? "";
   }
 
   const tzError = validateTimezonePatch(current, sanitized);

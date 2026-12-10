@@ -190,6 +190,8 @@ export type TranscriptMessageActions = {
   onOpenMiniApp?: (appId: string) => void;
   /** Follows a `molibot://miniapp/<appId>/<path>` deep link from a turn shortcut card. */
   onOpenMiniAppLink?: (link: string) => void;
+  /** Handles interactive actions emitted by A2UI surfaces (follow-up, choice picker, buttons). */
+  onA2uiAction?: (action: import("@molibot/shared/a2ui/types").A2uiSurfaceAction) => void;
   onRunContribution?: (
     action: TranscriptContributionAction,
     message: TranscriptMessage,

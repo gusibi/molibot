@@ -6,7 +6,7 @@ import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { buildDesktopProvidersSummary } from "$lib/server/app/desktopProviders.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
-import { upsertCustomProvider } from "./handlers/customProviders.js";
+import { replaceCustomProviders, upsertCustomProvider } from "./handlers/customProviders.js";
 import { defaultRuntimeSettings } from "./defaults.js";
 import { sanitizeSettings } from "./sanitize.js";
 import { SettingsStore } from "./store.js";
@@ -28,6 +28,50 @@ const staleProviders = () => [
   provider("google-gemini-cli"),
   provider("user-proxy", { name: "User proxy", baseUrl: "https://proxy.example/v1" })
 ];
+
+test("disabling the last custom text provider clears the default through save and reload", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-provider-default-"));
+  const originals = { ...storagePaths };
+  storagePaths.settingsFile = path.join(root, "settings.json");
+  storagePaths.settingsDbFile = path.join(root, "settings.sqlite");
+  try {
+    const store = new SettingsStore();
+    const proxy = provider("cli-proxy-api");
+    const speech = provider("siliconflow-stt", {
+      models: [{ ...proxy.models[0], tags: ["stt"] }]
+    });
+    let settings = {
+      ...store.load(),
+      customProviders: [proxy, speech],
+      defaultCustomProviderId: proxy.id
+    };
+    store.save(settings);
+    const disabled = { ...proxy, enabled: false };
+    const expected = { ...settings, customProviders: [disabled, speech], defaultCustomProviderId: "" };
+    const runtime = {
+      getSettings: () => settings,
+      updateSettings: (patch: Partial<typeof settings>) => {
+        settings = sanitizeSettings(patch, settings);
+        store.save(settings);
+        return settings;
+      }
+    };
+
+    assert.equal(replaceCustomProviders(runtime, expected.customProviders).defaultCustomProviderId, "");
+    const loaded = new SettingsStore().load();
+    assert.deepEqual(JSON.parse(JSON.stringify(loaded)), JSON.parse(JSON.stringify(expected)));
+    const summary = buildDesktopProvidersSummary(loaded);
+    assert.equal(summary.defaultCustomProviderId, "");
+    assert.ok(summary.customProviders.every(row => !row.isDefault));
+
+    // Older installations can already have the invalid default on disk.
+    store.save({ ...loaded, defaultCustomProviderId: proxy.id });
+    assert.equal(new SettingsStore().load().defaultCustomProviderId, "");
+  } finally {
+    Object.assign(storagePaths, originals);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("provider saves remove unsupported built-ins and keep Azure in the built-in rail", () => {
   const settings = sanitizeSettings({

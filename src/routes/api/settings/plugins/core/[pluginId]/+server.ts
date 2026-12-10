@@ -39,10 +39,12 @@ export const GET: RequestHandler = ({ params }) => {
         backend: settings.plugins.memory.backend,
         idleExtractionMinutes: settings.plugins.memory.idleExtractionMinutes ?? DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES,
         reflectionTime: settings.plugins.memory.reflectionTime,
+        reflectionModelKey: settings.plugins.memory.reflectionModelKey,
         reflectionNotifications: settings.plugins.memory.reflectionNotifications,
         reflectionNotificationTarget
       },
       notificationTargets,
+      models: buildModelOptions(settings, "text").map((model) => ({ value: model.key, label: model.label })),
       embedding: runtime.embeddingResolver.status(),
       backends: runtime.pluginCatalog.memoryBackends.map((item) => ({ value: item.key, label: item.name }))
     });
@@ -103,6 +105,7 @@ export const PUT: RequestHandler = async ({ params, request }) => {
           backend,
           idleExtractionMinutes,
           reflectionTime,
+          reflectionModelKey: body.reflectionModelKey,
           reflectionNotifications: body.reflectionNotifications === undefined
             ? settings.plugins.memory.reflectionNotifications
             : Boolean(body.reflectionNotifications)

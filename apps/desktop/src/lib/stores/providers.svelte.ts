@@ -102,7 +102,7 @@ async function runLoadProviders(endpoint: string): Promise<void> {
   try {
     providersStore.providers = await loadDesktopProviders(endpoint);
     providersStore.loadError = "";
-    if (!providersStore.providerEdit && !providersStore.globalsDirty) {
+    if (!providersStore.globalsDirty) {
       providersStore.globals = {
         providerMode: providersStore.providers.providerMode,
         piProvider: providersStore.providers.piProvider,

@@ -11,6 +11,7 @@
  * App.svelte. chat-ui.test.mjs guards that those stay in sync.
  */
 @import "./macos.css";
+@import "./copilotkit.css";
 @import "./rose-pine.css";
 @import "./catppuccin.css";
 @import "./midnight.css";

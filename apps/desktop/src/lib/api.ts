@@ -832,11 +832,13 @@ export interface DesktopMemoryPluginDetail extends DesktopCorePluginNotification
     backend: string;
     idleExtractionMinutes: number;
     reflectionTime: string;
+    reflectionModelKey: string;
     reflectionNotifications: boolean;
     reflectionNotificationTarget: string;
   };
   embedding: { providerId: string; providerName: string; model: string } | null;
   backends: Array<{ value: string; label: string }>;
+  models: Array<{ value: string; label: string }>;
 }
 
 export interface DesktopDailyMaterialsPluginDetail extends DesktopCorePluginNotificationOptions {
@@ -873,7 +875,14 @@ export async function loadDesktopCorePluginDetail(
   const path = `/api/settings/plugins/core/${encodeURIComponent(pluginId)}`;
   if (pluginId === "memory") {
     const payload = await requestJson<Omit<DesktopMemoryPluginDetail, "id"> & { ok: boolean }>(endpoint, path);
-    return { id: "memory", values: payload.values, notificationTargets: payload.notificationTargets ?? [], backends: payload.backends, embedding: payload.embedding };
+    return {
+      id: "memory",
+      values: { ...payload.values, reflectionModelKey: payload.values.reflectionModelKey ?? "" },
+      notificationTargets: payload.notificationTargets ?? [],
+      backends: payload.backends,
+      embedding: payload.embedding,
+      models: payload.models ?? []
+    };
   }
   const payload = await requestJson<Omit<DesktopDailyMaterialsPluginDetail, "id"> & { ok: boolean }>(endpoint, path);
   return { id: "daily-materials", values: payload.values, notificationTargets: payload.notificationTargets ?? [], projects: payload.projects, models: payload.models };
@@ -3363,6 +3372,7 @@ export function filterDesktopFiles(
 export type DesktopAppearance = "system" | "light" | "dark";
 export type DesktopThemeFamily =
   | "macos"
+  | "copilotkit"
   | "rose-pine"
   | "catppuccin"
   | "midnight"
@@ -3391,6 +3401,7 @@ export type DesktopThemeFamily =
 const DESKTOP_APPEARANCES: readonly DesktopAppearance[] = ["system", "light", "dark"];
 const DESKTOP_THEME_FAMILIES: readonly DesktopThemeFamily[] = [
   "macos",
+  "copilotkit",
   "rose-pine",
   "catppuccin",
   "midnight",

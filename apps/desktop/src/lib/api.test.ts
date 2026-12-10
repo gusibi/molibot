@@ -1092,6 +1092,7 @@ test("normalizeAppearance accepts brightness choices and falls back to system", 
 
 test("normalizeThemeFamily accepts supported families and falls back to macOS", () => {
   assert.equal(normalizeThemeFamily("macos"), "macos");
+  assert.equal(normalizeThemeFamily("copilotkit"), "copilotkit");
   assert.equal(normalizeThemeFamily("rose-pine"), "rose-pine");
   assert.equal(normalizeThemeFamily("catppuccin"), "catppuccin");
   assert.equal(normalizeThemeFamily("midnight"), "midnight");

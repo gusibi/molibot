@@ -69,6 +69,7 @@ export function loadConversationProjection(input: {
   conversationId: string;
 }): ConversationProjection {
   const { runtime, store, pool, chatId } = projectionContext(input);
+  const metadata = runtime.sessions.listMessageMetadata(input.conversationId);
   const result = projectConversationMessages({
     conversationId: input.conversationId,
     // Display read: bound the synchronous parse of a long session's entries
@@ -78,9 +79,9 @@ export function loadConversationProjection(input: {
     entries: store.listSessionMessageEntries(chatId, input.conversationId, {
       tailBytesCap: PROJECTION_TAIL_BYTES_CAP
     }),
-    metadata: runtime.sessions.listMessageMetadata(input.conversationId),
+    metadata,
     activeRunId: activeConversationRun(chatId, input.conversationId),
-    runSummaries: store.listRunSummaries(chatId, 100).filter(summary => summary.sessionId === input.conversationId)
+    runSummaries: store.listRunSummaries(chatId, 100, input.conversationId)
   });
   runtime.sessions.markMessagesContextBacked(input.conversationId, result.migratedMetadataIds);
   runtime.sessions.recordMessageSourceEntries(input.conversationId, result.resolvedSourceEntries);
@@ -97,8 +98,13 @@ export function loadConversationProjection(input: {
   } catch {
     // Memory observability must never prevent conversation history from loading.
   }
-  const metadataById = new Map(runtime.sessions.listMessageMetadata(input.conversationId).map(message => [message.id, message]));
-  const liveById = new Map(currentLiveConversationMessages(input.conversationId).map(message => [message.id, message]));
+  const hasRunningMessage = result.messages.some((message) => message.stopReason === "running");
+  const metadataById = hasRunningMessage
+    ? new Map(metadata.map(message => [message.id, message]))
+    : new Map<string, (typeof metadata)[number]>();
+  const liveById = hasRunningMessage
+    ? new Map(currentLiveConversationMessages(input.conversationId).map(message => [message.id, message]))
+    : new Map<string, ReturnType<typeof currentLiveConversationMessages>[number]>();
   for (const message of result.messages) {
     if (message.stopReason === "running") {
       const live = liveById.get(message.id);

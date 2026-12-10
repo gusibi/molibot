@@ -11,6 +11,7 @@ import {
 } from "$lib/server/providers/customProtocol";
 import { ModelRegistryService } from "$lib/server/providers/modelRegistry";
 import { sanitizeOptionalThinkingFormat } from "$lib/server/settings/thinking";
+import { selectDefaultCustomProvider } from "$lib/server/settings/providerIdentity.js";
 
 function normalizeModel(model: DesktopProviderModel): ProviderModelConfig | null {
   const id = String(model.id ?? "").trim();
@@ -82,10 +83,7 @@ export function buildProviderUpdatePatch(
   if (index < 0) throw new Error("Provider not found");
   const updated = buildUpdatedDesktopProvider(providers[index], request);
   const customProviders = providers.map((provider, providerIndex) => providerIndex === index ? updated : provider);
-  const enabledCustom = customProviders.filter((provider) => provider.enabled !== false);
-  const defaultCustomProviderId = enabledCustom.some((provider) => provider.id === settings.defaultCustomProviderId)
-    ? settings.defaultCustomProviderId
-    : enabledCustom[0]?.id ?? "";
+  const defaultCustomProviderId = selectDefaultCustomProvider(customProviders, settings.defaultCustomProviderId)?.id ?? "";
   return { customProviders, defaultCustomProviderId };
 }
 
@@ -96,9 +94,7 @@ export function buildProviderDeletePatch(
   const providers = Array.isArray(settings.customProviders) ? settings.customProviders : [];
   if (!providers.some((provider) => provider.id === providerId)) throw new Error("Provider not found");
   const customProviders = providers.filter((provider) => provider.id !== providerId);
-  const defaultCustomProviderId = customProviders.some((provider) => provider.enabled !== false && provider.id === settings.defaultCustomProviderId)
-    ? settings.defaultCustomProviderId
-    : customProviders.find((provider) => provider.enabled !== false)?.id ?? "";
+  const defaultCustomProviderId = selectDefaultCustomProvider(customProviders, settings.defaultCustomProviderId)?.id ?? "";
   return { customProviders, defaultCustomProviderId };
 }
 
@@ -108,9 +104,7 @@ export function buildProviderGlobalsPatch(
 ): Pick<RuntimeSettings, "providerMode" | "piModelProvider" | "piModelName" | "defaultCustomProviderId"> {
   const providers = Array.isArray(settings.customProviders) ? settings.customProviders : [];
   const requestedDefault = String(request.defaultCustomProviderId ?? "").trim();
-  const defaultCustomProviderId = providers.some((provider) => provider.id === requestedDefault && provider.enabled !== false)
-    ? requestedDefault
-    : providers.find((provider) => provider.enabled !== false)?.id ?? "";
+  const defaultCustomProviderId = selectDefaultCustomProvider(providers, requestedDefault)?.id ?? "";
   const requestedPiProvider = String(request.piProvider ?? "").trim();
   return {
     providerMode: request.providerMode === "custom" ? "custom" : "pi",

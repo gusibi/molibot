@@ -1563,19 +1563,39 @@ export class MomRuntimeStore {
     }
   }
 
-  private readRunSummaries(chatId: string): Array<Record<string, unknown>> {
+  private readonly runSummaryLogCache = new Map<string, { fingerprint: string; rows: Array<Record<string, unknown>> }>();
+
+  private readRunSummaryLogFile(file: string): Array<Record<string, unknown>> {
+    let fp: string;
+    try {
+      const st = statSync(file);
+      fp = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    } catch {
+      this.runSummaryLogCache.delete(file);
+      return [];
+    }
+    const cached = this.runSummaryLogCache.get(file);
+    if (cached && cached.fingerprint === fp) return cached.rows;
+    const rows: Array<Record<string, unknown>> = [];
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line) as Record<string, unknown>;
+        if (row && typeof row === "object") rows.push(row);
+      } catch { /* Ignore malformed historical lines. */ }
+    }
+    this.runSummaryLogCache.set(file, { fingerprint: fp, rows });
+    return rows;
+  }
+
+  private readRunSummaries(chatId: string, sessionId?: string): Array<Record<string, unknown>> {
     const source = this.source(chatId);
-    const rows = this.shared ? readAgentRunSummaries(this.getWorkspaceDir(), source) : [];
+    const rows = this.shared ? readAgentRunSummaries(this.getWorkspaceDir(), source, sessionId) : [];
     const file = this.getRunSummaryLogPath(chatId);
-    if (existsSync(file)) {
-      for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-        try {
-          const row = JSON.parse(line) as Record<string, unknown>;
-          if (!row || typeof row !== "object") continue;
-          if (this.shared && (!row.source || !Object.entries(source).every(([key, value]) => (row.source as Record<string, unknown>)[key] === value))) continue;
-          rows.push(row);
-        } catch { /* Ignore malformed historical lines. */ }
-      }
+    for (const row of this.readRunSummaryLogFile(file)) {
+      if (sessionId && row.sessionId !== sessionId) continue;
+      if (this.shared && (!row.source || !Object.entries(source).every(([key, value]) => (row.source as Record<string, unknown>)[key] === value))) continue;
+      rows.push(row);
     }
     return rows.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")));
   }
@@ -1584,8 +1604,8 @@ export class MomRuntimeStore {
     return this.readRunSummaries(chatId)[0] ?? null;
   }
 
-  listRunSummaries(chatId: string, limit = 20): Array<Record<string, unknown>> {
-    return this.readRunSummaries(chatId).slice(0, Math.max(1, Math.min(100, Math.floor(limit) || 20)));
+  listRunSummaries(chatId: string, limit = 20, sessionId?: string): Array<Record<string, unknown>> {
+    return this.readRunSummaries(chatId, sessionId).slice(0, Math.max(1, Math.min(100, Math.floor(limit) || 20)));
   }
 
   inspectIdleCompactionCandidate(chatId: string, sessionId: string): IdleCompactionCandidateInfo {

@@ -94,7 +94,11 @@
     idleExtractionMinutes: "静默提取延迟",
     idleExtractionHint: "会话暂停多少分钟后后台提取记忆（默认 1.5 分钟，且早于渠道自动压缩）",
     idleExtractionUnit: "分钟",
+    reflectionSettings: "记忆反思",
     reflectionTime: "每日反思时间",
+    reflectionModel: "反思模型",
+    reflectionModelHint: "用于每日反思和静默记忆提取。",
+    followReflectionModel: "跟随压缩专用模型或文本模型",
     reflectionNotifications: "反思完成后通知",
     dailyTime: "每日执行时间",
     project: "写入项目",
@@ -150,7 +154,11 @@
     idleExtractionMinutes: "Idle extraction delay",
     idleExtractionHint: "Minutes of inactivity before background memory extraction runs (default 1.5 min, ahead of channel auto-compaction)",
     idleExtractionUnit: "min",
+    reflectionSettings: "Memory reflection",
     reflectionTime: "Daily reflection time",
+    reflectionModel: "Reflection model",
+    reflectionModelHint: "Used for daily reflection and idle memory extraction.",
+    followReflectionModel: "Follow compaction or text model",
     reflectionNotifications: "Notify after reflection",
     dailyTime: "Daily run time",
     project: "Destination project",
@@ -546,7 +554,17 @@
               </div>
             </div>
           </SettingRow>
+        </SettingGroup>
+        <SettingGroup title={copy.reflectionSettings}>
           <SettingRow title={copy.reflectionTime}><NativeTimeInput bind:value={coreDraft.reflectionTime} ariaLabel={copy.reflectionTime} /></SettingRow>
+          <SettingRow title={copy.reflectionModel} description={copy.reflectionModelHint}>
+            <SelectControl
+              value={coreDraft.reflectionModelKey}
+              ariaLabel={copy.reflectionModel}
+              options={[{ value: "", label: copy.followReflectionModel }, ...coreDetail.models]}
+              onChange={(reflectionModelKey) => coreDraft = { ...coreDraft!, reflectionModelKey }}
+            />
+          </SettingRow>
           <SettingRow title={copy.reflectionNotifications}><IosSwitch checked={coreDraft.reflectionNotifications} ariaLabel={copy.reflectionNotifications} onCheckedChange={(reflectionNotifications) => coreDraft = { ...coreDraft!, reflectionNotifications }} /></SettingRow>
           {@render notificationTargetRow(coreDetail.notificationTargets, coreDraft.reflectionNotificationTarget)}
         </SettingGroup>

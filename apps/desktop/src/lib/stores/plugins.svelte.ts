@@ -3,7 +3,7 @@ import { loadDesktopPlugins, saveDesktopPlugins } from "../api";
 import type { DesktopPluginsSummary } from "@molibot/desktop-contract";
 import { session, setError } from "./session.svelte";
 
-export type PluginsEditor = { memoryEnabled: boolean; memoryBackend: string; memoryIdleExtractionMinutes: number; memoryReflectionTime: string; memoryReflectionNotifications: boolean; memoryReflectionNotificationTarget: string; memoryDailyMaterials: { enabled: boolean; time: string; projectId: string; dir: string; promptPath: string; notifications: boolean; scanTokenBudget: number; scanModelKey: string }; values: Record<string, Record<string, string | boolean>>; secretValues: Record<string, Record<string, string>>; clearSecrets: Record<string, string[]> };
+export type PluginsEditor = { memoryEnabled: boolean; memoryBackend: string; memoryIdleExtractionMinutes: number; memoryReflectionTime: string; memoryReflectionModelKey: string; memoryReflectionNotifications: boolean; memoryReflectionNotificationTarget: string; memoryDailyMaterials: { enabled: boolean; time: string; projectId: string; dir: string; promptPath: string; notifications: boolean; scanTokenBudget: number; scanModelKey: string }; values: Record<string, Record<string, string | boolean>>; secretValues: Record<string, Record<string, string>>; clearSecrets: Record<string, string[]> };
 
 export const pluginsStore = $state({
   plugins: null as DesktopPluginsSummary | null,
@@ -22,6 +22,7 @@ function editorFromSummary(plugins: DesktopPluginsSummary): PluginsEditor {
     memoryBackend: plugins.memory.backend,
     memoryIdleExtractionMinutes: plugins.memory.idleExtractionMinutes ?? 1.5,
     memoryReflectionTime: plugins.memory.reflectionTime,
+    memoryReflectionModelKey: plugins.memory.reflectionModelKey,
     memoryReflectionNotifications: plugins.memory.reflectionNotifications,
     memoryReflectionNotificationTarget: plugins.memory.reflectionNotificationTarget,
     memoryDailyMaterials: { ...plugins.memory.dailyMaterials },

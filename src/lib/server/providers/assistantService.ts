@@ -197,6 +197,7 @@ async function callPiMono(
   input: string,
   settings: RuntimeSettings,
   memoryContext: string,
+  sessionId?: string,
   piStreamFn: typeof streamWithPiRuntime = streamWithPiRuntime
 ): Promise<ProviderReply> {
   const selection = resolveModelSelection(settings, "text");
@@ -209,6 +210,7 @@ async function callPiMono(
   }
 
   const agent = new Agent({
+    sessionId,
     initialState: {
       systemPrompt: settings.systemPrompt,
       model
@@ -390,7 +392,7 @@ export class AssistantService {
       if (settings.providerMode === "custom") {
         reply = await callCustomProvider(history, settings, memoryContext, options.sessionId);
       } else {
-        reply = await callPiMono(history, input, settings, memoryContext, this.piStreamFn);
+        reply = await callPiMono(history, input, settings, memoryContext, options.sessionId, this.piStreamFn);
       }
     } catch (error) {
       const failure = (error as { providerFailure?: ProviderAttemptFailure }).providerFailure;

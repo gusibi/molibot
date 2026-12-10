@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { TurnOrchestrator, type TurnCleanupStore, type RunningTurnRecord } from "$lib/server/agent/core/turnOrchestrator.js";
 import type { ChannelInboundMessage } from "$lib/server/agent/core/types.js";
@@ -273,6 +276,57 @@ test("cleanupStaleRunningTurns fails only expired running records", () => {
 
   assert.equal(count, 1);
   assert.equal(failed[0]?.id, "old-running");
+});
+
+test("cleanupOrphanedWaitingApprovals settles zombie rows without active approvals while keeping live and grace-window rows", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "molibot-orphan-waiting-"));
+  const dbPath = path.join(dir, "settings.db");
+  const orchestrator = new TurnOrchestrator(undefined, dbPath);
+  try {
+    // Initialize schema through orchestrator.
+    assert.equal(orchestrator.listActiveRunRows().length, 0);
+    const db = new DatabaseSync(dbPath);
+    const insert = db.prepare(`
+      INSERT INTO runs (id, session_id, actor_id, channel_id, status, started_at, last_heartbeat)
+      VALUES (?, ?, 'actor', 'web', 'waiting_for_approval', ?, ?)
+    `);
+    insert.run("zombie-old", "s-zombie", "2026-09-13T14:00:00.000Z", "2026-09-13T14:00:00.000Z");
+    insert.run("live-approved", "s-live", "2026-09-13T14:00:00.000Z", "2026-09-13T14:00:00.000Z");
+    insert.run("within-grace", "s-fresh", "2026-12-10T07:00:00.000Z", "2026-12-10T07:00:00.000Z");
+    insert.run("preserved-native", "s-native", "2026-09-13T14:00:00.000Z", "2026-09-13T14:00:00.000Z");
+    db.close();
+
+    const now = new Date("2026-12-10T07:00:10.000Z");
+    const cleaned = orchestrator.cleanupOrphanedWaitingApprovals({
+      activeApprovalSessionIds: new Set(["s-live"]),
+      now,
+      graceMs: 30_000,
+      preserveRunIds: new Set(["preserved-native"])
+    });
+
+    assert.equal(cleaned, 1);
+    assert.equal(orchestrator.getRunStatus("zombie-old"), "failed");
+    assert.equal(orchestrator.getRunStatus("live-approved"), "waiting_for_approval");
+    assert.equal(orchestrator.getRunStatus("within-grace"), "waiting_for_approval");
+    assert.equal(orchestrator.getRunStatus("preserved-native"), "waiting_for_approval");
+    assert.deepEqual(
+      orchestrator.listActiveRunRows().map((r) => r.id).sort(),
+      ["live-approved", "preserved-native", "within-grace"]
+    );
+
+    // Startup cleanup (graceMs: 0) also settles grace-window orphans without live approvals.
+    const cleanedAtStartup = orchestrator.cleanupOrphanedWaitingApprovals({
+      activeApprovalSessionIds: new Set(["s-live"]),
+      now,
+      graceMs: 0,
+      preserveRunIds: new Set(["preserved-native"])
+    });
+    assert.equal(cleanedAtStartup, 1);
+    assert.equal(orchestrator.getRunStatus("within-grace"), "failed");
+  } finally {
+    orchestrator.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("prepareTurnMemory invokes sync and snapshot gateway functions", async () => {

@@ -121,6 +121,7 @@ export function buildDesktopPluginsSummary(catalog: SharedPluginCatalog, setting
       })(),
       idleExtractionMinutes: settings?.plugins.memory.idleExtractionMinutes ?? DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES,
       reflectionTime: settings?.plugins.memory.reflectionTime ?? "03:00",
+      reflectionModelKey: settings?.plugins.memory.reflectionModelKey ?? "",
       reflectionNotifications: settings?.plugins.memory.reflectionNotifications ?? true,
       reflectionNotificationTarget: reflectionNotificationTarget ? memoryReflectionNotificationTargetValue(reflectionNotificationTarget) : "",
       reflectionNotificationTargets: reflectionNotificationTargets.map(({ value, label }) => ({ value, label })),
@@ -185,6 +186,7 @@ export function buildDesktopPluginsSettings(settings: RuntimeSettings, catalog: 
       settings.plugins.memory.idleExtractionMinutes ?? DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES
     ),
     reflectionTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(input.memoryReflectionTime) ? input.memoryReflectionTime : "03:00",
+    reflectionModelKey: input.memoryReflectionModelKey ?? settings.plugins.memory.reflectionModelKey ?? "",
     reflectionNotifications: Boolean(input.memoryReflectionNotifications),
     reflectionNotificationTarget: reflectionNotificationTarget ?? null,
     dailyMaterials: {

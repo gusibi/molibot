@@ -556,6 +556,7 @@ export const defaultRuntimeSettings: RuntimeSettings = {
       activeEmbeddingModelId: "",
       idleExtractionMinutes: DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES,
       reflectionTime: String(process.env.MEMORY_REFLECTION_TIME ?? "03:00").trim() || "03:00",
+      reflectionModelKey: "",
       reflectionNotifications: String(process.env.MEMORY_REFLECTION_NOTIFICATIONS ?? "true").toLowerCase() !== "false",
       reflectionNotificationTarget: null,
       autoConfirm: {

@@ -1,5 +1,5 @@
 import { migrateLegacyEmbeddingModels, sanitizeAgents } from "./sanitize.js";
-import { normalizeProviderConfigRows } from "./providerIdentity.js";
+import { normalizeProviderConfigRows, selectDefaultCustomProvider } from "./providerIdentity.js";
 import { DatabaseSync } from "node:sqlite";
 import {
   type AgentSettings,
@@ -122,6 +122,7 @@ interface RawSettings {
       core?: string;
       idleExtractionMinutes?: number | string;
       reflectionTime?: string;
+      reflectionModelKey?: string;
       reflectionNotifications?: boolean;
       reflectionNotificationTarget?: unknown;
       dailyMaterials?: Record<string, unknown>;
@@ -1029,15 +1030,9 @@ function sanitize(raw: RawSettings): RuntimeSettings {
   const providers = sanitizeCustomProviders(raw.customProviders);
   const customProviders = providers.length > 0 ? providers : migrateLegacyCustomProvider(raw);
 
-  let defaultCustomProviderId = String(raw.defaultCustomProviderId ?? "").trim();
-  const selectableCustomProviders = customProviders.filter((p) =>
-    !isKnownProvider(p.id) &&
-    p.models.some((model) => Array.isArray(model.tags) ? model.tags.includes("text") : true)
-  );
-  const enabledCustomProviders = selectableCustomProviders.filter((p) => p.enabled !== false);
-  if (!enabledCustomProviders.some((p) => p.id === defaultCustomProviderId)) {
-    defaultCustomProviderId = enabledCustomProviders[0]?.id ?? selectableCustomProviders[0]?.id ?? "";
-  }
+  const defaultCustomProviderId = selectDefaultCustomProvider(
+    customProviders, String(raw.defaultCustomProviderId ?? "").trim()
+  )?.id ?? "";
 
   const telegramBotsFromList = sanitizeTelegramBots(raw.telegramBots);
   const fallbackToken = String(raw.telegramBotToken ?? defaultRuntimeSettings.telegramBotToken).trim();

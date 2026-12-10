@@ -18,16 +18,21 @@ test("the production daily event uses the idle extractor, Writer and checkpoint"
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(config.dataDir, root);
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Network is forbidden in the memory runtime test"); });
-  let modelCalls = 0;
-  t.mock.method(AssistantService.prototype, "reply", async (_messages: unknown, prompt: string) => {
+  const modelKeys: Array<string | undefined> = [];
+  t.mock.method(AssistantService.prototype, "reply", async (_messages: unknown, prompt: string, _context: string, options?: { modelKey?: string }) => {
     if (prompt.startsWith("Extract durable personal memory")) {
-      modelCalls++;
+      modelKeys.push(options?.modelKey);
       return JSON.stringify({ memories: [{ domain: "owner", type: "user_preference", subject: "answer_length", value: "用户偏好简短直接的回答" }] });
     }
     return "偏好简短直接回答。";
   });
   const runtime = getRuntime();
-  runtime.updateSettings({ plugins: { ...runtime.settings.plugins, memory: { ...runtime.settings.plugins.memory, reflectionNotifications: false } } });
+  const compactionModelKey = "pi|opencode-go|deepseek-v4.1-flash";
+  const reflectionModelKey = "custom|fixture|reflection-model";
+  runtime.updateSettings({
+    modelRouting: { ...runtime.settings.modelRouting, compactionModelKey },
+    plugins: { ...runtime.settings.plugins, memory: { ...runtime.settings.plugins.memory, reflectionNotifications: false } }
+  });
   const agentId = runtime.settings.agents.find((agent) => agent.enabled)?.id;
   const conversation = runtime.sessions.createWebConversation("web:default:web-anonymous", undefined, agentId);
   runtime.sessions.appendMessage(conversation.id, "user", "我偏好简短直接的回答");
@@ -49,8 +54,11 @@ test("the production daily event uses the idle extractor, Writer and checkpoint"
   assert.equal(dailyResult?.committedMemories, 1);
   assert.equal(dailyResult?.idleCommittedMemories, 1);
   assert.equal(dailyResult?.fallbackCommittedMemories, 0);
-  assert.equal(modelCalls, 1, "daily event must not re-extract the idle range");
+  assert.deepEqual(modelKeys, [compactionModelKey], "unset reflection model retains the previous route");
 
+  runtime.updateSettings({
+    plugins: { ...runtime.settings.plugins, memory: { ...runtime.settings.plugins.memory, reflectionModelKey } }
+  });
   runtime.sessions.appendMessage(conversation.id, "user", "以后也保持简短");
   runtime.sessions.appendMessage(conversation.id, "assistant", "明白");
   const secondDailyResult = await runtime.runInternalEvent(event, "memory-reflection.json");
@@ -60,7 +68,7 @@ test("the production daily event uses the idle extractor, Writer and checkpoint"
   assert.equal(secondDailyResult?.idleScannedMessages, 2);
   assert.equal(secondDailyResult?.fallbackScannedMessages, 2);
   assert.equal(secondDailyResult?.scannedMessages, 4);
-  assert.equal(modelCalls, 2, "daily event extracts only the new exchange");
+  assert.deepEqual(modelKeys, [compactionModelKey, reflectionModelKey], "daily fallback uses the plugin model for the new exchange");
   assert.equal((await runtime.memoryExtraction.runSweep({ conversationId: conversation.id, force: true })).attempted, 0);
 
   // Verify idle sweep also records an "idle" trigger trace fact.
@@ -74,6 +82,7 @@ test("the production daily event uses the idle extractor, Writer and checkpoint"
     t.mock.timers.tick(5 * 60_000);
     const idleSweep = await runtime.memoryExtraction.runSweep({ mode: "idle" });
     assert.equal(idleSweep.attempted, 1);
+    assert.equal(modelKeys.at(-1), reflectionModelKey);
   } finally {
     t.mock.timers.reset();
   }

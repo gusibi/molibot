@@ -147,3 +147,203 @@ test("chart component sanitizes numeric strings and degrades to GFM table in Mar
   assert.match(md, /#### 2015-2024 \(T USD\)/);
   assert.match(md, /\| 2024 \| 29\.3 \|/);
 });
+
+test("tier 1-3 components sanitize safely, drop unsafe URLs, and render clean Markdown fallbacks", () => {
+  const surface = sanitizeA2uiSurface({
+    surfaceId: "full-catalog",
+    title: "Catalog Demo",
+    root: "root",
+    components: {
+      root: {
+        type: "stack",
+        children: [
+          "m1",
+          "prog",
+          "pie",
+          "area",
+          "cmp",
+          "acc",
+          "tags",
+          "links",
+          "agenda",
+          "imgs",
+          "entity",
+          "follow",
+          "picker",
+          "btns"
+        ]
+      },
+      m1: { type: "metric", label: "MRR", value: "$42k", delta: "+12%", sparkline: [30, 34, 38, 42] },
+      prog: { type: "progress", variant: "gauge", label: "Quota", value: 78, max: 100, tone: "positive" },
+      pie: { type: "chart", kind: "pie", title: "Mix", labels: ["Web", "Desktop"], series: [{ name: "Share", values: [35, 65] }] },
+      area: { type: "chart", kind: "area", title: "Trend", labels: ["Mon", "Tue"], series: [{ name: "Visits", values: [10, 22] }] },
+      cmp: {
+        type: "comparison",
+        items: [
+          { id: "a", title: "Plan A", badge: "Best", highlight: true },
+          { id: "b", title: "Plan B" }
+        ],
+        rows: [{ label: "Offline", values: { a: true, b: false } }]
+      },
+      acc: {
+        type: "accordion",
+        items: [
+          { id: "q1", title: "Nested", child: "acc_body", defaultOpen: true },
+          { id: "q2", title: "Inline", body: "Plain explanation" }
+        ]
+      },
+      acc_body: { type: "text", content: "Nested content" },
+      tags: { type: "tag_list", items: [{ label: "TypeScript", tone: "accent" }, "Svelte 5"] },
+      links: {
+        type: "link_card",
+        items: [
+          { title: "CopilotKit", url: "https://a2ui.open.bot/components", description: "Catalog" },
+          { title: "Bad", url: "javascript:alert(1)" }
+        ]
+      },
+      agenda: {
+        type: "agenda",
+        items: [{ time: "09:30", title: "Design Review", location: "Room 3A", attendees: ["Ada", "Lin"], status: "active" }]
+      },
+      imgs: {
+        type: "image_grid",
+        columns: 2,
+        items: [
+          { src: "https://example.com/a.png", alt: "Preview A", caption: "First" },
+          { src: "javascript:alert(2)", alt: "Blocked" }
+        ]
+      },
+      entity: {
+        type: "entity_card",
+        title: "Molibot",
+        subtitle: "Personal Assistant",
+        badge: "Active",
+        tags: ["Local"],
+        fields: [{ label: "Version", value: "2.9.85", mono: true }]
+      },
+      follow: {
+        type: "follow_up",
+        label: "Next steps",
+        items: [{ label: "Compare pricing", prompt: "Compare pricing for Plan A and Plan B" }]
+      },
+      picker: {
+        type: "choice_picker",
+        label: "Pick focus",
+        multiple: true,
+        options: [
+          { id: "ui", label: "UI" },
+          { id: "perf", label: "Performance" }
+        ],
+        defaultSelected: ["ui"]
+      },
+      btns: {
+        type: "button_group",
+        buttons: [
+          { id: "go", label: "Approve", variant: "primary", prompt: "Proceed with Plan A" },
+          { id: "bad", label: "Unsafe", url: "javascript:void(0)" }
+        ]
+      }
+    }
+  });
+
+  assert.ok(surface);
+  assert.equal(surface.components.m1?.type, "metric");
+  if (surface.components.m1?.type === "metric") {
+    assert.deepEqual(surface.components.m1.sparkline, [30, 34, 38, 42]);
+  }
+  assert.equal(surface.components.links?.type, "link_card");
+  if (surface.components.links?.type === "link_card") {
+    assert.equal(surface.components.links.items.length, 1);
+    assert.equal(surface.components.links.items[0]?.domain, "a2ui.open.bot");
+  }
+  assert.equal(surface.components.imgs?.type, "image_grid");
+  if (surface.components.imgs?.type === "image_grid") {
+    assert.equal(surface.components.imgs.items.length, 1);
+  }
+  assert.equal(surface.components.btns?.type, "button_group");
+  if (surface.components.btns?.type === "button_group") {
+    assert.equal(surface.components.btns.buttons.length, 1);
+  }
+
+  const md = renderA2uiSurfaceToMarkdown(surface);
+  assert.match(md, /Quota\*\*: 78%/);
+  assert.match(md, /\| Offline \| ✓ \| ✗ \|/);
+  assert.match(md, /Nested content/);
+  assert.match(md, /\[CopilotKit\]\(https:\/\/a2ui\.open\.bot\/components\)/);
+  assert.match(md, /\*\*09:30\*\* Design Review @ Room 3A/);
+  assert.match(md, /\[Approve\]/);
+});
+
+test("server macros expand into standard A2UI components keeping the macro id at root", () => {
+  const surface = sanitizeA2uiSurface({
+    surfaceId: "macro-demo",
+    title: "Trip & Weather",
+    root: "root",
+    components: {
+      root: { type: "stack", children: ["flt", "prod", "wx", "kpi"] },
+      flt: {
+        type: "flight_card",
+        airline: "Pacific Air",
+        flightNumber: "PA 214",
+        fromCode: "SFO",
+        toCode: "JFK",
+        departTime: "07:15",
+        arriveTime: "15:52",
+        duration: "5h 37m",
+        stops: 0,
+        price: "$289",
+        badge: "Cheapest",
+        actionLabel: "Select flight"
+      },
+      prod: {
+        type: "product_card",
+        name: "Studio Headphones",
+        price: "$249",
+        compareAt: "$329",
+        rating: 4.6,
+        reviews: 2184,
+        badge: "Best seller",
+        specs: ["ANC", "40h battery"],
+        actionLabel: "Choose"
+      },
+      wx: {
+        type: "weather_report",
+        location: "Lisbon",
+        temperature: "22°C",
+        condition: "Sunny",
+        high: "24°C",
+        low: "16°C",
+        hourly: { labels: ["09:00", "12:00", "15:00"], values: [18, 22, 24] },
+        daily: [{ day: "Thu", condition: "Sunny", high: "24°C", low: "16°C" }]
+      },
+      kpi: {
+        type: "kpi_dashboard",
+        metrics: [
+          { label: "Active", value: "1,240", delta: "+8%" },
+          { label: "Errors", value: "0.2%", tone: "positive" }
+        ],
+        note: "All systems healthy."
+      }
+    }
+  });
+
+  assert.ok(surface);
+  // Dedicated domain cards stay first-class; macros expand into standard nodes keeping their root id.
+  assert.equal(surface.components.flt?.type, "flight_card");
+  assert.equal(surface.components.prod?.type, "product_card");
+  assert.equal(surface.components.wx?.type, "weather_card");
+  assert.equal(surface.components.kpi?.type, "stack");
+  assert.equal(surface.components.kpi__grid_1?.type, "grid");
+  assert.equal(surface.components.kpi__callout_1?.type, "callout");
+  if (surface.components.wx?.type === "weather_card") {
+    assert.equal(surface.components.wx.hourly?.length, 3);
+    assert.equal(surface.components.wx.daily?.[0]?.low, 16);
+    assert.equal(surface.components.wx.daily?.[0]?.high, 24);
+  }
+
+  const md = renderA2uiSurfaceToMarkdown(surface);
+  assert.match(md, /Pacific Air PA 214.*SFO → JFK/);
+  assert.match(md, /Studio Headphones/);
+  assert.match(md, /Lisbon/);
+  assert.match(md, /All systems healthy\./);
+});

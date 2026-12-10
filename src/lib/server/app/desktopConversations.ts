@@ -2,10 +2,8 @@ import { latestAgentConversationTimes } from "$lib/shared/agentNavigation.js";
 import { listAgentSessions } from "$lib/server/sessions/agentStorage.js";
 import fs from "node:fs";
 import path, { resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { config } from "$lib/server/app/env.js";
 import { getRuntime } from "$lib/server/app/runtime.js";
-import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { resolveDesktopWebProfiles } from "$lib/server/app/desktopProfiles.js";
 import { buildDesktopChannelsSummary } from "$lib/server/app/desktopChannels.js";
 import { listExternalSessionsFromContexts, listExternalSessionMetaFromContexts, decodeExternalSessionId } from "$lib/server/app/externalSessionsFromContexts.js";
@@ -14,6 +12,8 @@ import { revealAbsolutePath, revealSupported } from "$lib/server/web/revealFile.
 import { isTaskSessionId } from "$lib/server/agent/session/ids.js";
 import { parseBotInstanceId, type ExternalSessionEntry } from "$lib/server/app/desktopExternalSessions.js";
 import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
+import { getHostBashStore } from "$lib/server/hostBash/index.js";
+import { getTurnOrchestrator, type TurnOrchestrator } from "$lib/server/agent/core/turnOrchestrator.js";
 import { getRoomService, getRoomStore } from "$lib/server/rooms/runtime.js";
 import { deleteWebSession, type WebSessionDeletionResult } from "$lib/server/web/sessionLifecycle.js";
 import { getSessionLifecycleStore } from "$lib/server/sessions/sessionLifecycleStore.js";
@@ -572,52 +572,57 @@ function normalizeRunStatus(status: string): DesktopSessionRunStatus {
   return "failed";
 }
 
+export interface DesktopSessionRunsDeps {
+  orchestrator?: Pick<TurnOrchestrator, "cleanupOrphanedWaitingApprovals" | "listActiveRunRows">;
+  pendingApprovalSessionIds?: ReadonlySet<string>;
+  sessions?: Pick<SessionStore, "getWebConversationOwner">;
+  now?: Date;
+  waitingGraceMs?: number;
+}
+
 /**
  * Lists active session runs (running / waiting-for-approval) from the runtime
- * `runs` table, cross-referenced with the approval broker's pending requests
- * (plan §11.3). Status comes from persisted runtime state, never from Desktop
- * process memory. The `runs` table is created lazily by the turn orchestrator,
- * so a missing table is treated as "no active runs".
+ * `runs` table, cross-referenced with both ApprovalBroker and HostBashStore
+ * pending requests (plan §11.3, pitfall #12). Orphaned `waiting_for_approval`
+ * rows whose approval has expired or disappeared are reconciled to `failed`
+ * before projection, and automation task sessions (`t-*`/`task-*`) are
+ * excluded (pitfall #1) so they never trigger desktop reconnect loops.
  */
-export function listDesktopSessionRuns(): { runs: DesktopSessionRun[] } {
-  let db: DatabaseSync;
+export function listDesktopSessionRuns(deps: DesktopSessionRunsDeps = {}): { runs: DesktopSessionRun[] } {
+  let pendingSessions: Set<string>;
+  if (deps.pendingApprovalSessionIds) {
+    pendingSessions = new Set(deps.pendingApprovalSessionIds);
+  } else {
+    pendingSessions = new Set<string>();
+    for (const request of getApprovalBroker().listPendingRequests()) {
+      if (request.sessionId) pendingSessions.add(request.sessionId);
+    }
+    for (const request of getHostBashStore().listPending()) {
+      if (request.sessionId) pendingSessions.add(request.sessionId);
+    }
+  }
+
+  const orchestrator = deps.orchestrator ?? getTurnOrchestrator();
+  let rows: ReturnType<TurnOrchestrator["listActiveRunRows"]> = [];
   try {
-    db = new DatabaseSync(storagePaths.settingsDbFile);
+    orchestrator.cleanupOrphanedWaitingApprovals({
+      activeApprovalSessionIds: pendingSessions,
+      now: deps.now,
+      graceMs: deps.waitingGraceMs ?? 30_000
+    });
+    rows = orchestrator.listActiveRunRows();
   } catch {
     return { runs: [] };
   }
 
-  let rows: Array<{
-    id: string;
-    session_id: string;
-    channel_id: string;
-    status: string;
-    started_at: string;
-    error: string | null;
-  }> = [];
-  try {
-    rows = db
-      .prepare(
-        "SELECT id, session_id, channel_id, status, started_at, error FROM runs WHERE status IN ('running','waiting_for_approval','recovery_review')"
-      )
-      .all() as typeof rows;
-  } catch {
-    // runs table not created yet — no active runs.
-  } finally {
-    db.close();
-  }
-
-  const pendingSessions = new Set<string>();
-  for (const request of getApprovalBroker().listPendingRequests()) {
-    if (request.sessionId) pendingSessions.add(request.sessionId);
-  }
-
-  const sessions = getRuntime().sessions;
-  const runs: DesktopSessionRun[] = rows.map((row) => {
+  const sessions = deps.sessions ?? getRuntime().sessions;
+  const runs: DesktopSessionRun[] = [];
+  for (const row of rows) {
+    if (isTaskSessionId(row.session_id)) continue;
     const owner = sessions.getWebConversationOwner(row.session_id);
     const profileId = owner ? parseWebProfileId(owner) : "";
     const status = normalizeRunStatus(row.status);
-    return {
+    runs.push({
       profileId,
       sessionId: row.session_id,
       runId: row.id,
@@ -625,8 +630,8 @@ export function listDesktopSessionRuns(): { runs: DesktopSessionRun[] } {
       startedAt: row.started_at,
       waitingApproval: pendingSessions.has(row.session_id) || status === "waiting_for_approval",
       errorCode: row.error ?? null
-    };
-  });
+    });
+  }
 
   return { runs };
 }

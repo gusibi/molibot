@@ -37,7 +37,8 @@
 
 DOM 根节点独立维护 `data-appearance`（用户偏好 `light`/`dark`/`system`）、`data-resolved-appearance`（实际解析出的 `light`/`dark`）、`data-theme-family`（主题族）与 `data-theme-recipe`（组件语法配方）。所有明暗规则以 `data-resolved-appearance` 为准；切换亮度同步更新 WebView token 与原生 Tauri 窗口外观。
 
-- **产品主题族 (Product families)**：`Minimal (macOS)`（默认，无区域修饰）、`Rosé Pine`、`Catppuccin`、`Midnight`、`iOS`、`Office`、`WPS`、`WhatsApp`、`WeChat`、`Telegram`、`Facebook`、`Feishu`。共享 macOS 控件几何尺度。
+- **产品主题族 (Product families)**：`Minimal (macOS)`（默认，无区域修饰）、`CopilotKit`、`Rosé Pine`、`Catppuccin`、`Midnight`、`iOS`、`Office`、`WPS`、`WhatsApp`、`WeChat`、`Telegram`、`Facebook`、`Feishu`。共享 macOS 控件几何尺度。
+- **CopilotKit** 通过「设置 → 外观」启用（`data-theme-family="copilotkit"`，`data-theme-recipe="product"`）。明暗配色取自 CopilotKit [A2UI Playground](https://a2ui.open.bot/components) 的清爽中性色阶，采用极简黑白高对比主操作与清透海蓝（`#0085bc` / `#3fbcf0`）点缀，映射至 Molibot 的共享控件、不透明表面、柔和海蓝选中态、暗色卡片顶边微光与代码高亮；使用 Geist 字体与 14px 卡片圆角。
 - **鲜明主题族 (Bold families)**：`Windows 98`、`Terminal`、`Brutalism`、`Raft`、`Blueprint`、`System 6`、`Cyberpunk`、`Android`、`Discord`、`QQ`、`Candy`、`Cartoon`、`Google`。可通过 token 重定义字体栈、圆角、阴影高程与不透明材质（不透明鲜明主题在 `.composer::before` 上通过 `inset 0 0 0 1px var(--control-border-strong)` 绘制边框）。
 - **主题视觉配方 (`data-theme-recipe`)**：将可复用的组件形态（气泡几何、状态层、控件形状、选中语言）与调色板解耦，但不改变侧栏/聊天/Inspector 的产品布局与字号体系：
   - `material`（Android、Google）：色调状态层、大圆角控件、填充气泡与 Material 输入区。
@@ -76,7 +77,7 @@ macOS 默认主题明暗参考值（采样自 AppKit sRGB 语义色；暗色详�
 | 分隔线 / 非强调选中 | `separator` / `unemphasizedSelected` | 黑 `9.8%` / `#DCDCDC` | 白 `9.8%` / `#464646` |
 | 强调色 / 成功 / 危险 / 警告 | 系统功能色 | `#007AFF` / `#34C759` / `#FF383C` / `#FF8D28` | `#007AFF` / `#30D158` / `#FF4245` / `#FF9230` |
 
-各内置非 macOS 主题族配对变体：Rosé Pine（Dawn / Moon）、Catppuccin（Latte / Macchiato）、Midnight（Daybreak / Midnight）、Windows 98（Classic / Midnight）、Terminal（Paper / Phosphor）、Brutalism（Poster / Night）、Raft（Cream / Ink）、Blueprint（Vellum / Diazotype）、System 6（1-bit White / 1-bit Black，唯一允许使用 `#000000` 纯黑结构表面的例外）、Cyberpunk（Daylight / Midnight）、iOS、Office（White / Night）、WPS（Paper / Night）、WhatsApp、WeChat、Telegram、Android（Material Light / Dark）、Discord、QQ（Sky / Night）、Candy（Marshmallow / Dark Chocolate）、Cartoon（Daytime / Bedtime）、Facebook、Google、Feishu。
+各内置非 macOS 主题族配对变体：CopilotKit（Light / Dark）、Rosé Pine（Dawn / Moon）、Catppuccin（Latte / Macchiato）、Midnight（Daybreak / Midnight）、Windows 98（Classic / Midnight）、Terminal（Paper / Phosphor）、Brutalism（Poster / Night）、Raft（Cream / Ink）、Blueprint（Vellum / Diazotype）、System 6（1-bit White / 1-bit Black，唯一允许使用 `#000000` 纯黑结构表面的例外）、Cyberpunk（Daylight / Midnight）、iOS、Office（White / Night）、WPS（Paper / Night）、WhatsApp、WeChat、Telegram、Android（Material Light / Dark）、Discord、QQ（Sky / Night）、Candy（Marshmallow / Dark Chocolate）、Cartoon（Daytime / Bedtime）、Facebook、Google、Feishu。
 
 - **消息气泡**：用户发送气泡使用 `--bubble-mine-bg` / `-border` / `-text`；助手回复默认为纯文本排版，聊天应用类主题通过 `--bubble-assistant-bg` / `-border` / `-padding` / `-radius` 开启气泡，而工具与思考卡始终位于 `.message-bubble` 之外保持无框。回复内部保持全局文档式阅读节奏（`--md-*` 轴，见 DESIGN.md §3「文档排版轴」），与是否套气泡、当前主题族无关；语音附件统一使用共享 `AudioPlayer`。
 - **选中语义**：工作区卡片与列表选中项读取 `--selection-bg` / `--on-selection`（默认映射强调色对，Raft 映射为配对粉 `#fe7da8`；macOS 默认主题在聊天工作区内渲染为 `16%` 浅底加 `40%` 细边）；鲜明海报主题（Brutalism、Raft 等）将焦点强调色用于顶栏图标按钮与激活导航，并将侧栏与时间线画布分为相邻两阶高程。

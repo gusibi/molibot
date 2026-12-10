@@ -31,7 +31,9 @@
   import TurnProcess from "./TurnProcess.svelte";
   import { classifyComposerInvocation } from "./composerSuggestions.svelte";
   import { humanizeModelOption, modelShortId, modelShortLabel } from "../presentation";
-  import { handleMarkdownBodyClick } from "../markdownInteractions";
+  import { handleMarkdownBodyClick, openExternalHttpUrl } from "../markdownInteractions";
+  import { openImageLightbox } from "../imageLightbox";
+  import type { A2uiSurfaceAction } from "@molibot/shared/a2ui/types";
   import OverflowMenu from "../components/ui/OverflowMenu.svelte";
   import FileContextMenu from "../projects/FileContextMenu.svelte";
   import ChatMarkdown from "./ChatMarkdown.svelte";
@@ -79,6 +81,23 @@
     if (next.has(key)) next.delete(key);
     else next.add(key);
     expandedMessages = next;
+  }
+
+  function handleA2uiAction(action: A2uiSurfaceAction): void {
+    if (action.kind === "open_url") {
+      void openExternalHttpUrl(action.url);
+      return;
+    }
+    messageActions?.onA2uiAction?.(action);
+  }
+
+  function handleA2uiPreviewImage(items: Array<{ src: string; alt?: string }>, index = 0): void {
+    if (!items.length) return;
+    openImageLightbox(
+      items.map((item) => ({ src: item.src, alt: item.alt ?? "" })),
+      Math.max(0, Math.min(index, items.length - 1)),
+      copy
+    );
   }
 
   // External links and code-block copy buttons behave identically wherever
@@ -400,6 +419,10 @@
                   copy,
                   onOpenMiniAppLink: messageActions?.onOpenMiniAppLink ?? null,
                   onOpenTurnFiles: onOpenTurnFiles ?? null,
+                  onAction: messageActions?.onA2uiAction ? handleA2uiAction : (action) => {
+                    if (action.kind === "open_url") void openExternalHttpUrl(action.url);
+                  },
+                  onPreviewImage: handleA2uiPreviewImage,
                   turnFilesByKey
                 }}
               />

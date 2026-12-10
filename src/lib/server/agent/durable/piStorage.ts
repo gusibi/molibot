@@ -5,7 +5,8 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
-const PI_TASK_FORMAT = 1601;
+const PI_16_TASK_FORMAT = 1601;
+const PI_TASK_FORMAT = 1900;
 
 const openings = new Map<string, Promise<unknown>>();
 
@@ -19,7 +20,9 @@ async function preserveLegacyStorage(file: string): Promise<void> {
     const version = source.prepare("PRAGMA user_version").get()?.user_version;
     if (typeof version === "number" && version >= PI_TASK_FORMAT) return;
     if (row?.version !== 1 && row?.version !== 2) return;
-    const format = row.version === 1 ? "schema-v1" : "before-1.6";
+    const format = row.version === 1
+      ? "schema-v1"
+      : (typeof version === "number" && version >= PI_16_TASK_FORMAT ? "schema-v2" : "before-1.6");
     const destination = `${file}.backup-pi-${format}-${randomUUID()}.sqlite`;
     let created = false;
     try {

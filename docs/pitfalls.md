@@ -74,7 +74,7 @@
 - **#72** 上下文预算守在最终 Provider 边界（含 system prompt 和工具 schema）；只裁剪送模副本。
 - **#75** 父 Agent 失败重试只在失败后计数；子任务预算 / 超时作为失败工具结果交回。
 - **#78** Chord `Context` 用官方派生 API 保留取消、遥测与值，不用对象展开复制。
-- **#79** 服务商连接测试也要提供会话标识；Header 守卫覆盖真实探测入口。
+- **#79** OpenCode 会话头依赖 Pi 的 `sessionId`；分别验证连接探测与后台请求的出站头。
 - **#83** 版本是唤醒的 CAS 键：任何写版本的动作都要重排触发；实时检查点必须以执行 + 轮次为键，且交付后不得回写 `running`。
 - **#85** 重试策略按入口绑定；传输重试不能叠加整轮重试，缺少完成事件不能视为完成；恢复轮询遇到审批等待须先拉取卡片，恢复活动不能依赖模型正文重建。
 
@@ -448,6 +448,8 @@ Pi 1.4 的 Chord `Context.telemetry` 由原型 getter 和内部上下文链提�
 ## 79. 连接探测也需要会话标识
 
 （2026-11-02）内置 OpenCode 的设置页测试返回 `MissingSessionID`：`checkProviderConnectivity` 没有传 `sessionId`，Pi 无法生成 `x-opencode-session`；自定义模型的 `testCustomProvider` 也没有发送 `x-molibot-session`。两类测试各生成临时会话标识，自定义模型同次测试的连接、角色和视觉探测共用该标识。聊天请求已有会话头，不能证明测试入口正常。守卫：`providerConnectivity.test.ts` 经真实 Pi 入口捕获 `opencode` / `opencode-go` 出站 Header；`customProtocol.test.ts` 覆盖两种协议的多次能力探测和独立测试的身份隔离。此前 helper 测试只覆盖已传 `sessionId` 的请求，未检查连接测试调用方。
+
+（2026-12-10）每日记忆反思也出现 `MissingSessionID`。提取任务提供的 `sessionId` 必须由 `AssistantService` 传给 Pi Agent，内置 OpenCode 服务商才会生成 `x-opencode-session`。连接探测绕过 `AssistantService`，因此原守卫未覆盖后台请求。`modelKeyOverride.test.ts` 通过 `replyWithMeta` 和真实 Pi 链路核对出站头，模拟服务对缺少会话头的请求返回 400。
 
 ## 80. 加载成功不代表预览可见
 

@@ -117,7 +117,11 @@ test("plugin save validates and persists daily materials project settings", () =
 test("plugin summary and save expose the shared memory task target from authorized chats only", () => {
   const settings = {
     plugins: {
-      memory: { ...defaultRuntimeSettings.plugins.memory, reflectionNotificationTarget: { channel: "feishu", botId: "momo", chatId: "oc_daily" } },
+      memory: {
+        ...defaultRuntimeSettings.plugins.memory,
+        reflectionModelKey: "pi|opencode-go|deepseek-v4.1-flash",
+        reflectionNotificationTarget: { channel: "feishu", botId: "momo", chatId: "oc_daily" }
+      },
       cloudflareHtml: {}, hooks: []
     },
     channels: {
@@ -128,6 +132,7 @@ test("plugin summary and save expose the shared memory task target from authoriz
   } as unknown as RuntimeSettings;
   const catalog = { channels: [], providers: [], extensions: [], miniApps: [], features: [], memoryBackends: [{ kind: "memory-backend", key: "mory", name: "Mory", version: "1", source: "built-in", status: "active" }] } as PluginCatalog;
   const summary = buildDesktopPluginsSummary(catalog, settings);
+  assert.equal(summary.memory.reflectionModelKey, settings.plugins.memory.reflectionModelKey);
   assert.equal(summary.memory.reflectionNotificationTargets.length, 2);
   assert.match(summary.memory.reflectionNotificationTargets[0].label, /Telegram/);
   assert.match(summary.memory.reflectionNotificationTargets[1].label, /Feishu/);
@@ -143,6 +148,7 @@ test("plugin summary and save expose the shared memory task target from authoriz
     values: {}
   });
   assert.deepEqual(saved.memory.reflectionNotificationTarget, { channel: "telegram", botId: "news", chatId: "-1001" });
+  assert.equal(saved.memory.reflectionModelKey, settings.plugins.memory.reflectionModelKey);
   assert.throws(() => buildDesktopPluginsSettings(settings, catalog, {
     memoryEnabled: true,
     memoryBackend: "mory",

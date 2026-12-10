@@ -3,6 +3,10 @@ packages:
 
 blockExoticSubdeps: false
 
+# 运行脚本前只警告、不自动安装，避免 `pnpm run desktop:dev` 先跑一次完整 install。
+# pnpm 11+ 不再读取 .npmrc 里的非 registry 设置，这类开关必须写在这里。
+verifyDepsBeforeRun: warn
+
 allowBuilds:
   '@astryxdesign/core': false
   '@google/genai': true
@@ -14,13 +18,13 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@silurus/ooxml@0.76.2'
-  - '@earendil-works/chord@1.6.1'
-  - '@earendil-works/pi-agent-core@1.6.1'
-  - '@earendil-works/pi-ai@1.6.1'
-  - '@earendil-works/pi-codemode@1.6.1'
-  - '@earendil-works/pi-coding-agent@1.6.1'
-  - '@earendil-works/pi-durable@1.6.1'
-  - '@earendil-works/pi-mcp@1.6.1'
-  - '@earendil-works/pi-schema@1.6.1'
-  - '@earendil-works/pi-telemetry@1.6.1'
-  - '@earendil-works/pi-tui@1.6.1'
+  - '@earendil-works/chord@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-agent-core@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-ai@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-codemode@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-coding-agent@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-durable@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-mcp@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-schema@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-telemetry@1.6.1 || 1.9.0'
+  - '@earendil-works/pi-tui@1.6.1 || 1.9.0'

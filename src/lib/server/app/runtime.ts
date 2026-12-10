@@ -328,6 +328,25 @@ function initializeRuntime(): RuntimeState {
     });
     const hostBashStore = getHostBashStore();
     hostBashStore.migrateLegacySettings(settings.hostTools);
+    try {
+      const activeApprovalSessionIds = new Set<string>();
+      for (const request of getApprovalBroker().listPendingRequests()) {
+        if (request.sessionId) activeApprovalSessionIds.add(request.sessionId);
+      }
+      for (const request of hostBashStore.listPending()) {
+        if (request.sessionId) activeApprovalSessionIds.add(request.sessionId);
+      }
+      const cleanedWaiting = getTurnOrchestrator().cleanupOrphanedWaitingApprovals({
+        activeApprovalSessionIds,
+        graceMs: 0,
+        preserveRunIds: new Set(nativeOwners.map(record => record.runId))
+      });
+      if (cleanedWaiting > 0) {
+        console.log(`[runtime] Cleaned up ${cleanedWaiting} orphaned waiting_for_approval turns on startup.`);
+      }
+    } catch (e) {
+      console.error("[runtime] Failed to cleanup orphaned waiting_for_approval turns:", e);
+    }
     // Trace observability follows approval decisions without the approval layer
     // depending on the trace store. Recorded approval spans close on approve,
     // reject, or expiry; an approval with no recorded span is a silent no-op.
@@ -523,7 +542,11 @@ function initializeRuntime(): RuntimeState {
         ],
         prompt,
         "",
-        { modelKey: currentSettings.value.modelRouting.compactionModelKey || undefined, sessionId: input.conversationId }
+        {
+          modelKey: currentSettings.value.plugins.memory.reflectionModelKey
+            || currentSettings.value.modelRouting.compactionModelKey || undefined,
+          sessionId: input.conversationId
+        }
       );
       const raw = reply.text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] ?? reply.text;
       // A throw is intentional: malformed model output must surface as a
@@ -1162,6 +1185,9 @@ function initializeRuntime(): RuntimeState {
       // One-time derived-index build for external Session lists. The ordinary
       // list query reads only the metadata sidecar, so Sessions created before
       // that sidecar existed must be indexed once, outside any list request.
+      // Stagger non-critical startup scans so the first user requests after boot
+      // (home load / opening a session) do not queue behind synchronous full-tree
+      // metadata or memory sync work.
       setTimeout(() => {
         try {
           const backfilled = rebuildExternalSessionMetadata(config.dataDir);
@@ -1173,7 +1199,7 @@ function initializeRuntime(): RuntimeState {
         } catch (error) {
           console.error(`${runtimeLabel("runtime")} session_metadata_backfill_failed`, error);
         }
-      }, 0);
+      }, 3_000).unref();
       setTimeout(() => {
         try {
           const ownership = reportAgentOwnershipDivergences(config.dataDir);
@@ -1183,22 +1209,24 @@ function initializeRuntime(): RuntimeState {
         } catch (error) {
           console.error(`${runtimeLabel("runtime")} session_agent_ownership_reconcile_failed`, error);
         }
-      }, 0);
+      }, 6_000).unref();
       void reconcileMcpServers(effectiveMcpServers(state.settings), {
         workspaceDir: config.webWorkspaceDir,
         connectEnabled: true
       }).catch((error) => {
         console.error(`${runtimeLabel("runtime")} mcp_startup_reconcile_failed`, error);
       });
-      void state.memory.syncExternalMemories()
-        .then((result) => {
-          console.log(
-            `${memoryLabel("memory")} startup_sync scanned_files=${color(String(result.scannedFiles), ANSI_CYAN)} imported=${color(String(result.importedCount), result.importedCount > 0 ? ANSI_GREEN : ANSI_YELLOW)}`
-          );
-        })
-        .catch((error) => {
-          console.error(`${memoryLabel("memory")} ${color("startup_sync_failed", `${ANSI_BOLD}${ANSI_RED}`)}`, error);
-        });
+      setTimeout(() => {
+        void state.memory.syncExternalMemories()
+          .then((result) => {
+            console.log(
+              `${memoryLabel("memory")} startup_sync scanned_files=${color(String(result.scannedFiles), ANSI_CYAN)} imported=${color(String(result.importedCount), result.importedCount > 0 ? ANSI_GREEN : ANSI_YELLOW)}`
+            );
+          })
+          .catch((error) => {
+            console.error(`${memoryLabel("memory")} ${color("startup_sync_failed", `${ANSI_BOLD}${ANSI_RED}`)}`, error);
+          });
+      }, 8_000).unref();
       state.memorySyncTimer = setInterval(() => {
         void state.memory.syncExternalMemories()
           .then((result) => {

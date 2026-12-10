@@ -79,11 +79,12 @@
       const target = endpoint;
       const current = generation;
       try {
-        if (!target || !connected) return;
+        if (!target || !connected || (typeof document !== "undefined" && document.hidden && !open)) return;
         if (Date.now() >= nextListAt) {
           const result = await loadDesktopPiTerminals(target);
           if (disposed || current !== generation) return;
-          nextListAt = Date.now() + 1500;
+          const nextRunning = result.some(terminal => terminal.status === "running");
+          nextListAt = Date.now() + (open || nextRunning ? 1500 : 15_000);
           terminals = result;
           onAttention(result.filter(terminal => terminal.status === "running" && Boolean(terminal.dialog || terminal.customInteraction) || terminal.requiresReview && !terminal.contextReviewed));
           const liveDrafts = new Set(result.flatMap(terminal => terminal.dialog ? [`${target}:${terminal.dialog.id}`] : []));
@@ -107,7 +108,11 @@
       } catch (cause) {
         if (!disposed && current === generation) error = cause instanceof Error ? cause.message : String(cause);
       } finally {
-        if (!disposed) timer = setTimeout(() => void poll(), open && selected?.status === "running" ? 150 : 1500);
+        if (!disposed) {
+          const active = open || terminals.some(terminal => terminal.status === "running");
+          const delay = open && selected?.status === "running" ? 150 : active ? 1500 : 15_000;
+          timer = setTimeout(() => void poll(), delay);
+        }
       }
     }
     void poll();

@@ -2729,34 +2729,48 @@
         resolveModel: (_profileId, sessionId) =>
           sessionModelOverrides.get(sessionId),
         onDraftSessionCreated: async (profileId, sessionId, draft) => {
+          const tasks: Promise<void>[] = [];
           if (draft.modelKey) {
-            await saveDesktopSessionModel(
-              connectedEndpoint,
-              sessionId,
-              draft.modelKey,
+            const modelKey = draft.modelKey;
+            tasks.push(
+              saveDesktopSessionModel(
+                connectedEndpoint,
+                sessionId,
+                modelKey,
+              ).then(() => {
+                sessionModelOverrides.set(sessionId, modelKey);
+                hydratedModelSessions.add(sessionId);
+              }),
             );
-            sessionModelOverrides.set(sessionId, draft.modelKey);
-            hydratedModelSessions.add(sessionId);
           }
           if (draft.thinkingTouched) {
-            await saveDesktopSessionThinking(
-              connectedEndpoint,
-              profileId,
-              sessionId,
-              draft.thinkingLevel,
+            const thinking = draft.thinkingLevel;
+            tasks.push(
+              saveDesktopSessionThinking(
+                connectedEndpoint,
+                profileId,
+                sessionId,
+                thinking,
+              ).then(() => {
+                sessionThinkingOverrides.set(sessionId, thinking);
+                hydratedThinkingSessions.add(sessionId);
+              }),
             );
-            sessionThinkingOverrides.set(sessionId, draft.thinkingLevel);
-            hydratedThinkingSessions.add(sessionId);
           }
           if (draft.permissionMode) {
-            const saved = await saveDesktopSessionPermission(
-              connectedEndpoint,
-              profileId,
-              sessionId,
-              draft.permissionMode,
+            const mode = draft.permissionMode;
+            tasks.push(
+              saveDesktopSessionPermission(
+                connectedEndpoint,
+                profileId,
+                sessionId,
+                mode,
+              ).then((saved) => {
+                sessionPermissionModes.set(sessionId, saved);
+              }),
             );
-            sessionPermissionModes.set(sessionId, saved);
           }
+          if (tasks.length > 0) await Promise.all(tasks);
         },
         onSessionCreated: (profileId, sessionId, agentId) => {
           // A session created by sending from the draft never went through
@@ -3450,7 +3464,6 @@
         item.title,
         item.botName,
       );
-      void refreshFiles(item.botId, item.sessionId);
       return;
     }
     workspacePane = "chat";
@@ -4030,6 +4043,15 @@
           successfulContributionKey: miniAppActionSuccessKey,
           onOpenMiniApp: (appId) => openMiniAppInspector(appId),
           onOpenMiniAppLink: openMiniAppDeepLink,
+          onA2uiAction: viewMode === "external"
+            ? undefined
+            : (action) => {
+                if (action.kind === "open_url") return;
+                messageInput = action.prompt;
+                if (action.kind === "send_prompt" && !sending) {
+                  void sendMessage();
+                }
+              },
           onRunContribution: (action, message, selection) =>
             void runMiniAppMessageAction(action, message, selection),
           onResolvePlan: (message, plan, decision, edits) =>

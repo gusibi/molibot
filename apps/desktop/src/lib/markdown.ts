@@ -214,9 +214,12 @@ export function renderMarkdown(source: string, copyCodeLabel = "Copy code", opti
   const openTableLabel = options.labels?.openTable ?? "";
   const headingPrefix = options.headingPrefix ?? "";
   const resolveImage = options.resolveImage;
-  // The cache key cannot represent a resolver, and two files sharing markdown
-  // while sitting in different directories would poison each other's images.
-  const cacheKey = streaming || resolveImage ? null : `${RENDER_SCHEMA_VERSION}\u0000${copyCodeLabel}\u0000${wrapLinesLabel}\u0000${previewArtifactLabel}\u0000${openTableLabel}\u0000${headingPrefix}\u0000${source}`;
+  const text = String(source ?? "");
+  // Only bypass the cache when `resolveImage` can actually influence output
+  // (i.e. the markdown contains an image reference). Plain text and code-heavy
+  // messages with a resolver prop still hit `renderCache`.
+  const resolverRelevant = Boolean(resolveImage) && (text.includes("![") || text.includes("<img"));
+  const cacheKey = streaming || resolverRelevant ? null : `${RENDER_SCHEMA_VERSION}\u0000${copyCodeLabel}\u0000${wrapLinesLabel}\u0000${previewArtifactLabel}\u0000${openTableLabel}\u0000${headingPrefix}\u0000${text}`;
   if (cacheKey !== null) {
     const cached = renderCache.get(cacheKey);
     if (cached !== undefined) {
@@ -246,7 +249,7 @@ export function renderMarkdown(source: string, copyCodeLabel = "Copy code", opti
         ? escapeHtml(text)
         : language && hljs.getLanguage(language)
           ? hljs.highlight(text, { language }).value
-          : hljs.highlightAuto(text).value;
+          : escapeHtml(text);
       const languageLabel = language || "code";
       // The block scrolls horizontally by default so indentation survives; the
       // toggle is what makes that recoverable for prose-shaped output (a long

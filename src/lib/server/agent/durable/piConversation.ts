@@ -84,6 +84,7 @@ export class PiConversationRuntime {
   private ownershipError?: unknown;
   private aborting?: Promise<void>;
   private explicitCompaction = false;
+  private recoveringDeferredPoll = false;
   private releaseStorage?: () => void;
   private suspensionFailure?: unknown;
   private projection: Promise<void> = Promise.resolve();
@@ -110,7 +111,10 @@ export class PiConversationRuntime {
     this.suspended = new Promise(resolve => { this.suspend = requestId => resolve({ requestId }); });
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      this.registryTools = createPiToolRegistry({ ...this.options, beforeCompact: async (compaction, api, context) => {
+      this.registryTools = createPiToolRegistry({ ...this.options, beforeRequest: async (messages, signal, api) => {
+        this.recoveringDeferredPoll = false;
+        return this.options.beforeRequest ? this.options.beforeRequest(messages, signal, api) : messages;
+      }, beforeCompact: async (compaction, api, context) => {
         if (!this.explicitCompaction) return { kind: "decline" };
         return this.options.beforeCompact?.(compaction, api, context);
       }, child: (invocation, child) => this.childSession(invocation, child), nested: (invocation, tool, id, args, signal) => this.nestedCall(invocation, tool, id, args, signal), onRecoveryRequired: cause => {
@@ -147,9 +151,27 @@ export class PiConversationRuntime {
         }
         conversationsCursor = page.next;
       } while (conversationsCursor !== undefined);
-        // Runner-owned streams already apply their retry policy before returning an error.
+        this.recoveringDeferredPoll = false;
+        if (this.options.providerRetryEnabled === false) {
+          let taskCursor: Cursor | undefined;
+          do {
+            const tasks = await storage.scanTasks({ kind: GenerationTask.definition.name }, 64, taskCursor, BACKGROUND_CONTEXT);
+            for (const task of tasks.items) {
+              if (task.state.status !== "running" && task.state.status !== "sleeping") continue;
+              const checkpoint = "checkpoint" in task.state ? task.state.checkpoint : undefined;
+              if (checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint)
+                && (checkpoint.phase === "poll" || (checkpoint.phase === "retry" && checkpoint.poll !== undefined))) {
+                this.recoveringDeferredPoll = true;
+                break;
+              }
+            }
+            taskCursor = this.recoveringDeferredPoll ? undefined : tasks.next;
+          } while (taskCursor !== undefined);
+        }
+        // Runner-owned streams already apply their retry policy before returning an error,
+        // except when resuming an interrupted deferred poll that must re-poll its existing handle.
         this.harness = await Harness.open(storage, { models: this.options.models, registry: this.registryTools.registry,
-          settings: { extensions: [], retry: { enabled: this.options.providerRetryEnabled ?? true, maxRetries: 1, baseDelayMs: 100 }, compaction: { ...this.options.childCompaction, enabled: this.options.childCompaction?.enabled ?? false, backgroundTokens: 0 } } }, BACKGROUND_CONTEXT);
+          settings: () => ({ extensions: [], retry: { enabled: (this.options.providerRetryEnabled ?? true) || this.recoveringDeferredPoll, maxRetries: 1, baseDelayMs: 100 }, compaction: { ...this.options.childCompaction, enabled: this.options.childCompaction?.enabled ?? false, backgroundTokens: 0 } }) }, BACKGROUND_CONTEXT);
       } catch (cause) { await storage.close(BACKGROUND_CONTEXT); throw cause; }
       this.conversation = await this.harness.root(BACKGROUND_CONTEXT, {
         agent: { extensions: [this.registryTools.registry.snapshot().extension("molibot")!], model: this.options.model, instructions: this.options.instructions, tools: this.visible(this.options.visibleTools) },

@@ -3,6 +3,7 @@ import { isKnownProvider } from "$lib/server/settings/index.js";
 import { getPiCatalogModels as getModels } from "$lib/server/providers/piRuntime.js";
 import { DEFAULT_THINKING_LEVEL_MAP, getModelThinkingLevels } from "$lib/server/providers/modelThinking.js";
 import { RUNTIME_THINKING_LEVELS } from "$lib/server/settings/thinking.js";
+import { selectDefaultCustomProvider } from "$lib/server/settings/providerIdentity.js";
 
 export type ModelRoute = "text" | "stt" | "tts" | "subagent";
 
@@ -68,12 +69,7 @@ export function currentModelKey(settings: RuntimeSettings, route: ModelRoute): s
   if (route === "subagent") return currentModelKey(settings, "text");
   if (route !== "text") return "";
   if (settings.providerMode === "custom") {
-    const enabledProviders = settings.customProviders.filter((p) =>
-      p.enabled !== false &&
-      !isKnownProvider(p.id) &&
-      p.models.some((model) => Array.isArray(model.tags) ? model.tags.includes("text") : true)
-    );
-    const provider = enabledProviders.find((p) => p.id === settings.defaultCustomProviderId) ?? enabledProviders[0];
+    const provider = selectDefaultCustomProvider(settings.customProviders, settings.defaultCustomProviderId);
     const id = provider?.id ?? "";
     const modelIds = (provider?.models ?? [])
       .filter((model) => Array.isArray(model.tags) ? model.tags.includes("text") : true)

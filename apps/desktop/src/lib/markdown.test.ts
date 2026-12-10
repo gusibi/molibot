@@ -208,3 +208,22 @@ test("code blocks render matching language icons before the language label", () 
   assert.match(render("```css\nbody {}\n```"), /data-lang-icon="css"[\s\S]*?<span class="code-block-lang-label">css<\/span>/);
   assert.match(render("```\nplain\n```"), /data-lang-icon="code"[\s\S]*?<span class="code-block-lang-label">code<\/span>/);
 });
+
+test("resolveImage bypasses renderCache only when markdown contains images", () => {
+  let sanitizeCalls = 0;
+  const sanitize = (html: string) => {
+    sanitizeCalls += 1;
+    return html;
+  };
+  const plainSource = "Plain text without any images\n\n```\nconst x = 1;\n```";
+  renderMarkdown(plainSource, "Copy code", { sanitize, resolveImage: () => "blob:one" });
+  renderMarkdown(plainSource, "Copy code", { sanitize, resolveImage: () => "blob:two" });
+  assert.equal(sanitizeCalls, 1, "plain markdown with resolveImage must hit renderCache");
+
+  const imgSource = "Here is ![pic](a.png)";
+  const firstImg = renderMarkdown(imgSource, "Copy code", { sanitize, resolveImage: () => "blob:first" });
+  const secondImg = renderMarkdown(imgSource, "Copy code", { sanitize, resolveImage: () => "blob:second" });
+  assert.match(firstImg, /blob:first/);
+  assert.match(secondImg, /blob:second/);
+  assert.equal(sanitizeCalls, 3, "markdown with images must not share cached output across resolvers");
+});

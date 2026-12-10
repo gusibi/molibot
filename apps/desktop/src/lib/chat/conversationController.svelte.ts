@@ -627,6 +627,7 @@ export class ConversationController {
     this.host.afterMutate?.();
     let unavailableSince: number | undefined;
     let terminalConfirmed = false;
+    let emptyWaitingApprovalChecks = 0;
     try {
       while (this.recovering) {
         let running = true;
@@ -639,6 +640,12 @@ export class ConversationController {
             await this.syncPendingApproval(endpoint, this.turnContext?.profileId ?? this.host.profileId(), sessionId);
             // Approval owns continuation now; leave queued follow-ups parked until it resolves.
             if (this.pendingApprovals.length) break;
+            if (run.status === "waiting_for_approval") {
+              emptyWaitingApprovalChecks += 1;
+              if (emptyWaitingApprovalChecks >= 3) break;
+            }
+          } else {
+            emptyWaitingApprovalChecks = 0;
           }
         } catch {
           unavailableSince ??= Date.now();

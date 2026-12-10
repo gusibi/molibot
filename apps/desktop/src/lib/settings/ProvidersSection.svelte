@@ -35,6 +35,7 @@
     type DesktopProvidersSummary,
     type DesktopProviderUpdateRequest
   } from "@molibot/desktop-contract";
+  import { isEnabledTextProvider } from "@molibot/shared/providerEligibility";
   import { matchModelCapabilities, revealDesktopProviderApiKey, type InferredModelMatchResponse } from "../api";
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy } from "svelte";
@@ -199,6 +200,12 @@
   }
 
   let builtinProviderIds = $derived(new Set(providersStore.providers?.builtinProviders.map((provider) => provider.id) ?? []));
+  let defaultProviderOptions = $derived.by(() => {
+    const summary = providersStore.providers;
+    if (!summary) return [];
+    const piProviderIds = new Set(summary.builtinProviders.filter(provider => provider.source !== "molibot").map(provider => provider.id));
+    return summary.customProviders.filter(provider => !piProviderIds.has(provider.id) && isEnabledTextProvider(provider));
+  });
 
   function providerProtocolLabel(protocol: string): string {
     return protocol === "openai-compatible" ? session.text.protocolOpenaiCompatible : protocol;
@@ -716,11 +723,13 @@
       <div id="providers-mode-custom-panel" role="tabpanel" aria-labelledby="providers-mode-custom-tab">
       <SettingRow title={session.text.providerSetDefault}>
         <SelectControl
-          value={providersStore.globals.defaultCustomProviderId}
+          value={defaultProviderOptions.some(provider => provider.id === providersStore.globals.defaultCustomProviderId)
+            ? providersStore.globals.defaultCustomProviderId
+            : ""}
           ariaLabel={session.text.providerSetDefault}
           options={[
             { value: "", label: "—" },
-            ...providersStore.providers.customProviders.filter((provider) => provider.enabled).map((provider) => ({
+            ...defaultProviderOptions.map((provider) => ({
               value: provider.id,
               label: providerLabel(provider.name, provider.id)
             }))
@@ -814,7 +823,7 @@
           <div class="provider-pane-head-actions">
             {#if !editor.isNew}
               <OverflowMenu label={session.text.more}>
-                <button role="menuitem" type="button" disabled={savedSelectedProvider?.isDefault || providersStore.saving} onclick={() => void setProviderAsDefault(editor.id)}><Star size={14} aria-hidden="true" />{session.text.providersSetDefault}</button>
+                <button role="menuitem" type="button" disabled={savedSelectedProvider?.isDefault || providersStore.saving || !defaultProviderOptions.some(provider => provider.id === editor.id)} onclick={() => void setProviderAsDefault(editor.id)}><Star size={14} aria-hidden="true" />{session.text.providersSetDefault}</button>
                 <button role="menuitem" type="button" disabled={providersStore.testingId !== null || !savedSelectedProvider?.hasApiKey} onclick={() => void verifyProvider(editor.id)}><PlugCircle size={14} aria-hidden="true" />{providersStore.testingId === editor.id ? session.text.onboardingProviderTesting : session.text.onboardingProviderTest}</button>
                 {#if !editor.isBuiltin}
                   <button role="menuitem" class="danger-action" type="button" disabled={providersStore.saving} onclick={() => (pendingDeleteProviderId = editor.id)}><Trash size={14} aria-hidden="true" />{session.text.providerDelete}</button>

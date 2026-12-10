@@ -76,3 +76,43 @@ test("explicit provider costs survive tracker reopen while absent prices stay un
     assert.equal(reopened.list().find(row => row.requestId === "unknown")!.estimatedCostUsd, undefined);
   } finally { rmSync(usageDir, { recursive: true, force: true }); }
 });
+
+test("getSessionUsage updates incrementally on record and merges live imageUsageSource without rescanning ledger", () => {
+  const usageDir = mkdtempSync(join(tmpdir(), "molibot-session-usage-index-"));
+  try {
+    let imageCalls = 0;
+    const tracker = new AiUsageTracker({
+      usageDir,
+      imageUsageSource: () => {
+        imageCalls += 1;
+        return [{
+          ts: "2026-12-10T01:00:00.000Z",
+          channel: "web",
+          botId: "default",
+          sessionId: "s-hot",
+          provider: "pi",
+          model: "img",
+          api: "images",
+          capability: "image",
+          inputTokens: 10,
+          outputTokens: 20,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          totalTokens: 30,
+          estimatedCostUsd: 0.02
+        }];
+      }
+    });
+    tracker.record({ channel: "web", botId: "default", sessionId: "s-hot", provider: "openai", model: "gpt", inputTokens: 100, outputTokens: 50, totalTokens: 150 });
+    const first = tracker.getSessionUsage("s-hot");
+    assert.equal(first.requests, 2);
+    assert.equal(first.totalTokens, 180);
+    assert.equal(first.imageEstimatedCostUsd, 0.02);
+
+    tracker.record({ channel: "web", botId: "default", sessionId: "s-hot", provider: "openai", model: "gpt", inputTokens: 200, outputTokens: 50, totalTokens: 250 });
+    const second = tracker.getSessionUsage("s-hot");
+    assert.equal(second.requests, 3);
+    assert.equal(second.totalTokens, 430);
+    assert.equal(imageCalls, 2);
+  } finally { rmSync(usageDir, { recursive: true, force: true }); }
+});

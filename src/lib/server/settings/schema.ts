@@ -359,6 +359,7 @@ export interface MemoryBackendSettings {
   activeEmbeddingModelId: string;
   idleExtractionMinutes: number;
   reflectionTime: string;
+  reflectionModelKey: string;
   reflectionNotifications: boolean;
   reflectionNotificationTarget: MemoryReflectionNotificationTarget | null;
   autoConfirm: {

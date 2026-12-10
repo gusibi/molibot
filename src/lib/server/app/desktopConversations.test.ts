@@ -7,6 +7,8 @@ import test from "node:test";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { SessionStore } from "$lib/server/sessions/store.js";
 import { rebuildExternalSessionMetadata } from "$lib/server/app/externalSessionsFromContexts.js";
+import { DatabaseSync } from "node:sqlite";
+import { TurnOrchestrator } from "$lib/server/agent/core/turnOrchestrator.js";
 import {
   buildBotNameResolver,
   buildExternalItems,
@@ -17,6 +19,7 @@ import {
   encodeCursor,
   listDesktopConversations,
   listDesktopAgentConversations,
+  listDesktopSessionRuns,
   parseWebProfileId,
   queryConversationSearchGroup,
   searchDesktopConversations,
@@ -661,5 +664,51 @@ test("legacy external preview without sidecar latestPreview reads only the tail 
     const ctx = { sessions: new SessionStore(), settings: querySettings(), dataRoot: root, isActive: () => true };
     const result = searchDesktopConversations({ scope: "telegram", limit: 10 }, ctx);
     assert.equal(result.groups[0]?.items[0]?.latestMessagePreview, "latest tail preview");
+  });
+});
+
+test("listDesktopSessionRuns reconciles orphaned waiting_for_approval rows, excludes task sessions, and preserves live approvals", () => {
+  withTempStorage(root => {
+    const dbPath = path.join(root, "runs.db");
+    const orchestrator = new TurnOrchestrator(undefined, dbPath);
+    try {
+      assert.equal(orchestrator.listActiveRunRows().length, 0);
+      const db = new DatabaseSync(dbPath);
+      const insert = db.prepare(`
+        INSERT INTO runs (id, session_id, actor_id, channel_id, status, started_at, last_heartbeat)
+        VALUES (?, ?, 'actor', 'web', ?, ?, ?)
+      `);
+      insert.run("r-zombie", "s-zombie", "waiting_for_approval", "2026-09-13T14:00:00.000Z", "2026-09-13T14:00:00.000Z");
+      insert.run("r-task", "t-archive-abc123", "waiting_for_approval", "2026-12-10T07:00:00.000Z", "2026-12-10T07:00:00.000Z");
+      insert.run("r-live-hostbash", "s-live-bash", "waiting_for_approval", "2026-09-13T14:00:00.000Z", "2026-09-13T14:00:00.000Z");
+      insert.run("r-running", "s-running", "running", "2026-12-10T07:00:00.000Z", "2026-12-10T07:00:00.000Z");
+      db.close();
+
+      const owners = new Map<string, string>([
+        ["s-zombie", "web:default:web-anonymous"],
+        ["t-archive-abc123", "web:default:web-anonymous"],
+        ["s-live-bash", "web:default:web-anonymous"],
+        ["s-running", "web:default:web-anonymous"]
+      ]);
+
+      const { runs } = listDesktopSessionRuns({
+        orchestrator,
+        pendingApprovalSessionIds: new Set(["s-live-bash", "t-archive-abc123"]),
+        sessions: { getWebConversationOwner: (id) => owners.get(id) ?? null },
+        now: new Date("2026-12-10T07:05:00.000Z"),
+        waitingGraceMs: 30_000
+      });
+
+      assert.deepEqual(
+        runs.map((r) => ({ sessionId: r.sessionId, status: r.status, waitingApproval: r.waitingApproval })).sort((a, b) => a.sessionId.localeCompare(b.sessionId)),
+        [
+          { sessionId: "s-live-bash", status: "waiting_for_approval", waitingApproval: true },
+          { sessionId: "s-running", status: "running", waitingApproval: false }
+        ]
+      );
+      assert.equal(orchestrator.getRunStatus("r-zombie"), "failed", "orphaned waiting_for_approval must be settled to failed");
+    } finally {
+      orchestrator.close();
+    }
   });
 });

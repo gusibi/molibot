@@ -2,7 +2,7 @@ import { agentWorkspaceDir, findAgentSession, listAgentSessions } from "$lib/ser
 import fs from "node:fs";
 import path from "node:path";
 import { v4 as uuidv4 } from "uuid";
-import { createRuntimeSessionId } from "$lib/server/agent/session/ids.js";
+import { createRuntimeSessionId, isTaskSessionId } from "$lib/server/agent/session/ids.js";
 import { readJsonFile, storagePaths, writeJsonFile } from "$lib/server/infra/db/storage.js";
 import type { ConversationSearchIndex } from "$lib/server/sessions/conversationSearch.js";
 import { retentionCapabilities, type TurnRetentionPolicy } from "$lib/server/sessions/retentionPolicy.js";
@@ -56,6 +56,13 @@ function inferHistoricalInternalOrigin(conversation: Conversation): "internal:ap
   if (/^\/hosttools(?:\s|$)/i.test(title)) return "internal:approval";
   if (/^\[EVENT:/i.test(title)) return "internal:event";
   return undefined;
+}
+
+function isReusableOrdinaryConversation(conversation: Conversation): boolean {
+  if (conversation.origin === "automation" || conversation.origin?.startsWith("internal:")) return false;
+  if (isTaskSessionId(conversation.id)) return false;
+  if (inferHistoricalInternalOrigin(conversation)) return false;
+  return true;
 }
 
 function sanitizeConversationTitle(input: string): string {
@@ -1045,12 +1052,29 @@ export class SessionStore {
    * Returns the newest empty Web conversation for this profile and supplied Agent, or creates one.
    * Keeping this decision in the shared store makes repeated new-chat requests
    * idempotent without teaching desktop/channel callers about storage files.
+   *
+   * Pre-filters on sidecar metadata (`messageMetadata.length === 0`) and excludes
+   * automation/internal sessions before invoking `listMessages`, avoiding an
+   * O(N) full-transcript projection scan across all historical conversations.
    */
   getOrCreateEmptyWebConversation(externalUserId: string, agentId?: string): { conversation: Conversation; reused: boolean } {
     if (agentId !== undefined && !agentId.trim()) throw new Error("Agent ID is required");
-    const existing = this.listConversations("web", externalUserId)
-      .filter((conversation) => agentId === undefined || conversation.agentId === agentId.trim())
-      .find((conversation) => this.listMessages(conversation.id).length === 0);
+    const targetAgentId = agentId?.trim();
+    const webIndex = readWebIndex();
+    const ids = webIndex.byUserId[externalUserId] ?? [];
+    const candidates: Conversation[] = [];
+
+    for (const id of ids) {
+      const file = readWebSession(externalUserId, id);
+      if (!file) continue;
+      if (targetAgentId !== undefined && file.conversation.agentId !== targetAgentId) continue;
+      if (!isReusableOrdinaryConversation(file.conversation)) continue;
+      if (file.messageMetadata.length > 0) continue;
+      candidates.push(file.conversation);
+    }
+
+    candidates.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const existing = candidates.find((conversation) => this.listMessages(conversation.id).length === 0);
     if (existing) return { conversation: existing, reused: true };
     return { conversation: this.createWebConversation(externalUserId, undefined, agentId), reused: false };
   }
@@ -1174,10 +1198,18 @@ export class SessionStore {
 
   /** Same empty-session contract as Web, scoped to one project workspace. */
   getOrCreateEmptyProjectConversation(projectId: string, externalUserId: string): { conversation: Conversation; reused: boolean } {
-    const existing = this.listProjectConversations(projectId)
-      .find((conversation) =>
-        conversation.externalUserId === externalUserId && this.listMessages(conversation.id).length === 0
-      );
+    const index = readProjectIndex(projectId);
+    const candidates: Conversation[] = [];
+    for (const id of index.order) {
+      const file = readProjectSession(projectId, id);
+      if (!file) continue;
+      if (file.conversation.externalUserId !== externalUserId) continue;
+      if (!isReusableOrdinaryConversation(file.conversation)) continue;
+      if (file.messageMetadata.length > 0) continue;
+      candidates.push(file.conversation);
+    }
+    candidates.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const existing = candidates.find((conversation) => this.listMessages(conversation.id).length === 0);
     if (existing) return { conversation: existing, reused: true };
     return { conversation: this.createProjectConversation(projectId, externalUserId), reused: false };
   }

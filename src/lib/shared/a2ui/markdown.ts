@@ -2,6 +2,7 @@ import type { A2uiComponentNode, A2uiSurface, A2uiTableCellValue } from "./types
 
 function escapeTableCell(value: A2uiTableCellValue | undefined): string {
   if (value === null || value === undefined) return "—";
+  if (typeof value === "boolean") return value ? "✓" : "✗";
   return String(value).replace(/\|/g, "\\|").replace(/\n/g, " ");
 }
 
@@ -107,6 +108,122 @@ function renderNode(
         `| ${escapeTableCell(label)} | ${node.series.map((s) => escapeTableCell(s.values[idx])).join(" | ")} |`
       );
       return `${heading}${[header, divider, ...rows].join("\n")}`;
+    }
+    case "progress": {
+      const max = node.max ?? 100;
+      const pct = Math.round(Math.min(100, Math.max(0, (node.value / max) * 100)));
+      const label = node.label ? `**${node.label}**: ` : "";
+      const caption = node.caption ? ` — ${node.caption}` : "";
+      return `- ${label}${pct}% (${node.value}/${max})${caption}`;
+    }
+    case "comparison": {
+      const header = `| Criteria | ${node.items.map((item) => escapeTableCell(item.badge ? `${item.title} (${item.badge})` : item.title)).join(" | ")} |`;
+      const divider = `| --- | ${node.items.map(() => "---").join(" | ")} |`;
+      const rows = node.rows.map((row) =>
+        `| ${escapeTableCell(row.label)} | ${node.items.map((item) => escapeTableCell(row.values[item.id])).join(" | ")} |`
+      );
+      return [header, divider, ...rows].join("\n");
+    }
+    case "accordion": {
+      return node.items
+        .map((item) => {
+          const parts: string[] = [];
+          if (item.body) parts.push(item.body);
+          if (item.child) {
+            const nested = renderNode(item.child, surface, new Set(visited));
+            if (nested) parts.push(nested);
+          }
+          const summary = item.summary ? ` — ${item.summary}` : "";
+          return `#### ${item.title}${summary}\n\n${parts.join("\n\n")}`;
+        })
+        .join("\n\n");
+    }
+    case "tag_list": {
+      return node.items.map((item) => `\`${item.label}\``).join(" · ");
+    }
+    case "link_card": {
+      return node.items
+        .map((item) => {
+          const desc = item.description ? ` — ${item.description}` : "";
+          return `- [${item.title}](${item.url})${desc}`;
+        })
+        .join("\n");
+    }
+    case "agenda": {
+      return node.items
+        .map((item) => {
+          const loc = item.location ? ` @ ${item.location}` : "";
+          const detail = item.detail ? ` — ${item.detail}` : "";
+          return `- ${timelineMarker(item.status)} **${item.time}** ${item.title}${loc}${detail}`;
+        })
+        .join("\n");
+    }
+    case "image_gallery":
+    case "image_grid": {
+      const heading = node.title ? `#### ${node.title}\n\n` : "";
+      return (
+        heading +
+        node.items
+          .map((item) => `![${item.alt ?? item.caption ?? "image"}](${item.src})`)
+          .join("\n\n")
+      );
+    }
+    case "entity_card": {
+      const lines: string[] = [];
+      const badge = node.badge ? ` [${node.badge}]` : "";
+      const subtitle = node.subtitle ? ` — ${node.subtitle}` : "";
+      lines.push(`**${node.title}**${badge}${subtitle}`);
+      if (node.description) lines.push(node.description);
+      if (node.tags?.length) lines.push(node.tags.map((t) => `\`${t}\``).join(" · "));
+      if (node.fields?.length) {
+        for (const f of node.fields) {
+          lines.push(`- **${f.label}**: ${f.mono ? `\`${f.value}\`` : f.value}`);
+        }
+      }
+      return lines.join("\n");
+    }
+    case "follow_up": {
+      const heading = node.label ? `**${node.label}**\n` : "";
+      return `${heading}${node.items.map((item) => `- ${item.label}`).join("\n")}`;
+    }
+    case "choice_picker": {
+      const heading = node.label ? `**${node.label}**\n` : "";
+      return `${heading}${node.options
+        .map((opt) => `- ${opt.label}${opt.description ? ` — ${opt.description}` : ""}`)
+        .join("\n")}`;
+    }
+    case "button_group": {
+      return node.buttons
+        .map((btn) => (btn.url ? `[${btn.label}](${btn.url})` : `[${btn.label}]`))
+        .join(" · ");
+    }
+    case "weather_card": {
+      const lines: string[] = [`**${node.location}** — ${node.temperature} · ${node.condition}`];
+      const meta = [
+        node.high || node.low ? `H ${node.high ?? "—"} / L ${node.low ?? "—"}` : "",
+        node.humidity ? `Humidity ${node.humidity}` : "",
+        node.wind ? `Wind ${node.wind}` : ""
+      ].filter(Boolean);
+      if (meta.length) lines.push(meta.join(" · "));
+      if (node.daily?.length) {
+        for (const d of node.daily) {
+          lines.push(`- **${d.day}**: ${d.condition ?? ""} ${d.low}° / ${d.high}°`);
+        }
+      }
+      return lines.join("\n");
+    }
+    case "flight_card": {
+      const head = `**${node.airline}${node.flightNumber ? ` ${node.flightNumber}` : ""}** · ${node.fromCode} → ${node.toCode} (${node.price})`;
+      const detail = [node.date, node.departTime && node.arriveTime ? `${node.departTime}–${node.arriveTime}` : "", node.duration, node.cabin].filter(Boolean).join(" · ");
+      return detail ? `${head}\n${detail}` : head;
+    }
+    case "product_card": {
+      const priceLine = node.compareAt ? `${node.price} (was ${node.compareAt})` : node.price;
+      const lines = [`**${node.name}** — ${priceLine}`];
+      if (node.specs?.length) {
+        for (const s of node.specs) lines.push(`- ${s}`);
+      }
+      return lines.join("\n");
     }
     case "miniapp_card": {
       const lines: string[] = [];

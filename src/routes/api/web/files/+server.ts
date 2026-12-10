@@ -1,4 +1,4 @@
-import { listAgentSessions, isAgentWorkspace } from "$lib/server/sessions/agentStorage.js";
+import { findAgentSession, isAgentWorkspace } from "$lib/server/sessions/agentStorage.js";
 import { resolveAgentFileReference, createSessionFileEvidenceMatcher } from "$lib/server/sessions/agentFileReferences.js";
 import { existsSync, readFileSync, realpathSync, statSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -174,7 +174,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
     if (!channelRoot) {
       return json({ ok: false, error: `Unsupported external channel: ${extRef.channel}` }, { status: 404 });
     }
-    const location = listAgentSessions(config.dataDir, { channel: extRef.channel, botId: extRef.botId, chatId: extRef.chatId }).find(item => item.sessionId === extRef.sessionId);
+    const location = findAgentSession(config.dataDir, extRef.sessionId, { channel: extRef.channel, botId: extRef.botId, chatId: extRef.chatId });
     if (!location) return json({ ok: false, error: "Session not found" }, { status: 404 });
     const workspaceDir = location.workspaceDir;
     if (!existsSync(workspaceDir)) {

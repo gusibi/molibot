@@ -107,6 +107,11 @@ function openImageFromClick(event: MouseEvent, copy: MarkdownClickCopy): boolean
   return true;
 }
 
+export async function openExternalHttpUrl(url: string): Promise<void> {
+  if ("__TAURI_INTERNALS__" in window) await invoke("open_external_url", { url });
+  else window.open(url, "_blank", "noopener,noreferrer");
+}
+
 /**
  * Links win over the copy button: a link inside a code block would otherwise be
  * swallowed by the copy handler.
@@ -114,8 +119,7 @@ function openImageFromClick(event: MouseEvent, copy: MarkdownClickCopy): boolean
 export async function handleMarkdownBodyClick(event: MouseEvent, copy: MarkdownClickCopy): Promise<void> {
   const url = externalHttpUrlFromClick(event);
   if (url) {
-    if ("__TAURI_INTERNALS__" in window) await invoke("open_external_url", { url });
-    else window.open(url, "_blank", "noopener,noreferrer");
+    await openExternalHttpUrl(url);
     return;
   }
   if (toggleCodeWrapFromClick(event)) return;

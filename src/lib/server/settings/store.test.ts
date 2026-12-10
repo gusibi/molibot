@@ -689,36 +689,31 @@ test("memory reflection and daily materials survive a settings store restart", (
 
   try {
     const firstStore = new SettingsStore();
+    const memory = {
+      ...defaultRuntimeSettings.plugins.memory,
+      enabled: true,
+      backend: "mory",
+      reflectionTime: "05:15",
+      reflectionModelKey: "pi|opencode-go|deepseek-v4.1-flash",
+      reflectionNotifications: false,
+      reflectionNotificationTarget: { channel: "feishu" as const, botId: "momo", chatId: "oc_daily" },
+      dailyMaterials: {
+        ...defaultRuntimeSettings.plugins.memory.dailyMaterials,
+        enabled: true,
+        time: "22:45",
+        projectId: "project-1"
+      }
+    };
     firstStore.save({
       ...defaultRuntimeSettings,
       plugins: {
         ...defaultRuntimeSettings.plugins,
-        memory: {
-          ...defaultRuntimeSettings.plugins.memory,
-          enabled: true,
-          backend: "mory",
-          reflectionTime: "05:15",
-          reflectionNotifications: false,
-          reflectionNotificationTarget: { channel: "feishu", botId: "momo", chatId: "oc_daily" },
-          dailyMaterials: {
-            ...defaultRuntimeSettings.plugins.memory.dailyMaterials,
-            enabled: true,
-            time: "22:45",
-            projectId: "project-1"
-          }
-        }
+        memory
       }
     });
 
     const restarted = new SettingsStore().load();
-    assert.equal(restarted.plugins.memory.enabled, true);
-    assert.equal(restarted.plugins.memory.backend, "mory");
-    assert.equal(restarted.plugins.memory.reflectionTime, "05:15");
-    assert.equal(restarted.plugins.memory.reflectionNotifications, false);
-    assert.deepEqual(restarted.plugins.memory.reflectionNotificationTarget, { channel: "feishu", botId: "momo", chatId: "oc_daily" });
-    assert.equal(restarted.plugins.memory.dailyMaterials.enabled, true);
-    assert.equal(restarted.plugins.memory.dailyMaterials.time, "22:45");
-    assert.equal(restarted.plugins.memory.dailyMaterials.projectId, "project-1");
+    assert.deepEqual(restarted.plugins.memory, memory);
   } finally {
     storagePaths.settingsFile = originalSettingsFile;
     storagePaths.settingsDbFile = originalSettingsDbFile;

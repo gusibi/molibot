@@ -3479,7 +3479,7 @@ export interface DesktopPluginSettingField {
 export interface DesktopPluginsSummary {
   items: DesktopPluginItem[];
   counts: { total: number; active: number; external: number };
-  memory: { enabled: boolean; backend: string; backends: Array<{ value: string; label: string }>; embedding: { providerId: string; providerName: string; model: string } | null; idleExtractionMinutes: number; reflectionTime: string; reflectionNotifications: boolean; reflectionNotificationTarget: string; reflectionNotificationTargets: Array<{ value: string; label: string }>; dailyMaterials: { enabled: boolean; time: string; projectId: string; dir: string; promptPath: string; notifications: boolean; scanTokenBudget: number; scanModelKey: string }; projects: Array<{ value: string; label: string }>; scanModels: Array<{ value: string; label: string }> };
+  memory: { enabled: boolean; backend: string; backends: Array<{ value: string; label: string }>; embedding: { providerId: string; providerName: string; model: string } | null; idleExtractionMinutes: number; reflectionTime: string; reflectionModelKey: string; reflectionNotifications: boolean; reflectionNotificationTarget: string; reflectionNotificationTargets: Array<{ value: string; label: string }>; dailyMaterials: { enabled: boolean; time: string; projectId: string; dir: string; promptPath: string; notifications: boolean; scanTokenBudget: number; scanModelKey: string }; projects: Array<{ value: string; label: string }>; scanModels: Array<{ value: string; label: string }> };
   featureSettings: Array<{ pluginKey: string; name: string; description: string; fields: DesktopPluginSettingField[] }>;
 }
 
@@ -3488,6 +3488,7 @@ export interface DesktopPluginsUpdateRequest {
   memoryBackend: string;
   memoryIdleExtractionMinutes?: number;
   memoryReflectionTime: string;
+  memoryReflectionModelKey?: string;
   memoryReflectionNotifications: boolean;
   memoryReflectionNotificationTarget: string;
   memoryDailyMaterials: { enabled: boolean; time: string; projectId: string; dir: string; promptPath: string; notifications: boolean; scanTokenBudget?: number; scanModelKey?: string };

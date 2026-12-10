@@ -1,0 +1,370 @@
+/* CopilotKit — Light and Dark.
+   Derived from CopilotKit's A2UI Playground crisp neutral ramp, 1px hairline
+   borders, 14px card geometry, monochrome high-contrast primary actions, and
+   fresh cerulean-sky accents (#0085bc / #3fbcf0), mapped onto Molibot's shared
+   surfaces. */
+
+:root[data-theme-family="copilotkit"] {
+  --font-ui: "Geist Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-display: var(--font-ui);
+  --font-mono: "Geist Mono", "SF Mono", ui-monospace, monospace;
+  font-family: var(--font-ui);
+  color: var(--mac-label);
+
+  --radius-small: 6px;
+  --radius-control: 10px;
+  --radius-panel: 14px;
+  --code-block-radius: var(--radius-panel);
+
+  --sidebar-material-filter: none;
+  --glass-chrome-opacity: 100%;
+  --glass-chrome-filter: none;
+  --glass-surface-filter: none;
+  --glass-popover-filter: none;
+  --glass-modal-filter: none;
+  --glass-inset: 0 0 #0000;
+  --panel-blur: none;
+
+  --wallpaper: var(--content-bg);
+  --fill: var(--gray-alpha-100);
+  --fill-hover: var(--gray-alpha-200);
+  --sidebar-surface: var(--fill);
+  --sidebar-surface-hover: var(--fill-hover);
+  --hairline: var(--gray-alpha-100);
+  --glass-border: var(--separator);
+  --glass-border-dark: var(--control-border);
+  --control-bg: var(--mac-control-background);
+  --control-bg-hover: var(--surface-secondary);
+  --control-shadow: none;
+
+  --selection-bg: var(--accent);
+  --on-selection: var(--on-accent);
+
+  --bubble-bg: var(--card-bg);
+  --footbar-bg: var(--panel-bg);
+  --window-bg: var(--mac-window-background);
+
+  --chart-track: var(--gray-alpha-200);
+  --chart-grid: var(--separator);
+
+  --code-bg: var(--syntax-code-bg);
+  --code-text: var(--syntax-code-fg);
+  --syntax-code-gutter: var(--surface-secondary);
+  --syntax-code-border: var(--separator);
+  --code-block-shadow: var(--soft-shadow);
+}
+
+:root[data-theme-family="copilotkit"][data-resolved-appearance="light"] {
+  color: #16161a;
+  color-scheme: light;
+
+  --mac-window-background: #f8f8fa;
+  --mac-control-background: #ffffff;
+  --mac-grouped-background: #f1f1f4;
+  --mac-elevated-background: #ffffff;
+  --mac-label: #16161a;
+  --text-primary: var(--mac-label);
+  --label-primary: var(--mac-label);
+  --mac-secondary-label: #5a5a63;
+  --text-secondary: var(--mac-secondary-label);
+  --label-secondary: var(--mac-secondary-label);
+  --mac-tertiary-label: #696975;
+  --label-tertiary: var(--mac-tertiary-label);
+  --mac-unemphasized-selection: #eeeef2;
+
+  --blue-700: #0085bc;
+  --blue-800: #006f9e;
+  --accent: #0085bc;
+  --accent-hover: #006f9e;
+  --accent-soft: rgb(0 133 188 / 10%);
+  --on-accent: #fafdff;
+  --primary-action-bg: #16161a;
+  --primary-action-hover: #2d2d38;
+  --primary-action-fg: #fcfcfd;
+  --online: #008f5d;
+  --danger: #d4212d;
+  --warning: #9d5800;
+  --warning-text: var(--warning);
+  --skill-accent: #007e88;
+  --miniapp-accent: #008f5d;
+  --verify-passed-fg: #008f5d;
+  --verify-failed-fg: #d4212d;
+
+  --gray-100: #fcfcfd; --gray-200: #f1f1f4; --gray-300: #ececf0; --gray-400: #e0e0e7;
+  --gray-500: #c0c0cb; --gray-600: #9999a6; --gray-700: #696975; --gray-800: #5a5a63;
+  --gray-900: #2d2d38; --gray-1000: #16161a;
+  --gray-alpha-100: rgb(24 24 30 / 5%); --gray-alpha-200: rgb(24 24 30 / 8%);
+  --gray-alpha-300: rgb(24 24 30 / 10%); --gray-alpha-400: rgb(24 24 30 / 9%);
+  --gray-alpha-500: rgb(24 24 30 / 19%); --gray-alpha-600: rgb(24 24 30 / 26%);
+
+  --sidebar-bg: var(--mac-window-background);
+  --sidebar-material-tint: var(--sidebar-bg);
+  --panel-bg: #fcfcfd;
+  --content-bg: var(--panel-bg);
+  --header-bg: var(--content-bg);
+  --card-bg: var(--mac-elevated-background);
+  --composer-bg: #ffffff;
+  --chrome-popover-bg: #ffffff;
+  --surface-secondary: var(--mac-grouped-background);
+  --agent-city-sky: var(--header-bg);
+
+  --bubble-mine-bg: #f1f1f4;
+  --bubble-mine-border: rgb(24 24 30 / 8%);
+  --bubble-mine-text: var(--label-primary);
+  --message-bubble-border: var(--separator);
+
+  --separator: rgb(24 24 30 / 9%);
+  --mac-separator: var(--separator);
+  --control-border: rgb(24 24 30 / 15%);
+  --control-border-strong: rgb(24 24 30 / 26%);
+  --glass-border-light: rgb(255 255 255 / 60%);
+  --glass-surface-bg: #ffffff;
+  --glass-popover-bg: #ffffff;
+  --glass-edge: inset 0 0 #0000;
+
+  --soft-shadow: 0 1px 2px rgb(24 24 30 / 6%), 0 1px 3px rgb(24 24 30 / 4%);
+  --focal-shadow: 0 1px 2px rgb(24 24 30 / 5%), 0 8px 24px -8px rgb(24 24 30 / 10%);
+  --float-shadow: 0 8px 24px -10px rgb(24 24 30 / 16%), 0 1px 3px rgb(24 24 30 / 6%);
+  --content-shadow: 0 1px 2px rgb(24 24 30 / 5%), 0 6px 20px -8px rgb(24 24 30 / 10%);
+  --content-frame-edge: rgb(24 24 30 / 10%);
+  --popover-shadow: 0 1px 2px rgb(24 24 30 / 6%), 0 10px 24px -8px rgb(24 24 30 / 14%);
+  --glass-shadow: 0 1px 2px rgb(24 24 30 / 6%), 0 12px 28px -8px rgb(24 24 30 / 16%);
+  --glass-surface-shadow: var(--soft-shadow);
+  --glass-chip-shadow: 0 2px 8px -4px rgb(24 24 30 / 12%);
+  --drawer-shadow: -8px 0 24px -10px rgb(24 24 30 / 14%);
+  --modal-scrim: rgb(22 22 26 / 32%);
+
+  --chart-purple: #7850da; --chart-indigo: #7046cf; --chart-blue: #0085bc;
+  --chart-teal: #007e88; --chart-green: #009f6b; --chart-orange: #dd9314; --chart-red: #de394b;
+
+  --syntax-code-bg: #ffffff;
+  --syntax-code-fg: #2d2d38;
+  --syntax-code-keyword: #7541b8; --syntax-code-string: #21763c; --syntax-code-title: #9e6200;
+  --syntax-code-number: #9e6200; --syntax-code-comment: #6f6f79;
+  --syntax-code-variable: #454462; --syntax-code-attr: #006690; --syntax-code-built-in: #00764c;
+
+  --diff-add-line: color-mix(in srgb, var(--online) 10%, transparent);
+  --diff-add-num: color-mix(in srgb, var(--online) 20%, transparent);
+  --diff-add-word: color-mix(in srgb, var(--online) 28%, transparent);
+  --diff-del-line: color-mix(in srgb, var(--danger) 10%, transparent);
+  --diff-del-num: color-mix(in srgb, var(--danger) 20%, transparent);
+  --diff-del-word: color-mix(in srgb, var(--danger) 28%, transparent);
+  --diff-add-label: var(--online);
+  --diff-del-label: var(--danger);
+}
+
+:root[data-theme-family="copilotkit"][data-resolved-appearance="dark"] {
+  color: #f5f5f7;
+  color-scheme: dark;
+
+  /* Cool-violet charcoal ramp: canvas #0e0e11 < sidebar #111114 < card #141418
+     < popover #18181d < secondary #1c1d22, keeping clear elevation steps without
+     dropping to pure black (#000000 / #0a0a0a). */
+  --mac-window-background: #111114;
+  --mac-control-background: #141418;
+  --mac-grouped-background: #1c1d22;
+  --mac-elevated-background: #141418;
+  --mac-label: #f5f5f7;
+  --text-primary: var(--mac-label);
+  --label-primary: var(--mac-label);
+  --mac-secondary-label: #9797a0;
+  --text-secondary: var(--mac-secondary-label);
+  --label-secondary: var(--mac-secondary-label);
+  --mac-tertiary-label: #858590;
+  --label-tertiary: var(--mac-tertiary-label);
+  --mac-unemphasized-selection: #232329;
+
+  --blue-700: #3fbcf0;
+  --blue-800: #63c9f4;
+  --accent: #3fbcf0;
+  --accent-hover: #63c9f4;
+  --accent-soft: rgb(63 188 240 / 15%);
+  --on-accent: #071923;
+  --primary-action-bg: #f5f5f7;
+  --primary-action-hover: #dcdceb;
+  --primary-action-fg: #0e0e11;
+  --online: #37d59f;
+  --danger: #fa6773;
+  --warning: #f9bb51;
+  --warning-text: var(--warning);
+  --skill-accent: #55c7bf;
+  --miniapp-accent: #37d59f;
+  --verify-passed-fg: #37d59f;
+  --verify-failed-fg: #fa6773;
+
+  --gray-100: #141418; --gray-200: #1c1d22; --gray-300: #232329; --gray-400: #2d2d34;
+  --gray-500: #42424c; --gray-600: #63636f; --gray-700: #858590; --gray-800: #9797a0;
+  --gray-900: #dcdceb; --gray-1000: #f5f5f7;
+  --gray-alpha-100: rgb(255 255 255 / 5%); --gray-alpha-200: rgb(255 255 255 / 8%);
+  --gray-alpha-300: rgb(255 255 255 / 10%); --gray-alpha-400: rgb(255 255 255 / 8%);
+  --gray-alpha-500: rgb(255 255 255 / 19%); --gray-alpha-600: rgb(255 255 255 / 26%);
+
+  --sidebar-bg: var(--mac-window-background);
+  --sidebar-material-tint: var(--sidebar-bg);
+  --panel-bg: #0e0e11;
+  --content-bg: var(--panel-bg);
+  --header-bg: var(--content-bg);
+  --card-bg: var(--mac-elevated-background);
+  --composer-bg: #17171c;
+  --chrome-popover-bg: #18181d;
+  --surface-secondary: var(--mac-grouped-background);
+  --agent-city-sky: var(--header-bg);
+
+  --bubble-mine-bg: #1c1d22;
+  --bubble-mine-border: rgb(255 255 255 / 8%);
+  --bubble-mine-text: var(--label-primary);
+  --message-bubble-border: var(--separator);
+
+  --separator: rgb(255 255 255 / 8%);
+  --mac-separator: var(--separator);
+  --control-border: rgb(255 255 255 / 12%);
+  --control-border-strong: rgb(255 255 255 / 22%);
+  --glass-border-light: rgb(255 255 255 / 12%);
+  --glass-surface-bg: #141418;
+  --glass-popover-bg: #18181d;
+  --glass-edge: inset 0 1px 0 var(--glass-border-light);
+
+  --soft-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 2px rgb(0 0 0 / 32%);
+  --focal-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 8px 24px -8px rgb(0 0 0 / 52%);
+  --float-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 10px 28px -10px rgb(0 0 0 / 56%);
+  --content-shadow: 0 0 0 1px rgb(255 255 255 / 8%), 0 8px 24px -10px rgb(0 0 0 / 52%);
+  --content-frame-edge: rgb(255 255 255 / 8%);
+  --popover-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 10px 28px -8px rgb(0 0 0 / 56%);
+  --glass-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 14px 32px -8px rgb(0 0 0 / 60%);
+  --glass-surface-shadow: var(--soft-shadow);
+  --glass-chip-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 4px 12px -4px rgb(0 0 0 / 46%);
+  --drawer-shadow: -8px 0 24px -8px rgb(0 0 0 / 54%);
+  --modal-scrim: rgb(0 0 0 / 60%);
+
+  --chart-purple: #a88fff; --chart-indigo: #bb91ff; --chart-blue: #3fbcf0;
+  --chart-teal: #55c7bf; --chart-green: #37d59f; --chart-orange: #f3b94c; --chart-red: #f9667a;
+
+  --syntax-code-bg: #141418;
+  --syntax-code-fg: #dcdceb;
+  --syntax-code-keyword: #bb91ff; --syntax-code-string: #83d494; --syntax-code-title: #f2b966;
+  --syntax-code-number: #f2b966; --syntax-code-comment: #858590;
+  --syntax-code-variable: #cacaee; --syntax-code-attr: #6ac5e8; --syntax-code-built-in: #68d7a1;
+
+  --diff-add-line: color-mix(in srgb, var(--online) 15%, transparent);
+  --diff-add-num: color-mix(in srgb, var(--online) 24%, transparent);
+  --diff-add-word: color-mix(in srgb, var(--online) 34%, transparent);
+  --diff-del-line: color-mix(in srgb, var(--danger) 15%, transparent);
+  --diff-del-num: color-mix(in srgb, var(--danger) 24%, transparent);
+  --diff-del-word: color-mix(in srgb, var(--danger) 34%, transparent);
+  --diff-add-label: var(--online);
+  --diff-del-label: var(--danger);
+}
+
+/* ---------------------------------------------------------------------------
+   Region adaptation — CopilotKit.
+   Scoped strictly to documented [data-theme-region] hooks; never alters layout.
+   --------------------------------------------------------------------------- */
+
+:root[data-theme-family="copilotkit"] [data-theme-region="sidebar"]::before {
+  background: var(--sidebar-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="sidebar"] .nav-item.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--label-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="session-list"] .sidebar-section-head {
+  border-radius: var(--radius-small);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="session-list"] .sidebar-section-head:hover {
+  background: var(--sidebar-surface-hover);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="session-list"] .conversation-row.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="session-list"] .conversation-row.active .row-title {
+  color: var(--label-primary);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="session-list"] .conversation-row.active .row-time {
+  color: var(--label-secondary);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="composer"] .composer {
+  border-color: transparent;
+}
+
+/* The opaque composer backdrop spans inset: -1px over the element's border box,
+   so draw the crisp 1px edge directly on ::before for clear canvas separation. */
+:root[data-theme-family="copilotkit"] [data-theme-region="composer"] .composer::before {
+  background: var(--composer-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px var(--control-border-strong), var(--soft-shadow);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="composer"] .composer:hover:not(:focus-within)::before {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, var(--control-border-strong)), var(--soft-shadow);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="composer"] .composer:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="composer"] .composer:focus-within::before {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, var(--control-border-strong)), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent), var(--soft-shadow);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .installed-skills-grid.list-mode .installed-skill-card.selected {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .installed-skill-card.selected .installed-skill-icon {
+  background: color-mix(in srgb, var(--accent) 14%, var(--fill));
+  color: var(--accent);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .installed-skill-card.selected .installed-skill-title strong {
+  color: var(--label-primary);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .installed-skill-card.selected .installed-skill-copy p {
+  color: var(--label-secondary);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .skills-file-row.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--label-primary);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .automation-task-row.active,
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .automation-workspace-layout.detail-open .automation-task-row.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--label-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .automation-task-row.active .automation-task-card-title {
+  color: var(--label-primary);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .automation-task-row.active :is(.row-outcome, .task-schedule-line, .task-target-pill, .task-next-run-hint) {
+  color: var(--label-secondary);
+}
+
+:root[data-theme-family="copilotkit"] [data-theme-region="chat"] .automation-task-row.active .workspace-row-error {
+  color: var(--danger);
+}
+
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="light"] .tp-side { background: #f8f8fa; }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="light"] .tp-body { background: #fcfcfd; color: #0085bc; }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="dark"] .tp-side { background: #111114; }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="dark"] .tp-body { background: #141418; color: #3fbcf0; }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="system"] .tp-side { background: linear-gradient(135deg, #f8f8fa 50%, #111114 50%); }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="system"] .tp-body { background: linear-gradient(135deg, #fcfcfd 50%, #141418 50%); color: #1ca0d6; }

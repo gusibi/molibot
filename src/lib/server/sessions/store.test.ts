@@ -362,6 +362,56 @@ test("empty conversations are reused once per Web profile and project", () => {
   }
 });
 
+test("getOrCreateEmptyWebConversation and getOrCreateEmptyProjectConversation skip full projection for non-empty and automation sessions", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-empty-conv-perf-"));
+  const original = {
+    dataDir: storagePaths.dataDir,
+    webWorkspaceDir: storagePaths.webWorkspaceDir,
+    sessionsDir: storagePaths.sessionsDir,
+    projectsDir: storagePaths.projectsDir
+  };
+  try {
+    storagePaths.projectsDir = path.join(root, "projects");
+    storagePaths.webWorkspaceDir = path.join(root, "web");
+    storagePaths.sessionsDir = path.join(root, "legacy");
+    storagePaths.dataDir = sessionDataRoot(storagePaths.sessionsDir);
+    const store = new SessionStore();
+    const owner = "web:default:web-anonymous";
+
+    for (let i = 0; i < 5; i++) {
+      const conv = store.createWebConversation(owner, undefined, "default");
+      store.appendMessage(conv.id, "user", `hello ${i}`);
+    }
+    const automation = store.createWebConversation(owner, "automation", "default");
+
+    const projectConv = store.createProjectConversation("wiki", owner);
+    store.appendMessage(projectConv.id, "user", "project message");
+
+    const projectedIds: string[] = [];
+    store.setMessageProjector((conversationId) => {
+      projectedIds.push(conversationId);
+      return [];
+    });
+
+    const createdWeb = store.getOrCreateEmptyWebConversation(owner, "default");
+    assert.equal(createdWeb.reused, false);
+    assert.notEqual(createdWeb.conversation.id, automation.id);
+    assert.deepEqual(projectedIds, [], "non-empty and automation web sessions must not trigger messageProjector");
+
+    const reusedWeb = store.getOrCreateEmptyWebConversation(owner, "default");
+    assert.equal(reusedWeb.reused, true);
+    assert.equal(reusedWeb.conversation.id, createdWeb.conversation.id);
+
+    projectedIds.length = 0;
+    const createdProject = store.getOrCreateEmptyProjectConversation("wiki", owner);
+    assert.equal(createdProject.reused, false);
+    assert.deepEqual(projectedIds, [], "non-empty project sessions must not trigger messageProjector");
+  } finally {
+    Object.assign(storagePaths, original);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("truncateMessagesFrom drops the picked message and everything after it", () => {
   const root = mkdtempSync(path.join(tmpdir(), "molibot-truncate-"));
   const original = {

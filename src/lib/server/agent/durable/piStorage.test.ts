@@ -25,7 +25,7 @@ test("opening a Pi 1.3 execution backs up schema v1 including WAL before migrati
     assert.equal(schemaVersion(file), 1);
     const storage = await openPiStorage(file);
     await storage.close(BACKGROUND_CONTEXT);
-    assert.equal(schemaVersion(file), 2);
+    assert.equal(schemaVersion(file), 3);
     const backups = readdirSync(directory).filter(name => name.includes("backup-pi-schema-v1") && name.endsWith(".sqlite"));
     assert.equal(backups.length, 1);
     const backupFile = join(directory, backups[0]);
@@ -42,14 +42,14 @@ test("opening a Pi 1.3 execution backs up schema v1 including WAL before migrati
   } finally { await legacy.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
-test("new Pi executions open at schema v2 without a migration backup", async () => {
+test("new Pi executions open at schema v3 without a migration backup", async () => {
   const directory = mkdtempSync(join(tmpdir(), "molibot-pi-new-"));
   try {
     const file = join(directory, "pi.sqlite");
     const storage = await openPiStorage(file);
     await storage.close(BACKGROUND_CONTEXT);
-    assert.equal(schemaVersion(file), 2);
-    assert.equal(readdirSync(directory).filter(name => name.includes("backup-pi-schema-v1") && name.endsWith(".sqlite")).length, 0);
+    assert.equal(schemaVersion(file), 3);
+    assert.equal(readdirSync(directory).filter(name => name.includes("backup-pi-") && name.endsWith(".sqlite")).length, 0);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -73,18 +73,43 @@ test("a Pi 1.4 database gets a rollback snapshot before the 1.6 task format is e
   const file = join(directory, "pi.sqlite");
   const legacy = await openNodeSqliteDatabase(file, { walAutoCheckpointPages: 0 });
   try {
-    await applySqliteMigrations(legacy);
+    await applySqliteMigrations(legacy, SQLITE_MIGRATIONS.slice(0, 2));
     await legacy.exec("CREATE TABLE upgrade_probe (value TEXT); INSERT INTO upgrade_probe VALUES ('old data')");
     for (let attempt = 0; attempt < 2; attempt++) {
       const storage = await openPiStorage(file);
       await storage.close(BACKGROUND_CONTEXT);
     }
+    assert.equal(schemaVersion(file), 3);
     const backups = readdirSync(directory).filter(name => name.includes("backup-pi-before-1.6") && name.endsWith(".sqlite"));
     assert.equal(backups.length, 1);
     const snapshot = new DatabaseSync(join(directory, backups[0]), { readOnly: true });
     try {
       assert.equal(snapshot.prepare("PRAGMA user_version").get()?.user_version, 0);
       assert.equal(snapshot.prepare("SELECT value FROM upgrade_probe").get()?.value, "old data");
+      assert.equal(snapshot.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+    } finally { snapshot.close(); }
+  } finally { await legacy.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("a Pi 1.6 database gets a rollback snapshot before schema v3 migration", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "molibot-pi-schema-v2-"));
+  const file = join(directory, "pi.sqlite");
+  const legacy = await openNodeSqliteDatabase(file, { walAutoCheckpointPages: 0 });
+  try {
+    await applySqliteMigrations(legacy, SQLITE_MIGRATIONS.slice(0, 2));
+    await legacy.exec("PRAGMA user_version = 1601; CREATE TABLE upgrade_probe (value TEXT); INSERT INTO upgrade_probe VALUES ('v1.6 data')");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const storage = await openPiStorage(file);
+      await storage.close(BACKGROUND_CONTEXT);
+    }
+    assert.equal(schemaVersion(file), 3);
+    const backups = readdirSync(directory).filter(name => name.includes("backup-pi-schema-v2") && name.endsWith(".sqlite"));
+    assert.equal(backups.length, 1);
+    const snapshot = new DatabaseSync(join(directory, backups[0]), { readOnly: true });
+    try {
+      assert.equal(schemaVersion(join(directory, backups[0])), 2);
+      assert.equal(snapshot.prepare("PRAGMA user_version").get()?.user_version, 1601);
+      assert.equal(snapshot.prepare("SELECT value FROM upgrade_probe").get()?.value, "v1.6 data");
       assert.equal(snapshot.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
     } finally { snapshot.close(); }
   } finally { await legacy.close(); rmSync(directory, { recursive: true, force: true }); }

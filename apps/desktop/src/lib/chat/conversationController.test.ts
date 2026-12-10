@@ -481,6 +481,32 @@ for (const [run, emptyApprovalChecks] of [
   assert.equal(controller.recovering, false);
 });
 
+test("recoverRunningTurn exits bounded loop when waiting_for_approval has no pending approval card", async t => {
+  const setTimer = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback: (...args: any[]) => void, ms?: number, ...args: any[]) =>
+    setTimer(callback, ms === 1500 ? 1 : ms, ...args));
+  let statusChecks = 0;
+  let approvalChecks = 0;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (input.endsWith("/session-runs")) {
+      statusChecks += 1;
+      return jsonResponse({ ok: true, runs: [{ sessionId: "session", status: "waiting_for_approval", waitingApproval: true }] });
+    }
+    approvalChecks += 1;
+    return jsonResponse({ ok: true, approvals: [] });
+  });
+  const controller = await createControllerHarness({
+    endpoint: () => "http://localhost:9999",
+    reload: async () => undefined
+  }) as unknown as ConversationController;
+
+  await controller.recoverRunningTurn("session");
+  assert.equal(statusChecks, 3);
+  assert.equal(approvalChecks, 3);
+  assert.equal(controller.sending, false);
+  assert.equal(controller.recovering, false);
+});
+
 test("queued follow-ups drain in order and each runs exactly once", async () => {
   const streamed: string[] = [];
   let releaseFirst: (() => void) | undefined;

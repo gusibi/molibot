@@ -424,9 +424,11 @@ pub fn run() {
     // HTTP proxy; hyper-util reads the proxy host/port from System Configuration
     // but ignores the exceptions list, so every desktop API call to the sidecar
     // was routed through the proxy and intermittently black-holed (pitfall #82).
-    // NO_PROXY is read first and the system config never overrides it. Must run
+    // NO_PROXY/no_proxy is read first and the system config never overrides it. Must run
     // before any reqwest client (HTTP plugin, protocol handlers) is built.
+    // Set both cases because hyper-util/reqwest prefers lowercase `no_proxy` if present.
     std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
+    std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app, "chat");

@@ -8,6 +8,7 @@ import {
 import { defaultRuntimeSettings } from "../defaults.js";
 import type { RuntimeSettings } from "../schema.js";
 import { validatePluginSettings } from "../validators.js";
+import { buildModelOptions } from "../modelSwitch.js";
 import type { SettingsAccessor } from "./locale.js";
 
 export type PluginsConfig = RuntimeSettings["plugins"];
@@ -32,10 +33,20 @@ export function updatePluginsConfig(
       dailyMaterials?: unknown;
     };
     const currentMem = current.plugins.memory;
+    let reflectionModelKey = currentMem.reflectionModelKey ?? "";
+    if (mem.reflectionModelKey !== undefined) {
+      if (typeof mem.reflectionModelKey !== "string") throw new Error("Invalid reflection model");
+      const key = mem.reflectionModelKey.trim();
+      if (key && key !== reflectionModelKey && !buildModelOptions(current, "text").some((model) => model.key === key)) {
+        throw new Error("Unknown reflection model");
+      }
+      reflectionModelKey = key;
+    }
     const memoryPatch = Object.fromEntries(Object.entries(mem).filter(([key]) => key !== "core"));
     merged.memory = {
       ...currentMem,
       ...memoryPatch,
+      reflectionModelKey,
       enabled: mem.enabled === undefined ? currentMem.enabled : Boolean(mem.enabled),
       backend: String(mem.backend ?? mem.core ?? currentMem.backend ?? "").trim()
         || currentMem.backend
