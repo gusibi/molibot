@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "molibot-desktop"
-version = "0.9.85"
+version = "0.9.86"
 dependencies = [
  "base64 0.22.1",
  "block2",
