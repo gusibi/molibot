@@ -13,6 +13,7 @@
     loadDesktopAgentFiles,
     patchDesktopWebProfile,
     saveDesktopAgentFiles,
+    saveDesktopOwnerProfile,
     testDesktopProvider,
     updateDesktopProvider,
     validateProviderDraft,
@@ -363,12 +364,13 @@
     if (!userName.trim() && aiStyle === "concise") return;
     try {
       const currentFiles = await loadDesktopAgentFiles(endpoint, targetAgent);
-      const userLines = ["# User Preferences", "", `Preferred name: ${userName.trim() || "Not specified"}`];
       const soulLines = ["# Assistant Style", "", styleInstruction()];
       await saveDesktopAgentFiles(endpoint, targetAgent, {
-        "USER.md": replacePersonalizationSection(currentFiles["USER.md"] ?? "", userLines.join("\n")),
         "SOUL.md": replacePersonalizationSection(currentFiles["SOUL.md"] ?? "", soulLines.join("\n"))
       });
+      // The owner's name is one structured value shared by every Agent, so it goes
+      // into the global USER.md block instead of being duplicated per Agent.
+      if (userName.trim()) await saveDesktopOwnerProfile(endpoint, userName.trim());
     } catch {
       // Optional personalization never blocks entering the desk.
     }

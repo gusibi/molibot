@@ -13,6 +13,7 @@ import { resolveAuthFilePath } from "$lib/server/agent/identity/authPath.js";
 import { FileCredentialStore } from "$lib/server/agent/identity/credentialStore.js";
 import { getPiModels } from "$lib/server/providers/piRegistry.js";
 import { SESSION_AFFINITY_HEADER } from "$lib/server/providers/sessionAffinity.js";
+import { modelFetch } from "$lib/server/providers/modelFetch.js";
 
 export { SESSION_AFFINITY_HEADER } from "$lib/server/providers/sessionAffinity.js";
 
@@ -74,6 +75,22 @@ export function withSessionAffinityHeaders(
 }
 
 /**
+ * Attach the model HTTP transport when the caller (or the adapter) does not own
+ * one. Every provider option type carries the same `fetch` field; Bedrock runs
+ * through the AWS SDK, which rejects a foreign fetch.
+ */
+export function withModelFetch<T extends { fetch?: unknown } | undefined>(
+  model: { api?: string } | undefined,
+  options: T
+): T {
+  const api = model?.api;
+  if (!api || api === "bedrock-converse" || options?.fetch) {
+    return options;
+  }
+  return { ...(options ?? {}), fetch: modelFetch } as T;
+}
+
+/**
  * Route a model to its stream implementation.
  *
  * Custom providers deliberately bypass `Models` rather than being registered
@@ -96,7 +113,7 @@ export function streamWithPiRuntime(
   context: Context,
   options?: ModelsSimpleStreamOptions
 ): AssistantMessageEventStream {
-  const enhancedOptions = withSessionAffinityHeaders(options);
+  const enhancedOptions = withModelFetch(model, withSessionAffinityHeaders(options));
   // Models records native request spans; direct custom-provider streams need the host wrapper.
   if (isBuiltinModel(model)) return models.streamSimple(model, context, enhancedOptions);
   const telemetry = enhancedOptions?.telemetry;

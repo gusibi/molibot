@@ -926,7 +926,7 @@
             {#if apiKeyRevealError}<small class="provider-field-error" role="alert">{apiKeyRevealError}</small>{/if}
             <p class="provider-field-hint">{savedEditProvider?.hasApiKey ? session.text.providerApiKeySaved : session.text.providerCreateKeyHint}</p>
             {#if providersStore.actionMessage && !modelEditorDraft}
-              <SettingsActionMessage message={providersStore.actionMessage} tone="status" class={`provider-pane-message${providersStore.actionFailed ? " run-history-failed" : ""}`} />
+              <SettingsActionMessage message={providersStore.actionMessage} tone={providersStore.actionFailed ? "error" : "success"} class="provider-pane-message" />
             {/if}
           </section>
 
@@ -1211,7 +1211,7 @@
   {/if}
 
   {#if providersStore.actionMessage && !editor}
-    <SettingsActionMessage message={providersStore.actionMessage} tone="success" class={providersStore.actionFailed ? "run-history-failed" : ""} />
+    <SettingsActionMessage message={providersStore.actionMessage} tone={providersStore.actionFailed ? "error" : "success"} />
   {/if}
 {/if}
 
@@ -1303,7 +1303,7 @@
           </div>
         {/if}
       {/if}
-      {#if providerAuthStore.error}<SettingsActionMessage message={providerAuthStore.error} tone="success" class="run-history-failed" />{/if}
+      {#if providerAuthStore.error}<SettingsActionMessage message={providerAuthStore.error} tone="error" />{/if}
     </div>
     <footer class="provider-auth-dialog-foot">
       <button class="secondary-button" type="button" onclick={() => void closeProviderAuth()}>{providerAuthIsTerminal(authSession.state) ? session.text.providerAuthClose : session.text.cancel}</button>

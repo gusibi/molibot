@@ -720,3 +720,102 @@ test("evidence references fail soft when their target is unavailable", () => {
     database.cleanup();
   }
 });
+
+test("finishAttempt into recovery_required marks running steps uncertain so a resumed attempt can restart them", () => {
+  const database = tempDatabase();
+  const store = new DurableExecutionStore(database.file);
+  try {
+    const created = store.create(createInput());
+    const first = store.claimAttempt({
+      executionId: created.id,
+      expectedVersion: created.version,
+      processOwnerId: "process-a",
+      runId: "run-a",
+      contextSessionId: "session-a",
+      leaseDurationMs: 60_000
+    });
+    const step = store.getDetail(created.id)!.steps[0];
+    store.markStepRunning(created.id, step.id, first.execution.version, "process-a");
+    const afterRunning = store.getById(created.id)!;
+    const settled = store.finishAttempt({
+      executionId: created.id,
+      attemptId: first.attempt.id,
+      expectedVersion: afterRunning.version,
+      processOwnerId: "process-a",
+      status: "interrupted",
+      nextExecutionStatus: "recovery_required",
+      reason: "Interrupted mid-step"
+    });
+    assert.equal(settled.status, "recovery_required");
+    assert.equal(store.getDetail(created.id)!.steps[0].status, "uncertain");
+
+    const second = store.claimAttempt({
+      executionId: created.id,
+      expectedVersion: settled.version,
+      processOwnerId: "process-b",
+      runId: "run-b",
+      contextSessionId: "session-b",
+      leaseDurationMs: 60_000
+    });
+    const restarted = store.markStepRunning(created.id, step.id, second.execution.version, "process-b");
+    assert.equal(restarted.status, "running");
+  } finally {
+    store.close();
+    database.cleanup();
+  }
+});
+
+test("resuming into queued resets failed/blocked steps to pending so the next attempt can restart them", () => {
+  const database = tempDatabase();
+  const store = new DurableExecutionStore(database.file);
+  try {
+    const created = store.create(createInput());
+    const first = store.claimAttempt({
+      executionId: created.id,
+      expectedVersion: created.version,
+      processOwnerId: "process-a",
+      runId: "run-a",
+      contextSessionId: "session-a",
+      leaseDurationMs: 60_000
+    });
+    const step = store.getDetail(created.id)!.steps[0];
+    store.markStepRunning(created.id, step.id, first.execution.version, "process-a");
+    store.settleStepFailure({
+      executionId: created.id,
+      stepId: step.id,
+      expectedVersion: store.getById(created.id)!.version,
+      processOwnerId: "process-a",
+      retry: false,
+      reason: "Verification failed"
+    });
+    const failed = store.finishAttempt({
+      executionId: created.id,
+      attemptId: first.attempt.id,
+      expectedVersion: store.getById(created.id)!.version,
+      processOwnerId: "process-a",
+      status: "failed",
+      nextExecutionStatus: "recovery_required",
+      reason: "Verification failed"
+    });
+    assert.equal(store.getDetail(created.id)!.steps[0].status, "failed");
+
+    const resumed = store.resume(created.id, failed.version);
+    assert.equal(resumed.status, "queued");
+    assert.equal(resumed.lastError, undefined);
+    assert.equal(store.getDetail(created.id)!.steps[0].status, "pending");
+
+    const second = store.claimAttempt({
+      executionId: created.id,
+      expectedVersion: resumed.version,
+      processOwnerId: "process-b",
+      runId: "run-b",
+      contextSessionId: "session-b",
+      leaseDurationMs: 60_000
+    });
+    const restarted = store.markStepRunning(created.id, step.id, second.execution.version, "process-b");
+    assert.equal(restarted.status, "running");
+  } finally {
+    store.close();
+    database.cleanup();
+  }
+});

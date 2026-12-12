@@ -26,9 +26,9 @@ test("verified completion and human review survive the end of the turn", () => {
   }
 });
 
-test("a normally finished turn with every step done awaits confirmation, not paused", () => {
+test("a normally finished turn with every step done completes automatically, not paused", () => {
   const allDone = { ...plan, steps: plan.steps.map((step) => ({ ...step, status: "completed" as const })) };
-  assert.equal(finishPlanTurn(allDone, "stop").status, "waiting_review");
+  assert.equal(finishPlanTurn(allDone, "stop").status, "completed");
   assert.equal(finishPlanTurn(allDone, "aborted").status, "paused");
 });
 

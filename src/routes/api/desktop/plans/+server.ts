@@ -7,11 +7,10 @@ import { resolveDurableToolApproval } from "$lib/server/agent/durable/approvalRe
 import { approveDesktopPlan } from "$lib/server/app/desktopPlans.js";
 import { DurableExecutionCoordinator } from "$lib/server/agent/durable/coordinator.js";
 import { PlanService } from "$lib/server/agent/plans/service.js";
-import { buildKanbanTaskBrief } from "$lib/server/agent/durable/kanbanRuntime.js";
 import { steerKanbanRound } from "$lib/server/agent/durable/kanbanSteer.js";
-import { appendKanbanTaskInput, appendTaskConversationMessage } from "$lib/server/app/kanbanConversation.js";
+import { appendKanbanTaskInput } from "$lib/server/app/kanbanConversation.js";
+import { createKanbanTaskWithConversation } from "$lib/server/app/kanbanTrigger.js";
 import { getProjectStore } from "$lib/server/projects/store.js";
-import { toWebExternalUserId } from "$lib/server/web/identity.js";
 import {
   DURABLE_EXECUTION_STATUSES,
   PlanDeletedError,
@@ -32,19 +31,6 @@ const plans = new PlanService();
 
 function ownerId(value: unknown): string {
   return String(value ?? "owner").trim() || "owner";
-}
-
-/** Best-effort removal of a task conversation whose task creation failed. */
-function cleanupTaskConversation(
-  runtime: ReturnType<typeof getRuntime>,
-  conversation: { id: string },
-  projectId: string,
-  sessionOwner: string
-): void {
-  try {
-    if (projectId) runtime.sessions.deleteProjectConversation(projectId, conversation.id);
-    else runtime.sessions.deleteConversation(conversation.id, "web", sessionOwner);
-  } catch { /* the task error is the one worth reporting */ }
 }
 
 function failure(cause: unknown): Response {
@@ -134,93 +120,31 @@ export const POST: RequestHandler = async ({ request }) => {
         // Field allowlist: identity/source fields (kanbanTaskId, sourceType,
         // externalId, sourceUrl) come from internal callers only.
         const raw = body as unknown as Record<string, unknown>;
-        const form = raw.form === "team" ? "team" as const : "single" as const;
-        const projectId = raw.projectId ? String(raw.projectId).trim() : "";
-        const executorAgentId = String((form === "single" ? raw.agentId : raw.coordinatorAgentId) ?? "").trim();
-        const title = String(raw.title ?? "").trim();
-        // Visible task conversation (spec 执行形态修订): with a Project it lives
-        // in the Project's session list, otherwise under the executor Agent.
-        const sessionOwner = toWebExternalUserId("kanban", "desktop");
-        let conversation: { id: string; externalUserId: string } | null = null;
-        // Team tasks give each member a visible read-only child session nested
-        // under the main conversation (spec 执行形态修订 切片③).
-        const memberSessions: Array<{ agentId: string; sessionId: string }> = [];
-        if (projectId || executorAgentId) {
-          const runtime = getRuntime();
-          if (projectId && !getProjectStore().get(projectId)) throw new Error("Unknown project.");
-          // origin "kanban" marks the session as task-triggered (list tag).
-          conversation = projectId
-            ? runtime.sessions.createProjectConversation(projectId, sessionOwner, "web", "kanban")
-            : runtime.sessions.createWebConversation(sessionOwner, "kanban", executorAgentId || undefined);
-          try {
-            if (projectId) runtime.sessions.renameProjectConversation(projectId, conversation.id, title);
-            else runtime.sessions.renameConversation(conversation.id, "web", sessionOwner, title);
-            if (form === "team") {
-              const coordinatorAgentId = String(raw.coordinatorAgentId ?? "").trim();
-              for (const member of Array.isArray(raw.members) ? raw.members : []) {
-                const memberAgentId = String((member as { agentId?: unknown })?.agentId ?? "").trim();
-                // The coordinator works in the main conversation; only other members get child sessions.
-                if (!memberAgentId || memberAgentId === coordinatorAgentId) continue;
-                const memberName = String((member as { name?: unknown })?.name ?? "").trim() || memberAgentId;
-                const child = runtime.sessions.createWebConversation(sessionOwner, "kanban", memberAgentId, conversation.id);
-                runtime.sessions.renameConversation(child.id, "web", sessionOwner, `${title} · ${memberName}`);
-                memberSessions.push({ agentId: memberAgentId, sessionId: child.id });
-              }
-            }
-            appendTaskConversationMessage(
-              runtime.sessions,
-              { ...conversation, ...(projectId ? {} : { agentId: executorAgentId }) },
-              projectId,
-              buildKanbanTaskBrief({
-                title,
-                goal: String(raw.goal ?? "").trim() || title,
-                ...(raw.workDir ? { workDir: String(raw.workDir).trim() } : {}),
-                conditions: Array.isArray(raw.completionConditions)
-                  ? raw.completionConditions.map(item => String((item as { description?: unknown })?.description ?? "").trim()).filter(Boolean)
-                  : []
-              })
-            );
-          } catch (cause) {
-            for (const memberSession of memberSessions) {
-              try { runtime.sessions.deleteConversation(memberSession.sessionId, "web", sessionOwner); } catch { /* best-effort cleanup */ }
-            }
-            cleanupTaskConversation(runtime, conversation, projectId, sessionOwner);
-            throw cause;
-          }
-        }
-        try {
-          const item = plans.createKanbanTask({
-            ownerId: owner,
-            botId: String(raw.botId ?? "default").trim() || "default",
-            form,
-            title,
-            goal: String(raw.goal ?? "").trim(),
-            ...(raw.agentId ? { agentId: String(raw.agentId).trim() } : {}),
-            ...(raw.coordinatorAgentId ? { coordinatorAgentId: String(raw.coordinatorAgentId).trim() } : {}),
-            ...(Array.isArray(raw.members) ? { members: raw.members } : {}),
-            ...(form === "team" && memberSessions.length > 0 ? { memberSessions } : {}),
-            ...(projectId ? { projectId } : {}),
-            ...(raw.workDir ? { workDir: String(raw.workDir).trim() } : {}),
-            ...(Array.isArray(raw.completionConditions) ? { completionConditions: raw.completionConditions } : {}),
-            ...(raw.completionSource === "user" ? { completionSource: "user" as const } : {}),
-            ...(Number.isFinite(Number(raw.budgetTokenLimit)) ? { budgetTokenLimit: Number(raw.budgetTokenLimit) } : {}),
-            ...(Number.isFinite(Number(raw.handoffLimit)) && Number(raw.handoffLimit) > 0 ? { handoffLimit: Number(raw.handoffLimit) } : {}),
-            ...(raw.approvalPolicy === "deny" || raw.approvalPolicy === "suspend" ? { approvalPolicy: raw.approvalPolicy } : {}),
-            ...(raw.humanAcceptance === true ? { humanAcceptance: true } : {}),
-            ...(conversation ? { sourceUiSessionId: conversation.id } : {}),
-            autoStart: raw.autoStart !== false
-          });
-          return json({ ok: true, item }, { headers: { "Cache-Control": "no-store" } });
-        } catch (cause) {
-          if (conversation) {
-            const runtime = getRuntime();
-            for (const memberSession of memberSessions) {
-              try { runtime.sessions.deleteConversation(memberSession.sessionId, "web", sessionOwner); } catch { /* best-effort cleanup */ }
-            }
-            cleanupTaskConversation(runtime, conversation, projectId, sessionOwner);
-          }
-          throw cause;
-        }
+        const runtime = getRuntime();
+        const item = createKanbanTaskWithConversation({
+          ownerId: owner,
+          botId: String(raw.botId ?? "default").trim() || "default",
+          form: raw.form === "team" ? "team" : "single",
+          title: String(raw.title ?? "").trim(),
+          goal: String(raw.goal ?? "").trim(),
+          ...(raw.agentId ? { agentId: String(raw.agentId).trim() } : {}),
+          ...(raw.coordinatorAgentId ? { coordinatorAgentId: String(raw.coordinatorAgentId).trim() } : {}),
+          ...(Array.isArray(raw.members) ? { members: raw.members } : {}),
+          ...(raw.projectId ? { projectId: String(raw.projectId).trim() } : {}),
+          ...(raw.workDir ? { workDir: String(raw.workDir).trim() } : {}),
+          ...(Array.isArray(raw.completionConditions) ? { completionConditions: raw.completionConditions } : {}),
+          ...(raw.completionSource === "user" ? { completionSource: "user" as const } : {}),
+          ...(Number.isFinite(Number(raw.budgetTokenLimit)) ? { budgetTokenLimit: Number(raw.budgetTokenLimit) } : {}),
+          ...(Number.isFinite(Number(raw.handoffLimit)) && Number(raw.handoffLimit) > 0 ? { handoffLimit: Number(raw.handoffLimit) } : {}),
+          ...(raw.approvalPolicy === "deny" || raw.approvalPolicy === "suspend" ? { approvalPolicy: raw.approvalPolicy } : {}),
+          ...(raw.humanAcceptance === true ? { humanAcceptance: true } : {}),
+          autoStart: raw.autoStart !== false
+        }, {
+          sessions: runtime.sessions,
+          plans,
+          hasProject: (id) => Boolean(getProjectStore().get(id))
+        });
+        return json({ ok: true, item }, { headers: { "Cache-Control": "no-store" } });
       }
       case "kanban_start":
         return json({ ok: true, item: plans.startKanbanTask({ ownerId: owner, executionId: String(body.planId), expectedVersion: Number(body.expectedVersion), actionId: String(body.actionId) }) }, { headers: { "Cache-Control": "no-store" } });

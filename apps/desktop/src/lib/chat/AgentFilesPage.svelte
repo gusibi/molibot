@@ -5,7 +5,8 @@
   import Refresh from "reicon-svelte/icons/Refresh";
   import AgentFileThumbnail from "./AgentFileThumbnail.svelte";
   import { groupAgentFiles, type AgentFileType } from "./agentFileGroups";
-  import { CHANNEL_LOGOS, CONVERSATION_SOURCE_ICONS } from "./activityIcons";
+  import { CHANNEL_LOGOS } from "./channelBrand";
+  import { CONVERSATION_SOURCE_ICONS } from "./activityIcons";
   import { untrack } from "svelte";
   import Button from "../components/ui/Button.svelte";
   import ArtifactPanel from "../artifacts/ArtifactPanel.svelte";

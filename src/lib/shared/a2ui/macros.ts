@@ -46,6 +46,13 @@ function parseNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+function strOrNum(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(Math.round(value * 10) / 10);
+  }
+  return str(value);
+}
+
 /**
  * Expands `weather_report` (including shorthand `hourly: { labels, values }`
  * format) into the dedicated `weather_card` component.
@@ -56,11 +63,15 @@ export const weatherReportMacro = defineA2uiMacro({
     "Weather hero card: location, temperature, condition, high?, low?, feelsLike?, humidity?, wind?, unit?, hourly?:[{ time, temp, condition?, precip? }] | { labels:string[], values:number[] }, daily?:[{ day, condition?, low, high, precip? }].",
   expand(raw) {
     const location = str(raw.location || raw.place);
-    const temperature = str(raw.temperature || raw.temp);
+    const rawUnit = str(raw.unit);
+    const unit = rawUnit === "C" || rawUnit === "c" ? "°C" : rawUnit === "F" || rawUnit === "f" ? "°F" : rawUnit || "°C";
+    const tempVal = raw.temperature ?? raw.temp ?? raw.currentTemp ?? raw.current;
+    const temperature = typeof tempVal === "number" && Number.isFinite(tempVal)
+      ? `${Math.round(tempVal * 10) / 10}${unit}`
+      : str(tempVal);
     const condition = str(raw.condition);
     if (!location || (!temperature && !condition)) return null;
 
-    const unit = str(raw.unit) || "°C";
     let hourlyItems: Array<Record<string, unknown>> | undefined;
 
     if (Array.isArray(raw.hourly)) {
@@ -83,17 +94,23 @@ export const weatherReportMacro = defineA2uiMacro({
       }
     }
 
+    const high = raw.high !== undefined ? raw.high : undefined;
+    const low = raw.low !== undefined ? raw.low : undefined;
+    const feelsLike = raw.feelsLike ?? raw.feels_like;
+    const humidity = raw.humidity;
+    const wind = strOrNum(raw.wind);
+
     return {
       type: "weather_card",
       location,
-      temperature: temperature || "—",
+      ...(temperature ? { temperature } : {}),
       condition: condition || "Clear",
       unit,
-      ...(str(raw.high) ? { high: str(raw.high) } : {}),
-      ...(str(raw.low) ? { low: str(raw.low) } : {}),
-      ...(str(raw.feelsLike) ? { feelsLike: str(raw.feelsLike) } : {}),
-      ...(str(raw.humidity) ? { humidity: str(raw.humidity) } : {}),
-      ...(str(raw.wind) ? { wind: str(raw.wind) } : {}),
+      ...(high !== undefined ? { high } : {}),
+      ...(low !== undefined ? { low } : {}),
+      ...(feelsLike !== undefined ? { feelsLike } : {}),
+      ...(humidity !== undefined ? { humidity } : {}),
+      ...(wind ? { wind } : {}),
       ...(hourlyItems?.length ? { hourly: hourlyItems } : {}),
       ...(Array.isArray(raw.daily) ? { daily: raw.daily } : {})
     };

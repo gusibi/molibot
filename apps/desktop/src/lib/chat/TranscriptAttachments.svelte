@@ -1,6 +1,7 @@
 <script lang="ts">
   import Download from "reicon-svelte/icons/Download";
-  import AudioPlayer from "../components/AudioPlayer.svelte";
+  import { audioAttachmentToA2uiSurface } from "@molibot/shared/a2ui/adapters";
+  import A2uiSurface from "../a2ui/A2uiSurface.svelte";
   import LocalImagePreview from "./LocalImagePreview.svelte";
   import Loader from "reicon-svelte/icons/Loader";
   import { contributionIcon } from "./activityIcons";
@@ -199,7 +200,18 @@
           onkeydown={(event) => openActionMenuFromKeyboard(event, file)}
         >
           {#if entry.mediaUrl}
-            <AudioPlayer src={entry.mediaUrl} title={attachment.original} labels={copy} onDownload={() => actions?.download(file)} />
+            <A2uiSurface
+              surface={audioAttachmentToA2uiSurface({
+                id: attachment.local ?? attachment.original,
+                src: entry.mediaUrl,
+                title: attachment.original,
+                downloadable: true
+              })}
+              ctx={{
+                copy,
+                onDownloadAudio: () => actions?.download(file)
+              }}
+            />
           {:else if entry.failed}
             <button class="transcript-media-error" type="button" onclick={() => actions?.loadMedia(file)}>{copy.mediaLoadFailed}</button>
           {:else}

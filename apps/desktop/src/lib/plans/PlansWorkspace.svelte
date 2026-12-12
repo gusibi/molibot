@@ -68,7 +68,16 @@
   $: totalCount = detail?.projection.progress.total ?? 0;
   $: progressPercent = totalCount > 0 ? Math.round(completedCount / totalCount * 100) : 0;
   $: waitingText = detail ? resolveWaitingText(detail) : "";
-  $: canContinue = detail !== null && ["planned", "paused", "recovery_required", "failed"].includes(detail.execution.status);
+  $: isStalledQueued =
+    detail !== null &&
+    detail.execution.status === "queued" &&
+    (Boolean(detail.execution.lastError?.trim()) ||
+      detail.tasks.some((task) =>
+        task.steps.some((step) => ["blocked", "failed", "uncertain"].includes(step.status))
+      ));
+  $: canContinue =
+    detail !== null &&
+    (["planned", "paused", "recovery_required", "failed"].includes(detail.execution.status) || isStalledQueued);
   $: canOpenSession = Boolean(detail?.binding?.sessionId ?? detail?.execution.sourceUiSessionId);
   $: canRework = detail !== null && detail.execution.status !== "cancelled";
   $: canDelete = detail !== null && !["queued", "running", "verifying", "waiting_for_approval"].includes(detail.execution.status);
@@ -243,8 +252,30 @@
   }
   async function continuePlan(resume: boolean) {
     if (!detail) return;
-    if (!resume) { onContinuePlan({ planId: detail.execution.id, sessionId: detail.binding?.sessionId ?? detail.execution.sourceUiSessionId, projectId: detail.execution.sourceProjectId, resume: false }); return; }
-    const sessionId = receiver === "current" ? targetSessionId : receiver === "source" ? detail.binding?.sessionId ?? detail.execution.sourceUiSessionId : undefined;
+    const fallbackSessionId = detail.binding?.sessionId ?? detail.execution.sourceUiSessionId;
+    if (!resume) { onContinuePlan({ planId: detail.execution.id, sessionId: fallbackSessionId, projectId: detail.execution.sourceProjectId, resume: false }); return; }
+    const sessionId = receiver === "current"
+      ? (targetSessionId || fallbackSessionId)
+      : receiver === "source"
+        ? fallbackSessionId
+        : undefined;
+    const approvedCurrent =
+      Boolean(detail.binding) &&
+      detail.binding!.approvedVersion === detail.execution.currentPlanVersion;
+    const keepExistingBinding =
+      approvedCurrent &&
+      receiver !== "new" &&
+      (!sessionId || sessionId === detail.binding!.sessionId) &&
+      mode === detail.binding!.mode;
+    if (keepExistingBinding && detail.execution.status !== "planned") {
+      await action({
+        action: "resume",
+        planId: detail.execution.id,
+        expectedVersion: detail.execution.version,
+        actionId: crypto.randomUUID()
+      });
+      return;
+    }
     await action({ action: "approve", planId: detail.execution.id, expectedVersion: detail.execution.version, sessionId: sessionId || undefined, mode });
   }
   const planStatusKeys: Record<DesktopPlanStatus, keyof Translation> = { not_started: "planBoardStatusNotStarted", in_progress: "planBoardStatusInProgress", needs_attention: "planBoardStatusAttention", finished: "planBoardStatusFinished", archived: "planBoardStatusArchived" };
@@ -378,7 +409,7 @@
           <section class="plans-card plans-attention"><h3>{approval.title}</h3><p>{approval.summary}</p><div class="plans-response-actions"><Button disabled={busy} onclick={() => void decide("approval", approval.id, "rejected")}>{copy.planReject}</Button><Button variant="primary" disabled={busy} onclick={() => void decide("approval", approval.id, "approved")}>{copy.planEditorApproveOnce}</Button></div></section>
         {/each}
         {#each detail.decisions.filter(item => item.status === "open") as decision (decision.id)}
-          <section class="plans-card plans-attention"><h3>{copy.planBoardStatusAttention}</h3><p>{decision.question}</p><div class="plans-response-actions">{#each decision.options as answer (answer)}<Button disabled={busy} onclick={() => void decide("answer", decision.id, answer)}>{answer === "confirm_completion" ? copy.planBoardMarkComplete : answer === "completed" ? copy.planStatusCompleted : answer === "not_completed" ? copy.continueAction : copy.continueAction}</Button>{/each}</div></section>
+          <section class="plans-card plans-attention"><h3>{copy.planBoardStatusAttention}</h3><p>{decision.question}</p><div class="plans-response-actions">{#each decision.options as answer (answer)}<Button disabled={busy} onclick={() => void decide("answer", decision.id, answer)}>{answer === "confirm_completion" ? copy.planBoardMarkComplete : answer === "retry_after_recovery_review" ? copy.durableRetryAfterRecoveryReview : answer === "completed" ? copy.planStatusCompleted : copy.continueAction}</Button>{/each}</div></section>
         {/each}
         <section class="plans-card plans-overview">
           {#if detail.meta.summary}<p class="plans-summary-text">{detail.meta.summary}</p>{/if}

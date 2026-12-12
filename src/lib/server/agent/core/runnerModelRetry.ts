@@ -3,7 +3,7 @@ import {
   type AssistantMessage,
   type AssistantMessageEventStream
 } from "@earendil-works/pi-ai";
-import { isRetryableModelError } from "./runnerRetryState.js";
+import { isFirstTokenTimeoutError, isRetryableModelError, isRetryableModelRequestError } from "./runnerRetryState.js";
 
 export interface ModelRetryProgress {
   phase: "scheduled" | "countdown" | "attempt_start" | "recovered" | "failed" | "cancelled";
@@ -18,7 +18,16 @@ export interface ModelRetryOptions {
   produceStream: (attemptIndex: number, signal: AbortSignal) => AssistantMessageEventStream;
   signal?: AbortSignal;
   maxRetries?: number;
-  retryNetworkBeforeOutput?: boolean;
+  retryTransientBeforeOutput?: boolean;
+  /** Retry cap for transient non-429 failures when `retryTransientBeforeOutput` is set. */
+  maxTransientRetries?: number;
+  /**
+   * Total budget for transient transport retries inside one generation. Once it
+   * closes, the failure returns to the outer model-failover policy.
+   */
+  transientRetryWindowMs?: number;
+  /** Injectable clock for deterministic backoff/window tests. */
+  nowFn?: () => number;
   baseDelayMs?: number;
   maxDelayMs?: number;
   onRetryProgress?: (progress: ModelRetryProgress) => void | Promise<void>;
@@ -177,24 +186,63 @@ export async function performRetryWait(input: {
   return true;
 }
 
+/** Ceiling on in-place transport retries; the recovery window normally binds first. */
+export const DEFAULT_TRANSIENT_RETRIES = 6;
+/** How long one generation keeps absorbing transport resets before the outer failover takes over. */
+export const DEFAULT_TRANSIENT_RETRY_WINDOW_MS = 45_000;
+
 /**
- * Retries transient HTTP 429 responses before any content is delivered, up to
- * `maxRetries` times (default 5), with countdown progress. Other errors and an
- * exhausted 429 sequence return to the outer generation/fallback policy. These
- * transport retries belong to one native generation, not its failure budget.
+ * Before the current generation emits content, retries HTTP 429 up to
+ * `maxRetries` times (default 5). Other transient transport failures — a reset
+ * or connect timeout before the first byte — retry with the same input up to
+ * `maxTransientRetries` times inside a `transientRetryWindowMs` window, so a
+ * short network outage never surfaces as a failed turn and completed tool
+ * results are not lost. These transport retries belong to one native
+ * generation, not its failure budget.
  */
 export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMessageEventStream {
   const output = createAssistantMessageEventStream();
   const maxRetries = options.maxRetries ?? 5;
+  const maxTransientRetries = options.retryTransientBeforeOutput
+    ? options.maxTransientRetries ?? DEFAULT_TRANSIENT_RETRIES
+    : 0;
+  const transientRetryWindowMs = options.transientRetryWindowMs ?? DEFAULT_TRANSIENT_RETRY_WINDOW_MS;
+  const now = options.nowFn ?? Date.now;
   const parentSignal = options.signal;
   const sleepFn = options.sleepFn ?? defaultSleep;
-  const retryable = (error: string, attempt: number) => isRetryableRateLimitError(error) ||
-    (options.retryNetworkBeforeOutput && attempt === 1 &&
-      /econnreset|connection reset|socket hang up|socket disconnected|model stream timed out|fetch failed/i.test(error) &&
-      isRetryableModelError(error));
+  let transientWindowStartedAt: number | undefined;
+  // A first-token timeout already spent one full attempt's patience; retrying it
+  // in place would multiply that wait. The outer policy fails over instead.
+  const isTransientTransportError = (error: string) =>
+    maxTransientRetries > 0 &&
+    !isRetryableRateLimitError(error) &&
+    !isFirstTokenTimeoutError(error) &&
+    isRetryableModelRequestError(error);
+  const retryLimit = (error: string) => isRetryableRateLimitError(error)
+    ? maxRetries
+    : isTransientTransportError(error) ? maxTransientRetries : 0;
+  const retryable = (error: string, attempt: number) => {
+    if (isRetryableRateLimitError(error)) return attempt <= maxRetries;
+    if (!isTransientTransportError(error) || attempt > maxTransientRetries) return false;
+    const startedAt = transientWindowStartedAt ?? now();
+    if (now() - startedAt >= transientRetryWindowMs) return false;
+    transientWindowStartedAt = startedAt;
+    return true;
+  };
+  /**
+   * Backoff for the next attempt, clamped to whatever is left of the recovery
+   * window: with 2→4→8→16s and a 45s window the run keeps absorbing resets for
+   * about as long as the proxy gateway does before it gives up.
+   */
+  const nextRetryDelayMs = (error: string, attempt: number) => {
+    const delayMs = extractRetryDelayMs(error, attempt, options);
+    if (!isTransientTransportError(error) || transientWindowStartedAt === undefined) return delayMs;
+    const remainingMs = transientRetryWindowMs - (now() - transientWindowStartedAt);
+    return Math.min(delayMs, Math.max(0, remainingMs));
+  };
 
   const reportFailed = async (attempt: number, error: string) => options.onRetryProgress?.({
-    phase: "failed", attempt: attempt - 1, maxRetries, delayMs: 0, remainingSeconds: 0, error
+    phase: "failed", attempt: attempt - 1, maxRetries: retryLimit(error) || maxRetries, delayMs: 0, remainingSeconds: 0, error
   });
 
   void (async () => {
@@ -224,12 +272,12 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
       if (syncError) {
         parentSignal?.removeEventListener("abort", abortHandler);
         const errText = syncError instanceof Error ? syncError.message : String(syncError);
-        if (attempt <= maxRetries && retryable(errText, attempt)) {
+        if (retryable(errText, attempt)) {
           hadRetries = true;
-          const delayMs = extractRetryDelayMs(errText, attempt, options);
+          const delayMs = nextRetryDelayMs(errText, attempt);
           const shouldContinue = await performRetryWait({
             attempt,
-            maxRetries,
+            maxRetries: retryLimit(errText),
             delayMs,
             error: errText,
             parentSignal,
@@ -299,12 +347,12 @@ export function invokeStreamWithRetry(options: ModelRetryOptions): AssistantMess
           ? streamError
           : streamError?.errorMessage || streamError?.message || String(streamError);
 
-        if (attempt <= maxRetries && retryable(errText, attempt)) {
+        if (retryable(errText, attempt)) {
           hadRetries = true;
-          const delayMs = extractRetryDelayMs(errText, attempt, options);
+          const delayMs = nextRetryDelayMs(errText, attempt);
           const shouldContinue = await performRetryWait({
             attempt,
-            maxRetries,
+            maxRetries: retryLimit(errText),
             delayMs,
             error: errText,
             parentSignal,

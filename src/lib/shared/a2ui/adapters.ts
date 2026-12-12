@@ -44,3 +44,39 @@ export function turnFilesToA2uiSurface(files: A2uiFileListItem[]): A2uiSurface |
     }
   };
 }
+
+/**
+ * Adapts a transcript/message audio attachment into a unified A2UI `audio_card`
+ * surface so voice notes, TTS replies, and agent audio outputs share one card shell.
+ */
+export function audioAttachmentToA2uiSurface(input: {
+  id: string;
+  src: string;
+  title?: string;
+  subtitle?: string;
+  duration?: string;
+  badge?: string;
+  transcript?: string;
+  downloadable?: boolean;
+  tags?: string[];
+}): A2uiSurface {
+  return {
+    version: "a2ui/1.0",
+    surfaceId: `audio:${input.id}`,
+    compact: true,
+    root: "root",
+    components: {
+      root: {
+        type: "audio_card",
+        src: input.src,
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.subtitle ? { subtitle: input.subtitle } : {}),
+        ...(input.duration ? { duration: input.duration } : {}),
+        ...(input.badge ? { badge: input.badge } : {}),
+        ...(input.transcript ? { transcript: input.transcript } : {}),
+        ...(input.downloadable !== undefined ? { downloadable: input.downloadable } : {}),
+        ...(input.tags?.length ? { tags: input.tags } : {})
+      }
+    }
+  };
+}

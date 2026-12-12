@@ -1,3 +1,21 @@
+## 2026-12-12 — 首页称呼、GitHub 触发与模型网络恢复
+
+**称呼成为结构化字段**：设置 → 通用新增「个人资料」，上方「怎么称呼你」通过 `GET/PUT /api/desktop/owner-profile` 读写全局 `USER.md`；保存时在文件里维护 `<!-- molibot:owner-profile:start -->` 结构化区块，只替换区块本身，不改动手写正文、frontmatter 与末尾元数据。区块存在时它就是唯一来源（留空也不再回退到旧的手写行），旧文件中的 `昵称`、`称呼`、`Preferred name` 等标注仍作为兼容回退；两步引导的称呼也改走同一区块，不再往 USER.md 写 prose 行。同一分组下方提供完整 `USER.md` 编辑器（走全局 profile-files 读写），保存后重新解析称呼，完整正文、frontmatter 与区块一一对应。
+
+**问候与交代句**：Agent 首页的按时段问候读取该称呼，显示为「Voldemomo，早上好」；未标注或首次见面时保持原有文案。安静状态下的一句话交代不再用 Agent 的静态描述填充，只统计真实卡片、运行状态与离开时长；房间首页的成员行通过独立的静态备注保留。
+
+**定时任务与运行状态**：自动任务触发消息在对话中渲染为 A2UI 卡片，卡片眉标按触发类型区分——一次性事件标「一次性任务」，只有周期事件才标「定时任务」；调度器信封 `[EVENT:…]`、任务文件名与内部指令不再进入正文。首页运行中的任务收成紧凑运行卡（状态、任务名、耗时、渠道），点击标题进入 Agent 工作室。事件信封解析与卡片适配集中在共享的 `eventPrompt` / `eventAdapters`，首页状态句、舞台标题与无障碍标题同样不会泄漏内部提示。首页结果卡改为各自按内容高度排列（不再拉伸到最高卡片），紧凑卡标题最多两行；跨渠道卡恢复渠道 Logo 与渠道名并列的标签。
+
+**GitHub Issues 触发**：内置 `github-issues` 插件（`package/github-issues` + `src/lib/server/plugins/githubIssues`）按仓库与触发标签轮询 Issue，命中后经共享入口 `kanbanTrigger` 创建带会话的看板任务（单 Agent 或 Team，可选 Project、工作目录、自动开始、人工验收）。标签匹配支持 `any` / `all` 与大小写归一，空标签 fail-closed；只有被允许的操作者最新一次施加的标签才计数，缺失标签事件历史时同样 fail-closed。鉴权优先使用 Token REST，缺 Token 时回退 `gh` CLI 并解析分页标签事件；命中按 `externalId` 去重。轮询间隔（1–1440 分钟）转成 5 段 cron 写入 owner 的 watched event `github-issues-poll.json`，插件停用或无有效规则时该事件被禁用。插件自带配置页，支持鉴权检查、规则测试与立即同步。
+
+**外部子代理引擎注册表**：外部子代理插件升级到 0.4.1 并新增 Antigravity。Codex、Claude Code、Antigravity 的别名、可执行文件解析、参数与环境探测统一由 `ExternalSubagentCliAdapter` + `BUILTIN_CLI_ADAPTERS` 注册表声明，`resolver` 只按注册表查找适配器；新增引擎只需实现 adapter 并追加到注册表。安装 runtime 时 spawn 使用 `{ ...process.env, PATH: getAugmentedPath() }`，保证 `fix-path` 的 PATH 增补能传给子进程。
+
+**计划观察流 fail-closed**：`/api/stream` 恢复已批准的 Durable 计划只返回 `durable_start` 观察流；分流处的 `catch` 只捕获 `DurableExecutionNotFoundError` / `PlanDeletedError` 等明确的领域错误。携 `durableExecutionId` 的计划若查询不到或未绑定，返回 404/409/410 而不回落到前台 Runner，杜绝同一计划被后台 Worker 与前台同时执行。
+
+**侧栏分组标题**：一级分组标题与二级内容在同一滚动容器内自然滚动，去掉吸顶毛玻璃遮罩；`chat-ui` 守卫断言 `.sidebar-channels .sidebar-section-head` 不再使用 `position: sticky`。
+
+验证：`ownerProfile` 解析与读写用例、`owner-profile` 路由用例共 10 项通过，桌面 `homePresence` 用例 9 项通过，根目录 `tsc --noEmit` 通过；桌面 `svelte-check` 报告 0 错误 0 警告。本次新增验证：事件信封与运行卡适配用例 14 项通过；`github-issues` 插件用例 10 项通过（manifest 校验、标签匹配、cron、Token/`gh` 回退、去重与单/Team 目标、操作者校验、watched event 启停）；`sessionPlan` 用例 4 项通过（含 Durable 观察流不回退前台、已删除计划 fail-closed）；外部子代理 23 项通过；`chat-ui` 守卫 326/326 通过。WebKit 隔离实例定向用例 7 项通过（运行卡 2、事件卡 1、跨渠道标签 1、预览键盘展开 1、结果卡高度 1、记忆对比 1）。`agent-home` 全量套件连续多次运行仍各有 1 项间歇失败（390px 工作区横向溢出、游离模型请求），失败项单跑均通过，属共享实例的运行时序问题，未在本次处理。未执行：完整 Playwright 套件、原生重建与隔离冷启动走查。
+
 ## 2026-12-11 — A2UI 卡片扩容、CopilotKit 主题与后台可靠性
 
 **对话卡片扩容**：`render_ui` 新增进度/仪表、对比、折叠面板、标签组、链接卡、日程、图片画廊、实体卡、追问、选项选择器、按钮组、天气、航班与商品 14 种卡片；图表新增面积图与饼/环图，指标支持迷你趋势线；新增 `kpi_dashboard`、`weather_report` 服务端宏，模型用一个节点即可展开为标准卡片。追问、选项与按钮可以直接把提示词发回对话，图片画廊支持灯箱查看；非 Web 渠道自动渲染对应的 Markdown 版本。
@@ -10,7 +28,9 @@
 
 **性能**：会话用量按会话增量索引；会话投影只对运行中消息合并实时状态；Agent 文件引用按文件指纹缓存，并对多兆字节正文做一次索引；终端面板空闲时降低轮询频率。
 
-验证：根目录 `tsc` 与桌面 `svelte-check` 均 0 错误；A2UI、设置、会话、用量等定向用例 132 项、桌面定向用例 156 项、`chat-ui` 守卫 325 项全部通过。完整 Playwright 套件与原生重建按约定由用户执行。
+**设置反馈统一**：MCP 重新连接失败改为分区内的红色反馈并刷新行内错误，不再与残留的「已完成」提示并存；设置页的页面级错误改用共享 `SettingsActionMessage`，与 720px 居中内容列对齐。
+
+验证：根目录 `tsc` 与桌面 `svelte-check` 均 0 错误；A2UI、设置、会话、用量等定向用例 132 项、桌面定向用例 156 项、`chat-ui` 守卫 325 项全部通过，MCP 反馈回归 1 项通过。完整 Playwright 套件与原生重建按约定由用户执行。
 
 ## 2026-12-10 — 内置 OpenCode Go 的每日记忆反思
 

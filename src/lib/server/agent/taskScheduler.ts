@@ -14,10 +14,12 @@ import type { MemoryCandidateReview, MemoryReviewBatch } from "$lib/server/memor
 import { getProjectStore } from "$lib/server/projects/store.js";
 import { readSessionOriginMetadata } from "$lib/server/agent/session/metadata.js";
 import { projectWorkspaceDir } from "$lib/server/projects/runtimeCache.js";
+import { isGithubIssuesPluginEnabled, readGithubIssuesConfig } from "$lib/server/plugins/githubIssues/service.js";
+import { buildCronFromPollMinutes } from "$lib/server/plugins/githubIssues/types.js";
 
 export interface InternalTaskExecutionResult {
   notificationText?: string;
-  kind?: "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry";
+  kind?: "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry" | "github-issues-poll";
   completedTargets?: number;
   totalConversations?: number;
   scannedConversations?: number;
@@ -402,6 +404,42 @@ export function ensureOwnerSessionTrashExpiryEvent(eventsDir: string, settings?:
   return filePath;
 }
 
+export function ensureOwnerGithubIssuesPollEvent(eventsDir: string, settings?: RuntimeSettings): string | null {
+  const filePath = join(eventsDir, "github-issues-poll.json");
+  if (!isGithubIssuesPluginEnabled(settings)) return disableManagedEvent(filePath);
+  const pluginConfig = readGithubIssuesConfig();
+  const hasActiveRules = pluginConfig.rules.some((rule) => rule.enabled && rule.repo.trim() && rule.labels.length > 0);
+  if (!hasActiveRules) return disableManagedEvent(filePath);
+
+  const event: MomEvent = {
+    type: "periodic",
+    enabled: true,
+    taskId: "github-issues-poll-owner",
+    managed: { by: "molibot", scope: "owner", kind: "github-issues-poll", ownerId: SYSTEM_TASK_OWNER_ID },
+    chatId: "internal-github-issues-poll",
+    text: "Poll GitHub Issues trigger rules and create Kanban tasks",
+    schedule: buildCronFromPollMinutes(pluginConfig.pollIntervalMinutes),
+    timezone: settings?.timezone ?? "UTC",
+    execution: "internal",
+    internal: { kind: "github-issues-poll" }
+  };
+  if (existsSync(filePath)) {
+    try {
+      const current = JSON.parse(readFileSync(filePath, "utf8")) as MomEvent;
+      if (managedEventMatches(current, event)) return filePath;
+      event.status = current.status;
+    } catch { /* replace malformed managed event */ }
+  }
+  writeFileSync(filePath, `${JSON.stringify(event, null, 2)}\n`, "utf8");
+  return filePath;
+}
+
+export function syncOwnerGithubIssuesPollEvent(settings?: RuntimeSettings): string | null {
+  const ownerEventsDir = join(resolve(config.dataDir), SYSTEM_TASK_BOTS_DIR, SYSTEM_TASK_OWNER_ID, "events");
+  mkdirSync(ownerEventsDir, { recursive: true });
+  return ensureOwnerGithubIssuesPollEvent(ownerEventsDir, settings);
+}
+
 export class TaskScheduler {
   private watchers: EventsWatcher[] = [];
 
@@ -428,6 +466,7 @@ export class TaskScheduler {
     ensureOwnerDailyMaterialsEvent(ownerEventsDir, settings);
     ensureOwnerSessionAutoArchiveEvent(ownerEventsDir, settings);
     ensureOwnerSessionTrashExpiryEvent(ownerEventsDir, settings);
+    ensureOwnerGithubIssuesPollEvent(ownerEventsDir, settings);
     const ownerWatcher = new EventsWatcher(
       ownerEventsDir,
       async (event, filename) => {

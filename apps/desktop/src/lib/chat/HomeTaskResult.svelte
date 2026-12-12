@@ -1,16 +1,18 @@
 <script lang="ts">
   import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
   import ChevronUp from "reicon-svelte/icons/ChevronUp";
-  import FileText from "reicon-svelte/icons/FileText";
   import FolderOpen from "reicon-svelte/icons/FolderOpen";
   import Refresh from "reicon-svelte/icons/Refresh";
   import { formatMemoryReflectionSummary } from "@molibot/shared/memoryReflection";
+  import { turnFilesToA2uiSurface } from "@molibot/shared/a2ui/adapters";
   import { loadDesktopHomeTaskResult } from '../api';
   import { collectTurnFiles, type TurnFileItem } from './turnFiles';
   import ChatMarkdown from './ChatMarkdown.svelte';
   import Button from '../components/ui/Button.svelte';
+  import A2uiSurface from '../a2ui/A2uiSurface.svelte';
+  import { collectTurnA2uiSurfaces } from '../a2ui/turnSurfaces';
+  import { initialLocale, translator, type Translation } from '../i18n';
   import type { DesktopTaskSession } from '@molibot/desktop-contract';
-  import type { Translation } from '../i18n';
 
   let {
     endpoint,
@@ -43,6 +45,7 @@
   let error = $state(false);
   let revision = $state(0);
   const zh = $derived(locale === 'zh-CN');
+  const resolvedCopy = $derived(copy ?? translator(locale === 'zh-CN' ? 'zh-CN' : initialLocale()));
 
   $effect(() => {
     const target = endpoint, task = taskId, execution = executionId;
@@ -59,11 +62,36 @@
   });
 
   const assistantMessages = $derived(
-    detail?.messages.filter((message) => message.role === 'assistant' && message.content.trim()) ?? []
+    detail?.messages.filter((message) => message.role === 'assistant' && (message.content.trim() || collectTurnA2uiSurfaces(message).length > 0)) ?? []
   );
   const resultFiles = $derived(
     detail?.messages.flatMap((message) => collectTurnFiles(message)) ?? []
   );
+  const resultFilesByKey = $derived(new Map(resultFiles.map((file) => [file.key, file])));
+  const resultFilesSurface = $derived(
+    resultFiles.length > 0
+      ? turnFilesToA2uiSurface(
+          resultFiles.map((file) => ({
+            key: file.key,
+            path: file.path,
+            name: file.name,
+            action: file.action,
+            source: file.source,
+            ...(file.fileId ? { fileId: file.fileId } : {})
+          }))
+        )
+      : null
+  );
+  const a2uiCtx = $derived({
+    copy: resolvedCopy,
+    turnFilesByKey: resultFilesByKey,
+    onOpenTurnFiles: detail?.sessionId
+      ? (files: TurnFileItem[], selectedKey?: string) => {
+          const picked = (selectedKey ? files.find((item) => item.key === selectedKey) : undefined) ?? files[0];
+          if (picked && detail?.sessionId && !stale) onResultFile(detail.sessionId, picked);
+        }
+      : null
+  });
 </script>
 
 <div class="agent-home-work-detail" data-testid="home-task-result" aria-live="polite">
@@ -79,25 +107,33 @@
       {#each detail.execution.result.createdFiles as file}<p class="agent-home-work-text">{file}</p>{/each}
       <Button variant="text" onclick={onFiles}><FolderOpen size={14} aria-hidden="true" />{zh ? '打开文件与附件' : 'Open files and attachments'}</Button>
     {:else}
-      {#if resultFiles.length}
+      {#if resultFilesSurface}
         <div class="agent-home-result-files">
-          {#each resultFiles as file, index (`${file.key}:${index}`)}
-            <Button variant="text" disabled={stale} onclick={() => onResultFile(detail!.sessionId, file)}><FileText size={14} aria-hidden="true" />{zh ? '打开文件' : 'Open file'} · {file.name}</Button>
-          {/each}
+          <A2uiSurface surface={resultFilesSurface} ctx={a2uiCtx} />
         </div>
       {/if}
       {#if assistantMessages.length}
         {#each assistantMessages as message, index (index)}
-          {#if copy}
-            <ChatMarkdown
-              source={message.content}
-              {copy}
-              {endpoint}
-              className="agent-home-result-markdown markdown-body"
-              contentKey={`home-result-${executionId}-${index}`}
-            />
-          {:else}
-            <p class="agent-home-work-text">{message.content}</p>
+          {@const surfaces = collectTurnA2uiSurfaces(message, { includeTurnFiles: false })}
+          {#if message.content.trim()}
+            {#if copy}
+              <ChatMarkdown
+                source={message.content}
+                {copy}
+                {endpoint}
+                className="agent-home-result-markdown markdown-body"
+                contentKey={`home-result-${executionId}-${index}`}
+              />
+            {:else}
+              <p class="agent-home-work-text">{message.content}</p>
+            {/if}
+          {/if}
+          {#if surfaces.length > 0}
+            <div class="a2ui-turn-surfaces">
+              {#each surfaces as surface (surface.surfaceId)}
+                <A2uiSurface {surface} ctx={a2uiCtx} />
+              {/each}
+            </div>
           {/if}
         {/each}
       {:else}

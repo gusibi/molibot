@@ -141,7 +141,16 @@ export function enqueueWakeupInTransaction(
     INSERT INTO durable_wakeups
       (id, execution_id, expected_version, reason, run_at, status, attempts, max_attempts, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)
-    ON CONFLICT(execution_id, expected_version) DO NOTHING
+    ON CONFLICT(execution_id, expected_version) DO UPDATE SET
+      reason = excluded.reason,
+      run_at = excluded.run_at,
+      status = 'pending',
+      attempts = 0,
+      claimed_by = NULL,
+      claimed_at = NULL,
+      last_error = NULL,
+      updated_at = excluded.updated_at
+    WHERE durable_wakeups.status IN ('discarded', 'failed')
   `).run(
     `wakeup-${randomUUID()}`,
     input.executionId,

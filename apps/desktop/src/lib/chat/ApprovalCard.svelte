@@ -1,56 +1,83 @@
 <script lang="ts">
-  import CodeFile from "reicon-svelte/icons/CodeFile";
-  import DecisionCard from "./DecisionCard.svelte";
-  import { html as renderDiffHtml } from "diff2html";
+  import type { A2uiSurfaceAction } from "@molibot/shared/a2ui/types";
+  import A2uiSurface from "../a2ui/A2uiSurface.svelte";
+  import { approvalToA2uiSurface } from "../a2ui/workflowAdapters";
+  import type { Translation } from "../i18n";
 
-  export let title: string;
-  export let cardId = "";
-  export let subtitle = "";
-  export let reasonLabel: string;
-  export let command: string;
-  export let reason = "";
-  export let payload: { path?: string; diff?: string; parameters?: Record<string, unknown> } | undefined;
-  export let options: Array<{ id: string; label: string }> = [];
-  export let disabled = false;
-  /** A decision is being submitted for this card (server has not confirmed yet). */
-  export let submitting = false;
-  export let submittingLabel = "";
-  export let dangerOptionId = "reject";
-  export let defaultOptionId = "";
-  export let waitingLabel = "";
-  export let secondsLabel = "{count}s";
-  export let minutesLabel = "{count} min";
-  export let moreLinesLabel = "{count} more lines";
-  export let onResolve: (id: string) => void;
+  let {
+    title,
+    cardId = "",
+    subtitle = "",
+    reasonLabel,
+    command,
+    reason = "",
+    payload = undefined,
+    options = [],
+    disabled = false,
+    submitting = false,
+    submittingLabel = "",
+    dangerOptionId = "reject",
+    defaultOptionId = "",
+    waitingLabel = "",
+    copy,
+    moreLinesLabel = "{count} more lines",
+    onResolve
+  }: {
+    title: string;
+    cardId?: string;
+    subtitle?: string;
+    reasonLabel: string;
+    command: string;
+    reason?: string;
+    payload?: { path?: string; diff?: string; parameters?: Record<string, unknown> };
+    options?: Array<{ id: string; label: string }>;
+    disabled?: boolean;
+    submitting?: boolean;
+    submittingLabel?: string;
+    dangerOptionId?: string;
+    defaultOptionId?: string;
+    waitingLabel?: string;
+    copy: Translation;
+    moreLinesLabel?: string;
+    onResolve: (id: string) => void;
+  } = $props();
 
-  $: diffLines = payload?.diff?.split(/\r?\n/) ?? [];
-  $: previewDiff = diffLines.slice(0, 80).join("\n");
-  $: diffHtml = previewDiff ? renderDiffHtml(previewDiff, {
-    drawFileList: false,
-    outputFormat: "line-by-line",
-    matching: "lines",
-    renderNothingWhenEmpty: false
-  }) : "";
+  const mountedAt = Date.now();
+
+  let surface = $derived(
+    approvalToA2uiSurface({
+      cardId,
+      title,
+      subtitle,
+      reasonLabel,
+      command,
+      reason,
+      payload,
+      options,
+      disabled,
+      submitting,
+      submittingLabel,
+      dangerOptionId,
+      defaultOptionId,
+      waitingSince: waitingLabel ? mountedAt : undefined,
+      waitingLabel,
+      moreLinesLabel
+    })
+  );
+
+  function handleAction(action: A2uiSurfaceAction): void {
+    if (action.kind === "command" && action.command === "resolve_approval") {
+      const optionId = typeof action.payload?.optionId === "string" ? action.payload.optionId : "";
+      if (optionId && !disabled && !submitting) onResolve(optionId);
+    }
+  }
+
+  let ctx = $derived({
+    copy,
+    onAction: handleAction
+  });
 </script>
 
-<DecisionCard
-  id={`approval-${cardId || command}`}
-  {title}
-  {subtitle}
-  {options}
-  {disabled}
-  {submitting}
-  {submittingLabel}
-  {dangerOptionId}
-  {defaultOptionId}
-  {waitingLabel}
-  {secondsLabel}
-  {minutesLabel}
-  {onResolve}
->
-  <code class="approval-command">{command}</code>
-  {#if payload?.path}<div class="approval-path"><CodeFile size={11} aria-hidden="true" /><code>{payload.path}</code></div>{/if}
-  {#if diffHtml}<div class="project-diff-preview approval-diff">{@html diffHtml}</div>{/if}
-  {#if diffLines.length > 80}<p class="approval-truncated">{moreLinesLabel.replace("{count}", String(diffLines.length - 80))}</p>{/if}
-  {#if reason}<p class="approval-reason"><span class="approval-reason-label">{reasonLabel}</span>{reason}</p>{/if}
-</DecisionCard>
+<div class="a2ui-workflow-shell">
+  <A2uiSurface {surface} {ctx} />
+</div>

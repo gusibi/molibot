@@ -182,3 +182,59 @@ test("an Agent draft sends the explicit Agent id instead of a pseudo profile", a
     assert.equal(store.draftAgentId, "researcher");
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("first send from Agent Home with plan mode activates the created session even if reactive metadata sync touches the draft", async () => {
+  const originalFetch = globalThis.fetch;
+  let releaseCreate!: (response: Response) => void;
+  globalThis.fetch = async () => new Promise<Response>(resolve => { releaseCreate = resolve; });
+  try {
+    const store = new ChatSessionStore();
+    const activated: string[] = [];
+    const sent: unknown[] = [];
+    store.init({
+      endpoint: () => "http://isolated.invalid",
+      modelReady: () => true,
+      labels: () => ({} as any),
+      loadTranscript: async () => [],
+      onDraftSessionCreated: async (_profile, _id, draft) => {
+        assert.equal(draft.permissionMode, "plan");
+        // Simulate ChatView's reactive `$:` block syncing draft metadata while
+        // createDesktopSession / saveDesktopSessionPermission are awaiting.
+        store.draftStore.update("__new_conversation__:agent:default", {
+          text: "",
+          files: [],
+          thinkingLevel: "high",
+          thinkingTouched: false,
+          permissionMode: "plan"
+        });
+      }
+    });
+    store.newConversationDraft("personal", "default");
+    store.draftStore.update("__new_conversation__:agent:default", {
+      text: "帮我制定一个 3 步执行计划",
+      thinkingLevel: "medium",
+      permissionMode: "plan"
+    });
+    (store.registry as any).getOrCreate = (profileId: string, sessionId: string) => ({
+      profileId,
+      sessionId,
+      controller: { send: async (input: unknown) => { sent.push(input); } }
+    });
+    let activeEntry: { profileId: string; sessionId: string } | undefined;
+    (store.registry as any).setActive = (profileId: string, sessionId: string) => {
+      activeEntry = { profileId, sessionId };
+    };
+    Object.defineProperty(store.registry, "active", { get: () => activeEntry, configurable: true });
+
+    const pending = store.send("帮我制定一个 3 步执行计划", [], (key) => activated.push(key));
+    releaseCreate(new Response(JSON.stringify({ ok: true, session: { id: "s-plan-1", agentId: "default" }, reused: false })));
+    await pending;
+
+    assert.equal(store.draftMode, false);
+    assert.equal(activeEntry?.sessionId, "s-plan-1");
+    assert.deepEqual(activated, ["personal:s-plan-1"]);
+    assert.deepEqual(sent, [{ message: "帮我制定一个 3 步执行计划", files: [] }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -33,7 +33,12 @@ import {
   persistDurableConversationInput,
 } from "$lib/server/agent/durable/conversation.js";
 import { subscribeLiveConversation, type LiveConversationMessage } from "$lib/server/agent/durable/liveResponse.js";
-import { DurableExecutionQuotaError } from "$lib/server/agent/durable/types.js";
+import { projectDurableConversationPlan } from "$lib/server/agent/durable/planProjection.js";
+import {
+  DurableExecutionNotFoundError,
+  DurableExecutionQuotaError,
+  PlanDeletedError
+} from "$lib/server/agent/durable/types.js";
 import { tryAutoSummarizeConversationTitleAsync } from "$lib/server/sessions/titleSummarizer.js";
 
 function writeEvent(
@@ -200,14 +205,207 @@ export const POST: RequestHandler = async ({ request }) => {
     const delivered = sendToKanbanTask(kanbanAction.executionId, message).delivered;
     return new Response(`event: done\ndata: ${JSON.stringify({ ok: true, response: "", conversationId: conversation.id, profileId, stopReason: delivered ? "steered" : "queued" })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
   }
+  const encoder = new TextEncoder();
+  const createDurableObservationResponse = (options: {
+    executionId: string;
+    initialItem: unknown;
+    responseId?: string;
+    diagnostics: string[];
+    onStart?: (controller: ReadableStreamDefaultController<Uint8Array>) => void;
+  }): Response => {
+    const durableCoordinator = new DurableExecutionCoordinator();
+    const activeStatuses = new Set(["planned", "queued", "running", "verifying"]);
+    let streamText = "";
+    let streamThinking = "";
+    const emittedActivities = new Set<string>();
+    let stopHeartbeat: (() => void) | null = null;
+    let unsubscribe: (() => void) | null = null;
+    let statusTimer: ReturnType<typeof setInterval> | null = null;
+    let lastProjectedVersion = -1;
+    let finished = false;
+    const cleanup = () => {
+      stopHeartbeat?.();
+      unsubscribe?.();
+      if (statusTimer) clearInterval(statusTimer);
+      stopHeartbeat = null;
+      unsubscribe = null;
+      statusTimer = null;
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        options.onStart?.(controller);
+        const finish = (message: LiveConversationMessage, status: string) => {
+          if (finished) return;
+          finished = true;
+          if (message.content !== streamText) writeEvent(controller, encoder, "replace", { text: message.content });
+          const stopReason = status === "completed" ? "stop"
+            : status === "cancelled" ? "aborted"
+            : status === "waiting_for_user" ? "waiting_for_user"
+            : status === "waiting_for_approval" ? "waiting_for_approval"
+            : "error";
+          writeEvent(controller, encoder, "done", {
+            ok: status !== "failed" && status !== "recovery_required" && status !== "partial",
+            response: message.content,
+            conversationId: conversation.id,
+            profileId,
+            stopReason,
+            durableExecution: (() => {
+              try { return durableCoordinator.inspect("owner", options.executionId); } catch { return options.initialItem; }
+            })(),
+            diagnostics: [...options.diagnostics, `status=${status}`],
+            thinkingText: message.thinking ?? streamThinking
+          });
+          cleanup();
+          try { controller.close(); } catch { /* the client may already be gone */ }
+        };
+        const emit = (message: LiveConversationMessage) => {
+          if (finished || (options.responseId && message.id !== options.responseId)) return;
+          if (message.content !== streamText) {
+            streamText = message.content;
+            writeEvent(controller, encoder, "replace", { text: streamText });
+          }
+          const thinking = message.thinking ?? "";
+          if (thinking.startsWith(streamThinking) && thinking.length > streamThinking.length) {
+            const delta = thinking.slice(streamThinking.length);
+            streamThinking = thinking;
+            writeEvent(controller, encoder, "thinking_delta", { delta });
+          } else if (thinking && thinking !== streamThinking) {
+            streamThinking = thinking;
+            writeEvent(controller, encoder, "thinking_delta", { delta: `\n\n${thinking}` });
+          }
+          for (const activity of message.activities ?? []) {
+            if (emittedActivities.has(activity.key) && activity.state !== "success" && activity.state !== "error") continue;
+            emittedActivities.add(activity.key);
+            writeEvent(controller, encoder, "runner_event", { diagnostic: "", activity });
+          }
+        };
+        stopHeartbeat = startStreamHeartbeat(controller, encoder);
+        writeEvent(controller, encoder, "durable_start", {
+          ok: true,
+          response: "",
+          conversationId: conversation.id,
+          durableExecution: options.initialItem,
+          diagnostics: options.diagnostics
+        });
+        const responseRow = options.responseId
+          ? runtime.sessions.listMessageMetadata(conversation.id).find(message => message.id === options.responseId)
+          : undefined;
+        if (responseRow && (responseRow.liveResponse || responseRow.activities?.length)) {
+          emit(liveResponseMessage(responseRow));
+        }
+        unsubscribe = subscribeLiveConversation(conversation.id, emit);
+        const syncPlanCard = (detail: ReturnType<DurableExecutionCoordinator["inspect"]>) => {
+          if (detail.execution.version === lastProjectedVersion) return;
+          lastProjectedVersion = detail.execution.version;
+          try {
+            const linked = runtime.sessions.listMessages(conversation.id)
+              .map((entry) => entry.plan)
+              .filter((plan): plan is ConversationPlan => Boolean(plan?.durableExecutionId === options.executionId))
+              .at(-1);
+            if (!linked) return;
+            const projected = projectDurableConversationPlan(linked, detail);
+            runtime.sessions.updateConversationPlan(conversation.id, linked.id, () => projected);
+            writeEvent(controller, encoder, "plan_progress", projected);
+          } catch {
+            // Best-effort projection; never interrupt the live observation stream.
+          }
+        };
+        const checkStatus = () => {
+          if (finished) return;
+          try {
+            const detail = durableCoordinator.inspect("owner", options.executionId);
+            syncPlanCard(detail);
+            const status = detail.execution.status;
+            if (!activeStatuses.has(status)) {
+              const row = options.responseId
+                ? runtime.sessions.listMessageMetadata(conversation.id).find(message => message.id === options.responseId)
+                : undefined;
+              finish(row?.liveResponse ? liveResponseMessage(row) : {
+                ...(row ?? { id: options.responseId ?? options.executionId, conversationId: conversation.id, role: "assistant", content: streamText, createdAt: new Date().toISOString() }),
+                content: streamText,
+                thinking: streamThinking,
+                stopReason: "running"
+              } as LiveConversationMessage, status);
+            }
+          } catch {
+            // The live stream observes execution; polling errors must not cancel it.
+          }
+        };
+        statusTimer = setInterval(checkStatus, 1_000);
+        checkStatus();
+      },
+      cancel() {
+        finished = true;
+        cleanup();
+      }
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive"
+      }
+    });
+  };
+
   if (resumePlanId) {
+    const linkedPlan =
+      runtime.sessions.updateConversationPlan(conversation.id, resumePlanId, (plan) => plan)
+      ?? runtime.sessions.listMessages(conversation.id).find((entry) => entry.plan?.durableExecutionId === resumePlanId)?.plan;
+    const durableId = linkedPlan?.durableExecutionId || resumePlanId;
+    let detail: ReturnType<PlanService["read"]> | null = null;
     try {
-      const detail = new PlanService().read("owner", resumePlanId);
-      if (detail.binding) {
-        if (detail.binding.sessionId !== conversation.id) return new Response(JSON.stringify({ ok: false, error: "Plan belongs to another receiving Session." }), { status: 409 });
+      detail = new PlanService().read("owner", durableId);
+    } catch (cause) {
+      if (cause instanceof PlanDeletedError) {
+        return new Response(JSON.stringify({ ok: false, error: cause.message }), {
+          status: 410,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (cause instanceof DurableExecutionNotFoundError) {
+        if (linkedPlan?.durableExecutionId) {
+          return new Response(JSON.stringify({ ok: false, error: "Durable plan execution not found." }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        detail = null;
+      } else {
+        throw cause;
+      }
+    }
+    if (detail) {
+      if (!detail.binding) {
+        return new Response(JSON.stringify({ ok: false, error: "Plan is not bound to a receiving Session." }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (detail.binding.sessionId !== conversation.id) {
+        return new Response(JSON.stringify({ ok: false, error: "Plan belongs to another receiving Session." }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      const activeStatuses = new Set(["planned", "queued", "running", "verifying"]);
+      if (!activeStatuses.has(detail.execution.status)) {
         return new Response(`event: done\ndata: ${JSON.stringify({ ok: true, response: "", conversationId: conversation.id, profileId, stopReason: "stop" })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
       }
-    } catch { /* Unlinked Session proposals retain their existing validation below. */ }
+      const responseId = ensureDurableConversationResponse(
+        runtime.sessions,
+        detail.execution,
+        isChineseLocale(runtime.getSettings().locale),
+        undefined,
+        conversation.id
+      );
+      return createDurableObservationResponse({
+        executionId: detail.execution.id,
+        initialItem: detail,
+        responseId,
+        diagnostics: ["activation=plan_resume", `execution=${detail.execution.id}`]
+      });
+    }
   }
   const { store, pool } = resolveRuntimeContext({ profileId: identity.profileId, projectId: project?.id, agentId: conversation.agentId });
   // The runner is always keyed by the conversation's own identity (project or
@@ -235,6 +433,12 @@ export const POST: RequestHandler = async ({ request }) => {
         headers: { "Content-Type": "application/json" }
       });
   }
+  if (acceptedPlan?.durableExecutionId) {
+    return new Response(JSON.stringify({ ok: false, error: "Durable-backed plans must run through the durable execution worker." }), {
+      status: 409,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
   const ts = `${Date.now() / 1000}`;
   const attachments: FileAttachment[] = [];
   const imageContents: ChannelInboundMessage["imageContents"] = [];
@@ -259,7 +463,16 @@ export const POST: RequestHandler = async ({ request }) => {
   const planService = new PlanService();
   const linkedPlan = runtime.sessions.listMessages(conversation.id).map((entry) => entry.plan).filter((plan) => plan?.durableExecutionId).at(-1);
   const coordinator = linkedPlan ? new DurableExecutionCoordinator() : undefined;
-  const linkedExecution = coordinator && linkedPlan?.durableExecutionId ? coordinator.inspect("owner", linkedPlan.durableExecutionId) : undefined;
+  let linkedExecution: ReturnType<DurableExecutionCoordinator["inspect"]> | undefined;
+  if (coordinator && linkedPlan?.durableExecutionId) {
+    try {
+      linkedExecution = coordinator.inspect("owner", linkedPlan.durableExecutionId);
+    } catch {
+      // A deleted durable plan leaves a historical plan card in the transcript;
+      // treat the missing execution as absent so the conversation stays usable.
+      linkedExecution = undefined;
+    }
+  }
   const executionHistory = linkedExecution ? describeExecutionHistory(linkedExecution, conversation.id) : undefined;
   const evidenceManager = linkedExecution ? runtime.channelManagers.get(linkedExecution.execution.sourceChannel)?.get(linkedExecution.execution.botId) : undefined;
   const inboundText = acceptedPlan
@@ -277,8 +490,6 @@ export const POST: RequestHandler = async ({ request }) => {
     attachments: sessionAttachments,
     retention: turnRetention
   });
-
-  const encoder = new TextEncoder();
 
   const durableBotId = resolveWebDurableBotId(profileId, runtime.channelManagers);
   let durable;
@@ -338,115 +549,12 @@ export const POST: RequestHandler = async ({ request }) => {
   if (durable) {
     persistDurableConversationInput(store, runtime.sessions, runnerChatId, inputMessage);
     const responseId = ensureDurableConversationResponse(runtime.sessions, durable.item.execution, isChineseLocale(runtime.getSettings().locale));
-    const executionId = durable.item.execution.id;
-    const durableCoordinator = new DurableExecutionCoordinator();
-    const activeStatuses = new Set(["planned", "queued", "running", "verifying"]);
-    let streamText = "";
-    let streamThinking = "";
-    let emittedActivities = new Set<string>();
-    let stopHeartbeat: (() => void) | null = null;
-    let unsubscribe: (() => void) | null = null;
-    let statusTimer: ReturnType<typeof setInterval> | null = null;
-    let finished = false;
-    const cleanup = () => {
-      stopHeartbeat?.();
-      unsubscribe?.();
-      if (statusTimer) clearInterval(statusTimer);
-      stopHeartbeat = null;
-      unsubscribe = null;
-      statusTimer = null;
-    };
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        summarizeTitle(controller);
-        const finish = (message: LiveConversationMessage, status: string) => {
-          if (finished) return;
-          finished = true;
-          if (message.content !== streamText) writeEvent(controller, encoder, "replace", { text: message.content });
-          const stopReason = status === "completed" ? "stop"
-            : status === "cancelled" ? "aborted"
-            : status === "waiting_for_user" ? "waiting_for_user"
-            : status === "waiting_for_approval" ? "waiting_for_approval"
-            : "error";
-          writeEvent(controller, encoder, "done", {
-            ok: status !== "failed" && status !== "recovery_required" && status !== "partial",
-            response: message.content,
-            conversationId: conversation.id,
-            profileId,
-            stopReason,
-            durableExecution: (() => {
-              try { return durableCoordinator.inspect("owner", executionId); } catch { return durable.item; }
-            })(),
-            diagnostics: [`activation=${durable.decision.activationPath}`, `reason=${durable.decision.reason}`, `status=${status}`],
-            thinkingText: message.thinking ?? streamThinking
-          });
-          cleanup();
-          try { controller.close(); } catch { /* the client may already be gone */ }
-        };
-        const emit = (message: LiveConversationMessage) => {
-          if (finished || message.id !== responseId) return;
-          if (message.content !== streamText) {
-            streamText = message.content;
-            writeEvent(controller, encoder, "replace", { text: streamText });
-          }
-          const thinking = message.thinking ?? "";
-          if (thinking.startsWith(streamThinking) && thinking.length > streamThinking.length) {
-            const delta = thinking.slice(streamThinking.length);
-            streamThinking = thinking;
-            writeEvent(controller, encoder, "thinking_delta", { delta });
-          } else if (thinking && thinking !== streamThinking) {
-            streamThinking = thinking;
-            writeEvent(controller, encoder, "thinking_delta", { delta: `\n\n${thinking}` });
-          }
-          for (const activity of message.activities ?? []) {
-            if (emittedActivities.has(activity.key) && activity.state !== "success" && activity.state !== "error") continue;
-            emittedActivities.add(activity.key);
-            writeEvent(controller, encoder, "runner_event", { diagnostic: "", activity });
-          }
-        };
-        stopHeartbeat = startStreamHeartbeat(controller, encoder);
-        writeEvent(controller, encoder, "durable_start", {
-          ok: true,
-          response: "",
-          conversationId: conversation.id,
-          durableExecution: durable.item,
-          diagnostics: [`activation=${durable.decision.activationPath}`, `reason=${durable.decision.reason}`]
-        });
-        const responseRow = runtime.sessions.listMessageMetadata(conversation.id).find(message => message.id === responseId);
-        if (responseRow?.liveResponse) emit(liveResponseMessage(responseRow));
-        unsubscribe = subscribeLiveConversation(conversation.id, emit);
-        const checkStatus = () => {
-          if (finished) return;
-          try {
-            const detail = durableCoordinator.inspect("owner", executionId);
-            const status = detail.execution.status;
-            if (!activeStatuses.has(status)) {
-              const row = runtime.sessions.listMessageMetadata(conversation.id).find(message => message.id === responseId);
-              finish(row?.liveResponse ? liveResponseMessage(row) : {
-                ...(row ?? { id: responseId ?? executionId, conversationId: conversation.id, role: "assistant", content: streamText, createdAt: new Date().toISOString() }),
-                content: streamText,
-                thinking: streamThinking,
-                stopReason: "running"
-              } as LiveConversationMessage, status);
-            }
-          } catch {
-            // The live stream observes execution; polling errors must not cancel it.
-          }
-        };
-        statusTimer = setInterval(checkStatus, 1_000);
-        checkStatus();
-      },
-      cancel() {
-        finished = true;
-        cleanup();
-      }
-    });
-    return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive"
-      }
+    return createDurableObservationResponse({
+      executionId: durable.item.execution.id,
+      initialItem: durable.item,
+      responseId,
+      diagnostics: [`activation=${durable.decision.activationPath}`, `reason=${durable.decision.reason}`],
+      onStart: summarizeTitle
     });
   }
 

@@ -28,6 +28,7 @@ import markedCjkFriendly from "marked-cjk-friendly";
 import markedKatex from "marked-katex-extension";
 import { codeLanguageIconSvg } from "./codeLanguageIcons";
 import { reiconSvg } from "./reiconSvg";
+import type { ComposerInvocation } from "./chat/composerSuggestionCatalog";
 
 hljs.registerLanguage("bash", bash);
 hljs.registerLanguage("sh", bash);
@@ -153,6 +154,9 @@ export interface RenderMarkdownOptions {
   /** Labels for the controls the renderer emits into code blocks. */
   labels?: { copyCode?: string; wrapLines?: string; previewArtifact?: string; openTable?: string };
   headingPrefix?: string;
+  userMessage?: boolean;
+  leadingInvocation?: ComposerInvocation | null;
+  openMiniAppLabel?: string;
   /**
    * Rewrites a markdown image's href into a loadable URL. The file preview
    * panel resolves sibling images against the open file's own directory and
@@ -214,12 +218,20 @@ export function renderMarkdown(source: string, copyCodeLabel = "Copy code", opti
   const openTableLabel = options.labels?.openTable ?? "";
   const headingPrefix = options.headingPrefix ?? "";
   const resolveImage = options.resolveImage;
-  const text = String(source ?? "");
+  let text = String(source ?? "");
+  const invocation = options.leadingInvocation;
+  if (invocation && invocation.kind !== "command") {
+    const label = escapeHtml(invocation.token);
+    const markup = invocation.kind === "miniapp" && options.openMiniAppLabel
+      ? `<button type="button" class="message-invocation" data-open-invoked-app title="${escapeHtml(options.openMiniAppLabel)}">${label}</button>`
+      : `<span class="message-invocation">${label}</span>`;
+    text = markup + text.slice(invocation.consumedLength);
+  }
   // Only bypass the cache when `resolveImage` can actually influence output
   // (i.e. the markdown contains an image reference). Plain text and code-heavy
   // messages with a resolver prop still hit `renderCache`.
   const resolverRelevant = Boolean(resolveImage) && (text.includes("![") || text.includes("<img"));
-  const cacheKey = streaming || resolverRelevant ? null : `${RENDER_SCHEMA_VERSION}\u0000${copyCodeLabel}\u0000${wrapLinesLabel}\u0000${previewArtifactLabel}\u0000${openTableLabel}\u0000${headingPrefix}\u0000${text}`;
+  const cacheKey = streaming || resolverRelevant ? null : `${RENDER_SCHEMA_VERSION}\u0000${copyCodeLabel}\u0000${wrapLinesLabel}\u0000${previewArtifactLabel}\u0000${openTableLabel}\u0000${headingPrefix}\u0000${Boolean(options.userMessage)}\u0000${text}`;
   if (cacheKey !== null) {
     const cached = renderCache.get(cacheKey);
     if (cached !== undefined) {
@@ -230,6 +242,15 @@ export function renderMarkdown(source: string, copyCodeLabel = "Copy code", opti
     }
   }
   const renderer = new marked.Renderer();
+  if (options.userMessage) {
+    const renderLink = renderer.link;
+    renderer.link = function (link): string {
+      if (link.text.startsWith("$") && /\/SKILL\.md$/i.test(link.href) && !/^[\w+.-]+:\/\//.test(link.href)) {
+        return `<span class="message-invocation">${escapeHtml(link.text)}</span>`;
+      }
+      return renderLink.call(this, link);
+    };
+  }
   let headingIndex = 0;
   // A <figure> is a block element, so it is only legal when the image owns its
   // entire paragraph. Inside prose, a heading, a list item or a table cell the
@@ -304,7 +325,7 @@ export function renderMarkdown(source: string, copyCodeLabel = "Copy code", opti
     const caption = title ? `<figcaption class="md-figcaption">${escapeHtml(String(title))}</figcaption>` : "";
     return `<figure class="md-figure">${image}${caption}</figure>`;
   };
-  const html = marked.parse(String(source ?? ""), { async: false, renderer }) as string;
+  const html = marked.parse(text, { async: false, renderer }) as string;
   const sanitized = wrapTables(options.sanitize ? options.sanitize(html) : sanitizeChatHtml(html), openTableLabel);
   if (cacheKey !== null) {
     renderCache.set(cacheKey, sanitized);

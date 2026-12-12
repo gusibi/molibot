@@ -8,6 +8,7 @@ export interface A2uiRenderContext {
   onOpenTurnFiles?: ((files: TurnFileItem[], selectedKey?: string) => void) | null;
   onAction?: ((action: A2uiSurfaceAction) => void) | null;
   onPreviewImage?: ((items: Array<{ src: string; alt?: string }>, index?: number) => void) | null;
+  onDownloadAudio?: (() => void) | null;
   /** Original TurnFileItem lookup by key so adapted file_list nodes preserve full file metadata. */
   turnFilesByKey?: ReadonlyMap<string, TurnFileItem>;
 }

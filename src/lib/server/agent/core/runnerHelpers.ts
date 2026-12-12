@@ -4,6 +4,7 @@ import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { getCurrentSystemPrompt, getCurrentTools, normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { isContextOverflow } from "@earendil-works/pi-ai";
 import { assistantErrorFromText } from "$lib/server/agent/core/runnerRetryState.js";
+import { DEFAULT_TRANSIENT_RETRY_WINDOW_MS } from "$lib/server/agent/core/runnerModelRetry.js";
 import { type RuntimeSettings } from "$lib/server/settings/index.js";
 import { effectiveMcpServers } from "$lib/server/settings/openConnector.js";
 import { stripTransientRuntimeNoticesFromMessages } from "$lib/server/agent/core/runtimeNotices.js";
@@ -18,6 +19,33 @@ import { imagePayloadLimitError, prepareImageForModel } from "$lib/server/agent/
 import { sanitizeMiniAppResultCard, type MiniAppResultCard } from "$lib/shared/miniappCard.js";
 import { sanitizeA2uiSurface, type A2uiSurface } from "$lib/shared/a2ui/index.js";
 import type { PromptMiniApp } from "$lib/server/agent/prompts/prompt.js";
+
+/** Total budget for transport retries inside one native model generation. */
+export const MODEL_TRANSIENT_RETRY_WINDOW_MS = DEFAULT_TRANSIENT_RETRY_WINDOW_MS;
+
+/**
+ * Retry policy for one native model generation.
+ *
+ * A transport failure that happens before any content reaches the user is
+ * recoverable in place: the request is resent unchanged, no tool runs twice, and
+ * the user sees one answer instead of an "opencode.ai timed out" error. This
+ * applies to every parent generation — with or without tool results in the
+ * current window — because completed tool results are exactly what a fresh
+ * attempt-level retry would otherwise discard. The desktop app path keeps its
+ * own deadline-based recovery (`invokeAppModelWithRetry`).
+ */
+export function modelStreamRetryConfig(input: { appRetry: boolean; origin: string | undefined }): {
+  maxRetries?: number;
+  retryTransientBeforeOutput?: boolean;
+  transientRetryWindowMs?: number;
+} {
+  if (input.appRetry) return {};
+  return {
+    maxRetries: 5,
+    retryTransientBeforeOutput: input.origin === "parent",
+    transientRetryWindowMs: MODEL_TRANSIENT_RETRY_WINDOW_MS
+  };
+}
 
 export function envVarForProvider(provider: string): string | null {
   switch (provider) {

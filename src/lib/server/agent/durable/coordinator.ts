@@ -1,6 +1,8 @@
 import { PROCESS_OWNER_ID } from "$lib/server/agent/eventsLeaseStore.js";
 import {
+  DurableExecutionConflictError,
   DurableExecutionNotFoundError,
+  DurableExecutionTransitionError,
   type CreateDurableExecutionInput,
   type DurableExecution,
   type DurableExecutionDetail,
@@ -160,19 +162,7 @@ export class DurableExecutionCoordinator {
   }
 
   pause(input: { ownerId: string; executionId: string; expectedVersion: number; actionId: string; reason?: string }): DurableExecutionListItem {
-    const current = this.inspect(input.ownerId, input.executionId);
-    if (current.execution.status === "running") {
-      this.store.requestControl(input.executionId, input.expectedVersion, "pause");
-      return this.projectOwned(input.executionId, input.ownerId);
-    }
-    const result = this.manage(input, () => this.store.runControlAction({
-      actionId: input.actionId,
-      executionId: input.executionId,
-      action: "pause",
-      expectedVersion: input.expectedVersion,
-      reason: input.reason
-    }));
-    return result;
+    return this.applyStopControl("pause", input);
   }
 
   resume(input: { ownerId: string; executionId: string; expectedVersion: number; actionId: string }): DurableExecutionListItem {
@@ -185,19 +175,43 @@ export class DurableExecutionCoordinator {
   }
 
   cancel(input: { ownerId: string; executionId: string; expectedVersion: number; actionId: string; reason?: string }): DurableExecutionListItem {
-    const current = this.inspect(input.ownerId, input.executionId);
-    if (current.execution.status === "running") {
-      this.store.requestControl(input.executionId, input.expectedVersion, "cancel");
-      return this.projectOwned(input.executionId, input.ownerId);
+    return this.applyStopControl("cancel", input);
+  }
+
+  /**
+   * Pause and cancel are operator stop controls rather than content edits: a
+   * running worker continuously bumps `execution.version` for step progress and
+   * leases, so requiring the UI's polled snapshot version causes false 409
+   * conflicts. Resolve against the latest version and retry brief races.
+   */
+  private applyStopControl(
+    action: "pause" | "cancel",
+    input: { ownerId: string; executionId: string; expectedVersion: number; actionId: string; reason?: string }
+  ): DurableExecutionListItem {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const current = this.inspect(input.ownerId, input.executionId);
+      const version = current.execution.version;
+      try {
+        if (current.execution.status === "running") {
+          this.store.requestControl(input.executionId, version, action);
+          return this.projectOwned(input.executionId, input.ownerId);
+        }
+        return this.manage({ ...input, expectedVersion: version }, () => this.store.runControlAction({
+          actionId: input.actionId,
+          executionId: input.executionId,
+          action,
+          expectedVersion: version,
+          reason: input.reason
+        }));
+      } catch (error) {
+        if (attempt < 2 && error instanceof DurableExecutionConflictError) continue;
+        if (attempt < 2 && current.execution.status === "running" && error instanceof DurableExecutionTransitionError) {
+          continue;
+        }
+        throw error;
+      }
     }
-    const result = this.manage(input, () => this.store.runControlAction({
-      actionId: input.actionId,
-      executionId: input.executionId,
-      action: "cancel",
-      expectedVersion: input.expectedVersion,
-      reason: input.reason
-    }));
-    return result;
+    throw new DurableExecutionConflictError(input.executionId, input.expectedVersion, this.inspect(input.ownerId, input.executionId).execution.version);
   }
 
   answerDecision(input: { ownerId: string; executionId: string; decisionId: string; answer: string; expectedVersion: number; actionId: string }): DurableExecutionListItem {

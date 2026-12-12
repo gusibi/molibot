@@ -189,3 +189,66 @@ test("lazy promotion absorbs the ordinary-run prefix and queues only the next st
     database.cleanup();
   }
 });
+
+test("pause and cancel succeed even when a running execution advances version after the UI snapshot", () => {
+  const database = createDatabase();
+  const store = new DurableExecutionStore(database.file);
+  const coordinator = new DurableExecutionCoordinator(store, "owner-process");
+  try {
+    const created = coordinator.create({
+      ownerId: "owner-1",
+      botId: "default",
+      sourceChannel: "web",
+      sourceChatId: "web:default:u1",
+      goal: "Multi-step plan",
+      steps: [{ title: "Step 1" }, { title: "Step 2" }],
+      acceptanceCriteria: [{ description: "Done", required: true, checkerType: "subjective" }],
+      activationPath: "forced"
+    });
+    const queued = coordinator.activate({
+      ownerId: "owner-1",
+      executionId: created.execution.id,
+      expectedVersion: created.execution.version
+    });
+    const claimed = store.claimAttempt({
+      executionId: queued.execution.id,
+      expectedVersion: queued.execution.version,
+      processOwnerId: "worker-1",
+      runId: "run-1",
+      contextSessionId: "ctx-1",
+      leaseDurationMs: 60_000
+    });
+    const staleVersion = claimed.execution.version;
+    const step1 = store.getDetail(queued.execution.id)!.steps[0];
+    store.markStepRunning(queued.execution.id, step1.id, staleVersion, "worker-1");
+    store.completeStep({
+      executionId: queued.execution.id,
+      stepId: step1.id,
+      expectedVersion: store.getById(queued.execution.id)!.version,
+      processOwnerId: "worker-1",
+      outputSummary: "step 1 done"
+    });
+    assert.ok(store.getById(queued.execution.id)!.version > staleVersion);
+
+    const paused = coordinator.pause({
+      ownerId: "owner-1",
+      executionId: queued.execution.id,
+      expectedVersion: staleVersion,
+      actionId: "pause-stale-version"
+    });
+    assert.equal(paused.execution.status, "running");
+    assert.equal(store.getControlRequest(queued.execution.id), "pause");
+
+    const cancelled = coordinator.cancel({
+      ownerId: "owner-1",
+      executionId: queued.execution.id,
+      expectedVersion: staleVersion,
+      actionId: "cancel-stale-version"
+    });
+    assert.equal(cancelled.execution.status, "running");
+    assert.equal(store.getControlRequest(queued.execution.id), "cancel");
+  } finally {
+    store.close();
+    database.cleanup();
+  }
+});

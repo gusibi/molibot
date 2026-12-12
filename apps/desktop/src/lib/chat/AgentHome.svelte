@@ -11,7 +11,10 @@
   import AgentHomeInbox from "./AgentHomeInbox.svelte";
   import MomoStage from "./MomoStage.svelte";
   import Button from "../components/ui/Button.svelte";
+  import A2uiSurface from "../a2ui/A2uiSurface.svelte";
+  import { homeRunningTaskToA2uiSurface } from "../a2ui/homeAdapters";
   import { emptyActionIcon, type EmptyActionIcon } from "./activityIcons";
+  import { taskHeadline } from "./eventPrompt";
   import {
     type HomeDeskCounts,
     type HomePresenceInput,
@@ -41,6 +44,8 @@
     enteredAt = Date.now(),
     locale,
     copy,
+    ownerName = "",
+    deskNote = "",
     actions,
     onPrompt,
     onSession,
@@ -81,12 +86,16 @@
     onRevealInFinder?: (item: DesktopConversationItem) => void | Promise<void>;
     composer: Snippet;
     historyExpanded?: boolean;
-    agent: { enabled?: boolean; name: string; description?: string; avatar?: string | null };
+    agent: { enabled?: boolean; name: string; avatar?: string | null };
     sessions: DesktopConversationItem[];
     sessionCount?: number;
     enteredAt?: number;
     locale: string;
     copy: Translation;
+    /** The owner's name from USER.md; empty means the greeting stays unattributed. */
+    ownerName?: string;
+    /** One line of static context for the quiet desk (rooms pass their members). */
+    deskNote?: string;
     actions: ReadonlyArray<{ icon: EmptyActionIcon; label: string; prompt: string }>;
     onPrompt: (prompt: string) => void;
     onSession: (item: DesktopConversationItem) => void | Promise<void>;
@@ -124,7 +133,7 @@
   const activityStatus = $derived(agent.enabled === false ? "disabled" : !activityReady ? "unknown" : activity?.status ?? "idle");
   const activityLabel = $derived(agentActivityLabel(agent.enabled !== false, activity, activityReady, copy));
   const StatusIcon = $derived(activityStatus === "working" ? Run : activityStatus === "completed" ? Check : activityStatus === "error" ? X : activityStatus === "disabled" ? Minus : activityStatus === "unknown" ? CircleInfo : MoonSleep);
-  const activityTitle = $derived([agent.name, activityLabel, activityReady && activity?.status === "working" && activity.taskPreview ? activity.taskPreview : "", onActivity ? copy.agentViewActivity : ""].filter(Boolean).join(" · "));
+  const activityTitle = $derived([agent.name, activityLabel, activityStatus === "working" ? taskHeadline(activity?.taskPreview, copy) : "", onActivity ? copy.agentViewActivity : ""].filter(Boolean).join(" · "));
 
   const liveRun = $derived(activityStatus === "working" ? activity : null);
   const liveElapsed = $derived.by(() => {
@@ -134,7 +143,7 @@
   });
   const liveSummary = $derived.by(() => {
     if (!liveRun) return "";
-    const head = liveRun.taskPreview?.trim() || copy.handoverLive;
+    const head = taskHeadline(liveRun.taskPreview, copy) || copy.handoverLive;
     const extras = [liveElapsed];
     const subagents = liveRun.subagents?.length ?? 0;
     if (subagents > 0) {
@@ -144,6 +153,20 @@
     if (liveRun.channel) extras.push(channelLabel(liveRun.channel));
     return [head, ...extras.filter(Boolean)].join(" · ");
   });
+  // The live state is a card, not a sentence: the same envelope-stripped label
+  // as the greeting, with the elapsed time and channel the run is using.
+  const runningSurface = $derived(
+    liveRun
+      ? homeRunningTaskToA2uiSurface({
+          preview: liveRun.taskPreview,
+          elapsed: liveElapsed,
+          channel: liveRun.channel ? channelLabel(liveRun.channel) : "",
+          subagents: liveRun.subagents?.length ?? 0,
+          copy,
+          openable: Boolean(onActivity)
+        })
+      : null
+  );
 
   // The greeting and the sentence count what is really on the desk.
   const presence = $derived({
@@ -164,7 +187,8 @@
       {
         ...presence,
         name: agent.name,
-        description: agent.description?.trim() ?? "",
+        ownerName,
+        note: deskNote,
         awayMs: homeAwayMs(lastAcknowledgedAt, enteredAt),
         liveSummary
       },
@@ -266,11 +290,18 @@
           <h1 class="agent-home-hello">
             {#if sessionCount !== 0}<span class="sr-only">{agent.name} · </span>{/if}{brief.hello}
           </h1>
-          {#if liveRun}
-            <p class="agent-home-live-inline agent-home-say">
-              <span class="agent-home-live-dot" aria-hidden="true"></span>
-              <span>{brief.say}</span>
-            </p>
+          {#if runningSurface}
+            <div class="agent-home-running">
+              <A2uiSurface
+                surface={runningSurface}
+                ctx={{
+                  copy,
+                  onAction: (action) => {
+                    if (action.kind === "command" && action.command === "open_agent_activity") onActivity?.();
+                  }
+                }}
+              />
+            </div>
           {:else}
             <p class="agent-home-greeting agent-home-say">{brief.say}</p>
           {/if}

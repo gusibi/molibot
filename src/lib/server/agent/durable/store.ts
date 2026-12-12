@@ -117,7 +117,7 @@ type DurableControlAction =
 
 const ALLOWED_TRANSITIONS: Record<DurableExecutionStatus, readonly DurableExecutionStatus[]> = {
   planned: ["queued", "running", "paused", "partial", "failed", "cancelled"],
-  queued: ["running", "paused", "recovery_required", "partial", "cancelled", "failed"],
+  queued: ["queued", "running", "waiting_for_user", "paused", "recovery_required", "partial", "cancelled", "failed"],
   running: ["queued", "verifying", "waiting_for_user", "waiting_for_approval", "paused", "recovery_required", "partial", "failed", "cancelled"],
   verifying: ["running", "waiting_for_user", "waiting_for_approval", "paused", "recovery_required", "partial", "completed", "failed", "cancelled"],
   waiting_for_user: ["queued", "running", "paused", "cancelled", "failed"],
@@ -126,7 +126,7 @@ const ALLOWED_TRANSITIONS: Record<DurableExecutionStatus, readonly DurableExecut
   recovery_required: ["queued", "running", "verifying", "waiting_for_user", "paused", "partial", "failed", "cancelled"],
   partial: [],
   completed: [],
-  failed: [],
+  failed: ["queued"],
   cancelled: []
 };
 
@@ -833,7 +833,7 @@ export class DurableExecutionStore {
       this.db.prepare("INSERT INTO durable_plan_bindings VALUES (?, ?, ?, ?, ?) ON CONFLICT(execution_id) DO UPDATE SET session_id = excluded.session_id, mode = excluded.mode, approved_version = excluded.approved_version")
         .run(input.planId, input.sessionId, input.agentId, input.mode, current.current_plan_version);
       this.db.prepare("INSERT INTO durable_plan_handoffs (id, execution_id, session_id, plan_version, created_at) VALUES (?, ?, ?, ?, ?)").run(id("handoff"), input.planId, input.sessionId, current.current_plan_version, nowIso());
-      this.db.prepare("UPDATE durable_executions SET status = 'queued', version = version + 1, updated_at = ?, terminal_at = NULL, waiting_kind = NULL, waiting_reason = NULL WHERE id = ?").run(nowIso(), input.planId);
+      this.db.prepare("UPDATE durable_executions SET status = 'queued', version = version + 1, updated_at = ?, terminal_at = NULL, waiting_kind = NULL, waiting_reason = NULL, last_error = NULL WHERE id = ?").run(nowIso(), input.planId);
       enqueueWakeupInTransaction(this.db, {
         executionId: input.planId,
         expectedVersion: Number(current.version) + 1,
@@ -2112,9 +2112,12 @@ export class DurableExecutionStore {
       const activeLease = ACTIVE_LEASE_STATUSES.has(current.status) && current.lease_owner_id && Number.isFinite(leaseExpires) && leaseExpires > now.getTime();
       if (activeLease) throw new DurableExecutionLeaseError(input.executionId);
       if (ACTIVE_LEASE_STATUSES.has(current.status) && current.lease_owner_id) {
-        this.db.prepare("UPDATE durable_steps SET status = 'uncertain', updated_at = ? WHERE execution_id = ? AND status = 'running'").run(startedAt, input.executionId);
         this.db.prepare("UPDATE durable_attempts SET status = 'interrupted', finished_at = ?, end_reason = 'lease_expired' WHERE execution_id = ? AND status = 'running'").run(startedAt, input.executionId);
       }
+      // Once no active lease exists, any step still marked `running` belongs to
+      // an interrupted prior attempt; normalize it to `uncertain` so the newly
+      // claimed attempt can safely resume it without hitting "Step cannot start from running".
+      this.db.prepare("UPDATE durable_steps SET status = 'uncertain', updated_at = ? WHERE execution_id = ? AND status = 'running'").run(startedAt, input.executionId);
       const countTowardsAttemptBudget = input.countTowardsAttemptBudget !== false;
       if (countTowardsAttemptBudget) {
         if (current.budget_attempt_limit && current.attempts_used >= current.budget_attempt_limit) {
@@ -2245,6 +2248,9 @@ export class DurableExecutionStore {
         ? input.reason ?? null
         : null;
       this.db.prepare("UPDATE durable_attempts SET status = ?, finished_at = ?, end_reason = ?, tokens_used = ? WHERE id = ?").run(input.status, timestamp, input.reason ?? null, Math.max(0, Math.round(input.tokensUsed ?? 0)), input.attemptId);
+      if (["recovery_required", "paused", "failed", "cancelled"].includes(input.nextExecutionStatus)) {
+        this.db.prepare("UPDATE durable_steps SET status = 'uncertain', updated_at = ? WHERE execution_id = ? AND status = 'running'").run(timestamp, input.executionId);
+      }
       // An attempt that is not parked on an approval can no longer answer one.
       // Leaving these pending produced zombie cards after a pause/crash that
       // failed at resolve time ("no longer pending") because the in-memory
@@ -2511,7 +2517,7 @@ export class DurableExecutionStore {
     try {
       const current = this.requireRow(input.executionId);
       this.assertVersion(current, input.expectedVersion);
-      if (current.status !== "recovery_required") throw new DurableExecutionTransitionError(current.status, "recovery_required");
+      if (!["recovery_required", "queued"].includes(current.status)) throw new DurableExecutionTransitionError(current.status, "recovery_required");
       const step = this.requireStep(input.executionId, input.stepId);
       if (step.side_effect_class !== "queryable") throw new Error("Only queryable steps can be reconciled by an external probe.");
       const timestamp = nowIso(input.now);
@@ -2616,7 +2622,7 @@ export class DurableExecutionStore {
     try {
       const current = this.requireRow(input.executionId);
       this.assertVersion(current, input.expectedVersion);
-      if (current.status !== "recovery_required") throw new DurableExecutionTransitionError(current.status, "waiting_for_user");
+      if (!["recovery_required", "queued"].includes(current.status)) throw new DurableExecutionTransitionError(current.status, "waiting_for_user");
       const question = text(input.question);
       const options = input.options.map((option) => text(option)).filter(Boolean);
       if (!question || options.length === 0) throw new Error("Decision question and options are required.");
@@ -2856,6 +2862,16 @@ export class DurableExecutionStore {
       this.db.prepare("UPDATE durable_approval_requests SET status = 'expired', resolved_at = ? WHERE execution_id = ? AND status = 'pending'").run(timestamp, idValue);
       this.db.prepare("UPDATE durable_decisions SET status = 'cancelled' WHERE execution_id = ? AND status = 'open'").run(idValue);
     }
+    if (nextStatus === "queued") {
+      // Explicitly resuming/requeueing an execution clears prior terminal step
+      // failures so the next attempt can restart them, while keeping `uncertain`
+      // steps intact for side-effect recovery review.
+      this.db.prepare(`
+        UPDATE durable_steps
+        SET status = 'pending', last_error = NULL, updated_at = ?
+        WHERE execution_id = ? AND plan_version = ? AND status IN ('failed', 'blocked')
+      `).run(timestamp, idValue, current.current_plan_version);
+    }
     const terminalAt = TERMINAL_STATUSES.has(nextStatus) ? timestamp : null;
     this.db.prepare(`
       UPDATE durable_executions
@@ -2919,6 +2935,15 @@ export class DurableExecutionStore {
     } else if (answer === "continue_work") {
       // Kanban rounds are receipt-driven and carry no plan steps; only legacy plans get a continuation step.
       if (!this.kanban.getTask(input.executionId)) this.appendContinuationPlanInTransaction(current, timestamp);
+    } else if (answer === "retry_after_recovery_review") {
+      // Owner explicitly reviewed external state and authorized retrying the
+      // uncertain step(s); reset them to `pending` so the next wakeup executes
+      // instead of re-opening the same recovery decision in a loop.
+      this.db.prepare(`
+        UPDATE durable_steps
+        SET status = 'pending', last_error = NULL, updated_at = ?
+        WHERE execution_id = ? AND plan_version = ? AND status IN ('uncertain', 'failed', 'blocked')
+      `).run(timestamp, input.executionId, current.current_plan_version);
     }
     const unresolved = this.db.prepare("SELECT COUNT(*) AS count FROM durable_acceptance_criteria WHERE execution_id = ? AND plan_version = ? AND required = 1 AND result != 'passed'").get(input.executionId, current.current_plan_version) as { count: number };
     if (answer === "confirm_completion" && unresolved.count > 0) throw new Error("Required verification has not passed. Review the remaining acceptance criteria.");

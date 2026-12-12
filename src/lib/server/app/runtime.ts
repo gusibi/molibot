@@ -30,6 +30,7 @@ import { config, liveServicesDisabled } from "$lib/server/app/env.js";
 import { join } from "node:path";
 import { type ChannelManager } from "$lib/server/channels/registry.js";
 import { collectDailyMaterialsBackfillInternals, collectMemoryReflectionInternals, deliverMemoryReviewBatch, deliverMemoryTaskNotification, formatDailyMaterialsNotification, resolveMemoryReflectionNotificationTarget, TaskScheduler, type InternalTaskExecutionResult } from "$lib/server/agent/taskScheduler.js";
+import { isGithubIssuesPluginEnabled, syncGithubIssues } from "$lib/server/plugins/githubIssues/service.js";
 import { formatOwnerMemoryReflectionNotification, type OwnerMemoryReflectionResult } from "$lib/server/agent/ownerMemoryReflection.js";
 import { MessageRouter } from "$lib/server/channels/shared/messageRouter.js";
 import { initDb, storagePaths } from "$lib/server/infra/db/storage.js";
@@ -991,6 +992,19 @@ function initializeRuntime(): RuntimeState {
           `[session-trash-expiry] completed file=${filename} total=${outcomes.length} purged=${purged} failed=${failed}`
         );
         return { kind: "session-trash-expiry" };
+      }
+      if (event.internal?.kind === "github-issues-poll") {
+        if (!isGithubIssuesPluginEnabled(currentSettings.value)) {
+          return { kind: "github-issues-poll" };
+        }
+        const syncState = await syncGithubIssues({
+          settings: currentSettings.value,
+          sessions
+        });
+        console.log(
+          `[github-issues-poll] completed file=${filename} auth=${syncState.authMethod} created=${syncState.totalCreated} skipped=${syncState.totalSkipped} rules=${syncState.rules.length}`
+        );
+        return { kind: "github-issues-poll" };
       }
       throw new Error("Unsupported internal event.");
     };

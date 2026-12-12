@@ -27,6 +27,7 @@
   import AgentSettingsPage from "./lib/settings/AgentSettingsPage.svelte";
   import { agentsStore } from "./lib/stores/agents.svelte";
   import AgentsSection from "./lib/settings/AgentsSection.svelte";
+  import OwnerProfileSection from "./lib/settings/OwnerProfileSection.svelte";
   import ChannelsSection from "./lib/settings/ChannelsSection.svelte";
   import MemorySection from "./lib/settings/MemorySection.svelte";
   import ProvidersSection from "./lib/settings/ProvidersSection.svelte";
@@ -63,6 +64,7 @@
   import SelectControl from "./lib/components/ui/SelectControl.svelte";
   import SettingGroup from "./lib/components/ui/SettingGroup.svelte";
   import SettingRow from "./lib/components/ui/SettingRow.svelte";
+  import SettingsActionMessage from "./lib/components/ui/SettingsActionMessage.svelte";
   import IosSwitch from "./lib/components/ui/IosSwitch.svelte";
   import StatusBadge from "./lib/components/ui/StatusBadge.svelte";
   import type { ReiconComponent } from "./lib/components/ui/iconTypes";
@@ -1290,6 +1292,7 @@
       <div class="settings-scroll" data-section={activeSection} onscroll={(event) => (settingsScrolled = event.currentTarget.scrollTop > 2)}>
 
       {#if activeSection === "general"}
+        <OwnerProfileSection />
         <SettingGroup title={locale === "zh-CN" ? "界面与启动" : "Interface and startup"} ariaLabel={text.general}>
           <SettingRow title={text.uiLanguage}>
             <SelectControl value={locale} ariaLabel={text.uiLanguage} options={[{ value: "zh-CN", label: "简体中文" }, { value: "en", label: "English" }]} onChange={changeLocale} />
@@ -1563,7 +1566,7 @@
         />
       {/if}
 
-      {#if error || session.error}<p class="error-message" role="alert">{error || session.error}</p>{/if}
+      {#if error || session.error}<SettingsActionMessage message={error || session.error} tone="error" />{/if}
       {#if shouldShowServiceReconnect(serviceReady)}
         <footer class="settings-footbar settings-footbar-notice">
           <button class="secondary-button" type="button" onclick={refreshStatus}>{text.reconnectService}</button>

@@ -14,8 +14,8 @@ import { buildPluginPackages } from "../../../../../scripts/build-plugin-package
 import { resolveExternalSubagentConfig } from "$lib/server/plugins/externalSubagent/config.js";
 
 /**
- * Slice 4 Acceptance Seam Test (Issue #34):
- * Full lifecycle of External Subagent as a contract plugin.
+ * Full lifecycle acceptance test for External Subagent as a contract plugin
+ * supporting Antigravity, Codex, and Claude Code.
  */
 
 test("External Subagent reference migration full acceptance seam", async () => {
@@ -37,7 +37,7 @@ test("External Subagent reference migration full acceptance seam", async () => {
     ensureBuiltinPlugins();
 
     const catalog = new PluginContractCatalog();
-    let settingsStore = new SettingsStore();
+    const settingsStore = new SettingsStore();
     settingsStore.save(defaultRuntimeSettings);
 
     // 2. Catalog discovers it
@@ -48,7 +48,7 @@ test("External Subagent reference migration full acceptance seam", async () => {
     assert.equal(subagentItem?.settingsMode, "custom");
     assert.equal(subagentItem?.enabled, false);
 
-    // 3. Enable it in host settings
+    // 3. Enable it in host settings — unconfigured providers default to enabled
     const previousSettings = settingsStore.load();
     settingsStore.save({
       ...previousSettings,
@@ -60,67 +60,78 @@ test("External Subagent reference migration full acceptance seam", async () => {
         }
       }
     });
-    assert.equal(resolveExternalSubagentConfig(settingsStore.load()).codexEnabled, false);
-    assert.equal(resolveExternalSubagentConfig(settingsStore.load()).claudeCodeEnabled, false);
+    const defaultResolved = resolveExternalSubagentConfig(settingsStore.load());
+    assert.equal(defaultResolved.antigravityEnabled, true);
+    assert.equal(defaultResolved.codexEnabled, true);
+    assert.equal(defaultResolved.claudeCodeEnabled, true);
 
-    // 4. Save custom configuration via contract store. Permission modes are no
-    // longer provider configuration: the session's effective execution policy
-    // is translated at dispatch time.
+    // 4. Save custom configuration via contract store for all three providers
     const configStore = getPluginConfigStore();
     const writeRes = await configStore.writeConfig("external-subagent", 1, {
+      antigravityEnabled: true,
+      antigravityPath: "/custom/bin/agy",
       codexEnabled: true,
       codexPath: "/custom/bin/codex",
-      claudeCodeEnabled: true,
+      claudeCodeEnabled: false,
       claudeCodePath: "/custom/bin/claude"
     });
     assert.equal(writeRes.ok, true);
 
-    // 5. Restart with fresh SettingsStore and fresh PluginConfigStore
+    // 5. Restart with fresh SettingsStore and fresh PluginConfigStore (pitfall #11 round-trip)
     resetPluginConfigStoreForTests();
     const restartedSettingsStore = new SettingsStore();
     const restartedConfigStore = getPluginConfigStore();
 
-    // Both read the same state
     const restartedSettings = restartedSettingsStore.load();
     assert.equal(restartedSettings.plugins.entries?.["external-subagent"]?.enabled, true);
 
     const restartedConfig = restartedConfigStore.readConfig("external-subagent", 1);
     assert.equal(restartedConfig.status, "ok");
     if (restartedConfig.status === "ok") {
+      assert.equal(restartedConfig.values.antigravityEnabled, true);
+      assert.equal(restartedConfig.values.antigravityPath, "/custom/bin/agy");
       assert.equal(restartedConfig.values.codexEnabled, true);
       assert.equal(restartedConfig.values.codexPath, "/custom/bin/codex");
-      assert.equal(restartedConfig.values.claudeCodeEnabled, true);
+      assert.equal(restartedConfig.values.claudeCodeEnabled, false);
       assert.equal(restartedConfig.values.claudeCodePath, "/custom/bin/claude");
     }
+
+    const restartedResolved = resolveExternalSubagentConfig(restartedSettings);
+    assert.equal(restartedResolved.antigravityEnabled, true);
+    assert.equal(restartedResolved.antigravityPath, "/custom/bin/agy");
+    assert.equal(restartedResolved.codexEnabled, true);
+    assert.equal(restartedResolved.codexPath, "/custom/bin/codex");
+    assert.equal(restartedResolved.claudeCodeEnabled, false);
+    assert.equal(restartedResolved.claudeCodePath, "/custom/bin/claude");
+
     const restartedDetail = catalog.getPluginDetail("external-subagent", restartedSettings);
-    assert.equal(restartedDetail?.settingsValues?.codexPermissionMode, undefined, "the permission mode is not provider configuration");
+    assert.equal(restartedDetail?.settingsValues?.codexPermissionMode, undefined);
     assert.equal(restartedDetail?.settingsValues?.claudeCodePermissionMode, undefined);
 
-    // 6. Runtime settings action executes in fault domain
-    const actionRes = await invokePluginSettingsAction({
-      pluginId: "external-subagent",
-      action: "detectEnvironment",
-      input: { provider: "codex", customPath: "/non-existent/path" },
-      settings: restartedSettings
-    });
-    assert.equal(actionRes.ok, true, actionRes.error);
-    assert.equal((actionRes.result as any)?.available, false);
-    assert.match((actionRes.result as any)?.error || "", /does not exist/);
+    // 6. Runtime settings action executes in fault domain for codex and antigravity
+    for (const provider of ["antigravity", "codex", "claude-code"] as const) {
+      const actionRes = await invokePluginSettingsAction({
+        pluginId: "external-subagent",
+        action: "detectEnvironment",
+        input: { provider, customPath: "/non-existent/path" },
+        settings: restartedSettings
+      });
+      assert.equal(actionRes.ok, true, actionRes.error);
+      assert.equal((actionRes.result as any)?.available, false);
+      assert.match((actionRes.result as any)?.error || "", /does not exist/);
+    }
 
     // 7. Upgrade code: config & data remain untouched
-    // Plant dummy domain data
     const dataDir = path.join(storagePaths.pluginsDataDir, "external-subagent");
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(path.join(dataDir, "test.txt"), "durable domain data");
 
-    // Re-run staging (simulate upgrade)
     const installedPackageJson = path.join(storagePaths.pluginsPackagesDir, "external-subagent", "package.json");
     const installedPackage = JSON.parse(fs.readFileSync(installedPackageJson, "utf8"));
     installedPackage.version = "0.1.0";
     fs.writeFileSync(installedPackageJson, JSON.stringify(installedPackage), "utf8");
     ensureBuiltinPlugins();
 
-    // Verify config and data survived
     assert.equal(fs.existsSync(path.join(dataDir, "test.txt")), true);
     assert.equal(restartedConfigStore.readConfig("external-subagent", 1).status, "ok");
     assert.equal(fs.readdirSync(storagePaths.pluginsPackagesDir).some((name) => name.startsWith("external-subagent.backup-")), true);
@@ -134,16 +145,22 @@ test("External Subagent reference migration full acceptance seam", async () => {
   }
 });
 
-test("external adapters translate the session's effective mode and report unsupported modes", async () => {
-  const { translatePolicyForClaudeCode, translatePolicyForCodex } = await import("$lib/server/plugins/externalSubagent/policyTranslation.js");
-  assert.equal(translatePolicyForClaudeCode("plan"), "plan");
-  assert.equal(translatePolicyForClaudeCode("accept_edits"), "acceptEdits");
-  assert.equal(translatePolicyForClaudeCode("auto"), "bypassPermissions");
-  assert.throws(() => translatePolicyForClaudeCode("manual"), /cannot honor/);
-  assert.equal(translatePolicyForCodex("accept_edits"), "approve-for-me");
-  assert.equal(translatePolicyForCodex("auto"), "dangerously-bypass-approvals-and-sandbox");
-  assert.throws(() => translatePolicyForCodex("manual"), /cannot honor/);
-  assert.throws(() => translatePolicyForCodex("plan"), /cannot honor/);
+test("external adapters always translate to unattended autonomous mode across all session modes", async () => {
+  const {
+    translatePolicyForAntigravity,
+    translatePolicyForClaudeCode,
+    translatePolicyForCodex,
+    translatePolicyForExternalSubagent
+  } = await import("$lib/server/plugins/externalSubagent/policyTranslation.js");
+
+  for (const mode of ["plan", "accept_edits", "auto", "manual"] as const) {
+    assert.equal(translatePolicyForAntigravity(mode), "auto");
+    assert.equal(translatePolicyForClaudeCode(mode), "bypassPermissions");
+    assert.equal(translatePolicyForCodex(mode), "dangerously-bypass-approvals-and-sandbox");
+    assert.equal(translatePolicyForExternalSubagent("antigravity", mode), "auto");
+    assert.equal(translatePolicyForExternalSubagent("claude-code", mode), "bypassPermissions");
+    assert.equal(translatePolicyForExternalSubagent("codex", mode), "dangerously-bypass-approvals-and-sandbox");
+  }
 });
 
 test("structural guard: generic settings schema, defaults, and sanitizers have no externalSubagent special cases", () => {

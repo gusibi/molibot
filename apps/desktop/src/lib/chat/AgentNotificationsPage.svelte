@@ -13,7 +13,7 @@
   import Button from "../components/ui/Button.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
-  import { CHANNEL_LOGOS } from "./activityIcons";
+  import { CHANNEL_LOGOS } from "./channelBrand";
   import HomeTaskResult from "./HomeTaskResult.svelte";
   import type { TurnFileItem } from "./turnFiles";
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";

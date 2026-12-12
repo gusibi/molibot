@@ -197,6 +197,14 @@ function renderNode(
         .map((btn) => (btn.url ? `[${btn.label}](${btn.url})` : `[${btn.label}]`))
         .join(" · ");
     }
+    case "code_diff": {
+      const head = node.path ? `\`${node.path}\`\n` : "";
+      const lines = node.diff.split("\n");
+      const maxLines = node.maxLines ?? 80;
+      const preview = lines.slice(0, maxLines).join("\n");
+      const tail = lines.length > maxLines ? `\n... (+${lines.length - maxLines} lines)` : "";
+      return `${head}\`\`\`diff\n${preview}${tail}\n\`\`\``;
+    }
     case "weather_card": {
       const lines: string[] = [`**${node.location}** — ${node.temperature} · ${node.condition}`];
       const meta = [
@@ -235,9 +243,94 @@ function renderNode(
       return lines.join("\n");
     }
     case "file_list": {
-      return node.files
-        .map((file) => `- \`${file.path}\` (${file.action})`)
+      const heading = node.title ? `#### ${node.title}\n\n` : "";
+      const rows = node.files
+        .map((file) => `- \`${file.path}\` (${file.action}${file.size ? `, ${file.size}` : ""})`)
         .join("\n");
+      return `${heading}${rows}`;
+    }
+    case "checklist": {
+      const heading = node.title ? `#### ${node.title}\n\n` : "";
+      const rows = node.items
+        .map((item) => {
+          const box = item.checked ? "[x]" : "[ ]";
+          const meta = [item.badge, item.meta].filter(Boolean).join(" · ");
+          const detail = item.detail ? ` — ${item.detail}` : "";
+          return `- ${box} **${item.label}**${meta ? ` (${meta})` : ""}${detail}`;
+        })
+        .join("\n");
+      return `${heading}${rows}`;
+    }
+    case "draft_card": {
+      const header = [node.channel, node.recipient ? `To: ${node.recipient}` : "", node.subject]
+        .filter(Boolean)
+        .join(" · ");
+      const quoted = node.body.split("\n").map((line) => `> ${line}`).join("\n");
+      return header ? `**${header}**\n\n${quoted}` : quoted;
+    }
+    case "reminder_card": {
+      const when = [node.date, node.time, node.countdown, node.recurrence].filter(Boolean).join(" · ");
+      const lines = [`**${node.title}**${when ? ` (${when})` : ""}`];
+      if (node.location) lines.push(`- Location: ${node.location}`);
+      if (node.notes) lines.push(node.notes);
+      return lines.join("\n");
+    }
+    case "digest_card": {
+      const meta = [node.source, node.category, node.date, node.readTime].filter(Boolean).join(" · ");
+      const titleLine = node.url ? `**[${node.title}](${node.url})**` : `**${node.title}**`;
+      const lines = [meta ? `${titleLine} (${meta})` : titleLine];
+      if (node.summary) lines.push(node.summary);
+      if (node.highlights?.length) {
+        for (const h of node.highlights) lines.push(`- ${h}`);
+      }
+      return lines.join("\n");
+    }
+    case "finance_card": {
+      const delta = [node.change, node.changePercent].filter(Boolean).join(" ");
+      const head = `**${node.symbol}${node.name ? ` · ${node.name}` : ""}** — ${node.currency ?? ""}${node.price}${delta ? ` (${delta})` : ""}`;
+      const lines = [head];
+      if (node.metrics?.length) {
+        for (const m of node.metrics) lines.push(`- **${m.label}**: ${m.value}`);
+      }
+      return lines.join("\n");
+    }
+    case "habit_card": {
+      const parts = [
+        node.streak !== undefined ? `Streak: ${node.streak}${node.streakUnit ? ` ${node.streakUnit}` : ""}` : "",
+        node.completed !== undefined && node.goal !== undefined
+          ? `${node.completed}/${node.goal}${node.unit ? ` ${node.unit}` : ""}`
+          : ""
+      ].filter(Boolean);
+      return `**${node.title}**${parts.length ? ` — ${parts.join(" · ")}` : ""}${node.subtitle ? `\n${node.subtitle}` : ""}`;
+    }
+    case "form_card": {
+      const heading = node.title ? `#### ${node.title}\n\n` : "";
+      const rows = node.fields
+        .map((f) => `- **${f.label}** (${f.kind}${f.required ? ", required" : ""})`)
+        .join("\n");
+      return `${heading}${rows}`;
+    }
+    case "memory_diff": {
+      const lines: string[] = [];
+      const head = [node.category, node.scope, node.title].filter(Boolean).join(" · ");
+      if (head) lines.push(`**${head}**`);
+      if (node.before) lines.push(`- Before: ~~${node.before}~~`);
+      lines.push(`- After: ${node.after}`);
+      if (node.reason) lines.push(`- Reason: ${node.reason}`);
+      return lines.join("\n");
+    }
+    case "audio_card": {
+      const head = [node.title || "Audio", node.duration, node.subtitle].filter(Boolean).join(" · ");
+      const lines = [`**${head}** (${node.src})`];
+      if (node.transcript) lines.push(`\n> ${node.transcript}`);
+      return lines.join("\n");
+    }
+    case "flashcard": {
+      const heading = node.deck ? `#### ${node.deck}\n\n` : "";
+      const rows = node.cards
+        .map((c, idx) => `${idx + 1}. **${c.front}** → ${c.back}${c.example ? ` _(${c.example})_` : ""}`)
+        .join("\n");
+      return `${heading}${rows}`;
     }
   }
 }

@@ -24,25 +24,38 @@ test("getScrubbedBaseEnv strips credential-shaped variables and internal prefixe
   }
 });
 
-test("buildProviderEnv injects allowed auth for codex and excludes others", () => {
+test("buildProviderEnv injects allowed auth per provider, strips nested guards, and excludes others", () => {
   const originalEnv = { ...process.env };
   try {
     process.env.OPENAI_API_KEY = "sk-openai-123";
     process.env.CODEX_API_KEY = "sk-codex-456";
     process.env.ANTHROPIC_API_KEY = "sk-anthropic-789";
+    process.env.GEMINI_API_KEY = "gm-antigravity-000";
     process.env.TELEGRAM_BOT_TOKEN = "telegram-secret";
+    process.env.CLAUDECODE = "1";
+    process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+
+    const antigravityEnv = buildProviderEnv("antigravity");
+    assert.equal(antigravityEnv.GEMINI_API_KEY, "gm-antigravity-000");
+    assert.equal(antigravityEnv.OPENAI_API_KEY, undefined);
+    assert.equal(antigravityEnv.ANTHROPIC_API_KEY, undefined);
+    assert.equal(antigravityEnv.TELEGRAM_BOT_TOKEN, undefined);
 
     const codexEnv = buildProviderEnv("codex");
     assert.equal(codexEnv.OPENAI_API_KEY, "sk-openai-123");
     assert.equal(codexEnv.CODEX_API_KEY, "sk-codex-456");
     assert.equal(codexEnv.ANTHROPIC_API_KEY, undefined);
+    assert.equal(codexEnv.GEMINI_API_KEY, undefined);
     assert.equal(codexEnv.TELEGRAM_BOT_TOKEN, undefined);
 
     const claudeEnv = buildProviderEnv("claude-code");
     assert.equal(claudeEnv.ANTHROPIC_API_KEY, "sk-anthropic-789");
     assert.equal(claudeEnv.OPENAI_API_KEY, undefined);
     assert.equal(claudeEnv.CODEX_API_KEY, undefined);
+    assert.equal(claudeEnv.GEMINI_API_KEY, undefined);
     assert.equal(claudeEnv.TELEGRAM_BOT_TOKEN, undefined);
+    assert.equal(claudeEnv.CLAUDECODE, undefined);
+    assert.equal(claudeEnv.CLAUDE_CODE_ENTRYPOINT, undefined);
   } finally {
     process.env = originalEnv;
   }

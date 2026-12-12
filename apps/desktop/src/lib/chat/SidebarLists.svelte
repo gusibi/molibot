@@ -37,7 +37,6 @@
     roomsCreateLabel,
     roomsEditLabel,
     roomsDeleteLabel,
-    roomsEmptyLabel,
     endpoint,
     statusDots = new Map<string, SessionStatusDot>(),
     formatTime,
@@ -84,7 +83,6 @@
     roomsCreateLabel: string;
     roomsEditLabel: string;
     roomsDeleteLabel: string;
-    roomsEmptyLabel: string;
     endpoint: string;
     statusDots?: Map<string, SessionStatusDot>;
     formatTime: (iso: string) => string;
@@ -176,24 +174,20 @@
       </div>
       {#if roomsOpen}
         <div class="sidebar-tree-children rooms-tree">
-          {#if rooms.length === 0}
-            <p class="rooms-empty">{roomsEmptyLabel}</p>
-          {:else}
-            {#each rooms as room (room.id)}
-              <RowContextMenu items={[{label: roomsEditLabel, onSelect: () => onEditRoom(room.id)}, {label: roomsDeleteLabel, danger: true, onSelect: () => onDeleteRoom(room.id)}]}>
-                <GroupHeader
-                  label={room.title}
-                  active={room.id === activeRoomId}
-                  open={false}
-                  expandable={false}
-                  onToggle={() => onSelectRoom(room.id)}
-                >
-                  {#snippet avatar()}<Dialog size={16} aria-hidden="true" />{/snippet}
-                  {#snippet status()}<span class="sidebar-room-meta">{roomMeta(room)}</span>{/snippet}
-                </GroupHeader>
-              </RowContextMenu>
-            {/each}
-          {/if}
+          {#each rooms as room (room.id)}
+            <RowContextMenu items={[{label: roomsEditLabel, onSelect: () => onEditRoom(room.id)}, {label: roomsDeleteLabel, danger: true, onSelect: () => onDeleteRoom(room.id)}]}>
+              <GroupHeader
+                label={room.title}
+                active={room.id === activeRoomId}
+                open={false}
+                expandable={false}
+                onToggle={() => onSelectRoom(room.id)}
+              >
+                {#snippet avatar()}<Dialog size={16} aria-hidden="true" />{/snippet}
+                {#snippet status()}<span class="sidebar-room-meta">{roomMeta(room)}</span>{/snippet}
+              </GroupHeader>
+            </RowContextMenu>
+          {/each}
         </div>
       {/if}
     </section>
@@ -230,5 +224,4 @@
   .sidebar-tree-section { min-width: 0; padding: 0 0 4px; }
   .sidebar-room-meta { flex: 0 0 auto; color: var(--label-tertiary); font-size: var(--fs-meta); line-height: var(--lh-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rooms-tree :global(.conv-group-head.active) { background: var(--fill); }
-  .rooms-empty { margin: 0; padding: 6px 8px 6px 32px; color: var(--label-tertiary); font-size: var(--fs-label); line-height: var(--lh-label); }
 </style>

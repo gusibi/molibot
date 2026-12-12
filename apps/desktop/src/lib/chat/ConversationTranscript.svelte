@@ -21,9 +21,8 @@
   import More from "reicon-svelte/icons/More";
   import PenLine from "reicon-svelte/icons/PenLine";
   import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
-  import { contributionIcon, INVOCATION_ICONS } from "./activityIcons";
+  import { contributionIcon } from "./activityIcons";
   import type { Translation } from "../i18n";
-  import { renderMarkdown } from "../markdown";
   import { transcriptDisplayContent, transcriptRenderBlocks, transcriptResultUnrecorded, transcriptProcessSummary, transcriptTurnHasOutput, transcriptTurnSections, type TranscriptAttachmentActions, type TranscriptContributionAction, type TranscriptMessage, type TranscriptMessageActions } from "./transcript";
   import TranscriptAttachments from "./TranscriptAttachments.svelte";
   import ThinkingCard from "./ThinkingCard.svelte";
@@ -31,7 +30,7 @@
   import TurnProcess from "./TurnProcess.svelte";
   import { classifyComposerInvocation } from "./composerSuggestions.svelte";
   import { humanizeModelOption, modelShortId, modelShortLabel } from "../presentation";
-  import { handleMarkdownBodyClick, openExternalHttpUrl } from "../markdownInteractions";
+  import { openExternalHttpUrl } from "../markdownInteractions";
   import { openImageLightbox } from "../imageLightbox";
   import type { A2uiSurfaceAction } from "@molibot/shared/a2ui/types";
   import OverflowMenu from "../components/ui/OverflowMenu.svelte";
@@ -41,6 +40,8 @@
   import { collectTurnFiles, type TurnFileItem } from "./turnFiles";
   import A2uiSurface from "../a2ui/A2uiSurface.svelte";
   import { collectExplicitA2uiSurfaces, collectTurnA2uiSurfaces } from "../a2ui/turnSurfaces";
+  import { eventTriggerToA2uiSurface } from "../a2ui/eventAdapters";
+  import { parseEventPrompt } from "./eventPrompt";
 
   export let messages: TranscriptMessage[];
   export let showUnresolvedStatus = false;
@@ -70,7 +71,6 @@
   // Controls the renderer emits into every code block. Declared once so the
   // cache key stays stable across renders of the same message.
   $: imageResolvers = messages.map(message => chatImageResolver(message, attachmentActions));
-  $: markdownOptions = { labels: { wrapLines: copy.wrapLines } };
 
   function messageKey(message: TranscriptMessage, index: number): string {
     return message.id ?? `${index}-${message.role}`;
@@ -98,13 +98,6 @@
       Math.max(0, Math.min(index, items.length - 1)),
       copy
     );
-  }
-
-  // External links and code-block copy buttons behave identically wherever
-  // `renderMarkdown` output is mounted; the Artifact Panel's Markdown viewer
-  // shares this handler.
-  async function handleMarkdownClick(event: MouseEvent): Promise<void> {
-    await handleMarkdownBodyClick(event, copy);
   }
 
   function contributionKey(message: TranscriptMessage, action: TranscriptContributionAction): string {
@@ -193,7 +186,9 @@
 
 {#each messages as message, index (message.id ?? `${index}-${message.role}`)}
   {@const displayContent = transcriptDisplayContent(message, copy.chatAssistantError)}
-  {@const invocation = message.role === "user" ? classifyComposerInvocation(displayContent) : null}
+  {@const eventPrompt = message.role === "user" ? parseEventPrompt(displayContent) : null}
+  {@const eventSurface = eventPrompt ? eventTriggerToA2uiSurface({ prompt: eventPrompt, copy, testId: "transcript-event" }) : null}
+  {@const invocation = message.role === "user" && !eventSurface ? classifyComposerInvocation(displayContent) : null}
   {@const canForkAssistant = Boolean(message.role === "assistant" && message.id && messageActions?.onForkAssistant && !message.id.startsWith("pending-"))}
   {@const resolveImage = imageResolvers[index]}
   {@const hasExplicitA2ui = message.role === "assistant" && collectExplicitA2uiSurfaces(message).length > 0}
@@ -202,7 +197,7 @@
   {@const isEditing = Boolean(message.id && messageActions?.editingId === message.id)}
   {@const isForking = Boolean(message.id && messageActions?.forkingId === message.id)}
   {@const key = messageKey(message, index)}
-  {@const isLongUserMessage = message.role === "user" && (displayContent.split(/\r?\n/).length > 20 || displayContent.length > 1000)}
+  {@const isLongUserMessage = message.role === "user" && !eventSurface && (displayContent.split(/\r?\n/).length > 20 || displayContent.length > 1000)}
   {@const isExpanded = expandedMessages.has(key)}
   {@const renderBlocks = message.role === "assistant" ? transcriptRenderBlocks(message) : []}
   {@const turnSections = message.role === "assistant" ? transcriptTurnSections(renderBlocks) : { process: [], response: [] }}
@@ -245,8 +240,9 @@
   {@const statusOnly = isStatusOnlyMessage(message)}
   {#if !statusOnly}
   <article
-    class:mine={message.role === "user"}
+    class:mine={message.role === "user" && !eventSurface}
     class:assistant={message.role !== "user"}
+    class:event-trigger={Boolean(eventSurface)}
     class:search-match={Boolean(message.id && searchMatchIds.includes(message.id))}
     class:search-active={message.id === activeMatchId}
     class:editing={isEditing}
@@ -256,37 +252,27 @@
     data-navigation-id={message.role === "user" && message.id ? message.id : undefined}
   >
     {#if message.role === "user"}
-      {#if displayContent}
-        {#if invocation}
-          {@const KickerIcon = INVOCATION_ICONS[invocation.kind]}
-          <div class="message-bubble invocation-message" data-kind={invocation.kind}>
-            <div class="invocation-kicker">
-              <KickerIcon size={14} aria-hidden="true" />
-              <span>{invocation.kind === "command" ? "COMMAND" : invocation.kind === "skill" ? "SKILL" : "MINI APP"}</span>
-              <code>{invocation.token}</code>
-              {#if invocation.kind === "miniapp" && messageActions?.onOpenMiniApp}
-                <button
-                  type="button"
-                  class="invocation-open-app"
-                  aria-label={copy.miniAppCardOpen}
-                  onclick={() => messageActions?.onOpenMiniApp?.(invocation.token.slice(1))}
-                >
-                  <span>{copy.miniAppCardOpen}</span>
-                  <ArrowRight size={13} aria-hidden="true" />
-                </button>
-              {/if}
-            </div>
-            {#if displayContent.slice(invocation.consumedLength).trim()}<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions --><div class="markdown-body" onclick={handleMarkdownClick}>{@html renderMarkdown(displayContent.slice(invocation.consumedLength).trim(), copy.copyCode, { ...markdownOptions, resolveImage })}</div>{/if}
-          </div>
-        {:else}
-          <div class="user-message-shell">
-            <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <ChatMarkdown {resolveImage} source={displayContent} {copy} {endpoint} className={`message-bubble markdown-body user-message-content${deskAgent ? " desk-user-note" : ""}${isLongUserMessage && !isExpanded ? " collapsed" : ""}`} onContextMenu={(event) => openSelectionMenu(event, message)} />
-            {#if isLongUserMessage}
-              <button class="message-expand" type="button" aria-expanded={isExpanded} onclick={() => toggleMessage(key)}>{isExpanded ? copy.collapseMessage : copy.expandMessage}</button>
-            {/if}
-          </div>
-        {/if}
+      {#if eventSurface}
+        <div class="transcript-event">
+          <A2uiSurface surface={eventSurface} ctx={{ copy }} />
+        </div>
+      {:else if displayContent}
+        <div class="user-message-shell">
+          <ChatMarkdown
+            {resolveImage}
+            source={displayContent}
+            {copy}
+            {endpoint}
+            userMessage
+            {invocation}
+            onOpenMiniApp={messageActions?.onOpenMiniApp}
+            className={`message-bubble markdown-body user-message-content${deskAgent ? " desk-user-note" : ""}${isLongUserMessage && !isExpanded ? " collapsed" : ""}`}
+            onContextMenu={(event) => openSelectionMenu(event, message)}
+          />
+          {#if isLongUserMessage}
+            <button class="message-expand" type="button" aria-expanded={isExpanded} onclick={() => toggleMessage(key)}>{isExpanded ? copy.collapseMessage : copy.expandMessage}</button>
+          {/if}
+        </div>
       {/if}
       {#if (canShowActions && messageActions) || message.createdAt}
         <div class="message-meta">

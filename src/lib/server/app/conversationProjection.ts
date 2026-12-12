@@ -1,6 +1,8 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SessionMessageEntry } from "$lib/server/agent/session/session.js";
 import type { ConversationActivity, ConversationMessage, ConversationPlan, ConversationResultKind, ConversationStep } from "$lib/shared/types/message.js";
+import type { A2uiSurface } from "$lib/shared/a2ui/types.js";
+import { sanitizeA2uiSurface } from "$lib/shared/a2ui/sanitize.js";
 import type { UiMessageMetadata } from "$lib/server/sessions/store.js";
 import { stripMemoryCitations } from "$lib/server/memory/citation.js";
 
@@ -295,10 +297,19 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
     hasDeliverySemantics = false;
   };
 
-  const toolResults = new Map<string, "success" | "error">();
+  const toolResults = new Map<string, { state: "success" | "error"; a2uiSurface?: A2uiSurface }>();
   for (const entry of entries) {
     if (entry.message.role === "toolResult" && entry.message.toolCallId) {
-      toolResults.set(entry.message.toolCallId, entry.message.isError ? "error" : "success");
+      const details = (entry.message as { details?: unknown }).details;
+      const rawSurface =
+        !entry.message.isError && details && typeof details === "object"
+          ? (details as { a2uiSurface?: unknown }).a2uiSurface
+          : undefined;
+      const a2uiSurface = rawSurface !== undefined ? (sanitizeA2uiSurface(rawSurface) ?? undefined) : undefined;
+      toolResults.set(entry.message.toolCallId, {
+        state: entry.message.isError ? "error" : "success",
+        ...(a2uiSurface ? { a2uiSurface } : {})
+      });
     }
   }
 
@@ -336,8 +347,17 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
     const content = displayAssistantText(contentText(entry.message.content).trim());
     const thinking = thinkingText(entry.message.content);
     const steps = orderedAssistantSteps(entry.message, entry.id).map(step => {
-      const state = step.kind === "activity" ? toolResults.get(step.activity.key) : undefined;
-      return step.kind === "activity" && state ? { ...step, activity: { ...step.activity, state } } : step;
+      const tr = step.kind === "activity" ? toolResults.get(step.activity.key) : undefined;
+      return step.kind === "activity" && tr
+        ? {
+            ...step,
+            activity: {
+              ...step.activity,
+              state: tr.state,
+              ...(tr.a2uiSurface ? { a2uiSurface: tr.a2uiSurface } : {})
+            }
+          }
+        : step;
     });
     const usage = messageUsage(entry.message);
     const isTerminalReply = status.stopReason === "stop" && Boolean(content);

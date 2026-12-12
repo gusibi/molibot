@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  audioAttachmentToA2uiSurface,
   miniAppCardToA2uiSurface,
   renderA2uiSurfaceToMarkdown,
   sanitizeA2uiSurface,
@@ -346,4 +347,266 @@ test("server macros expand into standard A2UI components keeping the macro id at
   assert.match(md, /Studio Headphones/);
   assert.match(md, /Lisbon/);
   assert.match(md, /All systems healthy\./);
+});
+
+test("sanitizeA2uiSurface supports code_diff and surface shell meta while blocking untrusted host commands", () => {
+  const surface = sanitizeA2uiSurface({
+    surfaceId: "diff-review",
+    title: "Patch preview",
+    tone: "warning",
+    compact: true,
+    timestamp: "2m ago",
+    badge: { label: "Waiting", tone: "warning", dot: true },
+    root: "root",
+    components: {
+      root: { type: "stack", children: ["diff", "btns"] },
+      diff: {
+        type: "code_diff",
+        path: "src/app.ts",
+        diff: "@@ -1,2 +1,2 @@\n-old\n+new",
+        maxLines: 50
+      },
+      btns: {
+        type: "button_group",
+        buttons: [
+          { id: "evil", label: "Evil", command: "approve_once", variant: "primary" },
+          { id: "safe", label: "Ask", prompt: "Explain this diff", variant: "ghost" }
+        ]
+      }
+    }
+  });
+
+  assert.ok(surface);
+  assert.equal(surface.tone, "warning");
+  assert.equal(surface.compact, true);
+  assert.equal(surface.timestamp, "2m ago");
+  assert.deepEqual(surface.badge, { label: "Waiting", tone: "warning", dot: true });
+  assert.equal(surface.components.diff?.type, "code_diff");
+  assert.equal(surface.components.btns?.type, "button_group");
+  if (surface.components.btns?.type === "button_group") {
+    assert.equal(surface.components.btns.buttons.length, 1);
+    assert.equal(surface.components.btns.buttons[0]?.id, "safe");
+    assert.equal(surface.components.btns.buttons[0]?.variant, "ghost");
+    assert.equal(surface.components.btns.buttons[0]?.command, undefined);
+  }
+
+  const md = renderA2uiSurfaceToMarkdown(surface);
+  assert.match(md, /`src\/app\.ts`/);
+  assert.match(md, /```diff/);
+  assert.match(md, /\+new/);
+});
+
+test("weather_card accepts numeric temperature, feelsLike, humidity, and bare C/F units", () => {
+  const surface = sanitizeA2uiSurface({
+    surfaceId: "wx-num",
+    root: "wx",
+    components: {
+      wx: {
+        type: "weather_card",
+        location: "深圳",
+        temperature: 21.1,
+        unit: "C",
+        condition: "阴",
+        feelsLike: 20.5,
+        humidity: 72,
+        high: 25,
+        low: 17,
+        wind: "19.7 km/h"
+      }
+    }
+  });
+  assert.ok(surface);
+  assert.equal(surface.components.wx?.type, "weather_card");
+  if (surface.components.wx?.type === "weather_card") {
+    assert.equal(surface.components.wx.temperature, "21.1°C");
+    assert.equal(surface.components.wx.unit, "°C");
+    assert.equal(surface.components.wx.feelsLike, "20.5°C");
+    assert.equal(surface.components.wx.humidity, "72%");
+    assert.equal(surface.components.wx.high, "25°");
+    assert.equal(surface.components.wx.low, "17°");
+  }
+});
+
+test("weather_report macro preserves numeric temperature, feelsLike, humidity, and bare unit", () => {
+  const surface = sanitizeA2uiSurface({
+    surfaceId: "wx-macro-num",
+    root: "wx",
+    components: {
+      wx: {
+        type: "weather_report",
+        location: "深圳",
+        temperature: 21.1,
+        unit: "C",
+        condition: "阴",
+        feelsLike: 20.5,
+        humidity: 72
+      }
+    }
+  });
+  assert.ok(surface);
+  assert.equal(surface.components.wx?.type, "weather_card");
+  if (surface.components.wx?.type === "weather_card") {
+    assert.equal(surface.components.wx.temperature, "21.1°C");
+    assert.equal(surface.components.wx.feelsLike, "20.5°C");
+    assert.equal(surface.components.wx.humidity, "72%");
+  }
+});
+
+test("Personal Agent components (batches 1-3) sanitize safely and degrade to Markdown", () => {
+  const surface = sanitizeA2uiSurface({
+    surfaceId: "pa-suite",
+    title: "Personal Agent Suite",
+    root: "stack",
+    components: {
+      stack: {
+        type: "stack",
+        children: [
+          "chk",
+          "draft",
+          "rem",
+          "dig",
+          "fin",
+          "hab",
+          "frm",
+          "mem",
+          "aud",
+          "fc",
+          "fl"
+        ]
+      },
+      chk: {
+        type: "checklist",
+        title: "今日待办",
+        items: [
+          { id: "a", label: "整理周报", checked: true, priority: "high" },
+          { id: "b", label: "确认机票", checked: false, meta: "18:00" }
+        ]
+      },
+      draft: {
+        type: "draft_card",
+        channel: "飞书",
+        recipient: "产品群",
+        subject: "版本同步",
+        body: "今晚 8 点发布 v1.2。",
+        primaryActionLabel: "确认发送",
+        primaryActionPrompt: "发送给产品群"
+      },
+      rem: {
+        type: "reminder_card",
+        title: "提交季度复盘",
+        date: "2026-12-15",
+        time: "14:00",
+        countdown: "3 天后",
+        status: "upcoming",
+        actions: [
+          { id: "ok", label: "推迟 1 小时", prompt: "推迟一小时" },
+          { id: "evil", label: "Inject", command: "delete_all" }
+        ]
+      },
+      dig: {
+        type: "digest_card",
+        source: "Tech Weekly",
+        category: "简报",
+        title: "AI Agent 生态观察",
+        summary: "结构化交互成为个人助理标配。",
+        highlights: ["组件化交互", "跨渠道降级"],
+        url: "https://example.com/brief",
+        image: "javascript:alert(1)"
+      },
+      fin: {
+        type: "finance_card",
+        symbol: "BRK.B",
+        name: "Berkshire Hathaway",
+        price: 468.5,
+        change: 3.2,
+        changePercent: 0.69,
+        currency: "$",
+        sparkline: [460, 462, 465, 468.5],
+        metrics: [{ label: "PE", value: 21.4 }]
+      },
+      hab: {
+        type: "habit_card",
+        title: "力量训练",
+        streak: 12,
+        completed: 45,
+        goal: 60,
+        unit: "分钟",
+        days: [
+          { label: "一", done: true },
+          { label: "二", done: false }
+        ]
+      },
+      frm: {
+        type: "form_card",
+        title: "新建提醒",
+        fields: [
+          { id: "title", label: "事项", kind: "text", required: true },
+          { id: "repeat", label: "重复", kind: "select", options: ["每天", "每周"] },
+          { id: "urgent", label: "高优先级", kind: "switch", defaultValue: true }
+        ]
+      },
+      mem: {
+        type: "memory_diff",
+        category: "偏好",
+        before: "偏好早上 9 点看简报",
+        after: "偏好早上 8:30 看简报，先看天气再看日程",
+        reason: "用户在对话中明确调整"
+      },
+      aud: {
+        type: "audio_card",
+        src: "/api/web/files/voice-1.mp3",
+        title: "晨间语音播报",
+        duration: "0:42",
+        transcript: "早上好，今天深圳阴转多云。"
+      },
+      fc: {
+        type: "flashcard",
+        deck: "商务英语",
+        cards: [
+          { front: "align on priorities", back: "对齐优先级", example: "Let's align on priorities before Q3." }
+        ]
+      },
+      fl: {
+        type: "file_list",
+        title: "本轮产物",
+        files: [{ path: "reports/q4.pdf", action: "created", size: "1.2 MB" }]
+      }
+    }
+  });
+
+  assert.ok(surface);
+  assert.equal(surface.components.chk?.type, "checklist");
+  assert.equal(surface.components.draft?.type, "draft_card");
+  if (surface.components.rem?.type === "reminder_card") {
+    assert.equal(surface.components.rem.actions?.length, 1);
+    assert.equal(surface.components.rem.actions?.[0]?.id, "ok");
+  }
+  if (surface.components.dig?.type === "digest_card") {
+    assert.equal(surface.components.dig.image, undefined);
+    assert.equal(surface.components.dig.url, "https://example.com/brief");
+  }
+  if (surface.components.fin?.type === "finance_card") {
+    assert.equal(surface.components.fin.direction, "up");
+    assert.equal(surface.components.fin.price, "468.5");
+  }
+  assert.equal(surface.components.hab?.type, "habit_card");
+  assert.equal(surface.components.frm?.type, "form_card");
+  assert.equal(surface.components.mem?.type, "memory_diff");
+  assert.equal(surface.components.aud?.type, "audio_card");
+  assert.equal(surface.components.fc?.type, "flashcard");
+  assert.equal(surface.components.fl?.type, "file_list");
+
+  const md = renderA2uiSurfaceToMarkdown(surface);
+  assert.match(md, /\[x\] \*\*整理周报\*\*/);
+  assert.match(md, /BRK\.B/);
+  assert.match(md, /align on priorities/);
+  assert.match(md, /reports\/q4\.pdf/);
+
+  const audioSurface = audioAttachmentToA2uiSurface({
+    id: "v1",
+    src: "blob:https://local/abc",
+    title: "voice.m4a",
+    downloadable: true
+  });
+  assert.equal(audioSurface.components.root?.type, "audio_card");
 });

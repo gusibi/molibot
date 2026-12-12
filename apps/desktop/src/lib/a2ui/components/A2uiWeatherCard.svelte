@@ -21,10 +21,23 @@
   // Detect CJK from location or condition so stat labels feel native in both languages.
   let isCjk = $derived(/[\u4e00-\u9fff]/.test(`${node.location}${node.condition}`));
 
+  let normalizedUnit = $derived(
+    node.unit === "C" || node.unit === "c"
+      ? "°C"
+      : node.unit === "F" || node.unit === "f"
+        ? "°F"
+        : (node.unit ?? "")
+  );
+
   let tempParts = $derived.by(() => {
-    const m = node.temperature.trim().match(/^(-?\d+(?:\.\d+)?)\s*(°[CF]?|°)?(.*)$/i);
-    if (!m) return { num: node.temperature, unit: node.unit ?? "" };
-    return { num: m[1], unit: m[2] || node.unit || "°" };
+    const raw = node.temperature.trim();
+    const effective =
+      raw && raw !== "—" && raw !== "-"
+        ? raw
+        : (node.condition.match(/(-?\d+(?:\.\d+)?)\s*(°[CF]?|°)/i)?.[0] ?? raw);
+    const m = effective.match(/^(-?\d+(?:\.\d+)?)\s*(°[CF]?|°)?(.*)$/i);
+    if (!m) return { num: effective || "—", unit: normalizedUnit };
+    return { num: m[1], unit: m[2] || normalizedUnit || "°" };
   });
 
   let dailyBounds = $derived.by(() => {

@@ -1,7 +1,7 @@
 {
   "name": "@molibot/external-subagent",
-  "version": "0.3.0",
-  "description": "External Subagent runtime and adapters for Codex and Claude Code",
+  "version": "0.4.1",
+  "description": "External Subagent runtime and adapters for Antigravity, Codex, and Claude Code",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -11,8 +11,8 @@
       "manifestVersion": 1,
       "id": "external-subagent",
       "name": "External Subagent",
-      "version": "0.3.0",
-      "description": "Run OpenAI Codex and Claude Code as standalone external subagents",
+      "version": "0.4.1",
+      "description": "Run Antigravity, OpenAI Codex, and Claude Code as standalone external subagents",
       "engines": {
         "molibot": ">=2.0.0"
       },
@@ -37,6 +37,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "antigravityEnabled": {
+              "type": "boolean"
+            },
+            "antigravityPath": {
+              "type": "string"
+            },
             "codexEnabled": {
               "type": "boolean"
             },

@@ -5,6 +5,8 @@ import { getPluginContractCatalog } from "$lib/server/plugins/contract/catalog.j
 import { getPluginConfigStore } from "$lib/server/plugins/contract/configStore.js";
 import { readMolibotPluginManifest } from "$lib/server/plugins/contract/manifest.js";
 import { isValidPluginId, pluginPackageDir } from "$lib/server/plugins/contract/paths.js";
+import { syncOwnerGithubIssuesPollEvent } from "$lib/server/agent/taskScheduler.js";
+import { GITHUB_ISSUES_PLUGIN_ID } from "$lib/server/plugins/githubIssues/types.js";
 
 /**
  * Saves non-secret settings values and/or secrets patch for a plugin.
@@ -71,6 +73,10 @@ export const PUT: RequestHandler = async ({ params, request }) => {
 
   const secretsPresence = configStore.listSecrets(pluginId);
   const readRes = configStore.readConfig(pluginId, schemaVersion);
+
+  if (pluginId === GITHUB_ISSUES_PLUGIN_ID) {
+    syncOwnerGithubIssuesPollEvent(runtime.getSettings());
+  }
 
   return json({
     ok: true,

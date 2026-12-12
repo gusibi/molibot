@@ -220,13 +220,14 @@ function createRunnerHookManager(
 
 async function createRunnerForHookTest(options: {
   chatId: string;
+  channel?: MomContext["channel"];
   workspaceDir?: string;
   hookManager: any;
 }) {
   const { MomRuntimeStore } = await import("$lib/server/agent/session/store.js");
   const workspaceDir = options.workspaceDir ?? mkdtempSync(join(tmpdir(), "molibot-runner-test-"));
   const runner = new MomRunner(
-    "telegram",
+    options.channel ?? "telegram",
     options.chatId,
     `session-${options.chatId}-${Date.now()}`,
     new MomRuntimeStore(workspaceDir),
@@ -2552,6 +2553,122 @@ for (const succeeds of [true, false]) test(`App Runner ${succeeds ? "recovers pa
       assert.ok(events.some(event => event.type === "model_retry" && event.phase === "recovered"));
     }
   } finally { t.mock.restoreAll(); await (runner as any)?.agent.close(); rmSync(workspaceDir, { recursive: true, force: true }); }
+});
+
+test("WeChat Runner retries a post-tool connection timeout from the same results", { timeout: 10000 }, async (t) => {
+  const { getPiModels } = await import("$lib/server/providers/piRuntime.js");
+  const { sharedModelHealthCircuit } = await import("./modelHealthCircuit.js");
+  sharedModelHealthCircuit.reset();
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-runner-wechat-retry-"));
+  const chatId = "wechat-retry";
+  const events: Array<{ stage: string; payload: any }> = [];
+  let runner: MomRunner | undefined;
+  try {
+    runner = await createRunnerForHookTest({ chatId, channel: "weixin", workspaceDir, hookManager: createRunnerHookManager(events) });
+    (runner as any).getSettings = () => ({ ...createRunnerTestSettings(), permissionMode: "auto" });
+    const path = join(workspaceDir, "saved.txt");
+    const final = "已保存配置。";
+    const requests: string[] = [];
+    const models = getPiModels();
+    const getModel = models.getModel.bind(models);
+    t.mock.method(models, "getModel", (provider: string, id: string) => provider === "runner-test"
+      ? { ...(runner as any).agent.state.model, id }
+      : getModel(provider, id));
+    t.mock.method(models, "streamSimple", (model: any, context: any) => {
+      requests.push(JSON.stringify(context.messages));
+      const first = requests.length === 1;
+      const timeout = requests.length === 2;
+      const stopReason = first ? "toolUse" : timeout ? "error" : "stop";
+      const message = {
+        role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason, timestamp: Date.now(),
+        content: first ? [{ type: "toolCall", id: "save-once", name: "write", arguments: { path, content: "configured", label: "Save configuration" } }]
+          : timeout ? [] : [{ type: "text", text: final }],
+        errorMessage: timeout ? "Request timed out.: Connect Timeout Error (attempted address: example.invalid:443, timeout: 10000ms) (UND_ERR_CONNECT_TIMEOUT)" : undefined,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
+      };
+      const stream = createAssistantMessageEventStream();
+      stream.push(timeout ? { type: "error", reason: "error", error: message } as any : { type: "done", reason: stopReason, message } as any);
+      stream.end();
+      return stream;
+    });
+    const replies: string[] = [];
+    const context = createRunnerContext("保存配置并汇报结果。");
+    context.channel = "weixin";
+    context.replaceMessage = async (text: string) => { replies.push(text); };
+    const result = await runner.run(context);
+
+    assert.equal(result.stopReason, "stop", result.errorMessage);
+    assert.equal(requests.length, 3);
+    assert.equal(requests[1], requests[2], "retry uses the same model context");
+    assert.match(requests[2], /"role":"toolResult"/);
+    assert.equal(events.filter(event => event.stage === "tool.call.before" && event.payload.toolName === "write").length, 1);
+    assert.equal(readFileSync(path, "utf8"), "configured");
+    assert.deepEqual(replies, [final]);
+  } finally {
+    t.mock.restoreAll();
+    sharedModelHealthCircuit.reset();
+    await (runner as any)?.agent.close();
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+test("WeChat Runner absorbs a pre-tool connection reset inside the same generation", { timeout: 15000 }, async (t) => {
+  const { getPiModels } = await import("$lib/server/providers/piRuntime.js");
+  const { sharedModelHealthCircuit } = await import("./modelHealthCircuit.js");
+  sharedModelHealthCircuit.reset();
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-runner-wechat-reset-"));
+  const chatId = "wechat-reset";
+  const events: Array<{ stage: string; payload: any }> = [];
+  let runner: MomRunner | undefined;
+  try {
+    runner = await createRunnerForHookTest({ chatId, channel: "weixin", workspaceDir, hookManager: createRunnerHookManager(events) });
+    (runner as any).getSettings = () => ({ ...createRunnerTestSettings(), permissionMode: "auto" });
+    const final = "网络恢复后正常回答。";
+    const requests: string[] = [];
+    const sentAt: number[] = [];
+    const models = getPiModels();
+    const getModel = models.getModel.bind(models);
+    t.mock.method(models, "getModel", (provider: string, id: string) => provider === "runner-test"
+      ? { ...(runner as any).agent.state.model, id }
+      : getModel(provider, id));
+    t.mock.method(models, "streamSimple", (model: any, context: any) => {
+      requests.push(JSON.stringify(context.messages));
+      sentAt.push(Date.now());
+      const disconnected = requests.length === 1;
+      const message = {
+        role: "assistant", api: model.api, provider: model.provider, model: model.id,
+        stopReason: disconnected ? "error" : "stop", timestamp: Date.now(),
+        content: disconnected ? [] : [{ type: "text", text: final }],
+        errorMessage: disconnected
+          ? "Connection error.: Client network socket disconnected before secure TLS connection was established (ECONNRESET)"
+          : undefined,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
+      };
+      const stream = createAssistantMessageEventStream();
+      stream.push(disconnected ? { type: "error", reason: "error", error: message } as any : { type: "done", reason: "stop", message } as any);
+      stream.end();
+      return stream;
+    });
+    const replies: string[] = [];
+    const context = createRunnerContext("现在回答我的问题。");
+    context.channel = "weixin";
+    context.replaceMessage = async (text: string) => { replies.push(text); };
+    const result = await runner.run(context);
+
+    assert.equal(result.stopReason, "stop", result.errorMessage);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0], requests[1], "retry resends the unchanged context");
+    assert.doesNotMatch(requests[1], /"role":"toolResult"/);
+    // The reset is absorbed at the transport layer (2s backoff), not by the
+    // outer 1s attempt retry — no new generation and no model failure recorded.
+    assert.ok(sentAt[1] - sentAt[0] >= 1800, `expected in-generation retry backoff, got ${sentAt[1] - sentAt[0]}ms`);
+    assert.deepEqual(replies, [final]);
+  } finally {
+    t.mock.restoreAll();
+    sharedModelHealthCircuit.reset();
+    await (runner as any)?.agent.close();
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
 });
 
 test("real Runner exhausts only the 429 transport retries before switching models", { timeout: 20000 }, async (t) => {

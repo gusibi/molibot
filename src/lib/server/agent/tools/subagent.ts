@@ -40,14 +40,18 @@ import type { MomRuntimeStore } from "$lib/server/agent/session/store.js";
 import type { BashToolHostApprovalOptions } from "$lib/server/agent/tools/bash.js";
 import { resolveEffectiveExecutionPolicy, type EffectiveExecutionPolicy } from "$lib/server/agent/permissions/resolvePermissionMode.js";
 import { settleWithCooperativeTimeout } from "$lib/server/agent/core/cooperativeTimeout.js";
-import { ExternalSubagentRuntime } from "#external-subagent";
-import { pluginDataDir } from "$lib/server/plugins/contract/paths.js";
+import {
+  isBuiltinProviderId,
+  resolveExternalProviderAlias
+} from "#external-subagent";
 import {
   assertExternalSubagentProviderEnabled,
+  getExternalSubagentProviderPath,
   isExternalSubagentProviderEnabled,
   resolveExternalSubagentConfig
 } from "$lib/server/plugins/externalSubagent/config.js";
-import { translatePolicyForClaudeCode, translatePolicyForCodex } from "$lib/server/plugins/externalSubagent/policyTranslation.js";
+import { translatePolicyForExternalSubagent } from "$lib/server/plugins/externalSubagent/policyTranslation.js";
+import { getExternalSubagentSharedRuntime } from "$lib/server/plugins/externalSubagent/tools.js";
 import {
   resolveSubagentBudgetLimits,
   resolveSubagentExecutionLimits,
@@ -62,6 +66,7 @@ const SUBAGENT_NAMES = [
   "worker",
   "reviewer",
   "skill-drafter",
+  "antigravity",
   "claude-code",
   "codex"
 ] as const;
@@ -277,8 +282,9 @@ function reconcileRedundantModes(
 }
 
 function normalizeTaskItem(item: SingleTaskInput): SingleTaskInput {
+  const rawAgent = String(item.agent ?? "").trim();
   const normalized: SingleTaskInput = {
-    agent: String(item.agent ?? "").trim(),
+    agent: resolveExternalProviderAlias(rawAgent) ?? rawAgent,
     task: String(item.task ?? "").trim()
   };
   const list = (values: unknown): string[] | undefined => {
@@ -1250,36 +1256,22 @@ function stampReviewIndependence(
   return { ...result, reviewIndependence: independent ? "independent" : "same-family" };
 }
 
-let sharedExternalRuntime: ExternalSubagentRuntime | null = null;
-function getSharedExternalRuntime(): ExternalSubagentRuntime {
-  if (!sharedExternalRuntime) {
-    sharedExternalRuntime = new ExternalSubagentRuntime({
-      runtimesDir: pluginDataDir("external-subagent") ?? undefined
-    });
-  }
-  return sharedExternalRuntime;
-}
-
 async function runSingleSubagent(
   agent: SubagentDefinition,
   task: string,
   options: RunSingleSubagentOptions
 ): Promise<SubagentRunResult> {
-  if (agent.name === "claude-code" || agent.name === "codex") {
-    const providerId = agent.name === "claude-code" ? "claude-code" : "codex";
+  if (isBuiltinProviderId(agent.name)) {
+    const providerId = agent.name;
     const pluginSettings = resolveExternalSubagentConfig(options.settings);
     assertExternalSubagentProviderEnabled(pluginSettings, providerId);
-    // The parent task's effective policy governs the external runtime; the
-    // adapter translation reports any mode it cannot honor instead of
-    // waiting on approvals the owner will never see.
-    const permissionMode = providerId === "claude-code"
-      ? translatePolicyForClaudeCode(options.executionPolicy?.mode ?? "accept_edits")
-      : translatePolicyForCodex(options.executionPolicy?.mode ?? "accept_edits");
-    const customPath = providerId === "claude-code"
-      ? pluginSettings.claudeCodePath
-      : pluginSettings.codexPath;
+    const permissionMode = translatePolicyForExternalSubagent(
+      providerId,
+      options.executionPolicy?.mode
+    );
+    const customPath = getExternalSubagentProviderPath(pluginSettings, providerId);
 
-    const runtime = getSharedExternalRuntime();
+    const runtime = getExternalSubagentSharedRuntime();
     const execute = () => runtime.run(providerId, {
       task,
       cwd: options.cwd,
@@ -1524,7 +1516,7 @@ export function createSubagentTool(options: {
   const externalPlugin = resolveExternalSubagentConfig(settings);
   const availableNames = SUBAGENT_NAMES.filter((name) => {
     if (name === "skill-drafter") return false;
-    if (name === "claude-code" || name === "codex") {
+    if (isBuiltinProviderId(name)) {
       return isExternalSubagentProviderEnabled(externalPlugin, name);
     }
     return true;
@@ -1536,7 +1528,7 @@ export function createSubagentTool(options: {
     name: "subagent",
     label: "subagent",
     description:
-      `Delegate codebase-heavy work to an isolated pi-mono subagent. Available roles: ${advertisedAgents.map((name) => `\`${name}\``).join(", ")}. Supports one task, parallel tasks, or a chain with \`{previous}\` placeholder. Each task item accepts an optional structured brief — \`goal\`, \`knownSources\`, \`missingInfo\`, \`constraints\`, \`deliverables\`, \`acceptance\`, \`scope\` — so the delegate reuses what you already gathered and reads only what is missing instead of re-exploring. A delegated task has a bounded output budget, so split long source material (a book chapter, a multi-thousand-word article) into sections and delegate each section instead of asking one task to produce a very long document in a single pass.`,
+      `Delegate work to an isolated internal or external subagent. Available roles: ${advertisedAgents.map((name) => `\`${name}\``).join(", ")}. Supports one task, parallel tasks, or a chain with \`{previous}\` placeholder. Each task item accepts an optional structured brief — \`goal\`, \`knownSources\`, \`missingInfo\`, \`constraints\`, \`deliverables\`, \`acceptance\`, \`scope\` — so the delegate reuses what you already gathered and reads only what is missing instead of re-exploring. A delegated task has a bounded output budget, so split long source material (a book chapter, a multi-thousand-word article) into sections and delegate each section instead of asking one task to produce a very long document in a single pass.`,
     parameters: subagentSchema,
     replay: "safe",
     execute: async (toolCallId, params, signal, onUpdate): Promise<AgentToolResult<SubagentToolDetails>> => {
@@ -1548,10 +1540,10 @@ export function createSubagentTool(options: {
       const currentExternalPlugin = resolveExternalSubagentConfig(settings);
       const disabledExternal = parsed.tasks.find(
         (item) =>
-          (item.agent === "claude-code" || item.agent === "codex") &&
+          isBuiltinProviderId(item.agent) &&
           !isExternalSubagentProviderEnabled(currentExternalPlugin, item.agent)
       );
-      if (disabledExternal && (disabledExternal.agent === "claude-code" || disabledExternal.agent === "codex")) {
+      if (disabledExternal && isBuiltinProviderId(disabledExternal.agent)) {
         assertExternalSubagentProviderEnabled(currentExternalPlugin, disabledExternal.agent);
       }
       if (allowedAgents) {

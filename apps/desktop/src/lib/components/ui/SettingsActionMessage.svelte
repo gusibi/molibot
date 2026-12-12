@@ -14,6 +14,7 @@
 {#if message}
   <p
     class={`settings-action-message${className ? ` ${className}` : ""}`}
+    data-tone={tone}
     role={tone === "error" ? "alert" : tone === "status" ? "status" : undefined}
     aria-live={tone === "success" ? "polite" : undefined}
   >{message}</p>

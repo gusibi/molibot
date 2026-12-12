@@ -259,6 +259,86 @@ test("an unconfirmed non-idempotent call still asks the owner before retrying", 
   }
 });
 
+test("resuming a queued uncertain non-idempotent step opens recovery review and answering retry actually executes it", async () => {
+  const { root, store } = fixture();
+  try {
+    const queued = createExecution(store, [{ title: "Publish", sideEffectClass: "non_idempotent" }]);
+    const claimed = store.claimAttempt({
+      executionId: queued.id,
+      expectedVersion: queued.version,
+      processOwnerId: "dead-process",
+      runId: "dead-run",
+      contextSessionId: "dead-context",
+      leaseDurationMs: 1000
+    });
+    const step = store.getCurrentSteps(queued.id)[0];
+    store.markStepRunning(queued.id, step.id, claimed.execution.version, "dead-process");
+    store.recordSideEffectIntent({
+      executionId: queued.id,
+      stepId: step.id,
+      attemptId: claimed.attempt.id,
+      processOwnerId: "dead-process",
+      expectedVersion: store.getById(queued.id)!.version,
+      sideEffectClass: "non_idempotent",
+      idempotencyKey: "publish-report-2",
+      targetSummary: "report service",
+      contentSummary: "publish report"
+    });
+    store.finishAttempt({
+      executionId: queued.id,
+      attemptId: claimed.attempt.id,
+      expectedVersion: store.getById(queued.id)!.version,
+      processOwnerId: "dead-process",
+      status: "failed",
+      nextExecutionStatus: "recovery_required",
+      reason: "Connect Timeout Error"
+    });
+
+    // User clicks Resume -> execution enters `queued` while step is still `uncertain`.
+    const resumed = store.resume(queued.id, store.getById(queued.id)!.version);
+    assert.equal(resumed.status, "queued");
+    assert.equal(store.getCurrentSteps(queued.id)[0].status, "uncertain");
+
+    let executedCount = 0;
+    const runtime = new DurableExecutionRuntime({
+      store,
+      processOwnerId: "new-process",
+      dataDir: root,
+      channelManagers: managerFactory(async (message) => {
+        executedCount += 1;
+        return { result: { stopReason: "stop", runId: message.runId }, text: "Published after review" };
+      })
+    });
+
+    // Wakeup on `queued` with uncertain non-idempotent step must cleanly park in `waiting_for_user`.
+    await runUntilIdle(runtime, store, "new-process");
+    const waiting = store.getDetail(queued.id)!;
+    assert.equal(waiting.execution.status, "waiting_for_user");
+    assert.equal(executedCount, 0);
+    const decision = waiting.decisions.find((d) => d.status === "open");
+    assert.ok(decision);
+    assert.equal(decision.options[0], "retry_after_recovery_review");
+
+    // User answers `retry_after_recovery_review` -> step resets to `pending` and actually executes.
+    store.answerDecision({
+      executionId: queued.id,
+      decisionId: decision.id,
+      answer: "retry_after_recovery_review",
+      answeredBy: "owner-1",
+      expectedVersion: waiting.execution.version
+    });
+    assert.equal(store.getCurrentSteps(queued.id)[0].status, "pending");
+
+    await runUntilIdle(runtime, store, "new-process");
+    assert.equal(executedCount, 1);
+    const finalDetail = store.getDetail(queued.id)!;
+    assert.equal(finalDetail.steps[0].status, "completed");
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a finishing attempt re-reads the version instead of leaving itself running", async () => {
   const { root, store } = fixture();
   try {

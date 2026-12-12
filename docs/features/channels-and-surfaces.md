@@ -18,6 +18,8 @@ Molibot uses one runtime across several ways of working. Pick the surface that f
 
 Providers, Agent profiles, configured tools, Skills, task controls, and durable session data are managed by the same runtime. Individual channels still keep their own delivery and presentation behavior.
 
+After a tool runs, a transient model error such as a connection timeout before the next response starts can trigger one retry of that model request in chat channels. The retry uses the existing tool results, so a completed action such as writing a file runs only once.
+
 ## Boundaries
 
 Channel availability depends on your local configuration and credentials. Group collaboration and external publishing should be validated for your own deployment before relying on them.

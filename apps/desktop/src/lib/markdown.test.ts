@@ -16,6 +16,30 @@ function render(source: string, options: Partial<Parameters<typeof renderMarkdow
   });
 }
 
+test("user message references are inline and preserve surrounding Markdown", () => {
+  const selector = "[$writer](skills/writer/SKILL.md)";
+  const source = `${selector} **Write a draft**\n\n- Keep the title`;
+  const output = render(source, {
+    userMessage: true,
+    leadingInvocation: { kind: "skill", token: "$writer", consumedLength: selector.length }
+  });
+  assert.match(output, /<p><span class="message-invocation">\$writer<\/span> <strong>Write a draft<\/strong><\/p>/);
+  assert.match(output, /<li>Keep the title<\/li>/);
+  assert.doesNotMatch(output, /SKILL\.md/);
+  const inline = `Use ${selector} and [read more](https://example.com/SKILL.md).`;
+  assert.match(render(inline, { userMessage: true }), /Use <span class="message-invocation">\$writer<\/span> and <a href="https:\/\/example.com\/SKILL.md">/);
+  assert.match(render(inline), /href="skills\/writer\/SKILL.md"/);
+});
+
+test("the Mini App reference is clickable when the host has an opener", () => {
+  const source = "@todo **Today**";
+  const leadingInvocation = { kind: "miniapp" as const, token: "@todo", consumedLength: 5 };
+  assert.match(render(source, { leadingInvocation, openMiniAppLabel: "Open" }),
+    /<p><button type="button" class="message-invocation" data-open-invoked-app title="Open">@todo<\/button> <strong>Today<\/strong><\/p>/);
+  assert.match(render(source, { leadingInvocation }), /<span class="message-invocation">@todo<\/span>/);
+  assert.match(render(source), /<p>@todo <strong>Today<\/strong><\/p>/);
+});
+
 test("dollar amounts on one line are not parsed as math (the price regression)", () => {
   const output = render("订阅费每月 $10，一年 $120。");
   assert.doesNotMatch(output, /katex/);

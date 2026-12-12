@@ -19,7 +19,11 @@ import {
 import { formatSkillsForPrompt, loadSkillsFromWorkspace, modelDiscoverableSkills, type LoadedSkill } from "$lib/server/agent/skills/skills.js";
 import { expandLegacyDisabledToolNames } from "$lib/shared/agentToolNames.js";
 import { buildFeaturePluginPromptSections } from "$lib/server/plugins/feature-registry.js";
-import { resolveExternalSubagentConfig } from "$lib/server/plugins/externalSubagent/config.js";
+import { listBuiltinAdapters } from "#external-subagent";
+import {
+  isExternalSubagentProviderEnabled,
+  resolveExternalSubagentConfig
+} from "$lib/server/plugins/externalSubagent/config.js";
 import type { RuntimeSettings } from "$lib/server/settings/index.js";
 import { effectiveMcpServers, hasConfiguredMcpServers } from "$lib/server/settings/openConnector.js";
 import {
@@ -364,31 +368,38 @@ function buildToolsSection(): string {
 
 function buildSubagentSection(settings?: RuntimeSettings): string {
   const externalPlugin = resolveExternalSubagentConfig(settings);
-  const externalRoles: string[] = [];
-  if (externalPlugin.enabled) {
-    if (externalPlugin.claudeCodeEnabled) {
-      externalRoles.push("`claude-code`=Claude Code external agent (multi-file refactoring, test-driven fixes)");
-    }
-    if (externalPlugin.codexEnabled) {
-      externalRoles.push("`codex`=OpenAI Codex external agent (new features, algorithms, scripts)");
-    }
-  }
+  const enabledAdapters = externalPlugin.enabled
+    ? listBuiltinAdapters().filter((adapter) =>
+        isExternalSubagentProviderEnabled(externalPlugin, adapter.meta.id)
+      )
+    : [];
+
+  const externalRoles = enabledAdapters.map(
+    (adapter) => `\`${adapter.meta.id}\`=${adapter.meta.label} external CLI agent`
+  );
   const externalText = externalRoles.length > 0 ? `, ${externalRoles.join(", ")}` : "";
   const writableRoles = [
     "`worker`",
-    ...(externalPlugin.enabled && externalPlugin.claudeCodeEnabled ? ["`claude-code`"] : []),
-    ...(externalPlugin.enabled && externalPlugin.codexEnabled ? ["`codex`"] : [])
+    ...enabledAdapters.map((adapter) => `\`${adapter.meta.id}\``)
   ];
 
-  return xmlBlock("subagents", [
+  const lines = [
     "## Subagents",
     "- Delegate a bounded independent task when it materially reduces work or context; keep small tasks local and parent-only tools (web/media/attach/channel) in the parent.",
     `- Roles: \`scout\`=recon, \`planner\`=plan only, \`worker\`=edit, \`reviewer\`=review${externalText}. Subagents have read/bash; edit/write roles: ${writableRoles.join(", ")}.`,
     "- Use the actual runtime budget; never assume a fixed tool-call limit. Include goals, relevant context, constraints, and verification in delegated tasks.",
     "- For multiple independent items, prefer one bounded task per item when delegation helps. Assign disjoint output paths and shared identifiers in the parent; keep shared validation and publishing in the parent. Start writing after the necessary checks rather than repeating preparation.",
     "- A child failure or budget stop is not completion. Use its progress and stop reason to recover within the remaining budget, then always report the overall status, completed work, stopping point, reason, and unfinished work. Never silently end or claim success on a stopped child.",
-    "- Modes: single task; parallel independent tasks; chain with `{previous}`. Choose only the roles the task needs; no mandatory pipeline.",
-  ].join("\n"));
+    "- Modes: single task; parallel independent tasks; chain with `{previous}`. Choose only the roles the task needs; no mandatory pipeline."
+  ];
+
+  if (enabledAdapters.length > 0) {
+    lines.push(
+      `- External CLI subagents (${enabledAdapters.map((a) => `\`${a.meta.id}\``).join(", ")}) run autonomously in isolated processes without parent chat history and return their final result. When the user explicitly asks to use a specific external engine for a task, dispatch to that role via \`subagent\` with a self-contained task.`
+    );
+  }
+
+  return xmlBlock("subagents", lines.join("\n"));
 }
 
 function buildMcpAccessSection(settings?: RuntimeSettings): string | null {

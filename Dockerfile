@@ -39,6 +39,7 @@ COPY --from=build /app/src/lib/server/agent/prompts ./src/lib/server/agent/promp
 COPY --from=build /app/package/external-subagent ./package/external-subagent
 COPY --from=build /app/package/trace-viewer ./package/trace-viewer
 COPY --from=build /app/package/cloudflare-html ./package/cloudflare-html
+COPY --from=build /app/package/github-issues ./package/github-issues
 
 EXPOSE 3040
 CMD ["node", "build"]

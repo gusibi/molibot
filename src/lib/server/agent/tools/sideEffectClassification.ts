@@ -12,6 +12,7 @@ const PURE_TOOLS = new Set([
   "conversationSearch",
   "profileFiles",
   "skillSearch",
+  "toolSearch",
   "webSearch",
   "webFetch",
   "docExtract",

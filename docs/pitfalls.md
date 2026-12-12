@@ -21,6 +21,7 @@
 - **#81** 正文提交后才能标记 `contextBacked`；长任务实时输出和结果都属于原会话，断开观察流不取消执行，缓存 Runner 在普通新回合读取最新上下文。
 
 - **#88** 刷新保留当前快照；布局滚动不代表用户上滚；通知已读同时观察当前页面与新通知，旧列表响应不得覆盖已确认的写入。
+- **#91** 已绑定 Durable 的计划在 `/api/stream` 只能走观察流，绝不能因裸 `catch` 或 TDZ 异常落入普通前台 Runner 造成双跑。
 
 **布局、样式与主题**
 
@@ -46,6 +47,7 @@
 - **#40** Mermaid 一律 `suppressErrorRendering: true`；第三方渲染器失败后检查外部宿主节点。
 - **#45** `reicon-svelte` 只用子路径导入。
 - **#87** 同一实体只能有一份列表投影与作用域词表；UI 不自行拼枚举，单条状态变更发单条增量写入。
+- **#92** 定时任务的 `[EVENT:…]` 信封只属于运行侧；首页状态句、标题与对话消息先解析信封，再用人类标签与卡片呈现。
 
 **桌面端与传输**
 
@@ -76,7 +78,8 @@
 - **#78** Chord `Context` 用官方派生 API 保留取消、遥测与值，不用对象展开复制。
 - **#79** OpenCode 会话头依赖 Pi 的 `sessionId`；分别验证连接探测与后台请求的出站头。
 - **#83** 版本是唤醒的 CAS 键：任何写版本的动作都要重排触发；实时检查点必须以执行 + 轮次为键，且交付后不得回写 `running`。
-- **#85** 重试策略按入口绑定；传输重试不能叠加整轮重试，缺少完成事件不能视为完成；恢复轮询遇到审批等待须先拉取卡片，恢复活动不能依赖模型正文重建。
+- **#85** 单次模型请求共用瞬时错误分类，按入口应用重试上限。传输重试保留工具回执。恢复轮询以任务终态、审批卡片和持久化活动为准。
+- **#93** 父级生成的瞬时传输失败在输出前原位吸收（45s 窗口 + 指数退避 + 次数上限）；模型流量用专用 dispatcher 拉长连接超时，先量真实握手耗时再判断超时。
 
 **输入、工具与载荷**
 
@@ -491,6 +494,8 @@ Pi 1.4 的 Chord `Context.telemetry` 由原型 getter 和内部上下文链提�
 
 项目会话用同一 Run 的运行状态和线程记录刷新过程区。外部渠道的活跃 Run 也须可见。工具结果按调用 ID 回填，缺少回执不能判为整轮失败。工具执行后的模型网络故障须保留原请求上下文，在模型输出前重试当前生成，避免重放已执行操作。守卫见 `conversationProjection.test.ts`、`runnerModelRetry.test.ts` 与 `tests/ui/project-run-observation.spec.ts`。
 
+渠道和 App 的单次模型请求共用瞬时错误分类。渠道此前的额外文本匹配漏掉了 `UND_ERR_CONNECT_TIMEOUT`，已有测试仅用 `ECONNRESET` 验证恢复。微信 Runner 回归在真实工具写入后注入连接超时，验证重试输入沿用工具结果、写入只执行一次、任务正常回复。
+
 审批等待仍属于非终态。断流恢复若只等任务退出后才拉取审批，会让服务端等审批、客户端等结束。恢复轮询应识别 `waiting_for_approval` 和 `waitingApproval`，拉取卡片后交给审批流程续跑，不排空后续消息队列；卡片尚不可读时继续查询。守卫：`conversationController.test.ts` 覆盖两种等待信号、延迟可见的卡片与队列保留，`tests/ui/app-retry.spec.ts` 验证断流后的卡片展示和决策操作。
 
 Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观察器终态需等已接收的更新处理完再交给执行等待者。异常结束应传播原错误，投影失败应解除订阅。守卫：`piConversationEvents.test.ts` 用可控回调覆盖排队更新、异常断开和显式停止。
@@ -544,3 +549,45 @@ Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观�
 - 收件箱异步到达时通过 CSS 切换布局，保留首页输入框和舞台按钮的 DOM 节点。首页从一个 Agent 切换到另一个 Agent 时，组件实例随 Agent ID 切换，计数和紧凑状态随旧实例释放。
 
 守卫：`tests/ui/agent-home.spec.ts` 核对首页根节点静态定位、舞台顺序、切换 Agent 后的计数，以及首张卡片到达时输入框的焦点和草稿。`tests/ui/agent-home-cards.spec.ts` 覆盖 390px 宽度下的横向溢出。
+
+## 91. 已绑定 Durable 的计划不得经由裸 `catch` 落入普通前台执行
+
+`/api/stream` 在处理 `resumePlanId` 时，调用 `createDurableObservationResponse()` 创建观察流，但该函数内同步访问的 `encoder` 声明在函数调用之后的 `const encoder = new TextEncoder()`，每次恢复 Durable 计划都会触发 `ReferenceError: Cannot access 'encoder' before initialization`。外层又包了一层无区分的 `try { ... } catch {}`，本意只兜底未关联 Durable 的普通会话计划，结果把 `ReferenceError` 静默吞掉，请求落入下方普通前台计划路径：后台 Durable Worker 正在逐步执行的同时，前台 Runner 又并行跑了一遍完整计划，导致聊天区提前显示“执行完成”、计划侧栏仍在执行中，且上下文混入两套输出。
+
+规则：
+- 闭包内引用的 `const`（如 `encoder`）必须声明在闭包定义与调用点之前。
+- 路由分流处的 `catch` 只能捕获明确预期的领域错误（如 `DurableExecutionNotFoundError` / `PlanDeletedError`），禁止用裸 `catch` 兜底而把运行时编程错误转化为降级执行。
+- 凡携带 `durableExecutionId` 的计划一律归 Durable Worker 独占执行：查询不到或未绑定时 fail-closed 返回 404/409/410，绝不允许 fall through 到普通前台 Runner。
+
+守卫：`src/routes/api/stream/sessionPlan.test.ts` 覆盖“恢复已批准的 Durable 绑定计划仅返回 `durable_start` 观察流且前台 `runner.run` 调用数为 0”与“恢复已删除的 Durable 绑定计划 fail-closed 返回 404 不回退前台执行”。
+
+## 92. 定时任务的运行时信封不得作为用户可见文案
+
+（2026-12-12，用户指出首页与对话里的定时任务只剩一段 `[EVENT:…]` 原文。）定时任务投递的 user 消息带 `[EVENT:<file>.json:<kind>:<slot>] <instruction>` 信封；`taskPreview` 直接截取消息正文，首页状态句和对话气泡都把内部指令原样显示：首页被撑成多行并截断在句子中间，对话里也看不出这是自动任务还是用户输入。
+
+根因：摘要层把「消息正文」当成了「可展示文案」，没有区分运行侧信封与用户侧内容。
+
+规则：
+- 任何面向用户的摘要、标题、状态句或卡片先解析事件信封；命中信封时不显示信封、任务文件名与调度槽位。
+- 首页运行中的任务用紧凑 A2UI 运行卡承载人类标签（触发类型统一为「后台任务」）、耗时与渠道，点击标题进入 Agent 工作室；对话中的触发消息用 A2UI 事件卡，不再渲染成 user 气泡。
+- 事件卡的眉标必须照抄触发类型：一次性事件写「一次性任务」，只有周期事件才写「定时任务」。把一次性事件也叫定时任务是对用户的虚假承诺（2026-12-12 二次纠正）。
+- 解析与展示标签集中在 `eventPrompt.ts` / `eventAdapters.ts`，舞台标题与无障碍标题复用同一份结果，避免只修可见文字而泄漏到 `title` 属性。
+
+守卫：`apps/desktop/src/lib/chat/eventPrompt.test.ts`、`apps/desktop/src/lib/a2ui/homeAdapters.test.ts`、`tests/ui/chat-event-trigger.spec.ts`、`tests/ui/agent-home.spec.ts`。
+
+## 93. 模型请求的传输抖动要在同一次生成内吞掉，连接预算要容得下真实握手
+
+（2026-12-12，Session `s-20261031-dsvv`：该会话请求 opencode-go 总是超时，换其它 agent 客户端却稳定。）本机走本地代理访问 opencode.ai，TLS 握手常驻 3–6s，并间歇被重置。undici 默认连接超时 10s 把「慢」变成 `UND_ERR_CONNECT_TIMEOUT`；Runner 的传输重试原先只覆盖「工具执行之后」的再次生成，首轮直接失败就交给外层 1s 固定退避的整轮重试——一次几秒的网络抖动因此表现为用户可见的失败。同类客户端的做法是客户端只连本机网关，由网关在任何字节写出前重试上游，体验上「一直可用」。
+
+规则：
+- 每次父级原生生成都在**输出任何内容之前**吸收瞬时传输失败（连接超时、TLS 重置、5xx、无状态码的限流文案），保持同一份上下文重发，不重放已执行的工具。
+- 吸收有总时长预算（默认 45s）与次数上限（默认 6 次）双重约束，退避按指数增长并把最后一次等待裁剪到剩余窗口，超过即交回外层失败切换，不能无限等待。
+- 429 仍走原有的提供商提示退避；首 token 超时已经消耗过一整份耐心，不再原位重试。
+- 连接超时属于传输策略而不是业务超时：模型流量注入专用的 dispatcher（连接 30s、keep-alive 复用），只对 provider 请求生效，渠道上传、MCP 等其它出站流量保持各自策略；Bedrock 使用 AWS SDK，不注入。
+- 判断「超时」要看真实握手耗时（`curl -w '%{time_connect} %{time_appconnect}'`、`scutil --proxy`），不要凭「我的请求也慢」推断上游故障。
+
+（同日第二次事故：自定义模型保存后所有请求报 `Connection error.: http2.connect is not a function`，开发态 `tsx` 复现不了。）两个条件同时成立才会炸：(a) `undici` 当时是 devDependency——发布适配器（`scripts/svelte-adapter-node-sqlite.js`）只把 `dependencies` 外置，其余依赖全部打进产物，打包后的 undici 拿不到 `node:http2`，回退成 `{ constants: {} }`；(b) undici 8 的 `buildConnector` 默认 `allowH2 = true`，会协商 ALPN `h2` 并走 `client-h2.js`，而全局 fetch（Node 内置 undici）默认只走 HTTP/1.1。规则：**运行时才需要的包只能放在 `dependencies`**；给 provider 换 transport 时必须显式 `allowH2: false`，与既有行为一致。排查手法：报错只在构建产物出现、`tsx` 直跑正常时，先在 `build/` 里搜被内联的第三方标记（如 `http2 = { constants: {} }`），再看导入是 `from 'undici'` 还是已内联。
+
+守卫：`providers/modelFetch.test.ts` 断言 dispatcher 的 `allowH2 === false`，并断言 `undici` 出现在 `dependencies`、不在 `devDependencies`（防止被重新内联）。
+
+守卫：`core/runnerModelRetry.test.ts` 覆盖窗口耗尽、首 token 超时与 429 分流；`core/runner.test.ts` 经真实 Runner 验证首轮连接重置在同一次生成内重发同一上下文并正常回复；`providers/modelFetch.test.ts` 用本地 HTTP 服务验证 dispatcher 真实生效、调用方自带 `fetch` 与 Bedrock 不被覆盖。

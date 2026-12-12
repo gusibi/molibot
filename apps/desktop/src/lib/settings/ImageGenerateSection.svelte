@@ -224,7 +224,7 @@
         </SettingsField>
       </div>
       {#if newEngineError}
-        <SettingsActionMessage message={newEngineError} tone="plain" class="run-history-failed" />
+        <SettingsActionMessage message={newEngineError} tone="error" />
       {/if}
     </div>
     <footer class="provider-modal-foot">

@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChatPlus from "reicon-svelte/icons/ChatPlus";
-  import { CHANNEL_ICONS, CHANNEL_LOGOS } from "./activityIcons";
+  import { CHANNEL_ICONS } from "./activityIcons";
+  import { CHANNEL_LOGOS } from "./channelBrand";
   import ConversationRow from "./ConversationRow.svelte";
   import type { DesktopConversationItem } from "@molibot/desktop-contract";
   import type { SessionStatusDot } from "./sessionStatusDot.js";

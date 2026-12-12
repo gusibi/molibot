@@ -5,7 +5,7 @@
   import AgentAvatar from "../components/ui/AgentAvatar.svelte";
   import Button from "../components/ui/Button.svelte";
   import SkeletonRows from "../components/ui/SkeletonRows.svelte";
-  import { CHANNEL_LOGOS } from "../chat/activityIcons";
+  import { CHANNEL_LOGOS } from "../chat/channelBrand";
   import X from "reicon-svelte/icons/X";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
@@ -361,7 +361,7 @@
           {#if channelsStore.qrLink}<a class="secondary-button" href={channelsStore.qrLink} target="_blank" rel="noreferrer">{session.text.channelQrOpen}</a>{/if}
         </div>
         {#if channelsStore.qrImage}<div class="channel-qr-result"><img src={channelsStore.qrImage} alt="WeChat login QR code" width="220" height="220" /><p>{session.text.channelQrScan}</p></div>{/if}
-        {#if channelsStore.qrError}<SettingsActionMessage message={channelsStore.qrError} tone="plain" class="error-text" />{/if}
+        {#if channelsStore.qrError}<SettingsActionMessage message={channelsStore.qrError} tone="error" />{/if}
       {/if}
       </div>
       <footer class="entity-editor-foot"><button class="secondary-button" type="button" disabled={channelsStore.saving} onclick={() => (channelsStore.channelEdit = null)}>{session.text.cancel}</button><button class="primary-button" type="submit" disabled={channelsStore.saving || !channelsStore.channelEdit.id.trim()}>{channelsStore.saving ? session.text.onboardingProviderSaving : session.text.save}</button></footer>

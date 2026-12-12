@@ -1,7 +1,6 @@
 import type { ConversationPlan } from "$lib/shared/types/message.js";
 import type { DurableExecutionDetail } from "./types.js";
 
-const TERMINAL_FAILURES = new Set(["partial", "failed", "cancelled", "recovery_required"]);
 const STEP_FAILURES = new Set(["blocked", "failed", "uncertain"]);
 
 /** Projects the Durable aggregate back into its originating Session Plan card. */
@@ -12,11 +11,15 @@ export function projectDurableConversationPlan(
   const currentSteps = durable.steps
     .filter((step) => step.planVersion === durable.execution.currentPlanVersion)
     .sort((left, right) => left.index - right.index);
-  const terminalFailure = TERMINAL_FAILURES.has(durable.execution.status);
+  const progressSummary =
+    durable.execution.lastError?.trim() ||
+    durable.execution.waitingReason?.trim() ||
+    undefined;
   return {
     ...plan,
     updatedAt: durable.execution.updatedAt,
     durableVersion: durable.execution.version,
+    progressSummary,
     status: durable.execution.status === "running" ? "executing"
       : durable.execution.status === "waiting_for_user" && durable.steps.every((step) => step.planVersion !== durable.execution.currentPlanVersion || ["completed", "skipped"].includes(step.status)) ? "waiting_review"
       // A saved plan in `planned` has not passed first approval, so the chat
@@ -31,7 +34,7 @@ export function projectDurableConversationPlan(
         ? "completed"
         : durableStep.status === "running"
           ? "in_progress"
-          : terminalFailure || STEP_FAILURES.has(durableStep.status)
+          : STEP_FAILURES.has(durableStep.status)
             ? "blocked"
             : "pending";
       return { id: durableStep.id, text: durableStep.title ?? step?.text ?? "", status };

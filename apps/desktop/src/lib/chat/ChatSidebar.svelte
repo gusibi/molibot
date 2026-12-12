@@ -48,12 +48,12 @@
     roomsCreateLabel,
     roomsEditLabel,
     roomsDeleteLabel,
-    roomsEmptyLabel,
     onOpenAutoTasks,
     onOpenSkills,
     onOpenMemory,
     onOpenPlans,
     onOpenSettings,
+    onOpenDefaultAgent,
     onOpenConversations,
     onOpenProjects,
     onOpenRooms,
@@ -104,12 +104,12 @@
     roomsCreateLabel: string;
     roomsEditLabel: string;
     roomsDeleteLabel: string;
-    roomsEmptyLabel: string;
     onOpenAutoTasks: () => void;
     onOpenSkills: () => void;
     onOpenMemory: () => void;
     onOpenPlans: () => void;
     onOpenSettings: () => void;
+    onOpenDefaultAgent?: () => void;
     onOpenConversations: () => void;
     onOpenProjects: () => void;
     onOpenRooms: () => void;
@@ -159,7 +159,6 @@
     roomsCreateLabel,
     roomsEditLabel,
     roomsDeleteLabel,
-    roomsEmptyLabel,
     endpoint,
     statusDots,
     formatTime,
@@ -250,10 +249,19 @@
           type="button"
           class="rail-avatar"
           aria-label={`${copy.appName} · ${serviceState === "ready" ? copy.statusOnline : copy.statusOffline}`}
+          title={copy.goToAgents}
+          onclick={() => (onOpenDefaultAgent ? onOpenDefaultAgent() : onOpenConversations())}
+        >
+          <AppFooterMark copy={copy} serviceState={serviceState} showName={false} />
+        </button>
+        <button
+          type="button"
+          class="rail-item rail-settings"
+          aria-label={copy.goToSettings}
           title={copy.goToSettings}
           onclick={onOpenSettings}
         >
-          <AppFooterMark copy={copy} serviceState={serviceState} showName={false} />
+          <Settings2 class="sidebar-footer-gear" size={16} weight="Filled" aria-hidden="true" />
         </button>
       </nav>
       {#if collapsedFlyout}
@@ -284,17 +292,27 @@
 
     <!-- The shared AppFooterMark carries the status dot on the logo itself, so
          the redundant 在线/离线 line stays gone; its text lives on in the
-         button's accessible name so status never depends on colour alone. -->
-    <button
-      type="button"
-      class="sidebar-footer"
-      aria-label={`${copy.appName} · ${serviceState === "ready" ? copy.statusOnline : copy.statusOffline}`}
-      onclick={onOpenSettings}
-      title={copy.goToSettings}
-    >
-      <AppFooterMark copy={copy} serviceState={serviceState} />
-      <Settings2 class="sidebar-footer-gear" size={16} weight="Filled" aria-hidden="true" />
-    </button>
+         Agent button's accessible name so status never depends on colour alone. -->
+    <div class="sidebar-footer">
+      <button
+        type="button"
+        class="sidebar-footer-agent"
+        aria-label={`${copy.appName} · ${serviceState === "ready" ? copy.statusOnline : copy.statusOffline}`}
+        title={copy.goToAgents}
+        onclick={() => (onOpenDefaultAgent ? onOpenDefaultAgent() : onOpenConversations())}
+      >
+        <AppFooterMark copy={copy} serviceState={serviceState} />
+      </button>
+      <button
+        type="button"
+        class="sidebar-footer-settings"
+        aria-label={copy.goToSettings}
+        title={copy.goToSettings}
+        onclick={onOpenSettings}
+      >
+        <Settings2 class="sidebar-footer-gear" size={16} weight="Filled" aria-hidden="true" />
+      </button>
+    </div>
   {/if}
 </aside>
 
@@ -384,6 +402,8 @@
     cursor: pointer;
   }
   .rail-avatar:hover { background: var(--fill, rgba(0, 0, 0, 0.05)); }
+  .rail-settings :global(.sidebar-footer-gear) { color: var(--label-secondary, #666); opacity: 1; }
+  .rail-settings:hover :global(.sidebar-footer-gear) { color: var(--label-primary, #171717); }
   .sidebar-flyout {
     display: flex;
     flex-direction: column;
@@ -398,22 +418,55 @@
   .sidebar-footer {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
     width: auto;
     height: 48px;
-    /* Bleed to the sidebar's inner edges so the hover background and top border
-       span full width; padding restores the content's original inset. */
+    /* Bleed to the sidebar's inner edges while keeping content aligned with
+       the navigation column above. */
     margin: auto -12px -8px;
-    padding: 0 20px;
+    padding: 0 12px;
     border: none;
+    background: transparent;
+    color: inherit;
+  }
+  .sidebar-footer-agent {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 36px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--rounded-sm, 8px);
     background: transparent;
     cursor: pointer;
     color: inherit;
     text-align: left;
   }
-  .sidebar-footer:hover { background: var(--fill, rgba(0, 0, 0, 0.05)); }
+  .sidebar-footer-agent:hover { background: var(--fill, rgba(0, 0, 0, 0.05)); }
+  .sidebar-footer-agent:focus-visible,
+  .sidebar-footer-settings:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  .sidebar-footer-settings {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: var(--rounded-sm, 8px);
+    background: transparent;
+    cursor: pointer;
+    color: inherit;
+  }
+  .sidebar-footer-settings:hover { background: var(--fill, rgba(0, 0, 0, 0.05)); }
   /* The gear is a control, not metadata: it reads at the secondary label rank at
      full strength so it stops disappearing into the footer. */
   .sidebar-footer :global(.sidebar-footer-gear) { color: var(--label-secondary, #666); opacity: 1; }
-  .sidebar-footer:hover :global(.sidebar-footer-gear) { color: var(--label-primary, #171717); }
+  .sidebar-footer-settings:hover :global(.sidebar-footer-gear) { color: var(--label-primary, #171717); }
 </style>

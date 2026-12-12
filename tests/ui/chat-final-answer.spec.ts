@@ -1,8 +1,76 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test, expect } from './support/fixtures';
 import { openChat, sendText, expectReply, replyTo, uniqueToken } from './support/actions';
 import { modelRequestMatchers } from './support/model-service';
+
+test('inline Skill references and A2UI task cards share the Markdown conversation', async ({ page, instance }) => {
+  await openChat(page);
+  const marker = uniqueToken();
+  const final = `Task summary ${marker}`;
+  const title = `Task execution ${marker}`;
+  instance.model.script({
+    name: `a2ui-${marker}`,
+    when: value => modelRequestMatchers(value).lastUserText.includes(marker),
+    reply: value => modelRequestMatchers(value).afterToolResults
+      ? { type: 'text', text: `**${final}**` }
+      : { type: 'toolCalls', calls: [{
+        name: 'render_ui',
+        args: {
+          surfaceId: `work-${marker}`,
+          title,
+          root: 'steps',
+          components: { steps: { type: 'timeline', items: [{ title: 'Draft checked', status: 'done' }] } }
+        }
+      }] }
+  });
+  await sendText(page, `[$writer](skills/writer/SKILL.md) **Review ${marker}**`);
+
+  const sent = page.locator('.message-row.mine .user-message-content').filter({ hasText: marker });
+  const reply = page.locator('.message-row.assistant').filter({ hasText: final });
+  const card = reply.locator(`[data-surface-id="work-${marker}"]`);
+  async function expectConversation() {
+    await expect(sent.locator('p > .message-invocation')).toHaveText('$writer');
+    await expect(sent.locator('p > strong')).toHaveText(`Review ${marker}`);
+    await expect(reply.locator('.markdown-body strong')).toHaveText(final);
+    await expect(card.getByText(title)).toBeVisible();
+    await expect(card.getByText('Draft checked')).toBeVisible();
+    await expect(card).toHaveCount(1);
+  }
+
+  await expectConversation();
+  await page.getByRole('button', { name: 'UI Second', exact: true }).click();
+  await page.getByRole('button', { name: 'Momo', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Recent conversations' }).getByText(`Review ${marker.slice(0, 5)}`).click();
+  await expectConversation();
+  await instance.restartService();
+  await page.reload();
+  await expectConversation();
+});
+
+test('an inline Mini App reference opens the app from the Markdown message', async ({ page, request, instance }) => {
+  const installed = await request.post(instance.endpoint + '/api/desktop/miniapps/install', {
+    headers: { origin: instance.endpoint },
+    data: {
+      source: 'directory',
+      path: fileURLToPath(new URL('../../src/lib/server/miniapps/builtin/todo/', import.meta.url))
+    }
+  });
+  expect(installed.ok(), await installed.text()).toBe(true);
+  await openChat(page);
+  const marker = uniqueToken();
+  const final = `Todo reply ${marker}`;
+  replyTo(instance.model, marker, { type: 'text', text: final });
+  await sendText(page, `@todo **Today ${marker}**`);
+  await expectReply(page, final);
+
+  const message = page.locator('.message-row.mine .user-message-content').filter({ hasText: marker });
+  await expect(message.locator('p > strong')).toHaveText(`Today ${marker}`);
+  await message.getByRole('button', { name: '@todo', exact: true }).press('Enter');
+  const panel = page.getByRole('tabpanel', { name: 'Todo' });
+  await expect(panel.locator('iframe')).toHaveAttribute('src', /^molibot-miniapp:\/\/todo\//);
+});
 
 test('final answer remains visible after first open, session switch and isolated restart @chat @recovery', async ({ page, instance }) => {
   await openChat(page);
@@ -112,6 +180,7 @@ test('ten tools share one collapsed process and only the final answer is visible
   const completed = page.locator('article').filter({ hasText: final }).last();
   await expect(completed.locator('.turn-process')).toHaveCount(1);
   await expect(completed.locator('.turn-process')).not.toHaveAttribute('open');
+  await expect(completed.locator('[data-root-type="file_list"] .turn-file-row')).toHaveCount(10);
   await expect(page.getByText(progress, { exact: true })).toHaveCount(0);
   expect(instance.model.matched(before.name)).toHaveLength(1);
   expect(instance.model.matched(after.name)).toHaveLength(1);

@@ -27,6 +27,14 @@
   import { timezoneOptions } from "./timezones";
   import TaskScheduleBuilder from "./TaskScheduleBuilder.svelte";
   import { cronSortMinutes, listCronOccurrences, nextCronOccurrence } from "./taskSchedule";
+  import {
+    formatRelativeUntilTarget,
+    resolveAgendaSlotBadge,
+    resolveCurrentRunStatusText,
+    resolveNextUpDisplay,
+    resolvePrimaryTaskStatusText,
+    type TaskStatusLabels
+  } from "./taskStatus";
   import { externalChannelLabel } from "../stores/channels.svelte";
   import ConversationTranscript from "../chat/ConversationTranscript.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
@@ -314,14 +322,33 @@
     }).format(date);
   }
 
+  const taskStatusLabels = $derived<TaskStatusLabels>({
+    running: session.text.taskStatusRunning,
+    starting: session.text.tasksStarting,
+    paused: session.text.tasksPaused,
+    enabled: session.text.tasksEnabled,
+    idle: session.text.tasksIdle,
+    neverRunYet: session.text.tasksNeverRunYet,
+    reminderPending: session.text.tasksReminderPending,
+    reminderReminded: session.text.tasksReminderReminded,
+    nextUp: session.text.tasksNextUp,
+    relativeSoon: session.text.tasksRelativeSoon,
+    relativeInMinutes: session.text.tasksRelativeInMinutes,
+    relativeInHours: session.text.tasksRelativeInHours,
+    relativeInDays: session.text.tasksRelativeInDays,
+    fallbackStatus: (status) => taskStatusLabel(status as DesktopTaskSummary["items"][number]["status"], session.text),
+    executionStatus: (status) => executionStatusLabel(status as DesktopTaskSummary["items"][number]["executions"][number]["status"])
+  });
+
+  function taskRuntimeFlags(task: DesktopTaskSummary["items"][number]) {
+    return {
+      running: isTaskRunning(task.id) || Boolean(task.active),
+      starting: isTaskStarting(task.id)
+    };
+  }
+
   function taskStatusText(task: DesktopTaskSummary["items"][number]): string {
-    if (task.type === "one-shot") return oneShotStatusText(task);
-    if (isTaskStarting(task.id)) return session.text.tasksStarting;
-    if (!task.enabled) return session.text.tasksPaused;
-    if (task.active) return session.text.taskStatusRunning;
-    // The headline is the outcome of the last run, so a task that finished or
-    // died reads as finished or failed rather than as perpetually in progress.
-    return task.lastRun ? executionStatusLabel(task.lastRun.status) : session.text.tasksNeverRunYet;
+    return resolvePrimaryTaskStatusText(task, taskRuntimeFlags(task), taskStatusLabels);
   }
 
   function taskScheduleStatusText(task: DesktopTaskSummary["items"][number]): string {
@@ -329,8 +356,7 @@
   }
 
   function taskExecutionStatusText(task: DesktopTaskSummary["items"][number]): string {
-    if (isTaskStarting(task.id)) return session.text.tasksStarting;
-    return isTaskRunning(task.id) ? session.text.taskStatusRunning : session.text.tasksIdle;
+    return resolveCurrentRunStatusText(task, taskRuntimeFlags(task), taskStatusLabels);
   }
 
   function taskLatestResultText(task: DesktopTaskSummary["items"][number]): string {
@@ -366,9 +392,7 @@
   }
 
   function oneShotStatusText(task: DesktopTaskSummary["items"][number]): string {
-    if (task.status === "completed") return session.text.tasksReminderReminded;
-    if (task.status === "error" || task.status === "skipped") return taskStatusLabel(task.status, session.text);
-    return session.text.tasksReminderPending;
+    return resolvePrimaryTaskStatusText(task, taskRuntimeFlags(task), taskStatusLabels);
   }
 
   $effect(() => {
@@ -455,18 +479,7 @@
   }
 
   function formatRelativeUntil(target: Date, fromDate: Date = referenceNow): string {
-    const diffMs = target.getTime() - fromDate.getTime();
-    if (diffMs <= 60_000) return session.text.tasksRelativeSoon;
-    const diffMinutes = Math.round(diffMs / 60_000);
-    if (diffMinutes < 60) {
-      return session.text.tasksRelativeInMinutes.replace("{count}", String(Math.max(1, diffMinutes)));
-    }
-    const diffHours = Math.round(diffMinutes / 60);
-    if (diffHours < 36) {
-      return session.text.tasksRelativeInHours.replace("{count}", String(diffHours));
-    }
-    const diffDays = Math.max(1, Math.round(diffHours / 24));
-    return session.text.tasksRelativeInDays.replace("{count}", String(diffDays));
+    return formatRelativeUntilTarget(target, fromDate, taskStatusLabels);
   }
 
   function formatNextOccurrenceStamp(target: Date, fromDate: Date = referenceNow): string {
@@ -490,7 +503,9 @@
     if (task.type === "one-shot") {
       if (task.status === "completed" || task.status === "error" || task.status === "skipped") return null;
       const ms = Date.parse(task.scheduleText);
-      if (!Number.isFinite(ms) || ms < referenceNow.getTime() - 60_000) return null;
+      const flags = taskRuntimeFlags(task);
+      if (!Number.isFinite(ms)) return null;
+      if (!flags.running && !flags.starting && ms < referenceNow.getTime() - 60_000) return null;
       return new Date(ms);
     }
     return null;
@@ -808,7 +823,7 @@
             </header>
             <dl class="automation-task-facts">
               <div><dt>{session.text.tasksEnabledState}</dt><dd>{selectedTask.type === "one-shot" ? oneShotStatusText(selectedTask) : selectedTask.enabled ? session.text.tasksEnabled : session.text.tasksDisabled}</dd></div>
-              <div><dt>{session.text.tasksCurrentRun}</dt><dd>{selectedTask.type === "one-shot" ? (selectedTask.status === "completed" ? session.text.tasksReminderReminded : session.text.tasksReminderPending) : taskExecutionStatusText(selectedTask)}</dd></div>
+              <div><dt>{session.text.tasksCurrentRun}</dt><dd>{taskExecutionStatusText(selectedTask)}</dd></div>
               <div><dt>{session.text.tasksScheduleState}</dt><dd>{selectedTask.type === "one-shot" ? oneShotStatusText(selectedTask) : taskScheduleStatusText(selectedTask)}</dd></div>
               <div><dt>{session.text.tasksLatestResult}</dt><dd><span class={`execution-state state-${selectedTask.lastRun?.status ?? "none"}`}><i></i>{selectedTask.type === "one-shot" ? oneShotStatusText(selectedTask) : taskLatestResultText(selectedTask)}</span></dd></div>
               <div><dt>{session.text.tasksSchedule}</dt><dd><CalendarDays size={13} aria-hidden="true" />{taskScheduleText(selectedTask)}</dd></div>
@@ -869,12 +884,21 @@
               </header>
 
               {#if nextUpcomingRun}
+                {@const nextUpDisplay = resolveNextUpDisplay(nextUpcomingRun.at, referenceNow, taskRuntimeFlags(nextUpcomingRun.task), taskStatusLabels)}
                 <button
                   type="button"
                   class="automation-next-up-card"
+                  class:is-running={nextUpDisplay.tone === "running" || nextUpDisplay.tone === "starting"}
                   onclick={() => (selectedTaskId = nextUpcomingRun.task.id)}
                 >
-                  <span class="next-up-badge"><i class="next-up-dot" aria-hidden="true"></i>{session.text.tasksNextUp}</span>
+                  <span class="next-up-badge">
+                    {#if nextUpDisplay.tone === "running" || nextUpDisplay.tone === "starting"}
+                      <Loader class="automation-spinner" size={11} aria-hidden="true" />
+                    {:else}
+                      <i class="next-up-dot" aria-hidden="true"></i>
+                    {/if}
+                    {nextUpDisplay.badgeText}
+                  </span>
                   <div class="next-up-main">
                     <strong>{taskTitle(nextUpcomingRun.task)}</strong>
                     {#if !projectId && taskTargetLabel(nextUpcomingRun.task)}
@@ -883,7 +907,9 @@
                   </div>
                   <div class="next-up-timing">
                     <span class="next-up-stamp">{formatNextOccurrenceStamp(nextUpcomingRun.at)}</span>
-                    <span class="next-up-countdown">{formatRelativeUntil(nextUpcomingRun.at)}</span>
+                    {#if nextUpDisplay.countdownText}
+                      <span class="next-up-countdown">{nextUpDisplay.countdownText}</span>
+                    {/if}
                   </div>
                 </button>
               {:else if enabledTaskCount === 0 && pausedTaskCount > 0}
@@ -941,6 +967,7 @@
                     {:else}
                       <div class="agenda-day-slots">
                         {#each day.items as slot (slot.key)}
+                          {@const slotBadge = resolveAgendaSlotBadge(slot.task, slot.at, referenceNow, slot.isNextUp, taskRuntimeFlags(slot.task), taskStatusLabels)}
                           <button
                             type="button"
                             class:is-next={slot.isNextUp}
@@ -960,13 +987,17 @@
                               </span>
                             </div>
                             <div class="agenda-slot-trailing">
-                              {#if !slot.task.enabled}
-                                <span class="agenda-slot-tag paused">{session.text.tasksPaused}</span>
-                              {:else if slot.isNextUp}
-                                <span class="agenda-slot-tag next">{slot.relativeText}</span>
-                              {:else}
-                                <span class="agenda-slot-tag">{slot.relativeText}</span>
-                              {/if}
+                              <span
+                                class="agenda-slot-tag"
+                                class:paused={slotBadge.tone === "paused"}
+                                class:next={slotBadge.tone === "next" || slotBadge.tone === "running" || slotBadge.tone === "starting"}
+                                class:running={slotBadge.tone === "running" || slotBadge.tone === "starting"}
+                              >
+                                {#if slotBadge.tone === "running" || slotBadge.tone === "starting"}
+                                  <Loader class="automation-spinner" size={11} aria-hidden="true" />
+                                {/if}
+                                {slotBadge.text}
+                              </span>
                             </div>
                           </button>
                         {/each}

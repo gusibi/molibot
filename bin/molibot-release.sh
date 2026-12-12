@@ -73,7 +73,7 @@ done
 mkdir -p "$OUTPUT_DIR/package"
 # Keep this list in sync with BUILTIN_PACKAGES in src/lib/server/plugins/contract/builtinBootstrap.ts.
 # scripts/runtime/release-bundle.test.mjs fails when the two lists drift apart.
-for plugin_package in external-subagent trace-viewer cloudflare-html; do
+for plugin_package in external-subagent trace-viewer cloudflare-html github-issues; do
   if [[ -d "$ROOT_DIR/package/$plugin_package" ]]; then
     cp -R "$ROOT_DIR/package/$plugin_package" "$OUTPUT_DIR/package/$plugin_package"
   fi

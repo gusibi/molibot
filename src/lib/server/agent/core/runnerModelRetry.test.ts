@@ -258,7 +258,7 @@ test("post-tool network recovery retries only the failed generation", async () =
   const disconnected = { role: "assistant", content: [], stopReason: "error", errorMessage: "read ECONNRESET" } as unknown as AssistantMessage;
   const answer = { ...disconnected, stopReason: "stop", errorMessage: undefined } as AssistantMessage;
   const stream = invokeStreamWithRetry({
-    retryNetworkBeforeOutput: true,
+    retryTransientBeforeOutput: true,
     sleepFn: async () => false,
     produceStream: () => ++calls === 1
       ? createMockStream([{ type: "error", error: disconnected }], disconnected)
@@ -273,7 +273,8 @@ test("a failed post-tool retry reports failure and stops", async () => {
   const progress: ModelRetryProgress[] = [];
   const disconnected = { role: "assistant", content: [], stopReason: "error", errorMessage: "read ECONNRESET" } as unknown as AssistantMessage;
   const stream = invokeStreamWithRetry({
-    retryNetworkBeforeOutput: true,
+    retryTransientBeforeOutput: true,
+    maxTransientRetries: 1,
     onRetryProgress: event => { progress.push(event); },
     sleepFn: async () => false,
     produceStream: () => {
@@ -285,4 +286,41 @@ test("a failed post-tool retry reports failure and stops", async () => {
   assert.equal(calls, 2);
   assert.equal(progress.at(-1)?.phase, "failed");
   assert.equal(progress.at(-1)?.attempt, 1);
+});
+
+test("transient transport retries stop once the recovery window closes", async () => {
+  let calls = 0;
+  let clock = 0;
+  const disconnected = { role: "assistant", content: [], stopReason: "error", errorMessage: "read ECONNRESET" } as unknown as AssistantMessage;
+  const stream = invokeStreamWithRetry({
+    retryTransientBeforeOutput: true,
+    transientRetryWindowMs: 45_000,
+    nowFn: () => clock,
+    sleepFn: async (ms) => { clock += ms; return false; },
+    produceStream: () => {
+      calls++;
+      return createMockStream([{ type: "error", error: disconnected }], disconnected);
+    }
+  });
+  assert.equal((await stream.result()).stopReason, "error");
+  // 2s + 4s + 8s + 16s of backoff, then the last wait is clamped to what is
+  // left of the 45s window instead of overshooting into a 32s sleep.
+  assert.equal(calls, 6);
+  assert.equal(clock, 45_000);
+});
+
+test("a first-token timeout is left to the outer failover policy, not retried in place", async () => {
+  let calls = 0;
+  const timeout = "Model stream timed out: no response within 60s before the first token.";
+  const message = { role: "assistant", content: [], stopReason: "error", errorMessage: timeout } as unknown as AssistantMessage;
+  const stream = invokeStreamWithRetry({
+    retryTransientBeforeOutput: true,
+    sleepFn: async () => false,
+    produceStream: () => {
+      calls++;
+      return createMockStream([{ type: "error", error: message }], message);
+    }
+  });
+  assert.equal((await stream.result()).stopReason, "error");
+  assert.equal(calls, 1);
 });

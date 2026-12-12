@@ -191,5 +191,5 @@
     </AlertDialog>
   {/if}
 
-  {#if actionMessage}<SettingsActionMessage message={actionMessage} tone="success" />{/if}
+  {#if actionMessage}<SettingsActionMessage message={actionMessage} tone={mcpStore.actionFailed ? "error" : "success"} />{/if}
 {/if}

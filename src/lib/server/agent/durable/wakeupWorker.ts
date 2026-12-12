@@ -23,6 +23,7 @@ export interface DurableWakeupWorkerOptions {
   now?: () => Date;
   random?: () => number;
   retryDelayMs?: number;
+  onWakeupExhausted?: (wakeup: DurableWakeup, error: string) => void;
 }
 
 /**
@@ -127,6 +128,7 @@ export class DurableWakeupWorker {
             attempts: wakeup.attempts,
             error: outcome.error
           });
+          this.options.onWakeupExhausted?.(wakeup, outcome.error);
         }
       }
     } catch (error) {

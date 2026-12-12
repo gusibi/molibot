@@ -1,6 +1,7 @@
-import { ClaudeCodeProvider } from "./providers/claude-code/provider.js";
-import { CodexProvider } from "./providers/codex/provider.js";
+import { BaseCliSubagentProvider } from "./cliProvider.js";
+import { BUILTIN_CLI_ADAPTERS } from "./registry.js";
 import type {
+  ExternalSubagentCliAdapter,
   ExternalSubagentProvider,
   ExternalSubagentProviderId,
   ExternalSubagentRequest,
@@ -35,22 +36,26 @@ export class ExternalSubagentRuntime {
   private readonly providers = new Map<ExternalSubagentProviderId, ExternalSubagentProvider>();
 
   constructor(private readonly options?: ExternalSubagentRuntimeOptions) {
+    for (const adapter of BUILTIN_CLI_ADAPTERS) {
+      this.registerAdapter(adapter);
+    }
+  }
+
+  registerAdapter(adapter: ExternalSubagentCliAdapter): void {
     this.registerProvider(
-      new CodexProvider({
-        runtimesDir: options?.runtimesDir,
-        disposeGraceMs: options?.defaultDisposeGraceMs
-      })
-    );
-    this.registerProvider(
-      new ClaudeCodeProvider({
-        runtimesDir: options?.runtimesDir,
-        disposeGraceMs: options?.defaultDisposeGraceMs
+      new BaseCliSubagentProvider(adapter, {
+        runtimesDir: this.options?.runtimesDir,
+        disposeGraceMs: this.options?.defaultDisposeGraceMs
       })
     );
   }
 
   registerProvider(provider: ExternalSubagentProvider): void {
     this.providers.set(provider.id, provider);
+  }
+
+  listProviders(): ExternalSubagentProvider[] {
+    return Array.from(this.providers.values());
   }
 
   getProvider(id: ExternalSubagentProviderId): ExternalSubagentProvider {
@@ -63,7 +68,7 @@ export class ExternalSubagentRuntime {
 
   async isProviderAvailable(
     id: ExternalSubagentProviderId,
-    options?: { customPath?: string }
+    options?: { customPath?: string; checkAuth?: boolean }
   ): Promise<ProviderAvailability> {
     const provider = this.getProvider(id);
     return provider.isAvailable(options);
@@ -76,7 +81,6 @@ export class ExternalSubagentRuntime {
     const provider = this.getProvider(providerId);
     const startTime = Date.now();
 
-    // Setup combined abort/timeout signal
     const timeoutMs = request.timeoutMs > 0 ? request.timeoutMs : 600_000;
     const controller = new AbortController();
     let isTimeout = false;
@@ -117,7 +121,6 @@ export class ExternalSubagentRuntime {
         signal: controller.signal
       });
 
-      // Classify final stop reason if aborted/timed out
       if (isTimeout) {
         return {
           ...result,

@@ -69,19 +69,6 @@ export const CHANNEL_ICONS: Record<string, ReiconComponent> = {
   "wechat-logo": ChatDots
 };
 
-/**
- * Brand assets for channel groups in the Chat session list.
- * These are bundled locally so the desktop sidebar does not depend on a
- * network request while loading the session navigator.
- */
-export const CHANNEL_LOGOS: Record<string, string> = {
-  web: "/channel-logos/web.svg",
-  telegram: "/channel-logos/telegram.svg",
-  feishu: "/channel-logos/doubao.svg",
-  qq: "/channel-logos/qq.svg",
-  weixin: "/channel-logos/wechat.svg"
-};
-
 /** Mini App message-action icons declared by manifests, plus the fallback. */
 const CONTRIBUTION_ICONS: Record<string, ReiconComponent> = {
   "check-square": CheckSquare,

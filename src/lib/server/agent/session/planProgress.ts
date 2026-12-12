@@ -17,8 +17,8 @@ export function finishPlanTurn(plan: ConversationPlan, stopReason: string): Conv
   if (["completed", "waiting_review", "blocked", "waiting_for_user"].includes(plan.status)) return plan;
   const timestamp = new Date().toISOString();
   if (stopReason === "waiting_for_approval") return { ...plan, updatedAt: timestamp, status: "waiting_for_approval" };
-  // A turn that finished normally with every step done is awaiting the owner's
-  // confirmation, not paused; anything else was interrupted and can continue.
+  // A turn that finished normally with every step done is completed; anything
+  // else was interrupted and can continue.
   const allStepsDone = plan.steps.length > 0 && plan.steps.every((step) => step.status === "completed");
-  return { ...plan, updatedAt: timestamp, status: stopReason === "stop" && allStepsDone ? "waiting_review" : "paused" };
+  return { ...plan, updatedAt: timestamp, status: stopReason === "stop" && allStepsDone ? "completed" : "paused" };
 }

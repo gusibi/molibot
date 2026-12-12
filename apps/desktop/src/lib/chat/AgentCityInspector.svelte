@@ -4,6 +4,7 @@
   import X from "reicon-svelte/icons/X";
   import type { DesktopAgentActionKind } from "@molibot/desktop-contract";
   import type { Translation } from "../i18n";
+  import { taskHeadline } from "./eventPrompt";
   import type { AgentCityFloor, AgentCityStatus } from "./agentCityProjection";
 
   export let floor: AgentCityFloor;
@@ -163,7 +164,7 @@
         <h3>{copy.agentStudioCurrentTask}</h3>
         {#if floor.activity}
           <div class="agent-city-inspector-task" data-status={floor.state}>
-            <p>{floor.activity.taskPreview || copy.agentStudioTaskUnavailable}</p>
+            <p>{taskHeadline(floor.activity.taskPreview, copy) || copy.agentStudioTaskUnavailable}</p>
             <small>{floor.activity.botName} · {channelLabel(floor.activity.channel)} · {activityTime(floor.activity.startedAt)}</small>
           </div>
         {:else}
@@ -258,7 +259,7 @@
                   <strong>{statusLabel(run.status)}</strong>
                   <time>{activityTime(run.startedAt)}</time>
                 </div>
-                <p>{run.taskPreview || copy.agentStudioTaskUnavailable}</p>
+                <p>{taskHeadline(run.taskPreview, copy) || copy.agentStudioTaskUnavailable}</p>
                 <small>{run.botName} · {channelLabel(run.channel)} · {shortRunId(run.runId)}</small>
                 {#if run.subagents.length}
                   <span>{run.subagents.length} {copy.agentStudioSubagents}</span>

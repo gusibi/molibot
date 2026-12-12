@@ -15,6 +15,7 @@
     DesktopAgentItem
   } from "@molibot/desktop-contract";
   import type { Translation } from "../i18n";
+  import { taskHeadline } from "./eventPrompt";
   import AgentAtelier from "./AgentAtelier.svelte";
   import type { AtelierClip } from "./agentAtelierMotion";
   import { atelierCharacter } from "./agentAtelierCast";
@@ -198,7 +199,7 @@
       working,
       needsApproval,
       clip,
-      task: working ? (approvalRun ?? floor.activity)?.taskPreview || labels.agentStudioTaskUnavailable : "",
+      task: working ? taskHeadline((approvalRun ?? floor.activity)?.taskPreview, copy) || labels.agentStudioTaskUnavailable : "",
       action: actionText
     };
   }
@@ -229,7 +230,7 @@
         agentId: floor.agent.id,
         agentName: floor.agent.name,
         status: run.status,
-        taskPreview: run.taskPreview || copy.agentStudioTaskUnavailable,
+        taskPreview: taskHeadline(run.taskPreview, copy) || copy.agentStudioTaskUnavailable,
         botName: run.botName,
         channel: run.channel,
         startedAt: run.startedAt,
@@ -396,12 +397,12 @@
                 </div>
               {:else if floor.activity?.taskPreview}
                 <div class="agent-studio-card-activity" data-status={floor.state}>
-                  <p>{floor.activity.taskPreview}</p>
+                  <p>{taskHeadline(floor.activity.taskPreview, copy) || copy.agentStudioTaskUnavailable}</p>
                   <small>{channelLabel(floor.activity.channel)} · {activityTime(floor.activity.startedAt)}</small>
                 </div>
               {:else if latestRun}
                 <div class="agent-studio-card-activity" data-status={latestRun.status}>
-                  <p>{latestRun.taskPreview || copy.agentStudioTaskUnavailable}</p>
+                  <p>{taskHeadline(latestRun.taskPreview, copy) || copy.agentStudioTaskUnavailable}</p>
                   <small>{channelLabel(latestRun.channel)} · {activityTime(latestRun.startedAt)}</small>
                 </div>
               {/if}
@@ -453,7 +454,7 @@
               >
                 <span class="agent-city-hud-dot" data-status={item.status}></span>
                 <strong class="agent-studio-run-agent">{item.agentName}</strong>
-                <span class="agent-studio-run-task">{item.taskPreview}</span>
+                <span class="agent-studio-run-task">{taskHeadline(item.taskPreview, copy)}</span>
                 <span class="agent-studio-run-meta">
                   {channelLabel(item.channel)}
                   {#if item.toolCalls > 0}· {item.toolCalls} {copy.agentCityMetricTools}{/if}

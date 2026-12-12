@@ -139,8 +139,10 @@ export function homeAwayMs(lastSeenAt: string | undefined, now = Date.now()): nu
 
 export interface HomeBriefInput extends HomePresenceInput {
   name: string;
-  /** The Agent's own description, already trimmed. */
-  description: string;
+  /** The owner's own name; the greeting addresses them by it when USER.md labels one. */
+  ownerName?: string;
+  /** Static context the caller wants under the greeting while nothing is happening (e.g. room members). */
+  note?: string;
   awayMs: number | null;
   /** The live task summary while a run is in flight. */
   liveSummary: string;
@@ -154,13 +156,19 @@ export interface HomeBrief {
 }
 
 export function homeBrief(input: HomeBriefInput, copy: Translation): HomeBrief {
+  const greeting = copy[HOME_HELLO[homeGreeting(input.hour)]];
+  const ownerName = input.ownerName?.trim() ?? "";
   const hello =
     input.sessionCount === 0
       ? fill(copy.homeHelloWelcome, { name: input.name })
-      : copy[HOME_HELLO[homeGreeting(input.hour)]];
+      : ownerName
+        ? fill(copy.homeHelloNamed, { name: ownerName, greeting })
+        : greeting;
   const summary = input.activityStatus === "working" ? input.liveSummary : "";
   const updates = homeUpdates(input, copy);
-  const say = [summary, updates].filter(Boolean).join(" · ") || input.description || copy.homeGreeting;
+  // The sentence reports real desk state. A caller note only stands in for it when
+  // nothing is happening; an Agent's static description is not conversation state.
+  const say = [summary, updates].filter(Boolean).join(" · ") || input.note?.trim() || copy.homeGreeting;
   if (input.awayMs === null) return { hello, say };
   const duration = awayDuration(input.awayMs, copy);
   const prefix = updates && !summary ? copy.homeAwayPrefix : copy.homeAwaySentence;

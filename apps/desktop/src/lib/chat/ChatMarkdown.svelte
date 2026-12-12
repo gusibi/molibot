@@ -7,6 +7,7 @@
   import { splitDiagramBlocks } from "../artifacts/mermaidBlocks";
   import MermaidDiagram from "../artifacts/MermaidDiagram.svelte";
   import D2Diagram from "../artifacts/D2Diagram.svelte";
+  import type { ComposerInvocation } from "./composerSuggestionCatalog";
 
   export let source: string;
   export let copy: Translation;
@@ -15,6 +16,9 @@
   export let contentKey = "answer";
   export let endpoint = "";
   export let resolveImage: ((href: string) => string | undefined) | undefined = undefined;
+  export let userMessage = false;
+  export let invocation: ComposerInvocation | null = null;
+  export let onOpenMiniApp: ((appId: string) => void) | undefined = undefined;
 
   let dark = false;
   let diagrams = new Map<string, { status: "ok"; svg: string } | { status: "failed" }>();
@@ -71,12 +75,34 @@
     })();
   }
 
-  function html(content: string, segmentIndex: number, imageResolver: typeof resolveImage): string {
-    return renderMarkdown(content, copy.copyCode, { labels: {
-      wrapLines: copy.wrapLines,
-      previewArtifact: copy.markdownPreviewArtifact,
-      openTable: copy.markdownOpenTable
-    }, resolveImage: imageResolver, headingPrefix: `${contentKey}-${segmentIndex}` });
+  function html(
+    content: string,
+    segmentIndex: number,
+    imageResolver: typeof resolveImage,
+    leadingInvocation: ComposerInvocation | null,
+    showUserReferences: boolean,
+    labels: Translation,
+    openMiniAppLabel: string | undefined
+  ): string {
+    return renderMarkdown(content, labels.copyCode, {
+      labels: {
+        wrapLines: labels.wrapLines,
+        previewArtifact: labels.markdownPreviewArtifact,
+        openTable: labels.markdownOpenTable
+      },
+      resolveImage: imageResolver,
+      headingPrefix: `${contentKey}-${segmentIndex}`,
+      userMessage: showUserReferences,
+      leadingInvocation: segmentIndex === 0 ? leadingInvocation : null,
+      openMiniAppLabel
+    });
+  }
+
+  function handleInvocationClick(event: MouseEvent): void {
+    if (invocation?.kind === "miniapp" && event.target instanceof Element &&
+      event.target.closest("button[data-open-invoked-app]")) {
+      onOpenMiniApp?.(invocation.token.slice(1));
+    }
   }
 
   async function collectHeadings(container: HTMLElement | undefined, markdown: string): Promise<void> {
@@ -104,8 +130,8 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class={className} use:markdownBody={copy} oncontextmenu={onContextMenu} bind:this={root}>
+<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+<div class={className} use:markdownBody={copy} onclick={handleInvocationClick} oncontextmenu={onContextMenu} bind:this={root}>
   {#if headings.length >= 4}
     <details class="answer-outline">
       <summary>{copy.answerOutline}<AngleDown size={14} aria-hidden="true" /></summary>
@@ -118,7 +144,9 @@
   {/if}
   {#each segments as segment, index (`${segment.kind}-${index}`)}
     {#if segment.kind === "markdown"}
-      <div class="chat-markdown-segment">{@html html(segment.content, index, resolveImage)}</div>
+      <div class="chat-markdown-segment">
+        {@html html(segment.content, index, resolveImage, invocation, userMessage, copy, onOpenMiniApp ? copy.miniAppCardOpen : undefined)}
+      </div>
     {:else}
       {#if segment.kind === "mermaid"}
         {@const rendered = diagrams.get(segment.id)}

@@ -2,6 +2,7 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "@sveltejs/kit";
 import { getRuntime } from "$lib/server/app/runtime";
 import { buildDesktopAgentsSummary } from "$lib/server/app/desktopAgents";
+import { readOwnerDisplayName } from "$lib/server/agent/prompts/ownerProfile";
 import { listDesktopAgentConversations } from "$lib/server/app/desktopConversations";
 import { AgentDeleteBlockedError, deleteAgent, upsertAgent } from "$lib/server/settings/handlers/agents";
 import type { DesktopAgentSaveRequest, DesktopAgentsResponse } from "$lib/shared/desktop";
@@ -9,7 +10,11 @@ import type { DesktopAgentSaveRequest, DesktopAgentsResponse } from "$lib/shared
 /** Agents carry the server's ordering and execution gate, so no surface re-derives them. */
 function agentsSummary(runtime: ReturnType<typeof getRuntime>): DesktopAgentsResponse["summary"] {
   const latest = listDesktopAgentConversations({ limit: 1 }).latestConversationAtByAgent;
-  return buildDesktopAgentsSummary(runtime.getSettings(), latest);
+  return {
+    ...buildDesktopAgentsSummary(runtime.getSettings(), latest),
+    // The greeting addresses the owner by the name USER.md labels, not the Agent's.
+    ownerName: readOwnerDisplayName() ?? ""
+  };
 }
 
 export const GET: RequestHandler = async () => {

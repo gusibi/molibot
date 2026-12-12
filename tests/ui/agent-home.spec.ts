@@ -22,6 +22,49 @@ async function seedHandover(instance: IsolatedInstance, scenario: 'active' | 'bu
   }
 }
 
+test('the home shows a compact running task card without exposing the event prompt', async ({ page }, testInfo) => {
+  const startedAt = new Date(Date.now() - 30_000).toISOString();
+  const taskPreview = '[EVENT:task-123.json:one-shot:2026-12-12T06:20:30.000Z] Use render_ui to produce a long report';
+  await page.route('**/api/desktop/agent-activity', route => route.fulfill({
+    json: {
+      ok: true, generatedAt: startedAt, items: [{
+        agentId: 'default', status: 'working', runId: 'active-run', channel: 'web',
+        botId: '', botName: '', taskPreview, startedAt, finishedAt: '', subagents: [], runs: []
+      }]
+    }
+  }));
+  await openChat(page);
+  const card = page.getByTestId('home-running-task');
+  await expect(card).toHaveClass(/a2ui-surface/);
+  await expect(card.getByRole('button', { name: 'Background task' })).toBeVisible();
+  await expect(card).toContainText('Working');
+  await expect(card).toContainText(/\d+s.*Web/);
+  await expect(page.locator('.agent-home')).not.toContainText('[EVENT:');
+  await expect(page.getByText('Use render_ui', { exact: false })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('home-running-task.png') });
+  await card.getByRole('button', { name: 'Background task' }).click();
+  await expect(page.getByRole('tablist', { name: 'Agent Studio' })).toBeVisible();
+  await expect(page.locator('[data-workspace-pane="agents"]')).not.toContainText('[EVENT:');
+});
+
+test('the home shows an ordinary task preview as the running card title and clears it for another Agent', async ({ page }) => {
+  const startedAt = new Date(Date.now() - 30_000).toISOString();
+  const taskPreview = 'Prepare the weekly report';
+  await page.route('**/api/desktop/agent-activity', route => route.fulfill({
+    json: {
+      ok: true, generatedAt: startedAt, items: [{
+        agentId: 'default', status: 'working', runId: 'active-run', channel: 'web',
+        botId: '', botName: '', taskPreview, startedAt, finishedAt: '', subagents: [], runs: []
+      }]
+    }
+  }));
+  await openChat(page);
+  const card = page.getByTestId('home-running-task');
+  await expect(card.getByRole('button', { name: taskPreview })).toBeVisible();
+  await page.getByRole('button', { name: 'UI Second', exact: true }).click();
+  await expect(card).toHaveCount(0);
+});
+
 test('Agent home shows identity, composer, quick starts and recent history @agent-home @navigation', async ({ page }) => {
   await openChat(page);
   await expect(page.locator('.agent-home')).toBeVisible();
@@ -124,15 +167,16 @@ test('incoming updates keep the composer focused while the desk becomes compact 
   }
 });
 
-test('replies already read on another channel collapse into one card @agent-home @handover', async ({ page, instance }) => {
+test('replies already read on another channel collapse into one card @agent-home @handover', async ({ page, instance }, testInfo) => {
   await seedHandover(instance, 'cross-channel');
   await openChat(page);
   const card = page.getByTestId('handover-cross-channel');
   await expect(card).toContainText('Replied to 3 messages');
-  // Channels are expressed by their logos, not by a text label.
+  // Channels are expressed by their bundled logos, not by a bare platform id.
   await expect(card.locator('img')).toHaveCount(2);
   await expect(page.getByRole('region', { name: 'Updates' }).getByRole('article')).toHaveCount(1);
   await expect(composer(page)).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('home-cross-channel.png') });
 });
 
 test('leaving the handover immediately still shows the same entries on return @agent-home @handover', async ({ page, instance }) => {
@@ -157,7 +201,8 @@ test('opening Agent overview acknowledges leaving the home without switching dra
   await page.locator('.agent-home').getByRole('button', { name: /View activity/ }).click();
   expect((await acknowledged).ok()).toBe(true);
   await expect(page.locator('.agent-home')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Momo', exact: true }).click();
+  // The Agent Studio is open, so name the sidebar row rather than any "Momo" button.
+  await page.locator('.sidebar-tree-children').getByRole('button', { name: 'Momo', exact: true }).first().click();
   await expect(composer(page)).toBeEnabled();
   await expect(page.locator('.agent-home-say')).not.toContainText('You were away');
 });
@@ -542,23 +587,26 @@ test('home result cards fit their content without reserved blank rows @agent-hom
     await page.setViewportSize({ width, height: 1024 });
     await expect.poll(() => cards.first().evaluate(node => node.getBoundingClientRect().height), { message: `Compact short card at ${width}px` }).toBeLessThan(180);
     const bounds = await cards.evaluateAll(nodes => nodes.map(node => {
-      const title = node.querySelector('.agent-home-work-title')!;
-      const summary = node.querySelector('.agent-home-work-summary');
+      const title = node.querySelector('.a2ui-surface-title-btn')!;
+      const summary = node.querySelector('.a2ui-surface-body .a2ui-text');
+      const actions = node.querySelector('.a2ui-button-group')!;
       return { height: node.getBoundingClientRect().height, titleHeight: title.getBoundingClientRect().height,
         limit: parseFloat(getComputedStyle(title).lineHeight) * 2,
         summaryTop: summary ? summary.getBoundingClientRect().top : title.getBoundingClientRect().bottom,
         titleBottom: title.getBoundingClientRect().bottom,
-        actionsTop: node.querySelector('.agent-home-work-actions')!.getBoundingClientRect().top,
+        actionsTop: actions.getBoundingClientRect().top,
         summaryBottom: summary ? summary.getBoundingClientRect().bottom : title.getBoundingClientRect().bottom,
-        buttonBottom: node.querySelector('.agent-home-work-actions')!.getBoundingClientRect().bottom - node.getBoundingClientRect().top };
+        buttonBottom: actions.getBoundingClientRect().bottom - node.getBoundingClientRect().top };
     }));
     expect(bounds[0].height).toBeLessThan(180);
     expect(bounds[0].height).toBeLessThan(bounds[1].height);
     expect(bounds[1].titleHeight).toBeLessThanOrEqual(bounds[1].limit + 1);
     for (const card of bounds) {
-      expect(card.summaryTop - card.titleBottom).toBeLessThanOrEqual(12);
-      expect(card.actionsTop - card.summaryBottom).toBeLessThanOrEqual(12);
-      expect(card.buttonBottom).toBeLessThan(card.height);
+      // One surface rhythm, not a blank row: header, preview and actions each sit
+      // one surface gap apart, and the card ends right after the actions.
+      expect(card.summaryTop - card.titleBottom).toBeLessThanOrEqual(24);
+      expect(card.actionsTop - card.summaryBottom).toBeLessThanOrEqual(24);
+      expect(card.height - card.buttonBottom).toBeLessThanOrEqual(18);
     }
     expect(await cards.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
   }
@@ -705,8 +753,10 @@ test('memory center keeps confirmation disabled until the original can be compar
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
   originalAvailable = false;
   await openEditor.click();
-  await expect(comparison).toContainText('deleted or is outside the current scope');
-  await expect(save).toBeDisabled();
+  await expect(comparison).toContainText('deleted, or is outside the current scope');
+  // Without a comparable original the editor offers no way to confirm an edit.
+  await expect(save).toHaveCount(0);
+  await expect(editor.getByRole('button', { name: 'Keep existing memory', exact: true })).toBeVisible();
 });
 
 test('an immediate page change preserves the full window to undo a dismissal @agent-home', async ({ page }) => {

@@ -205,7 +205,7 @@ export class ChatSessionStore {
       if (!profileId) return;
       const draftKey = this.draftAgentId ? agentDraftKey(this.draftAgentId) : composerDraftKey("", profileId);
       const draft = { ...this.draftStore.get(draftKey), files: [...files] };
-      const submittedDraft = this.draftStore.update(draftKey, { text: "", files: [] });
+      this.draftStore.update(draftKey, { text: "", files: [] });
       const revision = this.selectionRevision;
       const created = await createDesktopSession(endpoint, profileId, draft.agentId);
       const selectedThinking = draft.thinkingLevel;
@@ -215,7 +215,11 @@ export class ChatSessionStore {
       // the caller keeps the draft text and can retry instead of creating a
       // conversation that only appears to remember its selected model.
       await deps.onDraftSessionCreated?.(profileId, created.id, draft);
-      const unchangedDraft = this.draftStore.get(draftKey) === submittedDraft;
+      const currentDraft = this.draftStore.get(draftKey);
+      // Only treat real user edits (new text or attachments) as a replacement
+      // draft; reactive metadata syncs (permissionMode / thinkingLevel) during
+      // async session creation must not block navigating into the new session.
+      const unchangedDraft = !currentDraft.text.trim() && currentDraft.files.length === 0;
       const stillSelected = unchangedDraft && revision === this.selectionRevision && this.draftMode && this.draftProfileId === profileId && this.draftAgentId === (draft.agentId ?? "") && !this.registry.active;
       if (stillSelected) {
         this.registry.setActive(profileId, created.id);

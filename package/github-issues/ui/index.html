@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GitHub Issues Trigger</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #ffffff;
+      --fg: #171717;
+      --muted: #737373;
+      --surface: #fafafa;
+      --border: #e5e5e5;
+      --accent: #2563eb;
+      --danger: #dc2626;
+      --success: #059669;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0a0a0a;
+      --fg: #f5f5f5;
+      --muted: #a3a3a3;
+      --surface: #171717;
+      --border: #333333;
+      --accent: #60a5fa;
+      --danger: #f87171;
+      --success: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 4px 4px 12px;
+      background: transparent;
+      color: var(--fg);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .notice {
+      display: none;
+      margin-bottom: 12px;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      white-space: pre-wrap;
+      font-size: 12px;
+    }
+    .notice.visible { display: block; }
+    .notice.success { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
+    .notice.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+    .card {
+      padding: 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      margin-bottom: 12px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    h3 { margin: 0; font-size: 13px; font-weight: 600; }
+    .hint { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .field { margin-top: 12px; }
+    .grid .field { margin-top: 0; }
+    .field.full { grid-column: 1 / -1; }
+    label.field-label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    select {
+      width: 100%;
+      min-height: 34px;
+      padding: 6px 9px;
+      color: var(--fg);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font: inherit;
+    }
+    input:focus, select:focus {
+      outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+      border-color: var(--accent);
+    }
+    button {
+      min-height: 32px;
+      padding: 6px 11px;
+      color: var(--fg);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button.primary {
+      color: var(--on-accent, #ffffff);
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover, color-mix(in srgb, var(--accent) 88%, black));
+      border-color: var(--accent-hover, color-mix(in srgb, var(--accent) 88%, black));
+    }
+    button.danger { color: var(--danger); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .badge.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
+    .badge.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+    .rule-card {
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg);
+      margin-top: 12px;
+    }
+    .checkbox-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      margin-top: 4px;
+    }
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    input[type="checkbox"] {
+      accent-color: var(--accent);
+    }
+    .preview-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      font-size: 12px;
+    }
+    .preview-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 0;
+      border-top: 1px solid var(--border);
+    }
+    .preview-item:first-child { border-top: none; padding-top: 0; }
+    .preview-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .empty-rules {
+      margin-top: 12px;
+      padding: 18px;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .footer {
+      position: sticky;
+      bottom: 0;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px 0 2px;
+      background: linear-gradient(transparent, var(--bg) 35%);
+    }
+    @media (max-width: 560px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="notice" class="notice" role="status" aria-live="polite"></div>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <h2 id="authTitle"></h2>
+        <p id="authHint" class="hint"></p>
+      </div>
+      <span id="authBadge" class="badge"></span>
+    </div>
+    <div class="field">
+      <label class="field-label" id="tokenLabel" for="tokenInput"></label>
+      <div class="row">
+        <input id="tokenInput" type="password" autocomplete="off" style="flex:1;min-width:200px;">
+        <div class="actions">
+          <button id="saveTokenBtn" type="button"></button>
+          <button id="clearTokenBtn" type="button"></button>
+          <button id="checkAuthBtn" type="button"></button>
+        </div>
+      </div>
+      <p id="tokenStatus" class="hint"></p>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <h2 id="scheduleTitle"></h2>
+        <p id="scheduleHint" class="hint"></p>
+      </div>
+      <button id="syncNowBtn" type="button"></button>
+    </div>
+    <div class="grid">
+      <div class="field">
+        <label class="field-label" id="intervalLabel" for="pollInterval"></label>
+        <input id="pollInterval" type="number" min="1" max="1440" value="5">
+      </div>
+      <div class="field">
+        <label class="field-label" id="lastSyncLabel"></label>
+        <p id="lastSyncText" class="hint" style="margin-top:8px;"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <h2 id="rulesTitle"></h2>
+        <p id="rulesHint" class="hint"></p>
+      </div>
+      <button id="addRuleBtn" type="button"></button>
+    </div>
+    <div id="rulesContainer"></div>
+  </section>
+
+  <div class="footer">
+    <button id="saveBtn" class="primary" type="button"></button>
+  </div>
+
+  <script>
+    const copyMap = {
+      "zh-CN": {
+        authTitle: "GitHub 鉴权",
+        authHint: "优先使用 Personal Access Token；留空时自动回退使用本机已登录的 gh CLI。",
+        tokenLabel: "GitHub Personal Access Token（可选）",
+        tokenPlaceholder: "ghp_xxx 或 github_pat_xxx",
+        tokenConfigured: "已保存 Token（留空并点击「清除」可改用本机 gh CLI）。",
+        tokenUnset: "未保存 Token，将尝试使用本机 gh CLI。",
+        saveToken: "保存 Token",
+        clearToken: "清除",
+        checkAuth: "检测鉴权",
+        authChecking: "检测中…",
+        authUnknown: "未检测",
+        authOkToken: "Token 已就绪",
+        authOkGh: "gh CLI 已就绪",
+        authFail: "鉴权不可用",
+        tokenSaved: "Token 已加密保存。",
+        tokenCleared: "已清除 Token，将回退使用 gh CLI。",
+        tokenEmptyError: "请先输入 Token。",
+        scheduleTitle: "定时轮询",
+        scheduleHint: "通过 Molibot 运行时事件系统定时拉取，仅创建尚未导入的匹配 Issue。",
+        intervalLabel: "轮询间隔（分钟，1–1440）",
+        lastSyncLabel: "上次同步",
+        neverSynced: "尚未同步",
+        syncNow: "立即同步",
+        syncing: "同步中…",
+        syncDone: "同步完成：新建 {created} 条任务，跳过已存在 {skipped} 条。",
+        rulesTitle: "监听规则",
+        rulesHint: "只有命中配置标签的 Open Issue 才会被拉取并创建为「计划」看板任务。",
+        addRule: "添加规则",
+        emptyRules: "还没有监听规则。点击「添加规则」配置要监听的仓库与触发标签。",
+        ruleHeader: "规则 #{index}",
+        enabled: "启用",
+        remove: "删除",
+        testRule: "测试规则",
+        testing: "测试中…",
+        repoLabel: "GitHub 仓库（owner/repo）",
+        repoPlaceholder: "例如 octocat/hello-world",
+        labelsLabel: "触发标签（逗号分隔，必填）",
+        labelsPlaceholder: "例如 ai-task, auto-fix",
+        matchModeLabel: "标签匹配方式",
+        matchAny: "命中任一标签",
+        matchAll: "必须同时包含全部标签",
+        allowedActorsLabel: "允许的打标人（GitHub 用户名，逗号分隔）",
+        allowedActorsPlaceholder: "例如 your-github-username（留空则不限制）",
+        allowedActorsHint: "仅当触发标签由以上用户打上时才合规执行；建议填你自己的 GitHub 用户名防止他人越权触发。",
+        projectLabel: "绑定 Project",
+        projectNone: "不绑定 Project（需填工作目录）",
+        workDirLabel: "工作目录（未选 Project 时必填）",
+        workDirPlaceholder: "留空则使用所选 Project 目录",
+        formLabel: "执行方式",
+        formSingle: "单个 Agent",
+        formTeam: "Agent Team",
+        agentLabel: "执行 Agent",
+        coordinatorLabel: "Team 负责人",
+        membersLabel: "Team 成员（至少选 2 人，自动包含负责人）",
+        autoStart: "创建后自动开始执行",
+        humanAcceptance: "完成后需人工验收",
+        previewSummary: "共扫描 {scanned} 条 Open Issue，合规命中 {matched} 条（打标人不合规拦截 {unauthorized} 条）：",
+        previewNone: "未找到命中当前标签条件的 Open Issue。",
+        alreadyImported: "已在看板",
+        willCreate: "合规待导入",
+        unauthorizedActor: "打标人不合规",
+        labeledBy: "打标人",
+        save: "保存规则配置",
+        saved: "插件配置已保存，轮询调度已同步更新。",
+        failed: "操作失败"
+      },
+      "en-US": {
+        authTitle: "GitHub Authentication",
+        authHint: "Uses the Personal Access Token first; falls back to the local logged-in gh CLI when unset.",
+        tokenLabel: "GitHub Personal Access Token (optional)",
+        tokenPlaceholder: "ghp_xxx or github_pat_xxx",
+        tokenConfigured: "Token is stored (click Clear to fall back to local gh CLI).",
+        tokenUnset: "No token stored; local gh CLI will be used.",
+        saveToken: "Save token",
+        clearToken: "Clear",
+        checkAuth: "Check auth",
+        authChecking: "Checking…",
+        authUnknown: "Not checked",
+        authOkToken: "Token ready",
+        authOkGh: "gh CLI ready",
+        authFail: "Auth unavailable",
+        tokenSaved: "Token saved.",
+        tokenCleared: "Token cleared; falling back to gh CLI.",
+        tokenEmptyError: "Please enter a token first.",
+        scheduleTitle: "Polling Schedule",
+        scheduleHint: "Polls via Molibot's runtime event scheduler and deduplicates by repository + issue number.",
+        intervalLabel: "Poll interval (minutes, 1–1440)",
+        lastSyncLabel: "Last sync",
+        neverSynced: "Never synced",
+        syncNow: "Sync now",
+        syncing: "Syncing…",
+        syncDone: "Sync finished: created {created}, skipped {skipped} existing.",
+        rulesTitle: "Watch Rules",
+        rulesHint: "Only open issues matching the configured labels are imported as Kanban tasks.",
+        addRule: "Add rule",
+        emptyRules: "No watch rules yet. Click Add rule to watch a repository and trigger labels.",
+        ruleHeader: "Rule #{index}",
+        enabled: "Enabled",
+        remove: "Remove",
+        testRule: "Test rule",
+        testing: "Testing…",
+        repoLabel: "GitHub Repository (owner/repo)",
+        repoPlaceholder: "e.g. octocat/hello-world",
+        labelsLabel: "Trigger labels (comma-separated, required)",
+        labelsPlaceholder: "e.g. ai-task, auto-fix",
+        matchModeLabel: "Label match mode",
+        matchAny: "Match any label",
+        matchAll: "Match all labels",
+        allowedActorsLabel: "Allowed label actors (GitHub usernames, comma-separated)",
+        allowedActorsPlaceholder: "e.g. your-github-username (leave blank to allow anyone)",
+        allowedActorsHint: "Only trigger labels applied by these GitHub users are accepted. Recommended to set your own username.",
+        projectLabel: "Target Project",
+        projectNone: "No Project (specify working directory)",
+        workDirLabel: "Working directory (required if no Project)",
+        workDirPlaceholder: "Leave empty to use the Project root",
+        formLabel: "Execution mode",
+        formSingle: "Single Agent",
+        formTeam: "Agent Team",
+        agentLabel: "Executor Agent",
+        coordinatorLabel: "Team Coordinator",
+        membersLabel: "Team Members (select at least 2, coordinator included)",
+        autoStart: "Auto-start task on creation",
+        humanAcceptance: "Require manual acceptance",
+        previewSummary: "Scanned {scanned} open issues, {matched} authorized ({unauthorized} blocked by actor rule):",
+        previewNone: "No open issues match these labels.",
+        alreadyImported: "Imported",
+        willCreate: "Authorized",
+        unauthorizedActor: "Unauthorized actor",
+        labeledBy: "labeled by",
+        save: "Save plugin settings",
+        saved: "Plugin settings saved and polling schedule updated.",
+        failed: "Operation failed"
+      }
+    };
+
+    let locale = "zh-CN";
+    let sequence = 0;
+    let initialized = false;
+    const pending = new Map();
+
+    let state = {
+      pollIntervalMinutes: 5,
+      rules: [],
+      tokenPresent: false,
+      projects: [],
+      agents: [],
+      defaultAgentId: "",
+      syncState: null,
+      previews: {}
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const t = () => copyMap[locale] || copyMap["en-US"];
+
+    function request(message) {
+      const correlationId = `gh_${++sequence}`;
+      window.parent.postMessage({ ...message, correlationId }, "*");
+      return new Promise((resolve, reject) => pending.set(correlationId, { resolve, reject }));
+    }
+
+    function showNotice(msg, kind) {
+      const node = $("notice");
+      node.textContent = String(msg);
+      node.className = `notice visible ${kind}`;
+    }
+
+    function parseLabels(raw) {
+      const seen = new Set();
+      const out = [];
+      for (const part of String(raw || "").split(/[,，\n]+/)) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const key = trimmed.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(trimmed);
+      }
+      return out;
+    }
+
+    function parseUsernames(raw) {
+      const seen = new Set();
+      const out = [];
+      for (const part of String(raw || "").split(/[,，\n\s]+/)) {
+        const trimmed = part.trim().replace(/^@+/, "");
+        if (!trimmed) continue;
+        const key = trimmed.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(trimmed);
+      }
+      return out;
+    }
+
+    function formatSyncSummary(syncState) {
+      const c = t();
+      if (!syncState || !syncState.lastSyncAt) return c.neverSynced;
+      const dateStr = new Date(syncState.lastSyncAt).toLocaleString();
+      const base = `${dateStr} · +${syncState.totalCreated || 0} / ${syncState.totalSkipped || 0} (${syncState.authMethod || "none"})`;
+      const errRule = (syncState.rules || []).find((r) => r.error);
+      return errRule ? `${base} · ${errRule.repo}: ${errRule.error}` : base;
+    }
+
+    function renderStaticCopy() {
+      document.documentElement.lang = locale;
+      const c = t();
+      $("authTitle").textContent = c.authTitle;
+      $("authHint").textContent = c.authHint;
+      $("tokenLabel").textContent = c.tokenLabel;
+      $("tokenInput").placeholder = c.tokenPlaceholder;
+      $("saveTokenBtn").textContent = c.saveToken;
+      $("clearTokenBtn").textContent = c.clearToken;
+      $("checkAuthBtn").textContent = c.checkAuth;
+      $("scheduleTitle").textContent = c.scheduleTitle;
+      $("scheduleHint").textContent = c.scheduleHint;
+      $("intervalLabel").textContent = c.intervalLabel;
+      $("lastSyncLabel").textContent = c.lastSyncLabel;
+      $("syncNowBtn").textContent = c.syncNow;
+      $("rulesTitle").textContent = c.rulesTitle;
+      $("rulesHint").textContent = c.rulesHint;
+      $("addRuleBtn").textContent = c.addRule;
+      $("saveBtn").textContent = c.save;
+      $("tokenStatus").textContent = state.tokenPresent ? c.tokenConfigured : c.tokenUnset;
+      $("clearTokenBtn").disabled = !state.tokenPresent;
+      $("lastSyncText").textContent = formatSyncSummary(state.syncState);
+      if (!$("authBadge").dataset.checked) $("authBadge").textContent = c.authUnknown;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderRules() {
+      const c = t();
+      const container = $("rulesContainer");
+      if (!state.rules.length) {
+        container.innerHTML = `<div class="empty-rules">${escapeHtml(c.emptyRules)}</div>`;
+        reportHeight();
+        return;
+      }
+
+      container.innerHTML = state.rules.map((rule, idx) => {
+        const projectOptions = [
+          `<option value="">${escapeHtml(c.projectNone)}</option>`,
+          ...state.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${rule.projectId === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`)
+        ].join("");
+
+        const agentOptions = state.agents.map((a) =>
+          `<option value="${escapeHtml(a.id)}" ${rule.agentId === a.id ? "selected" : ""}>${escapeHtml(a.name)}</option>`
+        ).join("");
+
+        const coordOptions = state.agents.map((a) =>
+          `<option value="${escapeHtml(a.id)}" ${rule.coordinatorAgentId === a.id ? "selected" : ""}>${escapeHtml(a.name)}</option>`
+        ).join("");
+
+        const memberChecks = state.agents.map((a) => {
+          const checked = rule.memberAgentIds.includes(a.id) || rule.coordinatorAgentId === a.id;
+          return `<label class="checkbox-label"><input type="checkbox" data-rule="${idx}" data-field="member" value="${escapeHtml(a.id)}" ${checked ? "checked" : ""}><span>${escapeHtml(a.name)}</span></label>`;
+        }).join("");
+
+        const preview = state.previews[rule.id];
+        let previewHtml = "";
+        if (preview) {
+          if (preview.error) {
+            previewHtml = `<div class="preview-box" style="color:var(--danger);">${escapeHtml(preview.error)}</div>`;
+          } else {
+            const header = c.previewSummary
+              .replace("{scanned}", preview.scanned)
+              .replace("{matched}", preview.matchedCount)
+              .replace("{unauthorized}", preview.unauthorizedCount || 0);
+            const list = (preview.issues || []).length
+              ? preview.issues.map((issue) => {
+                  const actorSummary = Array.isArray(issue.labelActors) && issue.labelActors.length
+                    ? ` · ${c.labeledBy}: ${issue.labelActors.map((a) => `${a.label}(${a.actor ? "@" + a.actor : "?"})`).join(", ")}`
+                    : "";
+                  const badgeClass = issue.authorized === false ? "err" : (issue.alreadyImported ? "" : "ok");
+                  const badgeText = issue.authorized === false
+                    ? c.unauthorizedActor
+                    : (issue.alreadyImported ? c.alreadyImported : c.willCreate);
+                  return `
+                    <div class="preview-item">
+                      <span class="preview-title">#${issue.number} ${escapeHtml(issue.title)}${escapeHtml(actorSummary)}</span>
+                      <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+                    </div>
+                  `;
+                }).join("")
+              : `<div class="hint">${escapeHtml(c.previewNone)}</div>`;
+            previewHtml = `<div class="preview-box"><div style="margin-bottom:6px;font-weight:600;">${escapeHtml(header)}</div>${list}</div>`;
+          }
+        }
+
+        return `
+          <div class="rule-card" data-rule-index="${idx}">
+            <div class="row">
+              <h3>${escapeHtml(c.ruleHeader.replace("{index}", idx + 1))}</h3>
+              <div class="actions">
+                <label class="checkbox-label">
+                  <input type="checkbox" data-rule="${idx}" data-field="enabled" ${rule.enabled ? "checked" : ""}>
+                  <span>${escapeHtml(c.enabled)}</span>
+                </label>
+                <button type="button" data-action="testRule" data-rule="${idx}">${escapeHtml(c.testRule)}</button>
+                <button type="button" class="danger" data-action="removeRule" data-rule="${idx}">${escapeHtml(c.remove)}</button>
+              </div>
+            </div>
+
+            <div class="grid">
+              <div class="field">
+                <label class="field-label">${escapeHtml(c.repoLabel)}</label>
+                <input type="text" data-rule="${idx}" data-field="repo" value="${escapeHtml(rule.repo)}" placeholder="${escapeHtml(c.repoPlaceholder)}">
+              </div>
+              <div class="field">
+                <label class="field-label">${escapeHtml(c.labelsLabel)}</label>
+                <input type="text" data-rule="${idx}" data-field="labels" value="${escapeHtml((rule.labels || []).join(", "))}" placeholder="${escapeHtml(c.labelsPlaceholder)}">
+              </div>
+              <div class="field">
+                <label class="field-label">${escapeHtml(c.matchModeLabel)}</label>
+                <select data-rule="${idx}" data-field="labelMatchMode">
+                  <option value="any" ${rule.labelMatchMode !== "all" ? "selected" : ""}>${escapeHtml(c.matchAny)}</option>
+                  <option value="all" ${rule.labelMatchMode === "all" ? "selected" : ""}>${escapeHtml(c.matchAll)}</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label">${escapeHtml(c.allowedActorsLabel)}</label>
+                <input type="text" data-rule="${idx}" data-field="allowedLabelActors" value="${escapeHtml((rule.allowedLabelActors || []).join(", "))}" placeholder="${escapeHtml(c.allowedActorsPlaceholder)}">
+                <p class="hint">${escapeHtml(c.allowedActorsHint)}</p>
+              </div>
+              <div class="field">
+                <label class="field-label">${escapeHtml(c.projectLabel)}</label>
+                <select data-rule="${idx}" data-field="projectId">${projectOptions}</select>
+              </div>
+              ${!rule.projectId ? `
+                <div class="field full">
+                  <label class="field-label">${escapeHtml(c.workDirLabel)}</label>
+                  <input type="text" data-rule="${idx}" data-field="workDir" value="${escapeHtml(rule.workDir || "")}" placeholder="${escapeHtml(c.workDirPlaceholder)}">
+                </div>
+              ` : ""}
+              <div class="field">
+                <label class="field-label">${escapeHtml(c.formLabel)}</label>
+                <select data-rule="${idx}" data-field="form">
+                  <option value="single" ${rule.form !== "team" ? "selected" : ""}>${escapeHtml(c.formSingle)}</option>
+                  <option value="team" ${rule.form === "team" ? "selected" : ""}>${escapeHtml(c.formTeam)}</option>
+                </select>
+              </div>
+              ${rule.form === "team" ? `
+                <div class="field">
+                  <label class="field-label">${escapeHtml(c.coordinatorLabel)}</label>
+                  <select data-rule="${idx}" data-field="coordinatorAgentId">${coordOptions}</select>
+                </div>
+                <div class="field full">
+                  <label class="field-label">${escapeHtml(c.membersLabel)}</label>
+                  <div class="checkbox-group">${memberChecks}</div>
+                </div>
+              ` : `
+                <div class="field">
+                  <label class="field-label">${escapeHtml(c.agentLabel)}</label>
+                  <select data-rule="${idx}" data-field="agentId">${agentOptions}</select>
+                </div>
+              `}
+              <div class="field full">
+                <div class="checkbox-group">
+                  <label class="checkbox-label">
+                    <input type="checkbox" data-rule="${idx}" data-field="autoStart" ${rule.autoStart !== false ? "checked" : ""}>
+                    <span>${escapeHtml(c.autoStart)}</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" data-rule="${idx}" data-field="humanAcceptance" ${rule.humanAcceptance === true ? "checked" : ""}>
+                    <span>${escapeHtml(c.humanAcceptance)}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+            ${previewHtml}
+          </div>
+        `;
+      }).join("");
+
+      reportHeight();
+    }
+
+    function createEmptyRule() {
+      const defaultAgent = state.defaultAgentId || (state.agents[0] && state.agents[0].id) || "";
+      const defaultProject = (state.projects[0] && state.projects[0].id) || "";
+      return {
+        id: `rule-${Date.now().toString(36)}`,
+        enabled: true,
+        repo: "",
+        labels: ["ai-task"],
+        labelMatchMode: "any",
+        allowedLabelActors: [],
+        projectId: defaultProject,
+        workDir: "",
+        form: "single",
+        agentId: defaultAgent,
+        coordinatorAgentId: defaultAgent,
+        memberAgentIds: defaultAgent ? [defaultAgent] : [],
+        autoStart: true,
+        humanAcceptance: false
+      };
+    }
+
+    function serializeValues() {
+      const interval = Math.max(1, Math.min(1440, Math.round(Number($("pollInterval").value) || 5)));
+      return {
+        pollIntervalMinutes: interval,
+        rules: state.rules.map((rule, idx) => ({
+          id: rule.id || `rule-${idx + 1}`,
+          enabled: rule.enabled !== false,
+          repo: String(rule.repo || "").trim(),
+          labels: Array.isArray(rule.labels) ? rule.labels : parseLabels(rule.labels),
+          labelMatchMode: rule.labelMatchMode === "all" ? "all" : "any",
+          allowedLabelActors: Array.isArray(rule.allowedLabelActors) ? rule.allowedLabelActors : parseUsernames(rule.allowedLabelActors),
+          projectId: String(rule.projectId || "").trim(),
+          workDir: String(rule.workDir || "").trim(),
+          form: rule.form === "team" ? "team" : "single",
+          agentId: String(rule.agentId || "").trim(),
+          coordinatorAgentId: String(rule.coordinatorAgentId || "").trim(),
+          memberAgentIds: Array.from(new Set(rule.memberAgentIds || [])),
+          autoStart: rule.autoStart !== false,
+          humanAcceptance: rule.humanAcceptance === true
+        }))
+      };
+    }
+
+    async function checkAuth() {
+      const c = t();
+      const badge = $("authBadge");
+      badge.textContent = c.authChecking;
+      badge.className = "badge";
+      try {
+        const res = await request({ type: "molibot:plugin:invoke_action", action: "checkAuth", input: {} });
+        badge.dataset.checked = "true";
+        if (res && res.ok) {
+          const label = res.method === "token" ? c.authOkToken : c.authOkGh;
+          badge.textContent = res.login ? `${label} (@${res.login})` : label;
+          badge.className = "badge ok";
+        } else {
+          badge.textContent = (res && res.error) ? `${c.authFail}: ${res.error}` : c.authFail;
+          badge.className = "badge err";
+        }
+      } catch (error) {
+        badge.dataset.checked = "true";
+        badge.textContent = `${c.authFail}: ${error.message || c.failed}`;
+        badge.className = "badge err";
+      }
+    }
+
+    async function loadAll() {
+      try {
+        const [savedValues, presence, options] = await Promise.all([
+          request({ type: "molibot:plugin:get_settings" }),
+          request({ type: "molibot:plugin:get_secrets_presence" }),
+          request({ type: "molibot:plugin:invoke_action", action: "getOptions", input: {} })
+        ]);
+
+        state.tokenPresent = Boolean(presence && presence.githubToken && presence.githubToken.present);
+        state.projects = (options && options.projects) || [];
+        state.agents = (options && options.agents) || [];
+        state.defaultAgentId = (options && options.defaultAgentId) || "";
+        state.syncState = (options && options.syncState) || null;
+
+        const v = savedValues || {};
+        state.pollIntervalMinutes = Number(v.pollIntervalMinutes) || 5;
+        $("pollInterval").value = String(state.pollIntervalMinutes);
+        state.rules = Array.isArray(v.rules)
+          ? v.rules.map((r, i) => ({
+              ...createEmptyRule(),
+              ...r,
+              id: r.id || `rule-${i + 1}`,
+              labels: Array.isArray(r.labels) ? r.labels : parseLabels(r.labels),
+              allowedLabelActors: Array.isArray(r.allowedLabelActors) ? r.allowedLabelActors : parseUsernames(r.allowedLabelActors)
+            }))
+          : [];
+
+        renderStaticCopy();
+        renderRules();
+        void checkAuth();
+      } catch (error) {
+        showNotice(error.message || t().failed, "error");
+      }
+    }
+
+    $("rulesContainer").addEventListener("input", (event) => {
+      const target = event.target;
+      const idx = Number(target.dataset.rule);
+      const field = target.dataset.field;
+      if (!Number.isInteger(idx) || !state.rules[idx] || !field) return;
+      if (field === "repo") state.rules[idx].repo = target.value;
+      else if (field === "labels") state.rules[idx].labels = parseLabels(target.value);
+      else if (field === "allowedLabelActors") state.rules[idx].allowedLabelActors = parseUsernames(target.value);
+      else if (field === "workDir") state.rules[idx].workDir = target.value;
+    });
+
+    $("rulesContainer").addEventListener("change", (event) => {
+      const target = event.target;
+      const idx = Number(target.dataset.rule);
+      const field = target.dataset.field;
+      if (!Number.isInteger(idx) || !state.rules[idx] || !field) return;
+      const rule = state.rules[idx];
+      if (field === "enabled") rule.enabled = target.checked;
+      else if (field === "autoStart") rule.autoStart = target.checked;
+      else if (field === "humanAcceptance") rule.humanAcceptance = target.checked;
+      else if (field === "labelMatchMode") rule.labelMatchMode = target.value;
+      else if (field === "projectId") { rule.projectId = target.value; renderRules(); }
+      else if (field === "form") { rule.form = target.value; renderRules(); }
+      else if (field === "agentId") rule.agentId = target.value;
+      else if (field === "coordinatorAgentId") {
+        rule.coordinatorAgentId = target.value;
+        if (!rule.memberAgentIds.includes(target.value)) rule.memberAgentIds.push(target.value);
+        renderRules();
+      } else if (field === "member") {
+        const id = target.value;
+        const set = new Set(rule.memberAgentIds || []);
+        if (target.checked) set.add(id);
+        else if (id !== rule.coordinatorAgentId) set.delete(id);
+        rule.memberAgentIds = Array.from(set);
+      }
+    });
+
+    $("rulesContainer").addEventListener("click", async (event) => {
+      const btn = event.target.closest("button[data-action]");
+      if (!btn) return;
+      const idx = Number(btn.dataset.rule);
+      const action = btn.dataset.action;
+      if (!Number.isInteger(idx) || !state.rules[idx]) return;
+      if (action === "removeRule") {
+        const removed = state.rules.splice(idx, 1)[0];
+        if (removed) delete state.previews[removed.id];
+        renderRules();
+      } else if (action === "testRule") {
+        const rule = state.rules[idx];
+        btn.disabled = true;
+        btn.textContent = t().testing;
+        try {
+          const result = await request({ type: "molibot:plugin:invoke_action", action: "testRule", input: rule });
+          state.previews[rule.id] = result;
+        } catch (error) {
+          state.previews[rule.id] = { error: error.message || t().failed };
+        } finally {
+          renderRules();
+        }
+      }
+    });
+
+    $("addRuleBtn").onclick = () => {
+      state.rules.push(createEmptyRule());
+      renderRules();
+    };
+
+    $("saveTokenBtn").onclick = async () => {
+      const token = $("tokenInput").value.trim();
+      if (!token) { showNotice(t().tokenEmptyError, "error"); return; }
+      try {
+        await request({ type: "molibot:plugin:save_secrets", replace: { githubToken: token } });
+        $("tokenInput").value = "";
+        state.tokenPresent = true;
+        renderStaticCopy();
+        showNotice(t().tokenSaved, "success");
+        void checkAuth();
+      } catch (error) {
+        showNotice(error.message || t().failed, "error");
+      }
+    };
+
+    $("clearTokenBtn").onclick = async () => {
+      try {
+        await request({ type: "molibot:plugin:save_secrets", clear: ["githubToken"] });
+        state.tokenPresent = false;
+        renderStaticCopy();
+        showNotice(t().tokenCleared, "success");
+        void checkAuth();
+      } catch (error) {
+        showNotice(error.message || t().failed, "error");
+      }
+    };
+
+    $("checkAuthBtn").onclick = () => void checkAuth();
+
+    $("syncNowBtn").onclick = async () => {
+      const btn = $("syncNowBtn");
+      btn.disabled = true;
+      btn.textContent = t().syncing;
+      try {
+        const res = await request({ type: "molibot:plugin:invoke_action", action: "syncNow", input: {} });
+        state.syncState = res;
+        renderStaticCopy();
+        const msg = t().syncDone
+          .replace("{created}", res.totalCreated || 0)
+          .replace("{skipped}", res.totalSkipped || 0);
+        showNotice(msg, "success");
+      } catch (error) {
+        showNotice(error.message || t().failed, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t().syncNow;
+      }
+    };
+
+    $("saveBtn").onclick = async () => {
+      try {
+        await request({ type: "molibot:plugin:save_settings", values: serializeValues() });
+        showNotice(t().saved, "success");
+      } catch (error) {
+        showNotice(error.message || t().failed, "error");
+      }
+    };
+
+    function applyThemeTokens(tokens) {
+      if (!tokens || typeof tokens !== "object") return;
+      const names = {
+        background: "--bg",
+        surface: "--surface",
+        foreground: "--fg",
+        muted: "--muted",
+        border: "--border",
+        accent: "--accent",
+        accentHover: "--accent-hover",
+        onAccent: "--on-accent",
+        danger: "--danger",
+        success: "--success"
+      };
+      for (const [key, cssName] of Object.entries(names)) {
+        if (typeof tokens[key] === "string" && tokens[key].trim()) {
+          document.documentElement.style.setProperty(cssName, tokens[key]);
+        }
+      }
+    }
+
+    function reportHeight() {
+      const height = Math.ceil(document.body.getBoundingClientRect().height);
+      window.parent.postMessage({ type: "molibot:plugin:resize", correlationId: `resize_${height}`, height }, "*");
+    }
+
+    window.addEventListener("message", (event) => {
+      if (event.source !== window.parent || !event.data || typeof event.data !== "object") return;
+      const data = event.data;
+      if (data.type === "molibot:host:bootstrap") {
+        locale = data.locale === "zh-CN" ? "zh-CN" : "en-US";
+        document.documentElement.dataset.theme = data.theme === "dark" ? "dark" : "light";
+        applyThemeTokens(data.themeTokens);
+        renderStaticCopy();
+        if (!initialized) {
+          initialized = true;
+          void loadAll();
+        } else {
+          renderRules();
+        }
+        return;
+      }
+      const callback = pending.get(data.correlationId);
+      if (!callback) return;
+      if (data.type === "molibot:host:error") callback.reject(new Error(data.error || t().failed));
+      else if (data.type === "molibot:host:settings_data") callback.resolve(data.values);
+      else if (data.type === "molibot:host:secrets_presence") callback.resolve(data.presence);
+      else if (data.type === "molibot:host:action_result") callback.resolve(data.result);
+      else if (data.type === "molibot:host:saved") callback.resolve();
+      else return;
+      pending.delete(data.correlationId);
+    });
+
+    renderStaticCopy();
+    renderRules();
+    new ResizeObserver(reportHeight).observe(document.body);
+    reportHeight();
+    window.parent.postMessage({ type: "molibot:plugin:ready", correlationId: "ready" }, "*");
+  </script>
+</body>
+</html>

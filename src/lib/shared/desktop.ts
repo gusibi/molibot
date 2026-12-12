@@ -1865,7 +1865,7 @@ export interface DesktopPlanDecisionRequest {
   profileId: string;
   conversationId: string;
   planId: string;
-  decision: "accept" | "reject" | "modify" | "complete";
+  decision: "accept" | "reject" | "modify" | "complete" | "resume";
   mode?: "manual" | "accept_edits";
   title?: string;
   summary?: string;
@@ -2253,6 +2253,8 @@ export interface DesktopAgentSaveRequest {
 export interface DesktopAgentsSummary {
   deletedAgentIds?: string[];
   defaultAgentId?: string;
+  /** The owner's own name, read from the globally labeled USER.md field; empty when unset. */
+  ownerName?: string;
   items: DesktopAgentItem[];
   counts: { total: number; enabled: number };
 }
@@ -2260,6 +2262,12 @@ export interface DesktopAgentsSummary {
 export interface DesktopAgentsResponse {
   ok: true;
   summary: DesktopAgentsSummary;
+}
+
+export interface DesktopOwnerProfileResponse {
+  ok: true;
+  /** The stored owner name; empty when USER.md labels none. */
+  name: string;
 }
 
 export type DesktopMcpTransport = "stdio" | "http";

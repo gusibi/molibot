@@ -200,7 +200,7 @@ export type TranscriptMessageActions = {
   onResolvePlan?: (
     message: TranscriptMessage,
     plan: DesktopConversationPlan,
-    decision: "accept" | "reject" | "modify" | "complete",
+    decision: "accept" | "reject" | "modify" | "complete" | "resume",
     edits?: { title: string; summary: string; steps: string[]; mode?: "manual" | "accept_edits" }
   ) => void;
 };

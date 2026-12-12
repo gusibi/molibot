@@ -2,26 +2,22 @@
   import { untrack } from "svelte";
   import { loadDesktopPlans } from "../api";
   import type { HomeInbox } from "./homeInbox";
-  import Check from "reicon-svelte/icons/Check";
-  import CheckSquare from "reicon-svelte/icons/CheckSquare";
-  import Checklist from "reicon-svelte/icons/Checklist";
-  import ChatRoundLine from "reicon-svelte/icons/ChatRoundLine";
-  import Eye from "reicon-svelte/icons/Eye";
-  import EyeClosed from "reicon-svelte/icons/EyeClosed";
-  import FolderOpen from "reicon-svelte/icons/FolderOpen";
-  import Play from "reicon-svelte/icons/Play";
   import Refresh from "reicon-svelte/icons/Refresh";
   import Undo from "reicon-svelte/icons/Undo";
-  import X from "reicon-svelte/icons/X";
-  import ArrowUpRight from "reicon-svelte/icons/ArrowUpRight";
-  import { CHANNEL_LOGOS } from "./activityIcons";
+  import Bell from "reicon-svelte/icons/Bell";
+  import ArrowRight from "reicon-svelte/icons/ArrowRight";
   import type { HomeDeskPresence } from "./homePresence";
   import type { TurnFileItem } from "./turnFiles";
   import HomeTaskResult from "./HomeTaskResult.svelte";
   import Button from "../components/ui/Button.svelte";
-  import Bell from "reicon-svelte/icons/Bell";
-  import Notebook from "reicon-svelte/icons/Notebook";
-  import ArrowRight from "reicon-svelte/icons/ArrowRight";
+  import A2uiSurface from "../a2ui/A2uiSurface.svelte";
+  import {
+    homeActionNotificationToA2uiSurface,
+    homeReadyNotificationToA2uiSurface,
+    memoryEntryToA2uiSurface
+  } from "../a2ui/homeAdapters";
+  import { homePlanListItemToA2uiSurface } from "../a2ui/workflowAdapters";
+  import type { A2uiSurfaceAction } from "@molibot/shared/a2ui/types";
   import type {
     DesktopHandoverPending,
     DesktopHomeMemoryReview,
@@ -30,11 +26,9 @@
   } from "@molibot/desktop-contract";
   import {
     actionOpens,
-    displayTime,
     executionId,
     failureText,
     notificationTitle,
-    payloadList,
     payloadText,
     resolveActionOpenTarget,
   } from "./homeNotificationView";
@@ -111,6 +105,9 @@
   const activeNotifications = $derived(
     $inbox.notifications.filter((item) => item.type !== "memory-review"),
   );
+  const notificationsById = $derived(
+    new Map(activeNotifications.map((item) => [item.id, item])),
+  );
 
   // Group 1: Things genuinely waiting for user action.
   const actionItems = $derived(
@@ -140,11 +137,18 @@
   );
 
   const visiblePlans = $derived.by(() => {
-    const pendingPlanIds = new Set(
-      pending
-        .map((item) => item.planId)
-        .filter((id): id is string => Boolean(id)),
-    );
+    const pendingPlanIds = new Set<string>();
+    for (const item of pending) {
+      if (item.planId) pendingPlanIds.add(item.planId);
+      if (item.executionId) pendingPlanIds.add(item.executionId);
+    }
+    for (const item of actionItems) {
+      if (item.refId) pendingPlanIds.add(item.refId);
+      const pid = payloadText(item, "planId");
+      if (pid) pendingPlanIds.add(pid);
+      const eid = payloadText(item, "executionId");
+      if (eid) pendingPlanIds.add(eid);
+    }
     return plans.filter(
       (plan) => !pendingPlanIds.has(plan.planId) && plan.status !== "completed",
     );
@@ -198,6 +202,10 @@
     if (option === "confirm_completion")
       return copy.handoverOptionConfirmCompletion;
     if (option === "continue_work") return copy.handoverOptionContinueWork;
+    if (option === "retry_after_recovery_review")
+      return copy.durableRetryAfterRecoveryReview;
+    if (option === "completed") return copy.planStatusCompleted;
+    if (option === "not_completed") return copy.continueAction;
     return option;
   }
 
@@ -295,26 +303,86 @@
     onHistory?.();
   }
 
-  function memoryEntryLabel(): string {
-    const parts: string[] = [];
-    if (memoryPendingCount > 0) {
-      const suffix = memoryReview?.hasMore && memoryReview.pendingReviewCount === undefined ? "+" : "";
-      parts.push(
-        zh
-          ? `${memoryPendingCount}${suffix} 条新记忆等你确认`
-          : `${memoryPendingCount}${suffix} new memories to review`,
-      );
+  function handleSurfaceAction(action: A2uiSurfaceAction, contextItem?: DesktopHomeNotification): void {
+    if (action.kind === "open_url") {
+      window.open(action.url, "_blank", "noopener,noreferrer");
+      return;
     }
-    if (skillDraftCount > 0) {
-      const suffix = memoryReview?.skillDraftHasMore ? "+" : "";
-      parts.push(
-        zh
-          ? `${skillDraftCount}${suffix} 份技能草稿待审核`
-          : `${skillDraftCount}${suffix} skill drafts to review`,
-      );
+    if (action.kind !== "command") return;
+    const payload = action.payload ?? {};
+    const itemId = typeof payload.itemId === "string" ? payload.itemId : contextItem?.id;
+    const item = itemId ? notificationsById.get(itemId) ?? contextItem : contextItem;
+    const live = item ? liveItem(item) : undefined;
+
+    switch (action.command) {
+      case "resolve_approval": {
+        const decision = payload.optionId === "reject" ? "reject" : "approve_once";
+        if (live && !stale && !busyId) onResolve?.([live], decision);
+        return;
+      }
+      case "answer_decision": {
+        const option = typeof payload.option === "string" ? payload.option : "";
+        if (live && option && !stale && !busyId) onAnswer?.(live, option);
+        return;
+      }
+      case "plan_mode": {
+        const mode = payload.mode === "manual" ? "manual" : "accept_edits";
+        if (live && !stale && !busyId) onPlan?.(live, mode);
+        return;
+      }
+      case "open_action": {
+        if (item && !stale) openAction(item, live);
+        return;
+      }
+      case "open_memory": {
+        onOpenMemory();
+        return;
+      }
+      case "open_plan": {
+        const planId = typeof payload.planId === "string" ? payload.planId : undefined;
+        onPlans(planId);
+        return;
+      }
+      case "open_plan_read": {
+        if (item && !stale) openPlanAndRead(item);
+        return;
+      }
+      case "open_files_read": {
+        if (item && !stale) openFilesAndRead(item);
+        return;
+      }
+      case "open_cross_channel": {
+        if (item && !stale) void openCrossChannel(item);
+        return;
+      }
+      case "open_conversation": {
+        if (item && !stale) void openConversation(item);
+        return;
+      }
+      case "toggle_preview": {
+        if (item && !stale) togglePreview(item);
+        return;
+      }
+      case "dismiss_notification": {
+        if (item && !stale) {
+          if (expandedId === item.id) expandedId = "";
+          inbox.dismiss(endpoint, item);
+        }
+        return;
+      }
     }
-    return parts.join(" · ");
   }
+
+  const memorySurface = $derived(
+    showMemoryEntry
+      ? memoryEntryToA2uiSurface({
+          memoryPendingCount,
+          skillDraftCount,
+          memoryReview,
+          zh
+        })
+      : null
+  );
 </script>
 
 {#if !$inbox.loading && hasAnyContent}
@@ -349,104 +417,20 @@
         <div class="agent-home-work-grid">
           {#each actionItems as item (item.id)}
             {@const live = liveItem(item)}
-            {@const isBusy = Boolean(live && busyId === live.id)}
-            <article
-              class="agent-home-work-card agent-home-work-card--action"
-              data-type={item.type}
-              data-testid="handover-pending-card"
-            >
-              <div class="agent-home-work-head">
-                {#if actionOpens(item)}
-                  <button
-                    class="agent-home-work-title"
-                    type="button"
-                    disabled={stale}
-                    onclick={() => openAction(item, live)}
-                    >{notificationTitle(item, zh)}</button
-                  >
-                {:else}
-                  <span class="agent-home-work-title-static"
-                    >{notificationTitle(item, zh)}</span
-                  >
-                {/if}
-                <time datetime={displayTime(item)}
-                  >{formatTime(displayTime(item))}</time
-                >
-              </div>
-
-              {#if payloadText(item, "detail")}
-                {#if item.payload.kind === "approval"}
-                  <pre class="agent-home-cmd agent-home-cmd--visible">{payloadText(item, "detail")}</pre>
-                {:else}
-                  <p class="agent-home-work-summary-line">
-                    {payloadText(item, "detail")}
-                  </p>
-                {/if}
-              {/if}
-
-              <div class="agent-home-work-actions">
-                {#if live?.kind === "approval" && live.actionable && live.requestId}
-                  <Button
-                    variant="primary"
-                    disabled={stale || Boolean(busyId)}
-                    onclick={() => onResolve?.([live], "approve_once")}
-                    ><Check size={14} aria-hidden="true" />{isBusy
-                      ? zh
-                        ? "处理中…"
-                        : "Working…"
-                      : copy.handoverApproveOnce}</Button
-                  >
-                  <Button
-                    disabled={stale || Boolean(busyId)}
-                    onclick={() => onResolve?.([live], "reject")}
-                    ><X size={14} aria-hidden="true" />{copy.handoverReject}</Button
-                  >
-                {:else if live?.kind === "decision"}
-                  {#each live.options ?? [] as option (option)}
-                    <Button
-                      disabled={stale || Boolean(busyId)}
-                      onclick={() => onAnswer?.(live, option)}
-                      >{isBusy
-                        ? zh
-                          ? "处理中…"
-                          : "Working…"
-                        : optionLabel(option)}</Button
-                    >
-                  {/each}
-                {:else if live?.kind === "plan"}
-                  <Button
-                    variant="primary"
-                    disabled={stale || Boolean(busyId)}
-                    onclick={() => onPlan?.(live, "accept_edits")}
-                    ><Play size={14} aria-hidden="true" />{isBusy
-                      ? zh
-                        ? "启动中…"
-                        : "Starting…"
-                      : copy.handoverAcceptEditsMode}</Button
-                  >
-                  <Button
-                    disabled={stale || Boolean(busyId)}
-                    onclick={() => onPlan?.(live, "manual")}
-                    ><CheckSquare size={14} aria-hidden="true" />{copy.handoverManualMode}</Button
-                  >
-                  {#if actionOpens(item)}
-                    <Button
-                      variant="text"
-                      disabled={stale}
-                      onclick={() => openAction(item, live)}
-                      ><ArrowUpRight size={14} aria-hidden="true" />{zh ? "先看计划" : "Review plan"}</Button
-                    >
-                  {/if}
-                {:else if live || actionOpens(item)}
-                  <Button
-                    variant="text"
-                    disabled={stale}
-                    onclick={() => openAction(item, live)}
-                    ><ArrowUpRight size={14} aria-hidden="true" />{zh ? "去处理" : "Open"}</Button
-                  >
-                {/if}
-              </div>
-            </article>
+            {@const surface = homeActionNotificationToA2uiSurface({
+              item,
+              live,
+              busyId,
+              stale,
+              zh,
+              copy,
+              formatTime,
+              optionLabel
+            })}
+            <A2uiSurface
+              {surface}
+              ctx={{ copy, onAction: (action) => handleSurfaceAction(action, item) }}
+            />
           {/each}
         </div>
       </div>
@@ -478,172 +462,32 @@
         </div>
 
         <div class="agent-home-work-grid">
-          {#if showMemoryEntry}
-            <article class="agent-home-work-card agent-home-work-card--memory">
-              <div class="agent-home-work-head">
-                <button
-                  type="button"
-                  class="agent-home-work-title agent-home-memory-link"
-                  onclick={onOpenMemory}
-                >
-                  <Notebook size={15} aria-hidden="true" />
-                  <span>{memoryEntryLabel()}</span>
-                </button>
-                <Button variant="text" onclick={onOpenMemory}
-                  >{zh ? "去记忆中心" : "Open Memory Center"}<ArrowRight
-                    size={13}
-                    aria-hidden="true"
-                  /></Button
-                >
-              </div>
-            </article>
+          {#if memorySurface}
+            <A2uiSurface
+              surface={memorySurface}
+              ctx={{ copy, onAction: (action) => handleSurfaceAction(action) }}
+            />
           {/if}
 
           {#each readyItems as item (item.id)}
             {@const sessionId = itemSessionId(item)}
             {@const previewable = canPreview(item)}
-            <article
-              class="agent-home-work-card"
-              data-type={item.type}
-              data-expanded={expandedId === item.id}
-              data-testid={item.type === "cross-channel"
-                ? "handover-cross-channel"
-                : undefined}
-            >
-              <div class="agent-home-work-head">
-                {#if item.type === "plan-completed"}
-                  <button
-                    class="agent-home-work-title"
-                    type="button"
-                    disabled={stale}
-                    onclick={() => openPlanAndRead(item)}
-                    >{notificationTitle(item, zh)}</button
-                  >
-                {:else if item.type === "materials"}
-                  <button
-                    class="agent-home-work-title"
-                    type="button"
-                    disabled={stale}
-                    onclick={() => openFilesAndRead(item)}
-                    >{notificationTitle(item, zh)}</button
-                  >
-                {:else if item.type === "cross-channel"}
-                  <button
-                    class="agent-home-work-title"
-                    type="button"
-                    disabled={stale}
-                    onclick={() => void openCrossChannel(item)}
-                    >{notificationTitle(item, zh)}</button
-                  >
-                {:else if sessionId}
-                  <button
-                    class="agent-home-work-title"
-                    type="button"
-                    disabled={stale}
-                    onclick={() => openConversation(item)}
-                    >{notificationTitle(item, zh)}</button
-                  >
-                {:else if previewable}
-                  <button
-                    class="agent-home-work-title"
-                    type="button"
-                    disabled={stale}
-                    onclick={() => togglePreview(item)}
-                    >{notificationTitle(item, zh)}</button
-                  >
-                {:else}
-                  <span class="agent-home-work-title-static"
-                    >{notificationTitle(item, zh)}</span
-                  >
-                {/if}
-                <time datetime={displayTime(item)}
-                  >{formatTime(displayTime(item))}</time
-                >
-              </div>
-
-              {#if item.type === "materials" && payloadList(item, "createdFiles").length}
-                <div class="agent-home-work-summary">
-                  {#each payloadList(item, "createdFiles").slice(0, 3) as file}
-                    <p class="agent-home-work-summary-line">{file}</p>
-                  {/each}
-                </div>
-              {/if}
-
-              {#if item.type === "task-failed" && failureLabel(item)}
-                <p class="agent-home-handover-stale">{failureLabel(item)}</p>
-              {/if}
-
-              <div class="agent-home-work-actions">
-                {#if item.type === "task-result" || item.type === "plan-completed"}
-                  <span class="agent-home-stamp" data-testid="home-stamp"><Check size={12} aria-hidden="true" />{copy.homeStampDone}</span>
-                {/if}
-                {#if item.type === "plan-completed"}
-                  <Button
-                    variant="text"
-                    disabled={stale}
-                    onclick={() => openPlanAndRead(item)}
-                    ><Checklist size={14} aria-hidden="true" />{zh ? "查看计划" : "View plan"}</Button
-                  >
-                {:else if item.type === "materials"}
-                  <Button
-                    variant="text"
-                    disabled={stale}
-                    onclick={() => openFilesAndRead(item)}
-                    ><FolderOpen size={14} aria-hidden="true" />{zh ? "打开文件" : "Open files"}</Button
-                  >
-                {:else if item.type === "cross-channel"}
-                  {#if payloadList(item, "channels").length}
-                    <span
-                      class="agent-home-signal-platforms"
-                      aria-hidden="true"
-                      >{#each payloadList(item, "channels") as channel}{#if CHANNEL_LOGOS[channel]}<img
-                            src={CHANNEL_LOGOS[channel]}
-                            alt=""
-                            width="16"
-                            height="16"
-                          />{/if}{/each}</span
-                    >
-                  {/if}
-                  <Button
-                    variant="text"
-                    disabled={stale}
-                    onclick={() => void openCrossChannel(item)}
-                    ><ChatRoundLine size={14} aria-hidden="true" />{zh ? "查看对话" : "Open history"}</Button
-                  >
-                {:else}
-                  {#if previewable}
-                    <Button
-                      variant="text"
-                      disabled={stale}
-                      aria-expanded={expandedId === item.id}
-                      onclick={() => togglePreview(item)}
-                      >{#if expandedId === item.id}<EyeClosed size={14} aria-hidden="true" />{zh
-                          ? "收起预览"
-                          : "Hide preview"}{:else}<Eye size={14} aria-hidden="true" />{zh
-                          ? "快速预览"
-                          : "Quick preview"}{/if}</Button
-                    >
-                  {/if}
-                  {#if sessionId}
-                    <Button
-                      variant="text"
-                      disabled={stale}
-                      onclick={() => openConversation(item)}
-                      ><ChatRoundLine size={14} aria-hidden="true" />{zh ? "接着聊" : "Continue chat"}</Button
-                    >
-                  {/if}
-                {/if}
-                <Button
-                  variant="text"
-                  disabled={stale}
-                  onclick={() => {
-                    if (expandedId === item.id) expandedId = "";
-                    inbox.dismiss(endpoint, item);
-                  }}
-                  ><X size={14} aria-hidden="true" />{zh ? "收起" : "Dismiss"}</Button
-                >
-              </div>
-
+            {@const surface = homeReadyNotificationToA2uiSurface({
+              item,
+              sessionId,
+              previewable,
+              expanded: expandedId === item.id,
+              stale,
+              zh,
+              copy,
+              formatTime,
+              failureLabel: failureLabel(item)
+            })}
+            <article class="agent-home-a2ui-item" data-type={item.type} data-expanded={expandedId === item.id}>
+              <A2uiSurface
+                {surface}
+                ctx={{ copy, onAction: (action) => handleSurfaceAction(action, item) }}
+              />
               {#if expandedId === item.id && previewable}
                 {#key `${endpoint}:${item.id}:${executionId(item)}`}
                   <HomeTaskResult
@@ -668,24 +512,15 @@
           {/each}
 
           {#each visiblePlans.slice(0, 3) as plan (plan.planId)}
-            <article class="agent-home-work-card" data-state={plan.status}>
-              <div class="agent-home-work-head">
-                <button
-                  class="agent-home-work-title"
-                  type="button"
-                  onclick={() => onPlans(plan.planId)}>{plan.title}</button
-                >
-                <span class="agent-home-meta"
-                  >{friendlyPlanStatus(plan.status)} · {plan.progress
-                    .completed}/{plan.progress.total}</span
-                >
-              </div>
-              {#if plan.progress.currentStepTitle}
-                <p class="agent-home-work-summary-line">
-                  {plan.progress.currentStepTitle}
-                </p>
-              {/if}
-            </article>
+            {@const planSurface = homePlanListItemToA2uiSurface({
+              plan,
+              statusLabel: friendlyPlanStatus(plan.status),
+              zh
+            })}
+            <A2uiSurface
+              surface={planSurface}
+              ctx={{ copy, onAction: (action) => handleSurfaceAction(action) }}
+            />
           {/each}
         </div>
 

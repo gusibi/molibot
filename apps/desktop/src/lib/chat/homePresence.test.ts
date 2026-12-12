@@ -37,7 +37,7 @@ function mood(override: Partial<HomePresenceInput> = {}) {
 
 function brief(override: Partial<HomeBriefInput> = {}, copy = zh) {
   return homeBrief(
-    { ...base, name: "Momo", description: "", awayMs: null, liveSummary: "", ...override },
+    { ...base, name: "Momo", note: "", awayMs: null, liveSummary: "", ...override },
     copy
   );
 }
@@ -84,6 +84,15 @@ test("a first meeting introduces the Agent by name", () => {
   assert.equal(brief({ sessionCount: 0, hour: 23, name: "Momo" }, en).hello, "Hi, I'm Momo");
 });
 
+test("an owner named in USER.md is greeted first", () => {
+  assert.equal(brief({ hour: 10, ownerName: "Voldemomo" }).hello, "Voldemomo，早上好");
+  assert.equal(brief({ hour: 15, ownerName: "Voldemomo" }, en).hello, "Good afternoon, Voldemomo");
+  assert.equal(brief({ hour: 23, ownerName: "Voldemomo" }).hello, "Voldemomo，夜深了");
+  // No label in USER.md, or a first meeting, keeps the unattributed hello.
+  assert.equal(brief({ hour: 10, ownerName: "  " }).hello, "早上好");
+  assert.equal(brief({ sessionCount: 0, hour: 10, name: "Momo", ownerName: "Voldemomo" }).hello, "你好，我是 Momo");
+});
+
 test("only a long gap counts as time away", () => {
   const now = Date.parse("2026-11-26T10:00:00Z");
   assert.equal(homeAwayMs(new Date(now - HOME_AWAY_THRESHOLD_MS).toISOString(), now), HOME_AWAY_THRESHOLD_MS);
@@ -111,11 +120,11 @@ test("English sentences agree in number", () => {
   assert.equal(brief({ awayMs: 6 * hour, decisionCount: 2 }, en).say, "You were away for 6 h. 2 things need your decision.");
 });
 
-test("a quiet desk falls back to the Agent's own words, and live states speak for themselves", () => {
+test("a quiet desk falls back to the caller's note, and live states speak for themselves", () => {
   assert.equal(brief().say, zh.homeGreeting);
-  assert.equal(brief({ description: "负责周报和发票" }).say, "负责周报和发票");
+  assert.equal(brief({ note: "负责周报和发票" }).say, "负责周报和发票");
   assert.equal(brief({ activityStatus: "working", liveSummary: "整理周报 · 2 分" }).say, "整理周报 · 2 分");
-  assert.equal(brief({ stale: true, awayMs: 4 * hour, description: "负责周报" }).say, "你离开了 4 小时。负责周报");
+  assert.equal(brief({ stale: true, awayMs: 4 * hour, note: "负责周报" }).say, "你离开了 4 小时。负责周报");
   assert.equal(brief({ awayMs: 4 * hour }).say, "你离开了 4 小时。" + zh.homeGreeting);
   assert.equal(brief({ activityStatus: "working", decisionCount: 1, liveSummary: "整理周报 · 2 分" }).say, "整理周报 · 2 分 · 有 1 件事等你拍板。");
   assert.equal(brief({ activityStatus: "working", liveSummary: "整理周报 · 2 分", awayMs: 4 * hour }).say, "你离开了 4 小时。整理周报 · 2 分");

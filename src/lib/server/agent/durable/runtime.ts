@@ -269,6 +269,7 @@ export class DurableExecutionRuntime {
       store: this.store,
       ownerId: this.processOwnerId,
       execute: (wakeup) => this.runWakeup(wakeup),
+      onWakeupExhausted: (wakeup, error) => this.parkStalledQueued(wakeup, error),
       intervalMs: options.wakeupPollIntervalMs ?? 1000,
       batch: 4
     });
@@ -500,13 +501,38 @@ export class DurableExecutionRuntime {
         return { kind: "retry", error: message };
       }
       // A request-level failure (unknown execution, stale version, illegal
-      // transition) only fails this call; the next trigger can still make
-      // progress with a fresh read.
+      // transition) only fails this call; if the execution is still queued at
+      // this exact version, surface recovery_required instead of leaving a
+      // zombie queued row with no live wakeup.
+      const message = cause instanceof Error ? cause.message : String(cause);
       momWarn("durableExecution", "wakeup_request_failure", {
         executionId: wakeup.executionId,
-        error: cause instanceof Error ? cause.message : String(cause)
+        error: message
       });
+      this.parkStalledQueued(wakeup, message);
       return { kind: "discarded" };
+    }
+  }
+
+  private parkStalledQueued(wakeup: DurableWakeup, reason: string): void {
+    try {
+      const current = this.store.getById(wakeup.executionId);
+      if (!current || current.status !== "queued" || current.version !== wakeup.expectedVersion) return;
+      this.store.transitionStatus(current.id, current.version, "recovery_required", {
+        waitingKind: "recovery",
+        waitingReason: reason,
+        lastError: reason
+      });
+      momWarn("durableExecution", "queued_stalled_to_recovery", {
+        executionId: current.id,
+        expectedVersion: wakeup.expectedVersion,
+        reason
+      });
+    } catch (parkError) {
+      momWarn("durableExecution", "queued_stall_park_failed", {
+        executionId: wakeup.executionId,
+        error: parkError instanceof Error ? parkError.message : String(parkError)
+      });
     }
   }
 
@@ -682,7 +708,7 @@ export class DurableExecutionRuntime {
       attachments: savedInput?.attachments ?? [],
       imageContents: [],
       isEvent: true,
-      taskId: binding ? `durable-plan:${detail.execution.id}:${step.id}` : taskEvent.taskId,
+      taskId: binding ? `durable-plan:${detail.execution.id}:${step.id}:${runId}` : taskEvent.taskId,
       projectId: detail.execution.sourceProjectId,
       agentId: binding?.agentId,
       sessionMode: "fresh",
@@ -2510,10 +2536,10 @@ export class DurableExecutionRuntime {
       // user together with the unproven-criteria flow below.
       const kanbanTask = this.store.kanban.getTask(detail.execution.id);
       const noCriteria = kanbanTask !== null && required.length === 0;
-      // Human acceptance (story 52): the task is only Done when the owner
-      // confirms. Without it the executor's requestCompletion counts as the
-      // subjective criteria being met; deterministic failures still block.
-      const needsHumanJudgement = kanbanTask ? kanbanTask.humanAcceptance || noCriteria : true;
+      // Human acceptance (story 52): Kanban tasks with `humanAcceptance` (or
+      // missing criteria) park on owner confirmation. Ordinary plans complete
+      // automatically once every step finishes and no deterministic check fails.
+      const needsHumanJudgement = kanbanTask ? kanbanTask.humanAcceptance || noCriteria : false;
       const unproven = noCriteria || (needsHumanJudgement && required.some((criterion) => criterion.result === "unproven"));
       if (!failed && unproven) {
         const decision = this.store.openDecision({
@@ -2529,6 +2555,27 @@ export class DurableExecutionRuntime {
           filename
         });
         return;
+      }
+      if (!failed && !needsHumanJudgement) {
+        for (const criterion of required) {
+          if (criterion.result !== "unproven" || criterion.userEdited) continue;
+          const evidence = this.store.addEvidence({
+            executionId: detail.execution.id,
+            attemptId: claimed.attempt.id,
+            referenceType: "durable-verifier",
+            referenceId: `${criterion.id}:${runId}`,
+            summary: "All plan steps completed without deterministic verification failures."
+          });
+          this.store.recordAcceptanceResult({
+            executionId: detail.execution.id,
+            criterionId: criterion.id,
+            expectedVersion,
+            processOwnerId: this.processOwnerId,
+            result: "passed",
+            evidenceRefId: evidence.id
+          });
+          expectedVersion = this.store.getById(detail.execution.id)!.version;
+        }
       }
       const nextExecutionStatus = failed ? "partial" : "completed";
       const reason = failed

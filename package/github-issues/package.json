@@ -1,0 +1,92 @@
+{
+  "name": "@molibot/plugin-github-issues",
+  "version": "0.2.1",
+  "description": "Poll labeled GitHub Issues and turn them into autonomous Kanban tasks.",
+  "type": "module",
+  "private": true,
+  "molibot": {
+    "plugin": {
+      "manifestVersion": 1,
+      "id": "github-issues",
+      "name": "GitHub Issues Trigger",
+      "version": "0.2.1",
+      "description": "Watch GitHub repositories for labeled issues and automatically create Kanban tasks for Agents or Teams.",
+      "engines": {
+        "molibot": ">=2.0.0"
+      },
+      "config": {
+        "schemaVersion": 1
+      },
+      "runtime": {
+        "entry": "runtime.mjs",
+        "actions": [
+          "getOptions",
+          "checkAuth",
+          "testRule",
+          "syncNow"
+        ]
+      },
+      "capabilities": [
+        "network",
+        "spawn"
+      ],
+      "settings": {
+        "mode": "custom",
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pollIntervalMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440,
+              "default": 5
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "repo", "labels"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "enabled": { "type": "boolean" },
+                  "repo": { "type": "string" },
+                  "labels": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "labelMatchMode": {
+                    "type": "string",
+                    "enum": ["any", "all"]
+                  },
+                  "allowedLabelActors": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "projectId": { "type": "string" },
+                  "workDir": { "type": "string" },
+                  "form": {
+                    "type": "string",
+                    "enum": ["single", "team"]
+                  },
+                  "agentId": { "type": "string" },
+                  "coordinatorAgentId": { "type": "string" },
+                  "memberAgentIds": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "autoStart": { "type": "boolean" },
+                  "humanAcceptance": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "ui": {
+          "entry": "ui/index.html"
+        }
+      }
+    }
+  }
+}

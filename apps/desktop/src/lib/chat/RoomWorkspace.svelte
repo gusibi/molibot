@@ -380,7 +380,7 @@
   {:else if view}
     {#if showHome}
       <div class="chat-start-page">
-        <AgentHome expressions={false} agent={{name: view.room.title, description: participants.map(agent => agent.name).join(" · ")}}
+        <AgentHome expressions={false} agent={{name: view.room.title}} deskNote={participants.map(agent => agent.name).join(" · ")}
           sessions={historyExpanded ? homeSessions : homeSessions.slice(0, 4)} {historyExpanded} {locale} {copy} actions={[]}
           composer={roomComposer} onPrompt={prompt => input = prompt} onSession={item => open(selected, item.sessionId)}
           onHistory={() => historyExpanded = !historyExpanded} formatTime={value => formatMessageTime(value, copy.groupYesterday)} />
@@ -408,7 +408,7 @@
           <ApprovalCard cardId={execution.approvalId ?? execution.id} title={copy.approvalTitle} subtitle={execution.approval?.displayName ?? execution.agentId}
             reasonLabel={copy.approvalReason} command={execution.approval?.command ?? ""} reason={execution.approval?.reason ?? ""} payload={undefined}
             options={[{id:"approve_once", label:words.approve}, {id:"reject", label:words.reject}]} defaultOptionId="approve_once"
-            waitingLabel={copy.approvalWaiting} secondsLabel={copy.approvalWaitingSeconds} minutesLabel={copy.approvalWaitingMinutes}
+            waitingLabel={copy.approvalWaiting} {copy}
             onResolve={decision => void approve(execution, decision === "reject" ? "reject" : "approve_once")} />
         {/if}
       {/each}

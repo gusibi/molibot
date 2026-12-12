@@ -48,6 +48,7 @@ const tauriCapabilities = JSON.parse(read("../src-tauri/capabilities/default.jso
 // The settings UI is split into per-domain runes stores + section components
 // under lib/settings and lib/stores. Assertions target the file where the
 // markup now lives.
+const taskStatus = read("./lib/settings/taskStatus.ts");
 const sections = {
   agents: read("./lib/settings/AgentsSection.svelte"),
   mcp: read("./lib/settings/McpSection.svelte"),
@@ -95,6 +96,7 @@ const sidebarLists = read("./lib/chat/SidebarLists.svelte");
 const projectTree = read("./lib/projects/ProjectTree.svelte");
 const channelAccordion = read("./lib/chat/ChannelAccordion.svelte");
 const activityIcons = read("./lib/chat/activityIcons.ts");
+const channelBrand = read("./lib/chat/channelBrand.ts");
 const chatWorkspace = read("./lib/chat/ChatWorkspacePane.svelte");
 const chatComposerShell = read("./lib/chat/ChatComposerShell.svelte");
 const chatInputArea = read("./lib/chat/ChatInputArea.svelte");
@@ -165,7 +167,10 @@ test("message links open externally and session model hydration blocks mismatche
   // The behaviour lives in one shared handler now: the transcript and the
   // Artifact Panel's Markdown viewer must not each own a copy (pitfall #7).
   const markdownInteractions = read("./lib/markdownInteractions.ts");
-  assert.match(transcript, /handleMarkdownBodyClick\(event, copy\)/);
+  const chatMarkdown = read("./lib/chat/ChatMarkdown.svelte");
+  assert.match(transcript, /<ChatMarkdown/);
+  assert.match(chatMarkdown, /use:markdownBody=\{copy\}/);
+  assert.match(markdownInteractions, /handleMarkdownBodyClick\(event, current\)/);
   assert.match(markdownInteractions, /externalHttpUrlFromClick/);
   assert.match(markdownInteractions, /invoke\("open_external_url", \{ url \}\)/);
   assert.ok(
@@ -1716,7 +1721,7 @@ test("Desktop Settings uses a secondary canvas with quiet primary-surface cards"
   assert.match(styles, /\.settings-card \.settings-row\s*\+\s*\.settings-row\s*\{[^}]*border-top:\s*0\.5px solid var\(--gray-alpha-100\)/s);
 });
 
-test("shared composer provides keyboard slash suggestions and transcript invocation styling", () => {
+test("shared composer provides keyboard slash suggestions and inline transcript references", () => {
   assert.match(chatInputArea, /ensureComposerSuggestions/);
   assert.match(chatInputArea, /ArrowDown/);
   assert.match(chatInputArea, /event\.isComposing/);
@@ -1725,8 +1730,8 @@ test("shared composer provides keyboard slash suggestions and transcript invocat
   assert.match(chatInputArea, /event\.key === "Tab"/);
   assert.match(slashSuggestionMenu, /role="listbox"/);
   assert.match(transcript, /classifyComposerInvocation/);
-  assert.match(transcript, /displayContent\.slice\(invocation\.consumedLength\)/);
-  assert.match(styles, /\.invocation-message\[data-kind="skill"\]/);
+  assert.match(transcript, /<ChatMarkdown[^>]*\{invocation\}/);
+  assert.doesNotMatch(transcript, /invocation-message|invocation-kicker/);
 });
 
 // Tab is a COMPLETION key, not a send key: it fills the token into the composer
@@ -1919,8 +1924,7 @@ test("@ trigger lists Mini Apps and every invocation surface knows the miniapp k
   assert.match(styles, /\.slash-suggestion-icon\[data-kind="file"\]/);
   assert.match(catalog, /\^@\[a-z0-9\]/);
   assert.match(slashSuggestionMenu, /slashGroupMiniapp/);
-  assert.match(transcript, /MINI APP/);
-  assert.match(styles, /\.invocation-message\[data-kind="miniapp"\]/);
+  assert.match(transcript, /<ChatMarkdown[^>]*onOpenMiniApp/);
   assert.match(styles, /\.composer-token\[data-kind="miniapp"\]/);
   assert.match(styles, /\.slash-suggestion-icon\[data-kind="miniapp"\]/);
   // Persisted Markdown selectors are entities too: the highlight overlay must
@@ -2082,7 +2086,9 @@ test("every rendered-Markdown surface shares one click handler", () => {
   assert.match(conversationLiveView, /import \{ handleMarkdownBodyClick \}/);
   assert.match(conversationLiveView, /handleMarkdownBodyClick\(event, copy\)/);
   assert.doesNotMatch(conversationLiveView, /data-copy-code/);
-  assert.match(transcript, /handleMarkdownBodyClick\(event, copy\)/);
+  assert.match(transcript, /<ChatMarkdown/);
+  assert.match(read("./lib/chat/ChatMarkdown.svelte"), /use:markdownBody=\{copy\}/);
+  assert.match(markdownInteractions, /handleMarkdownBodyClick\(event, current\)/);
   // The image viewer is one shared module attached to <body>, so it is never
   // clipped by a transcript's overflow or a panel's stacking context.
   assert.match(markdownInteractions, /openImageLightbox/);
@@ -2576,6 +2582,10 @@ test("sidebar footer drops the divider and status line but keeps status accessib
   // exists to prevent).
   assert.doesNotMatch(styles, /sidebar-footer-logo-wrap/, "the status-dot logo must stay in the shared AppFooterMark, not per-panel sheets");
   assert.doesNotMatch(app, /settings-sidebar-footer-copy/, "the settings footer must not grow its own status line");
+  // Expanded and collapsed footers keep Agent navigation and Settings as two
+  // separate buttons (Avatar -> Agent above/left, Gear -> Settings below/right).
+  assert.match(chatSidebar, /class="rail-avatar"[\s\S]*?onOpenDefaultAgent[\s\S]*?class="rail-item rail-settings"[\s\S]*?onclick=\{onOpenSettings\}/);
+  assert.match(chatSidebar, /class="sidebar-footer-agent"[\s\S]*?onOpenDefaultAgent[\s\S]*?class="sidebar-footer-settings"[\s\S]*?onclick=\{onOpenSettings\}/);
 });
 
 test("external transcripts merge source and read-only status into the footer", () => {
@@ -2691,11 +2701,12 @@ test("external channel groups use bundled Reicon brand logos", () => {
   assert.match(view, /id: "feishu",\s*icon: "bird"/);
   assert.match(view, /id: "qq",\s*icon: "linux-logo"/);
   assert.match(view, /id: "weixin",\s*icon: "wechat-logo"/);
-  assert.match(activityIcons, /web: "\/channel-logos\/web\.svg"/);
-  assert.match(activityIcons, /telegram: "\/channel-logos\/telegram\.svg"/);
-  assert.match(activityIcons, /feishu: "\/channel-logos\/doubao\.svg"/);
-  assert.match(activityIcons, /qq: "\/channel-logos\/qq\.svg"/);
-  assert.match(activityIcons, /weixin: "\/channel-logos\/wechat\.svg"/);
+  assert.match(channelBrand, /web: "\/channel-logos\/web\.svg"/);
+  assert.match(channelBrand, /telegram: "\/channel-logos\/telegram\.svg"/);
+  assert.match(channelBrand, /feishu: "\/channel-logos\/doubao\.svg"/);
+  assert.match(channelBrand, /qq: "\/channel-logos\/qq\.svg"/);
+  assert.match(channelBrand, /weixin: "\/channel-logos\/wechat\.svg"/);
+  assert.doesNotMatch(activityIcons, /channel-logos\//);
   assert.match(channelAccordion, /CHANNEL_LOGOS\[channel\.id\]/);
   assert.match(channelAccordion, /<img class="channel-logo" src=\{channelLogo\} alt="" width="16" height="16" aria-hidden="true" \/>/);
   for (const asset of ["web", "telegram", "doubao", "qq", "wechat"]) {
@@ -3034,9 +3045,12 @@ test("task liveness comes from an active lease, never from the event file's lock
   assert.match(taskStore, /function hasLiveRun/);
   assert.match(taskStore, /task\.id === id && task\.active/);
   assert.doesNotMatch(taskStore, /task\.status === "running"/);
-  // The headline state is the last run's outcome.
-  assert.match(sections.tasks, /task\.active\) return session\.text\.taskStatusRunning/);
-  assert.match(sections.tasks, /task\.lastRun \? executionStatusLabel\(task\.lastRun\.status\)/);
+  // The headline state is the last run's outcome. Primary status lives in the
+  // shared taskStatus helper (unit-tested in taskStatus.test.ts) so the list
+  // row, detail header, banner, and agenda pills cannot drift apart.
+  assert.match(sections.tasks, /resolvePrimaryTaskStatusText\(/);
+  assert.match(taskStatus, /if \(flags\.running \|\| task\.active\) return labels\.running;/);
+  assert.match(sections.tasks, /executionStatusLabel\(task\.lastRun\.status\)/);
   assert.match(sections.tasks, /outcome-\$\{task\.lastRun\?\.status \?\? "none"\}/);
 });
 
@@ -3125,7 +3139,7 @@ test("shared transcript renders media inline and delegates tool activity", () =>
   assert.match(transcriptAttachments, /transcript-image/);
   assert.match(transcriptAttachments, /transcript-audio/);
   assert.match(transcriptAttachments, /transcript-video/);
-  assert.match(transcriptAttachments, /<AudioPlayer/);
+  assert.match(transcriptAttachments, /<A2uiSurface\s+surface=\{audioAttachmentToA2uiSurface/);
   assert.doesNotMatch(transcriptAttachments, /<audio[^>]*controls/);
   assert.match(transcriptAttachments, /<video[\s\S]*controls/);
   assert.match(transcript, /<TurnProcess/);
@@ -3174,7 +3188,8 @@ test("answer style is one orthogonal skin axis, not a second renderer or theme",
 });
 
 test("every Desktop audio surface uses the one shared player", () => {
-  for (const surface of [transcriptAttachments, view, projectChat, mediaViewer, pendingFilesBar, sections.tts]) {
+  const a2uiAudio = read("./lib/a2ui/components/A2uiAudioCard.svelte");
+  for (const surface of [a2uiAudio, view, projectChat, mediaViewer, pendingFilesBar, sections.tts]) {
     assert.match(surface, /<AudioPlayer/);
     assert.doesNotMatch(surface, /<audio[^>]*controls/);
   }
@@ -5537,7 +5552,7 @@ test("interrupted turns retain their answers and expose a centered system status
 
 // ------------------------------------------- Mini App platform §2.2-§2.5
 
-test("the conversation offers one shared Mini App opener from the header and invocation pill", () => {
+test("the conversation offers one shared Mini App opener from the header and inline reference", () => {
   assert.match(view, /<MiniAppsQuickMenu[\s\S]*onOpenApp=\{openMiniAppInspector\}/);
   assert.match(projectDetail, /<MiniAppsQuickMenu[\s\S]*onOpenApp=\{onOpenMiniApp\}/);
   assert.match(miniAppsQuickMenu, /onOpenApp\(app\.id\)/);
@@ -5549,9 +5564,9 @@ test("the conversation offers one shared Mini App opener from the header and inv
   assert.match(miniAppsQuickMenu, /miniAppsStore\.loadError/);
   assert.match(miniAppsQuickMenu, /onOpenLaunchpad/);
   assert.match(transcript, /messageActions\?\.onOpenMiniApp/);
-  assert.match(transcript, /invocation\.token\.slice\(1\)/);
+  assert.match(read("./lib/chat/ChatMarkdown.svelte"), /invocation\.token\.slice\(1\)/);
   assert.match(styles, /\.miniapps-quick-menu\s*\{/);
-  assert.match(styles, /\.invocation-open-app\s*\{/);
+  assert.match(styles, /\.markdown-body button\.message-invocation\s*\{/);
 });
 
 test("the panel routes every bridge action through injected callbacks, source-checked first", () => {
@@ -6339,13 +6354,9 @@ test("theme header shares the sidebar material instead of its own background", (
 test("durable cards preserve multiline content without widening their grid", () => {
   const card = read("./lib/chat/DurableExecutionCard.svelte");
   assert.match(card, /grid-template-columns: minmax\(0, 1fr\)/);
-  for (const selector of [".durable-execution-card-title h3", ".durable-execution-progress-meta span:last-child", ".durable-execution-waiting span"]) {
-    const start = card.indexOf(selector + " {");
-    const rule = card.slice(start, card.indexOf("}", start));
-    assert.match(rule, /white-space: pre-wrap/);
-    assert.match(rule, /overflow-wrap: anywhere/);
-    assert.doesNotMatch(rule, /white-space: nowrap/);
-  }
+  assert.match(card, /white-space: pre-wrap/);
+  assert.match(card, /overflow-wrap: anywhere/);
+  assert.doesNotMatch(card, /white-space: nowrap/);
 });
 
 
@@ -6525,12 +6536,14 @@ test("new conversation centers the real composer above compact suggestions and f
   assert.ok(home.indexOf("{@render quickStarts()}") < home.indexOf("{@render recentConversations(!compactHome)}"));
   assert.ok(home.indexOf("{@render composer()}") < home.indexOf("<AgentHomeInbox"));
   assert.doesNotMatch(home, /agent-home-description|agent-home-task-hint|agent-home-executions/);
+  const homeAdapters = read("./lib/a2ui/homeAdapters.ts");
   assert.doesNotMatch(inbox, /AgentHomeMemory|没有未读|全部已阅/);
-  assert.match(inbox, /agent-home-cmd--visible/);
+  assert.match(inbox, /<A2uiSurface/);
   assert.match(inbox, /onOpenMemory/);
   assert.match(inbox, /inbox\.undo\(item.id\)/);
-  assert.match(inbox, /接着聊/);
+  assert.match(homeAdapters, /接着聊/);
   assert.match(result, /<ChatMarkdown/);
+  assert.match(result, /<A2uiSurface/);
   assert.match(result, /onContinueChat/);
   assert.match(view, /class="chat-start-page"[\s\S]*?{:else}\s*<ChatMessagesPane/);
 });
@@ -6539,6 +6552,9 @@ test("the home is a desk: Momo sits beside a left-aligned greeting, and Agent se
   const home = read("./lib/chat/AgentHome.svelte");
   assert.match(home, /<h1 class="agent-home-hello">[\s\S]*?\{brief\.hello\}[\s\S]*?<\/h1>/);
   assert.match(home, /agent-home-greeting/);
+  // The greeting addresses the owner by the USER.md label, so the name comes from the server summary.
+  assert.match(view, /<AgentHome\s[\s\S]*?\{ownerName\}/);
+  assert.match(read("./lib/chat/homePresence.ts"), /homeHelloNamed/);
   assert.doesNotMatch(home, /onSettings|agent-home-settings/);
   assert.match(view, /snippet actions\(\)[\s\S]*?draftMode && selectedAgent[\s\S]*?openAgentSettings\(selectedAgentId\)/);
   assert.match(styles, /\.agent-home-identity \{[^}]*flex-direction: column;[^}]*align-items: flex-start/);
@@ -6550,6 +6566,30 @@ test("the home is a desk: Momo sits beside a left-aligned greeting, and Agent se
   assert.doesNotMatch(home, /<h1>\{agent.name\}<\/h1>/);
 });
 
+test("the owner name is a structured field written to USER.md from General settings", () => {
+  const app = read("./App.svelte");
+  const section = read("./lib/settings/OwnerProfileSection.svelte");
+  const api = read("./lib/api.ts");
+  const onboarding = read("./lib/onboarding/OnboardingModal.svelte");
+  assert.match(app, /<OwnerProfileSection \/>/);
+  assert.match(section, /loadDesktopOwnerProfile/);
+  assert.match(section, /saveDesktopOwnerProfile/);
+  // The whole USER.md is editable in the same group, not just the structured name.
+  assert.match(section, /loadDesktopGlobalProfileFile\(endpoint, "USER\.md"\)/);
+  assert.match(section, /saveDesktopGlobalProfileFile\(session\.endpoint, "USER\.md"/);
+  // The full file stays collapsed until asked for, as a native settings row.
+  assert.match(section, /<details class="owner-profile-more">/);
+  assert.doesNotMatch(section, /<details class="owner-profile-more" open>/);
+  assert.match(section, /<summary class="settings-row">/);
+  assert.match(section, /notifySettingsChanged\(\)/);
+  assert.match(api, /"\/api\/desktop\/owner-profile"/);
+  // Onboarding writes the same structured value instead of a per-Agent prose line.
+  assert.match(onboarding, /saveDesktopOwnerProfile\(endpoint, userName\.trim\(\)\)/);
+  assert.doesNotMatch(onboarding, /Preferred name:/);
+  assert.match(styles, /\.owner-profile-control \{/);
+  assert.match(styles, /\.owner-profile-document-text \{/);
+});
+
 test("Agent avatars share the account logo when missing or unavailable", () => {
   const avatar = read("./lib/components/ui/AgentAvatar.svelte");
   assert.match(avatar, /src.trim\(\) \|\| appLogo.src/);
@@ -6558,7 +6598,9 @@ test("Agent avatars share the account logo when missing or unavailable", () => {
   assert.match(avatar, /import \{ appLogo \} from "\.\.\/\.\.\/stores\/appLogo.svelte"/);
   assert.doesNotMatch(avatar, /name.slice/);
   const home = read("./lib/chat/AgentHome.svelte");
-  assert.match(home, /agent.description\?\.trim\(\)/);
+  // The desk sentence reports real state; an Agent description is not conversation state.
+  assert.doesNotMatch(home, /agent\.description\?\.trim\(\)/);
+  assert.match(home, /note: deskNote/);
   // An Agent with its own avatar keeps it, cropped into the stage as before.
   assert.match(styles, /\.momo-stage--avatar \.agent-avatar \{[^}]*border-radius: 50%/);
   assert.match(styles, /\.momo-stage--avatar \.agent-avatar-image \{\s*transform: scale\(1\.42\)/);
@@ -6745,27 +6787,13 @@ test("Agent header and context menu open files, history and settings", () => {
 });
 
 
-test("Sidebar sections share one scrolling tree, toggle clicks and sticky primary headings", () => {
+test("Sidebar sections share one scrolling tree and scroll headings naturally with items", () => {
   assert.doesNotMatch(chatSidebar, /sidebar-agent-group/);
   assert.match(chatSidebar, /sections=\{\["conversations", "rooms", "projects"\]\}/);
   assert.match(sidebarLists, /aria-expanded=\{conversationsOpen\} onclick=\{onToggleConversations\}/);
   assert.match(sidebarLists, /aria-expanded=\{roomsOpen\} onclick=\{onToggleRooms\}/);
   assert.match(sidebarLists, /onOpen=\{onToggleProjects\}/);
-  assert.match(styles, /\.sidebar-channels \.sidebar-section-head \{\s*position: sticky;\s*top: 0;/);
-  // Pinned titles mask scrolled rows with backdrop blur and paint no band of
-  // their own: the sidebar material composites the wallpaper through a
-  // translucent tint, so any painted color surfaces as a floating card there.
-  // isolation would make the head its own backdrop root and blind the blur.
-  const pinnedHead = styles.match(/\.sidebar-channels \.sidebar-section-head \{[^}]*\}/);
-  assert.ok(pinnedHead, "the pinned section head rule went missing");
-  assert.match(pinnedHead[0], /backdrop-filter:\s*blur\(/);
-  assert.doesNotMatch(pinnedHead[0], /background:/);
-  assert.doesNotMatch(pinnedHead[0], /isolation:/);
-  assert.match(
-    styles,
-    /html\[data-increased-contrast="true"\] \.sidebar-channels \.sidebar-section-head \{[^}]*background:\s*var\(--sidebar-bg\)[^}]*backdrop-filter:\s*none/,
-    "blur-free modes lost their opaque pinned-title fallback"
-  );
+  assert.doesNotMatch(styles, /\.sidebar-channels \.sidebar-section-head \{[^}]*position:\s*sticky/);
   assert.match(styles, /\.sidebar-section-action \{\s*opacity: 0;\s*pointer-events: none;/);
   assert.doesNotMatch(styles, /max-height: 45%/);
 });

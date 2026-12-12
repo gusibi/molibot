@@ -8,6 +8,7 @@
   import {
     isActiveDurableExecution,
     sessionPlanInspector,
+    sessionPlanProgress,
     publishSessionPlan,
   } from "./lib/chat/sessionPlanUi";
   import CheckCircle from "reicon-svelte/icons/CheckCircle";
@@ -1907,6 +1908,7 @@
     }
   }
   let onboardingAgents: DesktopAgentItem[] = [];
+  let ownerName = "";
   let onboardingProfiles: DesktopWebProfile[] = [];
   let onboardingProfileId = "";
   let onboardingAgentId = "";
@@ -2390,7 +2392,7 @@
   async function resolvePlan(
     message: TranscriptMessage,
     plan: import("@molibot/desktop-contract").DesktopConversationPlan,
-    decision: "accept" | "reject" | "modify" | "complete",
+    decision: "accept" | "reject" | "modify" | "complete" | "resume",
     edits?: {
       title: string;
       summary: string;
@@ -2401,11 +2403,16 @@
     if (!connectedEndpoint || !activeSessionId || !activeProfileId) return;
     const entry = chatStore.registry.active;
     try {
+      const livePlan = $sessionPlanProgress[plan.id];
+      const expectedVersion =
+        livePlan && (livePlan.updatedAt ?? "") >= (plan.updatedAt ?? "")
+          ? livePlan.durableVersion ?? plan.durableVersion
+          : plan.durableVersion;
       const resolved = await resolveDesktopPlan(connectedEndpoint, {
         profileId: activeProfileId,
         conversationId: activeSessionId,
         planId: plan.id,
-        expectedVersion: plan.durableVersion,
+        expectedVersion,
         decision,
         ...edits,
       });
@@ -2419,7 +2426,7 @@
         });
       }
       await entry?.reloadFromServer();
-      if (decision === "accept" && !resolved.plan.durableExecutionId)
+      if (decision === "accept" || decision === "resume")
         await entry?.controller.resumePlan(plan.id);
     } catch (cause) {
       chatStore.setActiveError(
@@ -2452,24 +2459,45 @@
         chatStore.setActiveError(copy.planBoardSourceMissing);
         return;
       }
-      const conversation = Object.values(channelItems)
-        .flat()
-        .find((item) => item.sessionId === input.sessionId);
-      if (!conversation) {
-        chatStore.setActiveError(copy.planBoardSourceMissing);
-        return;
+      if (activeSessionId === input.sessionId) {
+        projectPaneActive = false;
+        workspacePane = "chat";
+      } else {
+        let conversation = Object.values(channelItems)
+          .flat()
+          .find((item) => item.sessionId === input.sessionId);
+        if (!conversation) {
+          await refreshConversations();
+          conversation = Object.values(channelItems)
+            .flat()
+            .find((item) => item.sessionId === input.sessionId);
+        }
+        if (!conversation) {
+          chatStore.setActiveError(copy.planBoardSourceMissing);
+          return;
+        }
+        projectPaneActive = false;
+        workspacePane = "chat";
+        await openSession(conversation);
       }
-      projectPaneActive = false;
-      workspacePane = "chat";
-      openSession(conversation);
       await chatStore.reloadActive();
       if (!input.resume) return;
       const message = chatStore.registry.active?.messages.find(
-        (entry) => entry.plan?.id === input.planId,
+        (entry) =>
+          entry.plan?.id === input.planId ||
+          entry.plan?.durableExecutionId === input.planId,
       );
-      if (message?.plan)
-        await resolvePlan(message as TranscriptMessage, message.plan, "accept");
-      else chatStore.setActiveError(copy.planBoardSourceMissing);
+      if (message?.plan) {
+        const decision =
+          message.plan.status === "proposed" ? "accept" : "resume";
+        await resolvePlan(
+          message as TranscriptMessage,
+          message.plan,
+          decision,
+        );
+      } else {
+        chatStore.setActiveError(copy.planBoardSourceMissing);
+      }
     } catch (cause) {
       chatStore.setActiveError(
         cause instanceof Error ? cause.message : String(cause),
@@ -2619,6 +2647,7 @@
       onboardingProfiles = nextWebProfiles;
       if (nextAgents) {
         onboardingAgents = nextAgents.items;
+        ownerName = nextAgents.ownerName ?? "";
         agentNavigation = {
           ...agentNavigation,
           expandedAgentIds: agentNavigation.expandedAgentIds.filter(
@@ -2696,6 +2725,7 @@
       const rememberedProfile = localStorage.getItem(PROFILE_STORAGE_KEY) ?? "";
       onboardingProfiles = nextWebProfiles;
       onboardingAgents = nextAgents.items;
+      ownerName = nextAgents.ownerName ?? "";
       defaultAgentId = nextAgents.defaultAgentId ?? "default";
       deletedAgentIds = nextAgents.deletedAgentIds ?? [];
       agentNavigation = (await loadDesktopAgentNavigation(endpoint)).navigation;
@@ -4046,7 +4076,7 @@
           onA2uiAction: viewMode === "external"
             ? undefined
             : (action) => {
-                if (action.kind === "open_url") return;
+                if (action.kind === "open_url" || action.kind === "command") return;
                 messageInput = action.prompt;
                 if (action.kind === "send_prompt" && !sending) {
                   void sendMessage();
@@ -4134,6 +4164,15 @@
         ? agentDraftKey(draftAgentId)
         : composerDraftKey(activeSessionId, activeProfileId);
     thinkingLevel = clampedThinkingLevel;
+    if (draftMode) {
+      chatStore.draftStore.update(submittedKey, {
+        thinkingLevel,
+        thinkingTouched: draftThinkingTouched,
+        permissionMode: draftPermissionModeTouched
+          ? draftPermissionMode
+          : undefined,
+      });
+    }
     const files = pendingFiles;
     const editingId = editingMessageId;
     const editingSession = editingSessionId;
@@ -5780,12 +5819,12 @@
     roomsCreateLabel={roomsCopy[locale].newRoom}
     roomsEditLabel={roomsCopy[locale].edit}
     roomsDeleteLabel={roomsCopy[locale].remove}
-    roomsEmptyLabel={roomsCopy[locale].empty}
     onOpenAutoTasks={() => openWorkspacePane("automations")}
     onOpenSkills={() => openWorkspacePane("skills")}
     onOpenMemory={() => openSettings("memory")}
     onOpenPlans={() => openWorkspacePane("plans")}
     onOpenSettings={() => openSettings()}
+    onOpenDefaultAgent={openDefaultAgentPage}
     onOpenConversations={() => openAgentOverview()}
     onOpenProjects={openProjectsSection}
     onOpenRooms={openRoomsSection}
@@ -6450,6 +6489,7 @@
                     serviceOffline={!connectionReady}
                     {locale}
                     {copy}
+                    {ownerName}
                     handover={selectedAgentId === defaultAgentId
                       ? handover
                       : null}
@@ -6568,8 +6608,7 @@
                         pendingApproval.requestId}
                       submittingLabel={copy.approvalSubmitting}
                       waitingLabel={copy.approvalWaiting}
-                      secondsLabel={copy.approvalWaitingSeconds}
-                      minutesLabel={copy.approvalWaitingMinutes}
+                      {copy}
                       moreLinesLabel={copy.approvalMoreDiffLines}
                       onResolve={resolveApprovalId}
                     />
@@ -6700,6 +6739,12 @@
             void refreshDurableExecutions();
             void chatStore.reloadActive();
             void projectChatStore.reloadActive();
+          }}
+          onResumed={(resumedExecutionId) => {
+            const activeEntry = chatStore.registry.active;
+            if (activeEntry && !activeEntry.controller.sending) {
+              void activeEntry.controller.resumePlan(resumedExecutionId);
+            }
           }}
         />
       {/if}

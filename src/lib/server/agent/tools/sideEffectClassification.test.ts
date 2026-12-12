@@ -15,6 +15,7 @@ test("side-effect classification is deterministic and hashes the full input", ()
     first.idempotencyKey
   );
   assert.equal(classifyToolSideEffect("read", { path: "a.md" }).sideEffectClass, "pure");
+  assert.equal(classifyToolSideEffect("toolSearch", { query: "webSearch" }).sideEffectClass, "pure");
   assert.equal(classifyToolSideEffect("bash", { command: "touch a.md" }).sideEffectClass, "non_idempotent");
   assert.equal(classifyToolSideEffect("runtimeTask", { action: "get", taskId: "task-1" }).sideEffectClass, "pure");
   assert.equal(classifyToolSideEffect("runtimeTask", { action: "update", taskId: "task-1", patch: { enabled: false } }).sideEffectClass, "idempotent");

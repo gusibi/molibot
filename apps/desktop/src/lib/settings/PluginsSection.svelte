@@ -366,8 +366,11 @@
       muted: styles.getPropertyValue("--label-secondary").trim(),
       border: styles.getPropertyValue("--separator").trim(),
       accent: styles.getPropertyValue("--accent").trim(),
+      accentHover: styles.getPropertyValue("--accent-hover").trim(),
+      onAccent: styles.getPropertyValue("--on-accent").trim(),
       danger: styles.getPropertyValue("--danger").trim(),
-      success: styles.getPropertyValue("--success").trim()
+      warning: styles.getPropertyValue("--warning").trim(),
+      success: (styles.getPropertyValue("--success") || styles.getPropertyValue("--online")).trim()
     };
   }
 
@@ -440,8 +443,9 @@
   $effect(() => {
     const locale = session.locale;
     const enabled = contractDetail?.item.enabled;
+    const theme = pluginTheme;
     const themeFamily = pluginThemeFamily;
-    if (customFrameReady && contractDetail && locale && enabled !== undefined && themeFamily !== undefined) postCustomPluginBootstrap();
+    if (customFrameReady && contractDetail && locale && enabled !== undefined && theme && themeFamily !== undefined) postCustomPluginBootstrap();
   });
 </script>
 

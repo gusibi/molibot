@@ -128,7 +128,7 @@
 .agenda-slot-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-primary); font-size: var(--fs-label); line-height: var(--lh-label); font-weight: 500; }
 .agenda-slot-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-secondary); font-size: var(--fs-workspace-meta); line-height: var(--lh-meta); }
 .agenda-slot-trailing { display: flex; align-items: center; flex: none; }
-.agenda-slot-tag { padding: 2px 8px; border-radius: var(--rounded-full); background: var(--fill); color: var(--label-secondary); font-size: var(--fs-workspace-meta); line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agenda-slot-tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--rounded-full); background: var(--fill); color: var(--label-secondary); font-size: var(--fs-workspace-meta); line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agenda-slot-tag.next { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 500; }
 .agenda-slot-tag.paused { color: var(--label-tertiary); }
 

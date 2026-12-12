@@ -8,6 +8,7 @@ import {
   isContextOverflowError,
   isContextOverflowResponse,
   mapUnsupportedDeveloperRole,
+  modelStreamRetryConfig,
   moveAnthropicSystemMessagesToTopLevel,
   prepareMessagesForModelContext
 } from "$lib/server/agent/core/runnerHelpers.js";
@@ -254,4 +255,17 @@ test("buildPromptRefreshKey is canonical and sensitive to discoverable skills an
   });
   assert.notEqual(appV1, skillsA);
   assert.notEqual(appV2, appV1);
+});
+
+test("every parent generation retries transport failures before output, tools or not", () => {
+  const parent = modelStreamRetryConfig({ appRetry: false, origin: "parent" });
+  assert.equal(parent.retryTransientBeforeOutput, true);
+  assert.equal(parent.transientRetryWindowMs, 45_000);
+  assert.equal(parent.maxRetries, 5);
+
+  // A child/subagent generation owns its own recovery; it must not replay here.
+  assert.equal(modelStreamRetryConfig({ appRetry: false, origin: "child" }).retryTransientBeforeOutput, false);
+
+  // The desktop app path has its own deadline-based recovery (invokeAppModelWithRetry).
+  assert.deepEqual(modelStreamRetryConfig({ appRetry: true, origin: "parent" }), {});
 });

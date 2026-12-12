@@ -6,8 +6,10 @@ import test from "node:test";
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { getPluginConfigStore, resetPluginConfigStoreForTests } from "$lib/server/plugins/contract/configStore.js";
+import { resolveExternalSubagentConfig } from "./config.js";
 import { externalSubagentFeaturePlugin } from "./plugin.js";
 import {
+  createAntigravitySubagentTool,
   createClaudeCodeSubagentTool,
   createCodexSubagentTool
 } from "./tools.js";
@@ -20,16 +22,23 @@ test("externalSubagent tools are defined with high risk execution metadata", () 
     cwd: process.cwd(),
     workspaceDir: process.cwd()
   };
-  const tool = createClaudeCodeSubagentTool(context);
-  assert.equal(tool.name, "claudeCodeSubagent");
-  assert.deepEqual((tool as any).classification, {
-    risk: "high",
-    source: "plugin",
-    effect: "execute"
-  });
+
+  for (const [factory, expectedName] of [
+    [createAntigravitySubagentTool, "antigravitySubagent"],
+    [createCodexSubagentTool, "codexSubagent"],
+    [createClaudeCodeSubagentTool, "claudeCodeSubagent"]
+  ] as const) {
+    const tool = factory(context);
+    assert.equal(tool.name, expectedName);
+    assert.deepEqual((tool as any).classification, {
+      risk: "high",
+      source: "plugin",
+      effect: "execute"
+    });
+  }
 });
 
-test("externalSubagentFeaturePlugin isEnabled and buildPromptSection respect plugin configuration", async () => {
+test("externalSubagentFeaturePlugin isEnabled and config resolution respect plugin configuration", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "molibot-ext-tools-test-"));
   const originals = { ...storagePaths };
   try {
@@ -38,6 +47,7 @@ test("externalSubagentFeaturePlugin isEnabled and buildPromptSection respect plu
 
     const configStore = getPluginConfigStore();
     await configStore.writeConfig("external-subagent", 1, {
+      antigravityEnabled: true,
       codexEnabled: true,
       claudeCodeEnabled: false
     });
@@ -66,10 +76,13 @@ test("externalSubagentFeaturePlugin isEnabled and buildPromptSection respect plu
     };
 
     assert.equal(externalSubagentFeaturePlugin.isEnabled(enabledSettings), true);
-    const prompt = externalSubagentFeaturePlugin.buildPromptSection?.(enabledSettings);
-    assert.notEqual(prompt, null);
-    assert.match(prompt ?? "", /`codex`/);
-    assert.doesNotMatch(prompt ?? "", /claude-code/);
+    // Prompt advertising is consolidated in prompt.ts buildSubagentSection
+    assert.equal(externalSubagentFeaturePlugin.buildPromptSection?.(enabledSettings), null);
+
+    const resolved = resolveExternalSubagentConfig(enabledSettings);
+    assert.equal(resolved.antigravityEnabled, true);
+    assert.equal(resolved.codexEnabled, true);
+    assert.equal(resolved.claudeCodeEnabled, false);
   } finally {
     resetPluginConfigStoreForTests();
     Object.assign(storagePaths, originals);

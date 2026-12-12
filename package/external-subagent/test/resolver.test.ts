@@ -33,8 +33,13 @@ test("installProviderRuntime hands process.env to the child spawn", () => {
   // fix above work.
   assert.match(
     resolverSource,
-    /env:\s*process\.env/,
-    "installProviderRuntime's spawn must use env: process.env so PATH propagates"
+    /env\s*=\s*\{\s*\.\.\.process\.env,\s*PATH:\s*getAugmentedPath\(\)\s*\}/,
+    "installProviderRuntime must build its spawn env from process.env plus the augmented PATH"
+  );
+  assert.match(
+    resolverSource,
+    /spawn\(packageManager, args, \{[\s\S]*?\n\s*env\s*\n?\s*\}\)/,
+    "installProviderRuntime's spawn must receive that env so PATH propagates"
   );
 });
 

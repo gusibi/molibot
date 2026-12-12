@@ -784,7 +784,7 @@
         onOpenMiniApp: (appId) => requestMiniAppDeepLinkOpen(formatMiniAppDeepLink(appId)),
         onOpenMiniAppLink: requestMiniAppDeepLinkOpen,
         onA2uiAction: (action) => {
-          if (action.kind === "open_url") return;
+          if (action.kind === "open_url" || action.kind === "command") return;
           message = action.prompt;
           if (action.kind === "send_prompt" && !sending) {
             void sendMessage();
@@ -797,7 +797,7 @@
   async function resolvePlan(
     message: TranscriptMessage,
     plan: import("@molibot/desktop-contract").DesktopConversationPlan,
-    decision: "accept" | "reject" | "modify" | "complete",
+    decision: "accept" | "reject" | "modify" | "complete" | "resume",
     edits?: { title: string; summary: string; steps: string[]; mode?: "manual" | "accept_edits" }
   ): Promise<void> {
     if (!projectsStore.endpoint || !projectsStore.selectedSessionId) return;
@@ -807,6 +807,7 @@
         profileId: "personal",
         conversationId: projectsStore.selectedSessionId,
         planId: plan.id,
+        expectedVersion: plan.durableVersion,
         decision,
         ...edits
       });
@@ -819,7 +820,7 @@
         });
       }
       await entry?.reloadFromServer();
-      if (decision === "accept") await entry?.controller.resumePlan(plan.id);
+      if (decision === "accept" || decision === "resume") await entry?.controller.resumePlan(plan.id);
     } catch (cause) {
       projectsStore.error = cause instanceof Error ? cause.message : String(cause);
     }
@@ -1184,8 +1185,7 @@
           submitting={resolvingApprovalId === pendingApproval.requestId}
           submittingLabel={copy.approvalSubmitting}
           waitingLabel={copy.approvalWaiting}
-          secondsLabel={copy.approvalWaitingSeconds}
-          minutesLabel={copy.approvalWaitingMinutes}
+          {copy}
           moreLinesLabel={copy.approvalMoreDiffLines}
           onResolve={resolveApprovalId}
         />

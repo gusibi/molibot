@@ -58,16 +58,33 @@ export const POST: RequestHandler = async ({ request }) => {
       try {
         const plans = new PlanService();
         let detail = plans.read("owner", linked.durableExecutionId);
-        if (body.expectedVersion !== detail.execution.version) throw new Error("The plan has changed. Open its current version before deciding.");
+        if ((decision === "accept" || decision === "modify") && body.expectedVersion !== detail.execution.version) {
+          throw new Error("The plan has changed. Open its current version before deciding.");
+        }
         if (decision === "accept" || decision === "modify") {
           if (body.title !== undefined || body.summary !== undefined || body.steps !== undefined) {
             detail = plans.edit({ ownerId: "owner", executionId: detail.execution.id, expectedVersion: detail.execution.version, author: "user", title: body.title ?? detail.meta.title, summary: body.summary ?? detail.meta.summary,
               tasks: [{ title: body.title ?? detail.meta.title, steps: (body.steps ?? linked.steps.map(step => step.text)).map((title, index) => ({ id: detail.tasks.flatMap(task => task.steps)[index]?.id, title })) }],
               acceptanceCriteria: detail.acceptanceCriteria.filter(criterion => criterion.planVersion === detail.execution.currentPlanVersion) });
           }
-          if (decision === "accept") detail = approveDesktopPlan(plans, runtime.sessions, runtime.getSettings(), { planId: detail.execution.id, expectedVersion: detail.execution.version, sessionId: conversationId, mode: body.mode === "manual" ? "manual" : "accept_edits" });
+          if (decision === "accept") {
+            const acceptedMode = body.mode === "manual" ? "manual" : "accept_edits";
+            detail = approveDesktopPlan(plans, runtime.sessions, runtime.getSettings(), { planId: detail.execution.id, expectedVersion: detail.execution.version, sessionId: conversationId, mode: acceptedMode });
+            // Keep the conversation's persisted permission mode aligned with the
+            // user's approved execution mode so switching sessions never snaps back.
+            runtimeContext.store.setSessionPermissionModeOverride(chatId, conversationId, acceptedMode);
+          }
+        } else if (decision === "resume") {
+          if (!detail.binding || detail.binding.approvedVersion !== detail.execution.currentPlanVersion) {
+            throw new Error("The plan has changed. Open its current version before deciding.");
+          }
+          if (!["running", "verifying"].includes(detail.execution.status)) {
+            detail = plans.resume({ ownerId: "owner", planId: detail.execution.id, expectedVersion: detail.execution.version, actionId: crypto.randomUUID() });
+          }
         } else if (decision === "reject") {
-          detail = plans.cancel({ ownerId: "owner", planId: detail.execution.id, expectedVersion: detail.execution.version, actionId: crypto.randomUUID() });
+          if (!["cancelled", "completed"].includes(detail.execution.status)) {
+            detail = plans.cancel({ ownerId: "owner", planId: detail.execution.id, expectedVersion: detail.execution.version, actionId: crypto.randomUUID() });
+          }
         } else if (decision === "complete") {
           const request = detail.decisions.find(item => item.status === "open" && item.options.includes("confirm_completion"));
           if (!request) throw new Error("The plan is not awaiting owner acceptance.");

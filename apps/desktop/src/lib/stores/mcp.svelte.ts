@@ -5,6 +5,16 @@ import { session, setError } from "./session.svelte";
 
 export type McpEditor = DesktopMcpSaveRequest & { isNew: boolean; argsDraft: string; envDraft: string; headerDraft: string };
 
+/** One action, one feedback line: a new action always replaces the previous result. */
+function setActionFeedback(key: typeof mcpStore.actionMessageKey, failed = false): void {
+  mcpStore.actionMessageKey = key;
+  mcpStore.actionFailed = failed;
+}
+
+function clearActionFeedback(): void {
+  setActionFeedback("");
+}
+
 export const mcpStore = $state({
   mcp: null as DesktopMcpSummary | null,
   loading: false,
@@ -12,7 +22,8 @@ export const mcpStore = $state({
   mcpEdit: null as McpEditor | null,
   saving: false,
   busyId: "",
-  actionMessageKey: "" as "" | "mcpAuthPending" | "mcpAuthAuthorized" | "mcpAuthSignedOut" | "mcpAuthError" | "mcpAuthExpired" | "mcpSaved" | "mcpDeleted" | "mcpEnabledMessage" | "mcpDisabledMessage" | "mcpReconnectFinished",
+  actionMessageKey: "" as "" | "mcpAuthPending" | "mcpAuthAuthorized" | "mcpAuthSignedOut" | "mcpAuthError" | "mcpAuthExpired" | "mcpSaved" | "mcpDeleted" | "mcpEnabledMessage" | "mcpDisabledMessage" | "mcpReconnectFinished" | "mcpReconnectFailed",
+  actionFailed: false,
   oauthServerId: ""
 });
 
@@ -44,7 +55,10 @@ function startMcpOauthPoll(id: string): void {
       const server = summary.items.find((item) => item.id === id);
       if (server && server.authState !== "authorized" && server.authState !== "error" && server.authState !== "expired") return;
       stopMcpOauthPoll();
-      mcpStore.actionMessageKey = server?.authState === "authorized" ? "mcpAuthAuthorized" : server?.authState === "error" ? "mcpAuthError" : server?.authState === "expired" ? "mcpAuthExpired" : "";
+      setActionFeedback(
+        server?.authState === "authorized" ? "mcpAuthAuthorized" : server?.authState === "error" ? "mcpAuthError" : server?.authState === "expired" ? "mcpAuthExpired" : "",
+        server?.authState === "error" || server?.authState === "expired"
+      );
       // Authorized but still offline: reuse the shared idempotent reconcile so the
       // new credentials are picked up and the tools appear without a manual reconnect.
       if (server?.authState === "authorized" && server.enabled && server.connectionState !== "connected") {
@@ -62,12 +76,13 @@ export async function oauthMcpLogin(id: string, reauthorize: boolean): Promise<s
   if (!endpoint || mcpStore.busyId) return "";
   mcpStore.busyId = id;
   session.error = "";
+  clearActionFeedback();
   try {
     const response = await oauthLoginDesktopMcp(endpoint, id, reauthorize);
     mcpStore.mcp = response.summary;
     // A re-authorization can settle from a stored refresh token without a browser;
     // only announce the browser step when there is actually a URL to open.
-    mcpStore.actionMessageKey = response.authorizationUrl ? "mcpAuthPending" : "";
+    setActionFeedback(response.authorizationUrl ? "mcpAuthPending" : "");
     mcpStore.oauthServerId = id;
     startMcpOauthPoll(id);
     return response.authorizationUrl ?? "";
@@ -85,9 +100,10 @@ export async function oauthMcpLogout(id: string): Promise<void> {
   stopMcpOauthPoll();
   mcpStore.busyId = id;
   session.error = "";
+  clearActionFeedback();
   try {
     mcpStore.mcp = await oauthLogoutDesktopMcp(endpoint, id);
-    mcpStore.actionMessageKey = "mcpAuthSignedOut";
+    setActionFeedback("mcpAuthSignedOut");
   } catch (cause) {
     setError(cause);
   } finally {
@@ -100,11 +116,19 @@ export async function loadMcp(endpoint: string): Promise<void> {
   mcpStore.endpoint = endpoint;
   mcpStore.loading = true;
   session.error = "";
+  // Re-entering the page must not resurrect the previous action's result. A live
+  // OAuth wait is the one message that survives the reload (its state is real).
+  if (mcpStore.actionMessageKey !== "mcpAuthPending") clearActionFeedback();
   try {
     mcpStore.mcp = await loadDesktopMcp(endpoint);
     if (mcpStore.actionMessageKey === "mcpAuthPending") {
       const state = mcpStore.mcp.items.find(server => server.id === mcpStore.oauthServerId)?.authState;
-      if (state !== "authorizing") mcpStore.actionMessageKey = state === "authorized" ? "mcpAuthAuthorized" : state === "error" ? "mcpAuthError" : state === "expired" ? "mcpAuthExpired" : "";
+      if (state !== "authorizing") {
+        setActionFeedback(
+          state === "authorized" ? "mcpAuthAuthorized" : state === "error" ? "mcpAuthError" : state === "expired" ? "mcpAuthExpired" : "",
+          state === "error" || state === "expired"
+        );
+      }
     }
     // Auto-reconnect enabled servers that are not connected on app reopen, so
     // MCP comes back online without the user clicking Reconnect for each one.
@@ -126,12 +150,12 @@ export async function loadMcp(endpoint: string): Promise<void> {
 
 export function beginNewMcp(): void {
   mcpStore.mcpEdit = { isNew: true, id: `mcp-${Math.random().toString(36).slice(2, 10)}`, name: "", enabled: true, transport: "stdio", toolNamePrefix: "", timeoutMs: 120_000, command: "", url: "", argsDraft: "", envDraft: "", headerDraft: "", authMode: "headers", authServerMetadataUrl: "", clientName: "", clearEnvKeys: [], clearHeaderKeys: [] };
-  mcpStore.actionMessageKey = "";
+  clearActionFeedback();
 }
 
 export function beginMcpEdit(server: DesktopMcpItem): void {
   mcpStore.mcpEdit = { isNew: false, previousId: server.id, id: server.id, name: server.name, enabled: server.enabled, transport: server.transport, toolNamePrefix: server.toolNamePrefix, timeoutMs: server.timeoutMs ?? 120_000, command: server.command, url: server.url, argsDraft: "", envDraft: "", headerDraft: "", authMode: server.authMode, authServerMetadataUrl: "", clientName: "", clearEnvKeys: [], clearHeaderKeys: [] };
-  mcpStore.actionMessageKey = "";
+  clearActionFeedback();
 }
 
 export function updateMcpEdit(updater: (draft: McpEditor) => McpEditor): void {
@@ -151,6 +175,7 @@ export async function saveMcpEditor(): Promise<void> {
   if (!endpoint || !mcpEdit || mcpStore.saving) return;
   mcpStore.saving = true;
   session.error = "";
+  clearActionFeedback();
   try {
     const args = mcpEdit.argsDraft.trim() ? mcpEdit.argsDraft.split("\n").map((value) => value.trim()).filter(Boolean) : mcpEdit.isNew ? [] : undefined;
     mcpStore.mcp = await saveDesktopMcp(endpoint, {
@@ -178,7 +203,7 @@ export async function saveMcpEditor(): Promise<void> {
       ...(mcpEdit.clientName?.trim() ? { clientName: mcpEdit.clientName.trim() } : {})
     });
     mcpStore.mcpEdit = null;
-    mcpStore.actionMessageKey = "mcpSaved";
+    setActionFeedback("mcpSaved");
   } catch (cause) {
     setError(cause);
   } finally {
@@ -190,10 +215,11 @@ export async function removeMcpServer(id: string): Promise<void> {
   const endpoint = session.endpoint;
   if (!endpoint || mcpStore.saving || !window.confirm(session.text.mcpDeleteConfirm)) return;
   mcpStore.saving = true;
+  clearActionFeedback();
   try {
     mcpStore.mcp = await deleteDesktopMcp(endpoint, id);
     if (mcpStore.mcpEdit?.previousId === id) mcpStore.mcpEdit = null;
-    mcpStore.actionMessageKey = "mcpDeleted";
+    setActionFeedback("mcpDeleted");
   } catch (cause) {
     setError(cause);
   } finally {
@@ -206,9 +232,10 @@ export async function toggleMcpServer(id: string, enabled: boolean): Promise<voi
   if (!endpoint || mcpStore.busyId) return;
   mcpStore.busyId = id;
   session.error = "";
+  clearActionFeedback();
   try {
     mcpStore.mcp = await toggleDesktopMcp(endpoint, id, enabled);
-    mcpStore.actionMessageKey = enabled ? "mcpEnabledMessage" : "mcpDisabledMessage";
+    setActionFeedback(enabled ? "mcpEnabledMessage" : "mcpDisabledMessage");
   } catch (cause) {
     setError(cause);
   } finally {
@@ -221,11 +248,20 @@ export async function reconnectMcp(id: string): Promise<void> {
   if (!endpoint || mcpStore.busyId) return;
   mcpStore.busyId = id;
   session.error = "";
+  clearActionFeedback();
   try {
     mcpStore.mcp = await reconnectDesktopMcp(endpoint, id);
-    mcpStore.actionMessageKey = "mcpReconnectFinished";
-  } catch (cause) {
-    setError(cause);
+    setActionFeedback("mcpReconnectFinished");
+  } catch {
+    // A failed reconnect is a per-server outcome, not a page-level error: keep it
+    // in the section's feedback line and refresh the row so its badge/detail agree.
+    setActionFeedback("mcpReconnectFailed", true);
+    try {
+      const next = await loadDesktopMcp(endpoint);
+      if (endpoint === session.endpoint) mcpStore.mcp = next;
+    } catch {
+      // The section keeps the last known summary; the feedback line still explains the failure.
+    }
   } finally {
     mcpStore.busyId = "";
   }

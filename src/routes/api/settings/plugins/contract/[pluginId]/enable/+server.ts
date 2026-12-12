@@ -2,6 +2,8 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "@sveltejs/kit";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { isValidPluginId } from "$lib/server/plugins/contract/paths.js";
+import { syncOwnerGithubIssuesPollEvent } from "$lib/server/agent/taskScheduler.js";
+import { GITHUB_ISSUES_PLUGIN_ID } from "$lib/server/plugins/githubIssues/types.js";
 
 /**
  * Toggles enablement for a contract plugin in RuntimeSettings.
@@ -36,6 +38,10 @@ export const PUT: RequestHandler = async ({ params, request }) => {
       }
     }
   });
+
+  if (pluginId === GITHUB_ISSUES_PLUGIN_ID) {
+    syncOwnerGithubIssuesPollEvent(runtime.getSettings());
+  }
 
   return json({
     ok: true,

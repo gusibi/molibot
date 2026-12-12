@@ -1,7 +1,10 @@
 <script lang="ts">
   import X from "reicon-svelte/icons/X";
   import type { DesktopMiniAppResultCard } from "@molibot/desktop-contract";
-  import MiniAppResultCard from "./MiniAppResultCard.svelte";
+  import { miniAppCardToA2uiSurface } from "@molibot/shared/a2ui/adapters";
+  import A2uiSurface from "../a2ui/A2uiSurface.svelte";
+  import type { A2uiRenderContext } from "../a2ui/context";
+  import type { Translation } from "../i18n";
 
   /**
    * Feedback for a Mini App message action, in Chat and Project Chat.
@@ -31,6 +34,12 @@
     onOpenLink: (link: string) => void;
     onDismiss: () => void;
   } = $props();
+
+  let cardSurface = $derived(card ? miniAppCardToA2uiSurface(card) : null);
+  let a2uiCtx = $derived<A2uiRenderContext>({
+    copy: { miniAppCardOpen: openLabel } as Translation,
+    onOpenMiniAppLink: onOpenLink
+  });
 </script>
 
 <div class="chat-action-toast" class:has-card={Boolean(card)} role="status">
@@ -44,7 +53,7 @@
       onclick={onDismiss}
     ><X size={14} aria-hidden="true" /></button>
   </div>
-  {#if card}
-    <MiniAppResultCard {card} {openLabel} {onOpenLink} />
+  {#if cardSurface}
+    <A2uiSurface surface={cardSurface} ctx={a2uiCtx} />
   {/if}
 </div>

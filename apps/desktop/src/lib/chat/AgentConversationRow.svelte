@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Checkbox } from "bits-ui";
   import RowContextMenu from "../components/ui/RowContextMenu.svelte";
-  import { CHANNEL_LOGOS, CONVERSATION_SOURCE_ICONS } from "./activityIcons";
+  import { CHANNEL_LOGOS } from "./channelBrand";
+  import { CONVERSATION_SOURCE_ICONS } from "./activityIcons";
   import type { DesktopConversationItem, DesktopConversationSearchItem, DesktopConversationSearchSource } from "@molibot/desktop-contract";
 
   let { item, source, sourceLabel, locale, formatTime, onSelect, onDelete, onCopyPath, onRevealInFinder, selectable = false, selected = false, showSource = false, active = false, onToggle }: {

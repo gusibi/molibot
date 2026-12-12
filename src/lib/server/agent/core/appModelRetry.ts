@@ -1,5 +1,5 @@
 import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { isRetryableModelError } from "./runnerRetryState.js";
+import { isRetryableModelRequestError } from "./runnerRetryState.js";
 import { createAbortedAssistantMessage, createErrorAssistantMessage, defaultSleep, extractRetryDelayMs, performRetryWait,
   type ModelRetryOptions } from "./runnerModelRetry.js";
 
@@ -11,11 +11,6 @@ interface AppModelRetryOptions extends ModelRetryOptions {
   recoveryTimeoutMs?: number;
   now?: () => number;
   random?: () => number;
-}
-
-function retryable(error: string): boolean {
-  if (/\b(?:400|401|402|403|404|413|422)\b|request entity too large|model_not_found|unknown provider for model|api_key_expired|auth_unavailable|unauthori[sz]ed|insufficient|quota exceeded|billing|usage limit|available balance|abort|cancel/i.test(error)) return false;
-  return isRetryableModelError(error) || /terminated|econnrefused|enetunreach|ehostunreach|etimedout|eai_again|enotfound/i.test(error);
 }
 
 /** Retry only this generation before output; committed tools from earlier generations are never replayed. */
@@ -84,7 +79,7 @@ export function invokeAppModelWithRetry(options: AppModelRetryOptions): Assistan
       }
       lastError = error || "Model request failed without a terminal response";
       delivered ||= Boolean(terminal?.content?.length);
-      if (delivered || !retryable(lastError) || retries >= maxRetries) {
+      if (delivered || !isRetryableModelRequestError(lastError) || retries >= maxRetries) {
         if (retries) await failed(lastError);
         output.end(terminal?.stopReason === "error" ? terminal : createErrorAssistantMessage(lastError)); return;
       }

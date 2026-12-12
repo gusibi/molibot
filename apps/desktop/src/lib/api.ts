@@ -20,6 +20,7 @@ import type {
   DesktopOpenConnectorSummary,
   DesktopOpenConnectorSaveRequest,
   DesktopOpenConnectorTokenResponse,
+  DesktopOwnerProfileResponse,
   DesktopChannelsResponse,
   DesktopChannelsSummary,
   DesktopChannelInstance,
@@ -1095,7 +1096,7 @@ export async function resolveDesktopPlan(
     profileId: string;
     conversationId: string;
     planId: string;
-    decision: "accept" | "reject" | "modify" | "complete";
+    decision: "accept" | "reject" | "modify" | "complete" | "resume";
     expectedVersion?: number;
     mode?: "manual" | "accept_edits";
     title?: string;
@@ -4689,16 +4690,36 @@ export async function uploadDesktopAgentAvatar(endpoint: string, agentId: string
 }
 
 export async function loadDesktopSharedAgentRules(endpoint: string): Promise<string> {
-  const payload = await requestJson<DesktopProfileFilesResponse>(endpoint, "/api/desktop/profile-files?scope=global");
-  return payload.files["AGENTS.md"] ?? "";
+  return loadDesktopGlobalProfileFile(endpoint, "AGENTS.md");
+}
+
+export async function loadDesktopOwnerProfile(endpoint: string): Promise<string> {
+  return (await requestJson<DesktopOwnerProfileResponse>(endpoint, "/api/desktop/owner-profile")).name;
+}
+
+export async function saveDesktopOwnerProfile(endpoint: string, name: string): Promise<string> {
+  return (await requestJson<DesktopOwnerProfileResponse>(endpoint, "/api/desktop/owner-profile", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name })
+  })).name;
 }
 
 export async function saveDesktopSharedAgentRules(endpoint: string, rules: string): Promise<string> {
+  return saveDesktopGlobalProfileFile(endpoint, "AGENTS.md", rules);
+}
+
+/** Reads or writes one file of the global profile layer (the default Agent's directory). */
+export async function loadDesktopGlobalProfileFile(endpoint: string, fileName: string): Promise<string> {
+  const payload = await requestJson<DesktopProfileFilesResponse>(endpoint, "/api/desktop/profile-files?scope=global");
+  return payload.files[fileName] ?? "";
+}
+
+export async function saveDesktopGlobalProfileFile(endpoint: string, fileName: string, content: string): Promise<string> {
   const payload = await requestJson<DesktopProfileFilesResponse>(endpoint, "/api/desktop/profile-files", {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scope: "global", files: { "AGENTS.md": rules } })
+    body: JSON.stringify({ scope: "global", files: { [fileName]: content } })
   });
-  return payload.files["AGENTS.md"] ?? "";
+  return payload.files[fileName] ?? "";
 }
 
 export interface DesktopEmbeddingModel {

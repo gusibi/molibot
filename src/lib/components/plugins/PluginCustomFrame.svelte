@@ -43,6 +43,7 @@
           muted: styles.getPropertyValue("--muted-foreground").trim(),
           border: styles.getPropertyValue("--border").trim(),
           accent: styles.getPropertyValue("--primary").trim(),
+          onAccent: styles.getPropertyValue("--primary-foreground").trim(),
           danger: styles.getPropertyValue("--destructive").trim()
         };
       })(),

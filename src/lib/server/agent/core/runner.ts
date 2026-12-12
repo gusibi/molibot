@@ -80,7 +80,7 @@ import { resolvePlannedBashDisplayName, resolveToolDisplayName } from "$lib/serv
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker.js";
 import { getModelThinkingLevels, resolveModelThinkingLevel } from "$lib/server/providers/modelThinking.js";
-import { hasPiProviderAuth, streamWithPiRuntime } from "$lib/server/providers/piRuntime.js";
+import { hasPiProviderAuth, streamWithPiRuntime, withModelFetch } from "$lib/server/providers/piRuntime.js";
 import { getPiModels } from "$lib/server/providers/piRegistry.js";
 import { createPiTelemetryContext } from "$lib/server/providers/piTelemetry.js";
 import {
@@ -172,7 +172,8 @@ import {
   extractA2uiSurface,
   extractToolDiff,
   mapUnsupportedDeveloperRole,
-  moveAnthropicSystemMessagesToTopLevel
+  moveAnthropicSystemMessagesToTopLevel,
+  modelStreamRetryConfig
 } from "$lib/server/agent/core/runnerHelpers.js";
 
 import { prepareEnrichedInput } from "$lib/server/agent/core/runnerInputEnricher.js";
@@ -717,12 +718,9 @@ export class MomRunner implements RunnerLike {
         const appRetry = this.activeRetryPolicy === "app" && origin === "parent";
         const firstTokenTimeoutMs = settingsNow.modelFallback?.firstTokenTimeoutMs || (appRetry ? 60_000 : 0);
         const retryStream = appRetry ? invokeAppModelWithRetry : invokeStreamWithRetry;
-        const afterTools = transcript.messages
-          .slice(transcript.messages.findLastIndex(message => message.role === "user") + 1)
-          .some(message => message.role === "toolResult");
         return retryStream({
           signal: appRetry ? opts?.signal ?? this.agent.signal : this.agent.signal,
-          ...(appRetry ? {} : { maxRetries: 5, retryNetworkBeforeOutput: origin === "parent" && afterTools }),
+          ...modelStreamRetryConfig({ appRetry, origin }),
           produceStream: (attemptIndex, attemptSignal) => {
             const callOptions = {
               ...requestOptions,
@@ -1734,9 +1732,12 @@ export class MomRunner implements RunnerLike {
       ...(input.onProviderStreamEvent ? { onProviderStreamEvent: input.onProviderStreamEvent } : {}),
       ...(input.requestHeaders ? { headers: input.requestHeaders } : {})
     } as Parameters<typeof models.stream>[2];
+    // Extension chat is provider traffic too: share the model transport so a
+    // slow handshake behind a local proxy is not read as a dead provider.
+    const transportOptions = withModelFetch(model, streamOptions) as Parameters<typeof models.stream>[2];
     let message = await nativeModelResult({ model: input.model, context: input.context, options: input.options, simple: input.simple }, async () => {
       const stream = models.getModel(model.provider, model.id)
-        ? input.simple ? models.streamSimple(model, context, streamOptions as Parameters<typeof models.streamSimple>[2]) : models.stream(model, context, streamOptions)
+        ? input.simple ? models.streamSimple(model, context, transportOptions as Parameters<typeof models.streamSimple>[2]) : models.stream(model, context, transportOptions)
         : streamWithPiRuntime(model, context, { ...streamOptions, apiKey: await resolveApiKeyForModel(model, settings), sessionId: this.sessionId } as Parameters<typeof streamWithPiRuntime>[2]);
       for await (const event of stream) emit(event);
       return stream.result();

@@ -282,7 +282,7 @@ test("durable attempts expose only attached evidence through the read-only hook"
   }
 });
 
-test("subjective verification creates a user decision and only explicit confirmation completes", async () => {
+test("non-kanban plans with subjective criteria complete automatically without waiting for manual confirmation", async () => {
   const { root, store, input } = fixture();
   try {
     const coordinator = new DurableExecutionCoordinator(store, "process-a");
@@ -293,7 +293,7 @@ test("subjective verification creates a user decision and only explicit confirma
         checkerType: "subjective"
       }]
     });
-    const activated = coordinator.activate({ ownerId: input.ownerId, executionId: created.execution.id, expectedVersion: created.execution.version });
+    coordinator.activate({ ownerId: input.ownerId, executionId: created.execution.id, expectedVersion: created.execution.version });
     const runtime = new DurableExecutionRuntime({
       store,
       processOwnerId: "process-a",
@@ -310,26 +310,11 @@ test("subjective verification creates a user decision and only explicit confirma
 
     await runNextWakeup(runtime, store, "process-a");
     await runNextWakeup(runtime, store, "process-a");
-    const waiting = store.getDetail(created.execution.id)!;
-    assert.equal(waiting.execution.status, "waiting_for_user");
-    assert.equal(waiting.decisions.length, 1);
-    assert.equal(waiting.decisions[0]?.status, "open");
-    assert.equal(waiting.attempts.some((attempt) => attempt.status === "waiting"), true);
-
-    const answered = coordinator.answerDecision({
-      ownerId: input.ownerId,
-      executionId: created.execution.id,
-      decisionId: waiting.decisions[0]!.id,
-      answer: "confirm_completion",
-      expectedVersion: waiting.execution.version,
-      actionId: "confirm-subjective-1"
-    });
-    assert.equal(answered.execution.status, "completed");
     assert.deepEqual(store.pendingWakeups(created.execution.id), []);
     const completed = store.getDetail(created.execution.id)!;
     assert.equal(completed.execution.status, "completed");
+    assert.equal(completed.decisions.length, 0);
     assert.equal(completed.acceptanceCriteria[0]?.result, "passed");
-    assert.equal(completed.acceptanceCriteria[0]?.userEdited, true);
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });
@@ -702,4 +687,90 @@ for (const action of ["pause", "cancel"] as const) test(`restart settles a persi
     assert.equal(store.getById(execution.id)!.status, action === "pause" ? "paused" : "cancelled");
     assert.equal(store.getControlRequest(execution.id), undefined);
   } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("non-transient wakeup failure parks a queued execution in recovery_required instead of leaving it zombie queued", async () => {
+  const { root, store, input } = fixture();
+  try {
+    const execution = store.create(input);
+    const queued = store.transitionStatus(execution.id, execution.version, "queued");
+    const runtime = new DurableExecutionRuntime({
+      store,
+      processOwnerId: "process-a",
+      dataDir: root,
+      channelManagers: new Map([["web", new Map([["bot-1", { runDurableAttempt: async () => ({ result: { stopReason: "stop", runId: "r" }, text: "ok" }) }]])]]) as any
+    });
+    const originalClaim = store.claimAttempt.bind(store);
+    store.claimAttempt = () => { throw new Error("Unexpected claim precondition failure"); };
+    const [wakeup] = store.claimDueWakeups("process-a", 1, new Date(Date.now() + 5_000));
+    assert.ok(wakeup);
+    const outcome = await runtime.runWakeup(wakeup);
+    store.claimAttempt = originalClaim;
+    assert.equal(outcome.kind, "discarded");
+    const after = store.getById(queued.id)!;
+    assert.equal(after.status, "recovery_required");
+    assert.match(after.lastError ?? "", /Unexpected claim precondition failure/);
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("retrying a bound plan step uses a distinct per-attempt taskId so Pi durable binding never collides", async () => {
+  const { root, store } = fixture();
+  const { PlanService } = await import("../plans/service.js");
+  try {
+    const plans = new PlanService(store, new DurableExecutionCoordinator(store, "process-a"));
+    const plan = plans.create({
+      planId: "retry-taskid-plan",
+      ownerId: "owner-1",
+      botId: "bot-1",
+      sourceChannel: "web",
+      sourceChatId: "chat-1",
+      sourceUiSessionId: "session-1",
+      title: "Retry Plan",
+      summary: "Ensure retry uses fresh Pi execution binding",
+      tasks: [{ title: "Task", steps: [{ title: "Step 1" }] }]
+    });
+    plans.approve({
+      ownerId: "owner-1",
+      planId: plan.execution.id,
+      expectedVersion: plan.execution.version,
+      sessionId: "session-1",
+      agentId: "default",
+      mode: "manual"
+    });
+
+    const seenTaskIds: string[] = [];
+    const runtime = new DurableExecutionRuntime({
+      store,
+      processOwnerId: "process-a",
+      dataDir: root,
+      channelManagers: new Map([["web", new Map([["bot-1", {
+        runDurableAttempt: async (message: ChannelInboundMessage) => {
+          seenTaskIds.push(message.taskId ?? "");
+          if (seenTaskIds.length === 1) {
+            return { result: { stopReason: "error", errorMessage: "Connect Timeout Error", runId: message.runId } };
+          }
+          return { result: { stopReason: "stop", runId: message.runId }, text: "Step 1 succeeded on retry" };
+        }
+      }]])]]) as any
+    });
+
+    await runNextWakeup(runtime, store, "process-a");
+    assert.equal(seenTaskIds.length, 1);
+    const failed = store.getById(plan.execution.id)!;
+    assert.equal(failed.status, "recovery_required");
+
+    store.resume(plan.execution.id, failed.version);
+    await runNextWakeup(runtime, store, "process-a");
+    assert.equal(seenTaskIds.length, 2);
+    assert.notEqual(seenTaskIds[0], seenTaskIds[1]);
+    assert.match(seenTaskIds[0], /^durable-plan:retry-taskid-plan:step-.*:durable-attempt-/);
+    assert.match(seenTaskIds[1], /^durable-plan:retry-taskid-plan:step-.*:durable-attempt-/);
+    assert.equal(store.getCurrentSteps(plan.execution.id)[0].status, "completed");
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -20,7 +20,7 @@ export function createUpdatePlanTool(progress: SessionPlanProgress): AgentTool<t
   return {
     name: "updatePlan",
     label: "Update plan progress",
-    description: `Track this Session's approved plan. Call when starting or finishing a step. Report actual work only; completed requires every step and verification to be finished. Use waiting_review only when human review is necessary. Explain results and any questions in your normal response.`,
+    description: `Track this Session's approved plan. Call when starting or finishing a step. Report actual work only; report completed as soon as every step and verification is finished. Explain results and any follow-up questions in your normal response.`,
     parameters: schema,
     execute: async (_id, input) => {
       await progress.update(input);

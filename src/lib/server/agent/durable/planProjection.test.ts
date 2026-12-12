@@ -43,10 +43,13 @@ test("Durable step progress projects into the originating Session Plan", () => {
   assert.deepEqual(projected.steps.map((step) => step.status), ["completed", "pending"]);
 });
 
-test("terminal Durable failures make the Session Plan visibly blocked", () => {
-  const projected = projectDurableConversationPlan(plan, detail("recovery_required", ["completed", "uncertain"]));
+test("terminal Durable failures make the Session Plan visibly blocked without marking untouched pending steps red", () => {
+  const d = detail("recovery_required", ["completed", "uncertain", "pending"]);
+  d.execution.lastError = "Connect Timeout Error";
+  const projected = projectDurableConversationPlan(plan, d);
   assert.equal(projected.status, "blocked");
-  assert.deepEqual(projected.steps.map((step) => step.status), ["completed", "blocked"]);
+  assert.equal(projected.progressSummary, "Connect Timeout Error");
+  assert.deepEqual(projected.steps.map((step) => step.status), ["completed", "blocked", "pending"]);
 });
 
 test("review, pause, approval and completion never appear as executing", () => {
