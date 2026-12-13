@@ -12,7 +12,7 @@
   import X from "reicon-svelte/icons/X";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SearchField from "../components/ui/SearchField.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
@@ -414,7 +414,7 @@
                 </div>
 
                 <div class="host-bash-row-actions">
-                  <IosSwitch
+                  <SettingsSwitch
                     checked={item.enabled}
                     ariaLabel={item.displayName || item.toolId}
                     disabled={hostBashStore.togglingId === item.id}

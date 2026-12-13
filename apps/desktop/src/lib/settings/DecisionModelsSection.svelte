@@ -8,7 +8,7 @@
   import type { DesktopModelOption } from "@molibot/desktop-contract";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import ProviderAvatar from "../components/ui/ProviderAvatar.svelte";
   import SecretInput from "../components/ui/SecretInput.svelte";
   import SegmentedControl from "../components/ui/SegmentedControl.svelte";
@@ -405,7 +405,7 @@
       </div>
       <div class="decision-overview-control">
         <span>{session.text.decisionModelsEnabled}</span>
-        <IosSwitch checked={edit.enabled} ariaLabel={session.text.decisionModelsEnabled} onCheckedChange={(checked) => updateEdit({ enabled: checked })} />
+        <SettingsSwitch checked={edit.enabled} ariaLabel={session.text.decisionModelsEnabled} onCheckedChange={(checked) => updateEdit({ enabled: checked })} />
       </div>
     </section>
 
@@ -440,7 +440,7 @@
                     {session.text.decisionModelsUseForAuto}
                   </button>
                 {/if}
-                <IosSwitch checked={model.enabled !== false} ariaLabel={`${displayName(model)} · ${session.text.decisionModelsModelEnabled}`} onCheckedChange={(checked) => { updateModel(model.id, { enabled: checked }); if (checked) openModelId = model.id; }} />
+                <SettingsSwitch checked={model.enabled !== false} ariaLabel={`${displayName(model)} · ${session.text.decisionModelsModelEnabled}`} onCheckedChange={(checked) => { updateModel(model.id, { enabled: checked }); if (checked) openModelId = model.id; }} />
               </div>
             </header>
 

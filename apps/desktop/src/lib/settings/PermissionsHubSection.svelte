@@ -23,14 +23,12 @@
   ariaLabel={session.text.permissionsHub}
   idPrefix="permissions-hub"
   onSelect={(id) => (activeTab = id)}
-/>
-
-{#if activeTab === "execution"}
-  <div id="permissions-hub-execution-panel" role="tabpanel" aria-labelledby="permissions-hub-execution-tab">
-    <ExecutionPermissionsSection />
-  </div>
-{:else}
-  <div id="permissions-hub-approvals-panel" role="tabpanel" aria-labelledby="permissions-hub-approvals-tab">
-    <HostBashSection />
-  </div>
-{/if}
+>
+  {#snippet children(tab)}
+    {#if tab === "execution"}
+      <ExecutionPermissionsSection />
+    {:else}
+      <HostBashSection />
+    {/if}
+  {/snippet}
+</SettingsTabs>

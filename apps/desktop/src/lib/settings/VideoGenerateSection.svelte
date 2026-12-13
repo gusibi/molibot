@@ -5,7 +5,7 @@
   import { onDestroy } from "svelte";
   import Dialog from "../components/ui/Dialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import SecretInput from "../components/ui/SecretInput.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingsField from "../components/ui/SettingsField.svelte";
@@ -65,7 +65,7 @@
 {:else}
   <SettingGroup ariaLabel={session.text.videoGenerateEnabled}>
     <SettingRow title={session.text.videoGenerateEnabled}>
-      <IosSwitch checked={toolsStore.videoGenerateEdit.enabled} ariaLabel={session.text.videoGenerateEnabled} onCheckedChange={(checked) => { if (toolsStore.videoGenerateEdit) toolsStore.videoGenerateEdit = { ...toolsStore.videoGenerateEdit, enabled: checked }; markToolSettingsDirty("videoGenerate"); }} />
+      <SettingsSwitch checked={toolsStore.videoGenerateEdit.enabled} ariaLabel={session.text.videoGenerateEnabled} onCheckedChange={(checked) => { if (toolsStore.videoGenerateEdit) toolsStore.videoGenerateEdit = { ...toolsStore.videoGenerateEdit, enabled: checked }; markToolSettingsDirty("videoGenerate"); }} />
     </SettingRow>
     <SettingRow title={session.text.videoDefaultEngine}>
       <SelectControl value={toolsStore.videoGenerateEdit.defaultEngine} ariaLabel={session.text.videoDefaultEngine} options={[{ value: "auto", label: session.text.mediaEngineAuto }, ...toolsStore.videoGenerateEdit.engines.map((engine) => ({ value: engine.id, label: mediaEngineLabel("video", engine.id) }))]} onChange={(value) => { toolsStore.videoGenerateEdit!.defaultEngine = value; markToolSettingsDirty("videoGenerate"); }} />

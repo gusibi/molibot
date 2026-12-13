@@ -55,52 +55,48 @@
   ariaLabel={session.text.systemSettings}
   idPrefix="system-hub"
   onSelect={(id) => (activeTab = id)}
-/>
-
-{#if activeTab === "runtime"}
-  <div id="system-hub-runtime-panel" role="tabpanel" aria-labelledby="system-hub-runtime-tab">
-    <SystemSection />
-  </div>
-{:else if activeTab === "service"}
-  <div id="system-hub-service-panel" role="tabpanel" aria-labelledby="system-hub-service-tab">
-    <SettingGroup title={session.text.service}>
-      <SettingRow title={session.text.service} description={serviceEndpointText}>
-        <StatusBadge label={ownershipText} state={serviceState} />
-      </SettingRow>
-      <SettingRow title={session.text.servicePort} description={session.text.servicePortDescription}>
-        <input class="row-input" type="number" min="1024" max="65535" step="1" autocomplete="off" aria-label={session.text.servicePort} bind:value={servicePort} disabled={!serviceReady || servicePortBusy} />
-      </SettingRow>
-      <SettingRow title={session.text.restartService} description={session.text.restartServiceDescription}>
-        <button class="secondary-button" type="button" onclick={onRestartService} disabled={!serviceReady || ownership !== "managed" || servicePortBusy}>
-          {servicePortBusy ? session.text.restartingService : session.text.saveAndRestart}
-        </button>
-      </SettingRow>
-    </SettingGroup>
-    <RuntimeEnvSection />
-  </div>
-{:else}
-  <div id="system-hub-diagnostics-panel" role="tabpanel" aria-labelledby="system-hub-diagnostics-tab">
-    <SettingGroup title={session.text.diagnostics} description={session.text.diagnosticsHint}>
-      <SettingRow title={session.text.diagAppVersion}>
-        <span class="diag-value">{appVersion ?? session.text.unknownValue}</span>
-      </SettingRow>
-      <SettingRow title={session.text.diagServiceVersion}>
-        <span class="diag-value">{serviceVersion ?? session.text.unknownValue}</span>
-      </SettingRow>
-      <SettingRow title={session.text.diagOwnership}>
-        <span class="diag-value">{ownershipText}</span>
-      </SettingRow>
-      <SettingRow title={session.text.diagEndpoint}>
-        <span class="diag-value">{serviceEndpoint ?? session.text.unavailable}</span>
-      </SettingRow>
-      <SettingRow title={session.text.diagState}>
-        <StatusBadge label={serviceStateText} state={serviceState} />
-      </SettingRow>
-      <SettingRow title={session.text.copyDiagnostics} description={diagnosticsCopied ? session.text.copied : ""}>
-        <button class="secondary-button" class:motion-success={diagnosticsCopied} type="button" onclick={onCopyDiagnostics}>
-          {diagnosticsCopied ? session.text.copied : session.text.copyDiagnostics}
-        </button>
-      </SettingRow>
-    </SettingGroup>
-  </div>
-{/if}
+>
+  {#snippet children(tab)}
+    {#if tab === "runtime"}
+      <SystemSection />
+    {:else if tab === "service"}
+      <SettingGroup title={session.text.service}>
+        <SettingRow title={session.text.service} description={serviceEndpointText}>
+          <StatusBadge label={ownershipText} state={serviceState} />
+        </SettingRow>
+        <SettingRow title={session.text.servicePort} description={session.text.servicePortDescription}>
+          <input class="row-input" type="number" min="1024" max="65535" step="1" autocomplete="off" aria-label={session.text.servicePort} bind:value={servicePort} disabled={!serviceReady || servicePortBusy} />
+        </SettingRow>
+        <SettingRow title={session.text.restartService} description={session.text.restartServiceDescription}>
+          <button class="secondary-button" type="button" onclick={onRestartService} disabled={!serviceReady || ownership !== "managed" || servicePortBusy}>
+            {servicePortBusy ? session.text.restartingService : session.text.saveAndRestart}
+          </button>
+        </SettingRow>
+      </SettingGroup>
+      <RuntimeEnvSection />
+    {:else}
+      <SettingGroup title={session.text.diagnostics} description={session.text.diagnosticsHint}>
+        <SettingRow title={session.text.diagAppVersion}>
+          <span class="diag-value">{appVersion ?? session.text.unknownValue}</span>
+        </SettingRow>
+        <SettingRow title={session.text.diagServiceVersion}>
+          <span class="diag-value">{serviceVersion ?? session.text.unknownValue}</span>
+        </SettingRow>
+        <SettingRow title={session.text.diagOwnership}>
+          <span class="diag-value">{ownershipText}</span>
+        </SettingRow>
+        <SettingRow title={session.text.diagEndpoint}>
+          <span class="diag-value">{serviceEndpoint ?? session.text.unavailable}</span>
+        </SettingRow>
+        <SettingRow title={session.text.diagState}>
+          <StatusBadge label={serviceStateText} state={serviceState} />
+        </SettingRow>
+        <SettingRow title={session.text.copyDiagnostics} description={diagnosticsCopied ? session.text.copied : ""}>
+          <button class="secondary-button" class:motion-success={diagnosticsCopied} type="button" onclick={onCopyDiagnostics}>
+            {diagnosticsCopied ? session.text.copied : session.text.copyDiagnostics}
+          </button>
+        </SettingRow>
+      </SettingGroup>
+    {/if}
+  {/snippet}
+</SettingsTabs>

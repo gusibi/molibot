@@ -7,7 +7,7 @@
   import SettingsLoading from "../components/ui/SettingsLoading.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import ToolEngineCard from "../components/ui/ToolEngineCard.svelte";
   import ToolSettingsFooter from "../components/ui/ToolSettingsFooter.svelte";
   import ToolTestCard from "../components/ui/ToolTestCard.svelte";
@@ -40,7 +40,7 @@
 {:else}
   <SettingGroup ariaLabel={session.text.webSearch}>
     <SettingRow title={session.text.webSearchEnabled}>
-      <IosSwitch checked={toolsStore.webSearchEdit.enabled} ariaLabel={session.text.webSearchEnabled} onCheckedChange={(checked) => { if (toolsStore.webSearchEdit) toolsStore.webSearchEdit = { ...toolsStore.webSearchEdit, enabled: checked }; markToolSettingsDirty("webSearch"); }} />
+      <SettingsSwitch checked={toolsStore.webSearchEdit.enabled} ariaLabel={session.text.webSearchEnabled} onCheckedChange={(checked) => { if (toolsStore.webSearchEdit) toolsStore.webSearchEdit = { ...toolsStore.webSearchEdit, enabled: checked }; markToolSettingsDirty("webSearch"); }} />
     </SettingRow>
     <SettingRow title={session.text.webSearchDefaultRoute}>
       <SelectControl value={toolsStore.webSearchEdit.defaultRoute} ariaLabel={session.text.webSearchDefaultRoute} options={[{ value: "auto", label: session.text.searchRouteAuto }, { value: "china", label: session.text.searchRouteChina }, { value: "global", label: session.text.searchRouteGlobal }, { value: "official_docs", label: session.text.searchRouteOfficialDocs }, { value: "research", label: session.text.searchRouteResearch }]} onChange={(value) => { toolsStore.webSearchEdit!.defaultRoute = value as typeof toolsStore.webSearchEdit.defaultRoute; markToolSettingsDirty("webSearch"); }} />

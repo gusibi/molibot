@@ -30,7 +30,11 @@
   import { modelOptionCopy } from "../presentation";
   import avatarPresets from "virtual:agent-avatars";
   import SettingsField from "../components/ui/SettingsField.svelte";
-  let { onClose = cancelAgentEdit, backLabel }: { onClose?: () => void; backLabel?: string } = $props();
+  let { onClose = cancelAgentEdit, backLabel, SwitchControl = IosSwitch }: {
+    onClose?: () => void;
+    backLabel?: string;
+    SwitchControl?: typeof IosSwitch;
+  } = $props();
   const zh = $derived(session.locale === "zh-CN");
   let section = $state("basic");
   let bodyElement = $state<HTMLDivElement>();
@@ -191,7 +195,7 @@
     {:else if section === "tools"}
       <h2>{zh ? "工具能力" : "Tool capabilities"}</h2><p class="agent-settings-hint">{zh ? "开关控制这个 Agent 的直接工具调用。命令执行仍可访问网络和文件；隔离限制由通用执行权限管理。" : "Switches control this Agent’s direct tool calls. Commands can still access files and networks; isolation is managed by shared execution permissions."}</p>
       {#each AGENT_TOOL_GROUPS as group}
-        <SettingRow title={zh ? group.zh : group.en}><IosSwitch checked={group.tools.every(tool => !(draft.disabledTools ?? []).includes(tool))} ariaLabel={zh ? group.zh : group.en} onCheckedChange={enabled => toggleList("disabledTools", group.tools, enabled)} /></SettingRow>
+        <SettingRow title={zh ? group.zh : group.en}><SwitchControl checked={group.tools.every(tool => !(draft.disabledTools ?? []).includes(tool))} ariaLabel={zh ? group.zh : group.en} onCheckedChange={enabled => toggleList("disabledTools", group.tools, enabled)} /></SettingRow>
       {/each}
       <p class="agent-settings-hint">{zh ? "以下配置只影响当前 Agent。专属技能来自这个 Agent 的 skills 目录；共享技能由全局技能中心提供，可在这里单独停用。" : "These settings affect this Agent only. Dedicated skills come from its skills directory; inherited skills come from the global skill center and can be disabled here for this Agent."}</p>
       {#if resourceLoading}<p>{session.text.loading}</p>{:else if resourceError}<p role="alert">{resourceError}</p>{:else}
@@ -200,12 +204,12 @@
           <h2>{scope === "agent" ? (zh ? "Agent 专属技能" : "Agent workspace skills") : (zh ? "继承的共享技能" : "Inherited shared skills")} · {scopedSkills.length}</h2>
           {#if scope === "global"}<Button aria-expanded={sharedSkillsVisible} onclick={() => sharedSkillsVisible = !sharedSkillsVisible}>{#if sharedSkillsVisible}<ChevronUp size={14} aria-hidden="true" />{zh ? "收起共享技能" : "Hide shared skills"}{:else}<ChevronDown size={14} aria-hidden="true" />{zh ? "查看共享技能" : "View shared skills"}{/if}</Button>{/if}
           {#if scope === "agent" || sharedSkillsVisible}
-          {#each scopedSkills as skill (skill.path)}<SettingRow title={skill.name} description={skill.description}><IosSwitch checked={!(draft.disabledSkillPaths ?? []).includes(skill.path)} ariaLabel={skill.name} onCheckedChange={enabled => toggleList("disabledSkillPaths", [skill.path], enabled)} /></SettingRow>{:else}<p class="agent-settings-hint">{zh ? "此范围暂无可用技能。" : "No available skills in this scope."}</p>{/each}
+          {#each scopedSkills as skill (skill.path)}<SettingRow title={skill.name} description={skill.description}><SwitchControl checked={!(draft.disabledSkillPaths ?? []).includes(skill.path)} ariaLabel={skill.name} onCheckedChange={enabled => toggleList("disabledSkillPaths", [skill.path], enabled)} /></SettingRow>{:else}<p class="agent-settings-hint">{zh ? "此范围暂无可用技能。" : "No available skills in this scope."}</p>{/each}
           {/if}
         {/each}
       {/if}
     {:else if section === "memory"}
-      <h2>{sections[4].label}</h2><SettingRow title={zh ? "使用共享个人记忆" : "Use shared owner memory"} description={zh ? "关闭后保留这个 Agent 自己的记忆，其它 Agent 不受影响。" : "When off, this Agent keeps its own memory. Other Agents are unaffected."}><IosSwitch checked={draft.shareOwnerMemory !== false} ariaLabel={zh ? "使用共享个人记忆" : "Use shared owner memory"} onCheckedChange={shareOwnerMemory => updateAgentEdit(d => ({ ...d, shareOwnerMemory }))} /></SettingRow>
+      <h2>{sections[4].label}</h2><SettingRow title={zh ? "使用共享个人记忆" : "Use shared owner memory"} description={zh ? "关闭后保留这个 Agent 自己的记忆，其它 Agent 不受影响。" : "When off, this Agent keeps its own memory. Other Agents are unaffected."}><SwitchControl checked={draft.shareOwnerMemory !== false} ariaLabel={zh ? "使用共享个人记忆" : "Use shared owner memory"} onCheckedChange={shareOwnerMemory => updateAgentEdit(d => ({ ...d, shareOwnerMemory }))} /></SettingRow>
       <AgentMemorySection agentId={draft.id} isNew={draft.isNew} />
     {:else if section === "channels"}
       {#if resourceLoading}<p>{session.text.loading}</p>{:else if resourceError}<p role="alert">{resourceError}</p>{:else}
@@ -215,8 +219,8 @@
       <h2>{sections[6].label}</h2>
       <SettingsField label={session.text.agentId}><input value={draft.id} disabled={!draft.isNew} pattern="[a-zA-Z0-9._-]+" required oninput={event => updateAgentEdit(d => ({ ...d, id: event.currentTarget.value }))} /></SettingsField>
       <SettingsField label={session.text.agentPermissionMode}><SelectControl value={draft.permissionMode ?? "inherit"} ariaLabel={session.text.agentPermissionMode} options={[{ value: "inherit", label: session.text.agentPermissionModeInherit }, { value: "plan", label: session.text.permissionModePlan }, { value: "manual", label: session.text.permissionModeManual }, { value: "accept_edits", label: session.text.permissionModeAcceptEdits }, { value: "auto", label: session.text.permissionModeAuto }]} onChange={value => updateAgentEdit(d => ({ ...d, permissionMode: value === "inherit" ? null : value as "plan" | "manual" | "accept_edits" | "auto" }))} /></SettingsField>
-      <SettingRow title={session.text.agentEnabled}><IosSwitch checked={draft.enabled} ariaLabel={session.text.agentEnabled} onCheckedChange={enabled => updateAgentEdit(d => ({ ...d, enabled }))} /></SettingRow>
-      <SettingRow title={zh ? "在对话侧栏显示" : "Show in chat sidebar"}><IosSwitch checked={draft.id === agentsStore.agents?.defaultAgentId || draft.visible !== false} disabled={draft.id === agentsStore.agents?.defaultAgentId} ariaLabel={zh ? "在对话侧栏显示" : "Show in chat sidebar"} onCheckedChange={visible => updateAgentEdit(d => ({ ...d, visible }))} /></SettingRow>
+      <SettingRow title={session.text.agentEnabled}><SwitchControl checked={draft.enabled} ariaLabel={session.text.agentEnabled} onCheckedChange={enabled => updateAgentEdit(d => ({ ...d, enabled }))} /></SettingRow>
+      <SettingRow title={zh ? "在对话侧栏显示" : "Show in chat sidebar"}><SwitchControl checked={draft.id === agentsStore.agents?.defaultAgentId || draft.visible !== false} disabled={draft.id === agentsStore.agents?.defaultAgentId} ariaLabel={zh ? "在对话侧栏显示" : "Show in chat sidebar"} onCheckedChange={visible => updateAgentEdit(d => ({ ...d, visible }))} /></SettingRow>
     {/if}
     </div>
   </div>

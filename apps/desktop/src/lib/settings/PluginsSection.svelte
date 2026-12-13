@@ -2,7 +2,7 @@
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
   import { onMount } from "svelte";
   import { parsePluginToHostMessage, type HostToPluginMessage } from "@molibot/shared/pluginBridge";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import NativeTimeInput from "../components/ui/NativeTimeInput.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
@@ -484,7 +484,7 @@
               <span class="plugin-icon" aria-hidden="true">{#if plugin.iconUri}<img src={pluginIconSource(plugin.iconUri)} alt="" width="24" height="24" />{:else}{plugin.name.charAt(0).toUpperCase()}{/if}</span>
               <span class="plugin-copy"><span class="plugin-title-line"><strong>{plugin.name}</strong><small>{plugin.version === "built-in" ? plugin.sourceKind : `v${plugin.version} · ${plugin.sourceKind}`}</small></span><span class="plugin-description" title={plugin.description}>{plugin.description}</span></span>
             </button>
-            <span class="plugin-row-actions"><IosSwitch checked={plugin.enabled} ariaLabel={plugin.name} onCheckedChange={(enabled) => togglePlugin(plugin, enabled)} /><button class="secondary-button" type="button" onclick={() => openPluginDetail(plugin.id)}>{plugin.hasSettings ? copy.settings : copy.details}</button></span>
+            <span class="plugin-row-actions"><SettingsSwitch checked={plugin.enabled} ariaLabel={plugin.name} onCheckedChange={(enabled) => togglePlugin(plugin, enabled)} /><button class="secondary-button" type="button" onclick={() => openPluginDetail(plugin.id)}>{plugin.hasSettings ? copy.settings : copy.details}</button></span>
           </div>
         {/each}
       {/if}
@@ -500,7 +500,7 @@
         <div class="plugin-summary">
           <span class="plugin-icon large" aria-hidden="true">{#if selectedPlugin.iconUri}<img src={pluginIconSource(selectedPlugin.iconUri)} alt="" width="40" height="40" />{:else}{selectedPlugin.name.charAt(0).toUpperCase()}{/if}</span>
           <span class="plugin-copy"><span class="plugin-title-line"><strong>{selectedPlugin.name}</strong><small>{selectedPlugin.version === "built-in" ? selectedPlugin.sourceKind : `v${selectedPlugin.version} · ${selectedPlugin.sourceKind}`}</small></span><span class="plugin-description" title={selectedPlugin.description}>{selectedPlugin.description}</span></span>
-          <span class="plugin-summary-toggle"><small>{selectedPlugin.enabled ? copy.enabled : copy.disabled}</small><IosSwitch checked={selectedPlugin.enabled} ariaLabel={selectedPlugin.name} onCheckedChange={(enabled) => togglePlugin(selectedPlugin, enabled)} /></span>
+          <span class="plugin-summary-toggle"><small>{selectedPlugin.enabled ? copy.enabled : copy.disabled}</small><SettingsSwitch checked={selectedPlugin.enabled} ariaLabel={selectedPlugin.name} onCheckedChange={(enabled) => togglePlugin(selectedPlugin, enabled)} /></span>
         </div>
       </SettingGroup>
 
@@ -569,7 +569,7 @@
               onChange={(reflectionModelKey) => coreDraft = { ...coreDraft!, reflectionModelKey }}
             />
           </SettingRow>
-          <SettingRow title={copy.reflectionNotifications}><IosSwitch checked={coreDraft.reflectionNotifications} ariaLabel={copy.reflectionNotifications} onCheckedChange={(reflectionNotifications) => coreDraft = { ...coreDraft!, reflectionNotifications }} /></SettingRow>
+          <SettingRow title={copy.reflectionNotifications}><SettingsSwitch checked={coreDraft.reflectionNotifications} ariaLabel={copy.reflectionNotifications} onCheckedChange={(reflectionNotifications) => coreDraft = { ...coreDraft!, reflectionNotifications }} /></SettingRow>
           {@render notificationTargetRow(coreDetail.notificationTargets, coreDraft.reflectionNotificationTarget)}
         </SettingGroup>
       {:else if coreDetail?.id === "daily-materials" && coreDraft && "projectId" in coreDraft}
@@ -580,7 +580,7 @@
           <SettingRow title={copy.promptPath}><input value={coreDraft.promptPath} autocomplete="off" spellcheck="false" aria-label={copy.promptPath} oninput={(event) => coreDraft = { ...coreDraft!, promptPath: event.currentTarget.value }} /></SettingRow>
           <SettingRow title={copy.scanBudget}><input type="number" min="8000" max="900000" step="1000" autocomplete="off" aria-label={copy.scanBudget} value={coreDraft.scanTokenBudget} oninput={(event) => coreDraft = { ...coreDraft!, scanTokenBudget: Number(event.currentTarget.value) }} /></SettingRow>
           <SettingRow title={copy.scanModel}><SelectControl value={coreDraft.scanModelKey} ariaLabel={copy.scanModel} options={[{ value: "", label: copy.followDefaultModel }, ...coreDetail.models]} onChange={(scanModelKey) => coreDraft = { ...coreDraft!, scanModelKey }} /></SettingRow>
-          <SettingRow title={copy.notifications}><IosSwitch checked={coreDraft.notifications} ariaLabel={copy.notifications} onCheckedChange={(notifications) => coreDraft = { ...coreDraft!, notifications }} /></SettingRow>
+          <SettingRow title={copy.notifications}><SettingsSwitch checked={coreDraft.notifications} ariaLabel={copy.notifications} onCheckedChange={(notifications) => coreDraft = { ...coreDraft!, notifications }} /></SettingRow>
           {@render notificationTargetRow(coreDetail.notificationTargets, coreDraft.reflectionNotificationTarget)}
         </SettingGroup>
       {:else if contractDetail?.manifest?.settings?.mode === "schema"}
@@ -598,7 +598,7 @@
             {/each}
           {:else if contractDetail.schema?.properties}
             {#each Object.entries(contractDetail.schema.properties as Record<string, any>) as [propKey, propDef] (propKey)}
-              {#if propDef.type === "boolean"}<SettingRow title={propDef.title || propKey} description={propDef.description || ""}><IosSwitch checked={Boolean(formValues[propKey])} ariaLabel={propDef.title || propKey} onCheckedChange={(value) => formValues = { ...formValues, [propKey]: value }} /></SettingRow>
+              {#if propDef.type === "boolean"}<SettingRow title={propDef.title || propKey} description={propDef.description || ""}><SettingsSwitch checked={Boolean(formValues[propKey])} ariaLabel={propDef.title || propKey} onCheckedChange={(value) => formValues = { ...formValues, [propKey]: value }} /></SettingRow>
               {:else}<SettingsField label={propDef.title || propKey} wide>{#if propDef.description}<small>{propDef.description}</small>{/if}<input type={propDef.type === "number" ? "number" : "text"} autocomplete="off" value={String(formValues[propKey] ?? "")} oninput={(event) => formValues = { ...formValues, [propKey]: propDef.type === "number" ? Number(event.currentTarget.value) : event.currentTarget.value }} /></SettingsField>{/if}
             {/each}
           {/if}

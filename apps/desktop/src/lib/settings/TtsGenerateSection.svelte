@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import AudioPlayer from "../components/AudioPlayer.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import SecretInput from "../components/ui/SecretInput.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingsField from "../components/ui/SettingsField.svelte";
@@ -42,7 +42,7 @@
 {:else}
   <SettingGroup ariaLabel={session.text.ttsGenerateEnabled}>
     <SettingRow title={session.text.ttsGenerateEnabled}>
-      <IosSwitch checked={toolsStore.ttsGenerateEdit.enabled} ariaLabel={session.text.ttsGenerateEnabled} onCheckedChange={(checked) => { if (toolsStore.ttsGenerateEdit) toolsStore.ttsGenerateEdit = { ...toolsStore.ttsGenerateEdit, enabled: checked }; markToolSettingsDirty("ttsGenerate"); }} />
+      <SettingsSwitch checked={toolsStore.ttsGenerateEdit.enabled} ariaLabel={session.text.ttsGenerateEnabled} onCheckedChange={(checked) => { if (toolsStore.ttsGenerateEdit) toolsStore.ttsGenerateEdit = { ...toolsStore.ttsGenerateEdit, enabled: checked }; markToolSettingsDirty("ttsGenerate"); }} />
     </SettingRow>
     <SettingRow title={session.text.ttsDefaultProvider}>
       <SelectControl value={toolsStore.ttsGenerateEdit.defaultProvider} ariaLabel={session.text.ttsDefaultProvider} options={toolsStore.ttsGenerateEdit.providers.map((provider) => ({ value: provider.id, label: ttsProviderLabel(provider.id, session.text) }))} onChange={(value) => { toolsStore.ttsGenerateEdit!.defaultProvider = value; markToolSettingsDirty("ttsGenerate"); }} />

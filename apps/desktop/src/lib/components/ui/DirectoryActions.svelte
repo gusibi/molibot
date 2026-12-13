@@ -1,11 +1,12 @@
 <script lang="ts">
   import { DropdownMenu } from "bits-ui";
   import More from "reicon-svelte/icons/More";
+  import type { ReiconComponent } from "./iconTypes";
 
   let { label, disabled = false, items }: {
     label: string;
     disabled?: boolean;
-    items: { label: string; danger?: boolean; disabled?: boolean; onSelect: () => void }[];
+    items: { label: string; icon?: ReiconComponent; danger?: boolean; disabled?: boolean; onSelect: () => void }[];
   } = $props();
   let trigger = $state<HTMLButtonElement | null>(null);
   let pending: (() => void) | null = null;
@@ -24,7 +25,10 @@
       queueMicrotask(action);
     }}>
       {#each items as item (item.label)}
-        <DropdownMenu.Item class={item.danger ? "list-context-item danger" : "list-context-item"} disabled={item.disabled} onSelect={() => pending = item.onSelect}>{item.label}</DropdownMenu.Item>
+        <DropdownMenu.Item class={item.danger ? "list-context-item danger" : "list-context-item"} disabled={item.disabled} onSelect={() => pending = item.onSelect}>
+          {#if item.icon}<item.icon size={14} aria-hidden="true" />{/if}
+          {item.label}
+        </DropdownMenu.Item>
       {/each}
     </DropdownMenu.Content>
   </DropdownMenu.Portal>

@@ -40,7 +40,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy } from "svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import OverflowMenu from "../components/ui/OverflowMenu.svelte";
+  import DirectoryActions from "../components/ui/DirectoryActions.svelte";
   import SearchField from "../components/ui/SearchField.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SegmentedControl from "../components/ui/SegmentedControl.svelte";
@@ -50,7 +50,7 @@
   import StatusBadge from "../components/ui/StatusBadge.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import ProviderAvatar from "../components/ui/ProviderAvatar.svelte";
   import { humanizeProviderName } from "../presentation";
   import { session } from "../stores/session.svelte";
@@ -822,15 +822,29 @@
           </div>
           <div class="provider-pane-head-actions">
             {#if !editor.isNew}
-              <OverflowMenu label={session.text.more}>
-                <button role="menuitem" type="button" disabled={savedSelectedProvider?.isDefault || providersStore.saving || !defaultProviderOptions.some(provider => provider.id === editor.id)} onclick={() => void setProviderAsDefault(editor.id)}><Star size={14} aria-hidden="true" />{session.text.providersSetDefault}</button>
-                <button role="menuitem" type="button" disabled={providersStore.testingId !== null || !savedSelectedProvider?.hasApiKey} onclick={() => void verifyProvider(editor.id)}><PlugCircle size={14} aria-hidden="true" />{providersStore.testingId === editor.id ? session.text.onboardingProviderTesting : session.text.onboardingProviderTest}</button>
-                {#if !editor.isBuiltin}
-                  <button role="menuitem" class="danger-action" type="button" disabled={providersStore.saving} onclick={() => (pendingDeleteProviderId = editor.id)}><Trash size={14} aria-hidden="true" />{session.text.providerDelete}</button>
-                {/if}
-              </OverflowMenu>
+              <DirectoryActions label={session.text.workspaceMore} items={[
+                {
+                  label: session.text.providersSetDefault,
+                  icon: Star,
+                  disabled: savedSelectedProvider?.isDefault || providersStore.saving || !defaultProviderOptions.some(provider => provider.id === editor.id),
+                  onSelect: () => void setProviderAsDefault(editor.id)
+                },
+                {
+                  label: providersStore.testingId === editor.id ? session.text.onboardingProviderTesting : session.text.onboardingProviderTest,
+                  icon: PlugCircle,
+                  disabled: providersStore.testingId !== null || !savedSelectedProvider?.hasApiKey,
+                  onSelect: () => void verifyProvider(editor.id)
+                },
+                ...(editor.isBuiltin ? [] : [{
+                  label: session.text.providerDelete,
+                  icon: Trash,
+                  danger: true,
+                  disabled: providersStore.saving,
+                  onSelect: () => (pendingDeleteProviderId = editor.id)
+                }])
+              ]} />
             {/if}
-            <IosSwitch checked={editor.enabled} ariaLabel={session.text.providerEnabledLabel} onCheckedChange={(checked) => updateProviderEdit((draft) => ({ ...draft, enabled: checked }))} />
+            <SettingsSwitch checked={editor.enabled} ariaLabel={session.text.providerEnabledLabel} onCheckedChange={(checked) => updateProviderEdit((draft) => ({ ...draft, enabled: checked }))} />
           </div>
         </header>
 
@@ -997,7 +1011,7 @@
                               {/each}
                               {#if model.contextWindow}<span class="provider-model-context">{Math.round(model.contextWindow / 1000)}K</span>{/if}
                             </span>
-                            <IosSwitch checked={model.enabled} ariaLabel={`${session.text.providerModelEnabled}: ${model.id}`} onCheckedChange={(enabled) => updateProviderModel(item.index, { enabled })} />
+                            <SettingsSwitch checked={model.enabled} ariaLabel={`${session.text.providerModelEnabled}: ${model.id}`} onCheckedChange={(enabled) => updateProviderModel(item.index, { enabled })} />
                             <button class="provider-icon-button" type="button" aria-label={`${session.text.providerModelEditTitle}: ${model.id}`} title={session.text.providerModelEditTitle} onclick={() => openProviderEditModel(item.index)}><Gear size={14} aria-hidden="true" /></button>
                             <button class="provider-icon-button danger-action" type="button" aria-label={`${session.text.providerModelRemove}: ${model.id}`} title={session.text.providerModelRemove} onclick={() => removeProviderModel(item.index)}><Minus size={14} aria-hidden="true" /></button>
                           </div>
@@ -1091,7 +1105,7 @@
           </label>
           <div class="provider-model-edit-switch">
             <div><strong>{session.text.providerModelEnabled}</strong><small>{modelEditorDraft.id || session.text.providerModelId}</small></div>
-            <IosSwitch checked={modelEditorDraft.enabled} ariaLabel={session.text.providerModelEnabled} onCheckedChange={(enabled) => (modelEditorDraft = modelEditorDraft ? { ...modelEditorDraft, enabled } : null)} />
+            <SettingsSwitch checked={modelEditorDraft.enabled} ariaLabel={session.text.providerModelEnabled} onCheckedChange={(enabled) => (modelEditorDraft = modelEditorDraft ? { ...modelEditorDraft, enabled } : null)} />
           </div>
           <fieldset class="provider-model-edit-options">
             <legend>{session.text.providerModelTags}</legend>

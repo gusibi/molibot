@@ -1,0 +1,88 @@
+.settings-switch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--gray-300);
+  cursor: pointer;
+}
+
+.settings-switch[data-state="checked"] {
+  background: var(--accent);
+}
+
+.settings-switch-thumb {
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 24%);
+  pointer-events: none;
+  transition: transform var(--settings-control-motion, var(--duration-fast)) var(--ease-spring);
+}
+
+.settings-switch[data-state="checked"] .settings-switch-thumb {
+  transform: translateX(16px);
+}
+
+.settings-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 680px) {
+  .settings-layout .setting-row-control:has(> .settings-switch) {
+    flex: none;
+    padding-top: 2px;
+  }
+}
+
+:root[data-theme-family="macos"] .settings-switch {
+  box-shadow: inset 0 0 0 1px var(--chrome-border);
+}
+
+:root[data-theme-family="macos"] .settings-segments {
+  border-radius: var(--radius-full);
+}
+
+:root[data-theme-family="macos"] .settings-segments .segmented-item {
+  border-radius: var(--radius-full);
+}
+
+.settings-tabs .segmented-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root:where([data-theme-family="macos"]:not([data-performance="low"], [data-reduced-transparency="true"], [data-increased-contrast="true"])) .settings-switch-thumb {
+  background: linear-gradient(155deg, white, color-mix(in srgb, white 82%, var(--gray-300)));
+  box-shadow: inset 0 1px 0 white, 0 1px 4px rgb(0 0 0 / 26%);
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme-family="macos"] .settings-switch-thumb {
+    background: white;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-switch {
+    --settings-control-motion: 0ms;
+  }
+}
+
+:root[data-performance="low"] .settings-switch {
+  --settings-control-motion: 0ms;
+}

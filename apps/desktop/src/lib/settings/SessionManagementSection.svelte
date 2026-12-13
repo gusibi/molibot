@@ -16,7 +16,7 @@
   import type { TranscriptAttachmentActions, TranscriptMessage } from "../chat/transcript";
   import Dialog from "../components/ui/Dialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import PaginationBar from "../components/ui/PaginationBar.svelte";
   import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SegmentedControl from "../components/ui/SegmentedControl.svelte";
@@ -342,10 +342,10 @@
       <SettingsField label={session.text.sessionMgmtFilterInactive}><SelectControl value={sessionManagementStore.inactiveDays} ariaLabel={session.text.sessionMgmtFilterInactive} options={inactiveOptions} onChange={(value) => { sessionManagementStore.inactiveDays = value; applySessionFilters(endpoint); }} /></SettingsField>
       <SettingsField label={session.text.sessionMgmtFilterFrom}><input type="date" bind:value={sessionManagementStore.fromDate} onchange={() => applySessionFilters(endpoint)} /></SettingsField>
       <SettingsField label={session.text.sessionMgmtFilterTo}><input type="date" bind:value={sessionManagementStore.toDate} onchange={() => applySessionFilters(endpoint)} /></SettingsField>
-      <div class="session-manager-toggle"><span>{session.text.sessionMgmtFilterEmpty}</span><IosSwitch checked={sessionManagementStore.empty} ariaLabel={session.text.sessionMgmtFilterEmpty} onCheckedChange={checked => { sessionManagementStore.empty = checked; applySessionFilters(endpoint); }} /></div>
-      <div class="session-manager-toggle"><span>{session.text.sessionMgmtFilterShort}</span><IosSwitch checked={sessionManagementStore.short} ariaLabel={session.text.sessionMgmtFilterShort} onCheckedChange={checked => { sessionManagementStore.short = checked; applySessionFilters(endpoint); }} /></div>
+      <div class="session-manager-toggle"><span>{session.text.sessionMgmtFilterEmpty}</span><SettingsSwitch checked={sessionManagementStore.empty} ariaLabel={session.text.sessionMgmtFilterEmpty} onCheckedChange={checked => { sessionManagementStore.empty = checked; applySessionFilters(endpoint); }} /></div>
+      <div class="session-manager-toggle"><span>{session.text.sessionMgmtFilterShort}</span><SettingsSwitch checked={sessionManagementStore.short} ariaLabel={session.text.sessionMgmtFilterShort} onCheckedChange={checked => { sessionManagementStore.short = checked; applySessionFilters(endpoint); }} /></div>
       <SettingsField label={session.text.sessionMgmtFilterExtraction}><SelectControl value={sessionManagementStore.extractionFilter} ariaLabel={session.text.sessionMgmtFilterExtraction} options={extractionOptions} onChange={(value) => { sessionManagementStore.extractionFilter = value; applySessionFilters(endpoint); }} /></SettingsField>
-      <div class="session-manager-toggle"><span>{session.text.sessionMgmtProcessedOnly}</span><IosSwitch checked={sessionManagementStore.processedOnly} ariaLabel={session.text.sessionMgmtProcessedOnly} onCheckedChange={checked => { sessionManagementStore.processedOnly = checked; applySessionFilters(endpoint); }} /></div>
+      <div class="session-manager-toggle"><span>{session.text.sessionMgmtProcessedOnly}</span><SettingsSwitch checked={sessionManagementStore.processedOnly} ariaLabel={session.text.sessionMgmtProcessedOnly} onCheckedChange={checked => { sessionManagementStore.processedOnly = checked; applySessionFilters(endpoint); }} /></div>
       </div>
     </div>
   {/if}
@@ -520,7 +520,7 @@
       {#if sessionManagementStore.policyMessage}<SettingsActionMessage message={sessionManagementStore.policyMessage} tone="success" />{/if}
       <div class="settings-row">
         <div class="profile-info"><strong>{session.text.sessionMgmtPolicyEnabled}</strong></div>
-        <IosSwitch checked={sessionManagementStore.policyEnabled} ariaLabel={session.text.sessionMgmtPolicyEnabled} onCheckedChange={(checked) => { sessionManagementStore.policyEnabled = checked; void refreshSessionPolicyPreview(endpoint); }} />
+        <SettingsSwitch checked={sessionManagementStore.policyEnabled} ariaLabel={session.text.sessionMgmtPolicyEnabled} onCheckedChange={(checked) => { sessionManagementStore.policyEnabled = checked; void refreshSessionPolicyPreview(endpoint); }} />
       </div>
       <div class="settings-row">
         <div class="profile-info"><strong>{session.text.sessionMgmtPolicyDays}</strong></div>

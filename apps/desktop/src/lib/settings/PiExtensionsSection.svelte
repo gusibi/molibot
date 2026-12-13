@@ -2,7 +2,7 @@
   import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SearchField from "../components/ui/SearchField.svelte";
   import { piExtensionsCopy } from "../i18n";
@@ -115,7 +115,7 @@
     <RefreshButton label={busy ? copy.busy : copy.reload} loading={busy || loading} disabled={!endpoint} onclick={() => ready ? act({ action: "reload" }) : load(endpoint, generation)} />
   </svelte:fragment>
   <SettingRow title={copy.master} description={copy.masterHint}>
-    <IosSwitch checked={masterDraft ?? masterEnabled} ariaLabel={copy.master} disabled={!ready || busy || loading} onCheckedChange={(enabled) => toggle(enabled)} />
+    <SettingsSwitch checked={masterDraft ?? masterEnabled} ariaLabel={copy.master} disabled={!ready || busy || loading} onCheckedChange={(enabled) => toggle(enabled)} />
   </SettingRow>
   <SettingRow title={copy.mode} description={copy.modeHint} alignTop>
     <SelectControl value={mode} options={[{value:"native",label:copy.nativeMode},{value:"server",label:copy.serverMode}]} disabled={!ready || busy || loading} ariaLabel={copy.mode} onChange={(value) => act({action:"setMode",mode:value === "native" ? "native" : "server"})} />
@@ -165,7 +165,7 @@
               {#if extension.error}<p class="pi-error">{extension.error}</p>{/if}
             </div>
             <span class="plugin-row-actions">
-              <IosSwitch checked={toggleDrafts[extension.id] ?? extension.enabled} ariaLabel={extension.name} disabled={busy || loading} onCheckedChange={(enabled) => toggle(enabled, extension.id)} />
+              <SettingsSwitch checked={toggleDrafts[extension.id] ?? extension.enabled} ariaLabel={extension.name} disabled={busy || loading} onCheckedChange={(enabled) => toggle(enabled, extension.id)} />
               {#if removing === extension.id}
                 <span class="pi-confirm">{copy.confirmUninstall}</span>
                 <button class="secondary-button compact-button" type="button" disabled={busy} onclick={() => removing = null}>{copy.cancel}</button>

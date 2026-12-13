@@ -5,7 +5,7 @@
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import SettingRow from "../components/ui/SettingRow.svelte";
@@ -119,7 +119,7 @@
           <div class="settings-row-actions">
             {#if server.managed}<StatusBadge state="disconnected" label={session.text.mcpManaged} />{/if}
             <StatusBadge state={statusTone(server.connectionState)} label={statusLabel(server.connectionState)} />
-            {#if !server.managed}<IosSwitch checked={server.enabled} ariaLabel={`${session.text.mcpEnabled}: ${server.name}`} disabled={Boolean(mcpStore.busyId)} onCheckedChange={(enabled) => void toggleMcpServer(server.id, enabled)} />{/if}
+            {#if !server.managed}<SettingsSwitch checked={server.enabled} ariaLabel={`${session.text.mcpEnabled}: ${server.name}`} disabled={Boolean(mcpStore.busyId)} onCheckedChange={(enabled) => void toggleMcpServer(server.id, enabled)} />{/if}
             {#if server.enabled && server.connectionState !== "connected"}<button class="secondary-button compact-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void reconnectMcp(server.id)}>{mcpStore.busyId === server.id ? session.text.mcpConnecting : session.text.mcpReconnect}</button>{/if}
             {#if server.authMode === "oauth"}
               {#if server.authState !== "authorized"}<button class="secondary-button compact-button" type="button" disabled={Boolean(mcpStore.busyId)} onclick={() => void handleOauthLogin(server.id, false)}>{session.text.mcpAuthSignIn}</button>{/if}
@@ -148,7 +148,7 @@
         <SettingsField label={session.text.mcpTimeout}><input type="number" min="1" max="3600" step="1" required value={(mcpStore.mcpEdit.timeoutMs ?? 120_000) / 1000} oninput={(event) => updateMcpEdit((draft) => ({ ...draft, timeoutMs: Number(event.currentTarget.value) * 1000 }))} /></SettingsField>
         <SettingsField label={session.text.mcpPrefix}><input value={mcpStore.mcpEdit.toolNamePrefix} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, toolNamePrefix: event.currentTarget.value }))} /></SettingsField>
       </div>
-      <div class="provider-inline-options"><div class="inline-switch-row"><span>{session.text.mcpEnabled}</span><IosSwitch checked={mcpStore.mcpEdit.enabled} ariaLabel={session.text.mcpEnabled} onCheckedChange={(enabled) => updateMcpEdit((draft) => ({ ...draft, enabled }))} /></div></div>
+      <div class="provider-inline-options"><div class="inline-switch-row"><span>{session.text.mcpEnabled}</span><SettingsSwitch checked={mcpStore.mcpEdit.enabled} ariaLabel={session.text.mcpEnabled} onCheckedChange={(enabled) => updateMcpEdit((draft) => ({ ...draft, enabled }))} /></div></div>
       {#if mcpStore.mcpEdit.transport === "stdio"}
         <div class="settings-form">
           <SettingsField label={session.text.mcpCommand} wide><input value={mcpStore.mcpEdit.command} autocomplete="off" spellcheck="false" oninput={(event) => updateMcpEdit((draft) => ({ ...draft, command: event.currentTarget.value }))} /></SettingsField>

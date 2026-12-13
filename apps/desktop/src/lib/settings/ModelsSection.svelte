@@ -8,7 +8,7 @@
     type DesktopThinkingLevel
   } from "@molibot/desktop-contract";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import MiniAppsAiSettings from "../miniapps/MiniAppsAiSettings.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingsFootbar from "../components/ui/SettingsFootbar.svelte";
@@ -169,7 +169,7 @@
 
       <SettingGroup title={session.text.modelCompaction} contentClass="provider-editor">
         <SettingRow title={session.text.modelCompactionEnabled} description={session.text.modelCompactionEnabledHint}>
-          <IosSwitch
+          <SettingsSwitch
             checked={modelsStore.routing.compaction.enabled}
             ariaLabel={session.text.modelCompactionEnabled}
             onCheckedChange={(checked) => updateAdvancedModelRouting((draft) => ({ ...draft, compaction: { ...draft.compaction, enabled: checked } }))}

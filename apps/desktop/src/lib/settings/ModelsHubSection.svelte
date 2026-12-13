@@ -25,18 +25,14 @@
   ariaLabel={session.text.models}
   idPrefix="models-hub"
   onSelect={(id) => (activeTab = id)}
-/>
-
-{#if activeTab === "routing"}
-  <div id="models-hub-routing-panel" role="tabpanel" aria-labelledby="models-hub-routing-tab">
-    <ModelsSection />
-  </div>
-{:else if activeTab === "decision"}
-  <div id="models-hub-decision-panel" role="tabpanel" aria-labelledby="models-hub-decision-tab">
-    <DecisionModelsSection />
-  </div>
-{:else}
-  <div id="models-hub-embedding-panel" role="tabpanel" aria-labelledby="models-hub-embedding-tab">
-    <EmbeddingModelsSection />
-  </div>
-{/if}
+>
+  {#snippet children(tab)}
+    {#if tab === "routing"}
+      <ModelsSection />
+    {:else if tab === "decision"}
+      <DecisionModelsSection />
+    {:else}
+      <EmbeddingModelsSection />
+    {/if}
+  {/snippet}
+</SettingsTabs>

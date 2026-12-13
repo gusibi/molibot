@@ -65,6 +65,8 @@
 
   type MemoryCenterTab = "overview" | "topics" | "all" | "uncollected";
 
+  let { SwitchControl = IosSwitch }: { SwitchControl?: typeof IosSwitch } = $props();
+
   let activeTab = $state<MemoryCenterTab>("overview");
   let selectedTopic = $state<MemoryTopicId>("projects");
   let selectedTopicPageId = $state<string | null>(null);
@@ -822,12 +824,12 @@
             <SettingsField label={session.text.memoryTags}><input value={memoryStore.memoryEdit.tags.join(",")} autocomplete="off" oninput={(event) => { if (memoryStore.memoryEdit) memoryStore.memoryEdit = { ...memoryStore.memoryEdit, tags: event.currentTarget.value.split(",").map((value) => value.trim()).filter(Boolean) }; }} /></SettingsField>
             <SettingsField label={session.text.memoryExpires}><input bind:value={memoryStore.memoryEdit.expiresAt} autocomplete="off" /></SettingsField>
           </div>
-          <div class="settings-row"><strong>{session.text.memoryPinned}</strong><IosSwitch
+          <div class="settings-row"><strong>{session.text.memoryPinned}</strong><SwitchControl
   checked={Boolean(memoryStore.memoryEdit.pinned)}
   ariaLabel={session.text.memoryPinned}
   onCheckedChange={(checked) => { if (memoryStore.memoryEdit) memoryStore.memoryEdit.pinned = checked; }}
 /></div>
-          <div class="settings-row"><div class="profile-info"><strong>{session.text.memoryAllowInjection}</strong><p>{session.text.memoryAllowInjectionHint}</p></div><IosSwitch
+          <div class="settings-row"><div class="profile-info"><strong>{session.text.memoryAllowInjection}</strong><p>{session.text.memoryAllowInjectionHint}</p></div><SwitchControl
   checked={memoryStore.memoryEdit.allowInjection !== false}
   ariaLabel={session.text.memoryAllowInjection}
   onCheckedChange={(checked) => { if (memoryStore.memoryEdit) memoryStore.memoryEdit.allowInjection = checked; }}
@@ -963,7 +965,7 @@
               <SettingsField label={session.text.memoryUserId}><input bind:value={memoryStore.userId} autocomplete="off" placeholder={session.text.memoryUserIdPlaceholder} /></SettingsField>
               <SettingsField label={session.text.memorySearch} wide><input bind:value={memoryStore.query} autocomplete="off" placeholder={session.text.memorySearchHint} /></SettingsField>
             </div>
-            <div class="settings-row"><strong>{session.text.memoryAllScopes}</strong><IosSwitch
+            <div class="settings-row"><strong>{session.text.memoryAllScopes}</strong><SwitchControl
   checked={memoryStore.allScopes}
   ariaLabel={session.text.memoryAllScopes}
   onCheckedChange={(checked) => { memoryStore.allScopes = checked; }}

@@ -226,12 +226,12 @@ test("editing rewrites the current Session in place while only assistant message
   assert.match(row, /row-branch/);
 });
 
-test("native close behavior is a localized narrow preference using IosSwitch", () => {
+test("native close behavior is a localized narrow preference using SettingsSwitch", () => {
   assert.match(app, /type CloseBehavior = "background" \| "quit"/);
   assert.match(app, /invoke<CloseBehavior>\("set_close_behavior", \{ closeBehavior \}\)/);
-  assert.match(app, /title=\{text\.closeToMenuBar\}[\s\S]*<IosSwitch/);
+  assert.match(app, /title=\{text\.closeToMenuBar\}[\s\S]*<SettingsSwitch/);
   assert.match(app, /onCheckedChange=\{toggleCloseBehavior\}/);
-  assert.match(app, /<IosSwitch[\s\S]*onCheckedChange=\{setLoginStart\}/);
+  assert.match(app, /<SettingsSwitch[\s\S]*onCheckedChange=\{setLoginStart\}/);
   assert.match(styles, /\.ios-switch \{/);
   assert.doesNotMatch(app, /class="switch"/);
 });
@@ -260,9 +260,8 @@ test("service log rows open a readable JSON detail dialog and compact long Run I
   assert.doesNotMatch(logsSection, /<details class="service-log-raw"/);
 });
 
-test("reported Desktop settings pages use the shared macOS-style IosSwitch", () => {
+test("desktop settings use Bits UI switches while A2UI retains its shared switch", () => {
   const affectedSettingsSections = [
-    "SkillsSection",
     "ModelsSection",
     "ImageGenerateSection",
     "VideoGenerateSection",
@@ -277,20 +276,22 @@ test("reported Desktop settings pages use the shared macOS-style IosSwitch", () 
 
   for (const sectionName of affectedSettingsSections) {
     const source = read(`./lib/settings/${sectionName}.svelte`);
-    assert.match(source, /import IosSwitch from "\.\.\/components\/ui\/IosSwitch\.svelte"/, `${sectionName} should import IosSwitch`);
-    assert.match(source, /<IosSwitch/, `${sectionName} should render IosSwitch`);
+    assert.match(source, /import SettingsSwitch from "\.\/SettingsSwitch\.svelte"/, `${sectionName} should import SettingsSwitch`);
+    assert.match(source, /<SettingsSwitch/, `${sectionName} should render SettingsSwitch`);
     assert.doesNotMatch(source, /class="switch"/, `${sectionName} should not render the legacy switch button`);
   }
+  assert.match(read("./lib/settings/SettingsSwitch.svelte"), /<Switch\.Root[\s\S]*<Switch\.Thumb/);
+  assert.match(read("./lib/a2ui/components/A2uiFormCard.svelte"), /import IosSwitch from/);
 });
 
 test("Desktop MCP settings distinguish configured enablement from live connection state", () => {
-  assert.match(sections.mcp, /import IosSwitch from "\.\.\/components\/ui\/IosSwitch\.svelte"/);
+  assert.match(sections.mcp, /import SettingsSwitch from "\.\/SettingsSwitch\.svelte"/);
   assert.match(sections.mcp, /server\.connectionState/);
   assert.match(sections.mcp, /toggleMcpServer\(server\.id, enabled\)/);
   assert.match(sections.mcp, /reconnectMcp\(server\.id\)/);
   assert.match(sections.mcp, /server\.lastError/);
   assert.match(sections.mcp, /\{#if server\.managed\}[^\n]*mcpManaged/);
-  assert.match(sections.mcp, /\{#if !server\.managed\}<IosSwitch/);
+  assert.match(sections.mcp, /\{#if !server\.managed\}<SettingsSwitch/);
   assert.match(sections.mcp, /\{#if !server\.managed\}[\s\S]*beginMcpEdit\(server\)[\s\S]*deletingMcpServer\s*=\s*server/);
   assert.match(sections.mcp, /removeMcpServer\(id\)/);
   assert.doesNotMatch(sections.mcp, /class="switch"/);
@@ -437,7 +438,7 @@ test("native feedback requests permission only on explicit enablement and observ
   assert.match(feedbackCoordinator, /passivePermission: NotificationPermission = "default"/);
   assert.match(app, /requestFeedbackPermission\(feedbackAdapter\)/);
   assert.match(app, /invoke<NotificationPreference>\("set_notification_preference"/);
-  assert.match(app, /<IosSwitch[\s\S]*ariaLabel=\{text\.nativeNotifications\}/);
+  assert.match(app, /<SettingsSwitch[\s\S]*ariaLabel=\{text\.nativeNotifications\}/);
   assert.match(app, /setTaskFeedbackPublisher\(\(event\) => publishFeedback\(event\)\)/);
   assert.match(app, /feedbackAdapter\.onAction/);
   assert.match(app, /invoke\("show_main_window"/);
@@ -1321,7 +1322,7 @@ test("issue 13 target pages expose user-facing controls and secondary technical 
   assert.match(sections.providers, /<details class="provider-advanced">/);
   assert.doesNotMatch(read("./lib/stores/providers.svelte.ts"), /window\.confirm/);
   assert.match(sections.trace, /formatLongDurationMs\(item\.durationMs, session\.locale\)/);
-  assert.match(sections.trace, /<OverflowMenu label=\{session\.text\.more\}>/);
+  assert.match(sections.trace, /<DirectoryActions label=\{session\.text\.workspaceMore\}/);
   assert.match(sections.trace, /class="trace-run-technical technical-detail"/);
   assert.match(sections.trace, /formatNaturalDateTime\(item\.startedAt, session\.locale\)/);
   assert.doesNotMatch(sections.trace, /secondary-button danger-action/);
@@ -4338,7 +4339,7 @@ test("settings navigation keeps shared resources and uses a dedicated Agent sett
   }
   const agentSettings = read("./lib/settings/AgentSettingsPage.svelte");
   assert.match(app, /activeSection === "agents" && agentsStore.agentEdit/);
-  assert.match(app, /<AgentSettingsPage backLabel=\{locale === "zh-CN" \? "返回 Agent 列表" : "Back to Agent list"\}/);
+  assert.match(app, /<AgentSettingsPage SwitchControl=\{SettingsSwitch\} backLabel=\{locale === "zh-CN" \? "返回 Agent 列表" : "Back to Agent list"\}/);
   assert.match(app, /<WindowDragMask \/>\s*<aside class="settings-sidebar">/);
   assert.doesNotMatch(styles, /\.settings-layout\.agent-editor\s*\{[^}]*grid-template-columns/);
   assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} \/>\s*\{#if agentSettingsActive\}/);

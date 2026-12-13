@@ -9,7 +9,7 @@
   import X from "reicon-svelte/icons/X";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SecretInput from "../components/ui/SecretInput.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
@@ -684,7 +684,7 @@
               <strong>{copy.enabled}</strong>
               <p>{copy.enabledHint}</p>
             </div>
-            <IosSwitch checked={draft.enabled} ariaLabel={copy.enabled} onCheckedChange={(enabled) => { if (draft) draft.enabled = enabled; }} />
+            <SettingsSwitch checked={draft.enabled} ariaLabel={copy.enabled} onCheckedChange={(enabled) => { if (draft) draft.enabled = enabled; }} />
           </div>
           {#if draft.baseUrl.trim()}
             <div class="embedding-endpoint">

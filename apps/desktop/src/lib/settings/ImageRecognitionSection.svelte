@@ -5,7 +5,7 @@
   import { isModelImageSizeKiB, MAX_MODEL_IMAGE_SIZE_KIB, MIN_MODEL_IMAGE_SIZE_KIB } from "@molibot/shared/imageInputLimits";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingsField from "../components/ui/SettingsField.svelte";
   import SettingsLoading from "../components/ui/SettingsLoading.svelte";
@@ -104,7 +104,7 @@
     </SettingRow>
 
     <SettingRow title={session.text.imageRecognitionEnabled}>
-      <IosSwitch
+      <SettingsSwitch
         checked={imageRecognitionStore.draft.enabled}
         ariaLabel={session.text.imageRecognitionEnabled}
         onCheckedChange={(checked) => {
@@ -151,7 +151,7 @@
             <div class="settings-row-actions tool-engine-card-controls">
               <button class="icon-button compact-button" type="button" title={session.text.imageRecognitionMoveUp} aria-label={session.text.imageRecognitionMoveUp} disabled={index === 0} onclick={() => moveImageRecognitionEngine(engine.id, -1)}><ArrowUp size={16} aria-hidden="true" /></button>
               <button class="icon-button compact-button" type="button" title={session.text.imageRecognitionMoveDown} aria-label={session.text.imageRecognitionMoveDown} disabled={index === imageRecognitionStore.draft!.engines.length - 1} onclick={() => moveImageRecognitionEngine(engine.id, 1)}><ArrowDown size={16} aria-hidden="true" /></button>
-              <IosSwitch checked={engine.enabled} ariaLabel={engine.name || engine.id} onCheckedChange={(checked) => updateImageRecognitionEngine(engine.id, { enabled: checked })} />
+              <SettingsSwitch checked={engine.enabled} ariaLabel={engine.name || engine.id} onCheckedChange={(checked) => updateImageRecognitionEngine(engine.id, { enabled: checked })} />
             </div>
           </div>
           <div class="settings-form">

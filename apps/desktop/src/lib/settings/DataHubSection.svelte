@@ -23,14 +23,12 @@
   ariaLabel={session.text.dataHub}
   idPrefix="data-hub"
   onSelect={(id) => (activeTab = id)}
-/>
-
-{#if activeTab === "usage"}
-  <div id="data-hub-usage-panel" role="tabpanel" aria-labelledby="data-hub-usage-tab">
-    <UsageSection />
-  </div>
-{:else}
-  <div id="data-hub-sessions-panel" role="tabpanel" aria-labelledby="data-hub-sessions-tab">
-    <SessionManagementSection />
-  </div>
-{/if}
+>
+  {#snippet children(tab)}
+    {#if tab === "usage"}
+      <UsageSection />
+    {:else}
+      <SessionManagementSection />
+    {/if}
+  {/snippet}
+</SettingsTabs>

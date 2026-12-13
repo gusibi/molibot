@@ -25,18 +25,14 @@
   ariaLabel={session.text.extensions}
   idPrefix="extensions-hub"
   onSelect={(id) => (activeTab = id)}
-/>
-
-{#if activeTab === "mcp"}
-  <div id="extensions-hub-mcp-panel" role="tabpanel" aria-labelledby="extensions-hub-mcp-tab">
-    <McpSection />
-  </div>
-{:else if activeTab === "connectors"}
-  <div id="extensions-hub-connectors-panel" role="tabpanel" aria-labelledby="extensions-hub-connectors-tab">
-    <OpenConnectorSection />
-  </div>
-{:else}
-  <div id="extensions-hub-plugins-panel" role="tabpanel" aria-labelledby="extensions-hub-plugins-tab">
-    <PluginsSection />
-  </div>
-{/if}
+>
+  {#snippet children(tab)}
+    {#if tab === "mcp"}
+      <McpSection />
+    {:else if tab === "connectors"}
+      <OpenConnectorSection />
+    {:else}
+      <PluginsSection />
+    {/if}
+  {/snippet}
+</SettingsTabs>

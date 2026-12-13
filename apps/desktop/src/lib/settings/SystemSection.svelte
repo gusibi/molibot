@@ -6,7 +6,7 @@
   import SettingRow from "../components/ui/SettingRow.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import { loadDesktopSystem, saveDesktopSystem } from "../api";
   import { session, setError, notifySettingsChanged } from "../stores/session.svelte";
 import { trackUnsaved } from "../unsavedGuard";
@@ -106,7 +106,7 @@ import { timezoneOptions } from "./timezones";
           <input class="row-input model-number-input" type="number" min="0" step="1" required aria-label={session.text.systemNotifyInterval} bind:value={draft.display.gatewayNotifyInterval} />
         </SettingRow>
         <SettingRow title={session.text.systemRunLogNotice}>
-          <IosSwitch checked={draft.display.runLogNotice} ariaLabel={session.text.systemRunLogNotice} onCheckedChange={value => draft!.display.runLogNotice = value} />
+          <SettingsSwitch checked={draft.display.runLogNotice} ariaLabel={session.text.systemRunLogNotice} onCheckedChange={value => draft!.display.runLogNotice = value} />
         </SettingRow>
       </SettingGroup>
       <details class="settings-advanced-group">
@@ -129,10 +129,10 @@ import { timezoneOptions } from "./timezones";
             </SettingRow>
           {/each}
           <SettingRow title={session.text.systemCompaction}>
-            <IosSwitch checked={draft.subagentRuntime.compactionEnabled} ariaLabel={session.text.systemCompaction} onCheckedChange={value => draft!.subagentRuntime.compactionEnabled = value} />
+            <SettingsSwitch checked={draft.subagentRuntime.compactionEnabled} ariaLabel={session.text.systemCompaction} onCheckedChange={value => draft!.subagentRuntime.compactionEnabled = value} />
           </SettingRow>
           <SettingRow title={session.text.systemPersistSessions}>
-            <IosSwitch checked={draft.subagentRuntime.persistSessions} ariaLabel={session.text.systemPersistSessions} onCheckedChange={value => draft!.subagentRuntime.persistSessions = value} />
+            <SettingsSwitch checked={draft.subagentRuntime.persistSessions} ariaLabel={session.text.systemPersistSessions} onCheckedChange={value => draft!.subagentRuntime.persistSessions = value} />
           </SettingRow>
         </SettingGroup>
         <SettingGroup title={session.text.systemBrowser} description={session.text.systemBrowserHint}>

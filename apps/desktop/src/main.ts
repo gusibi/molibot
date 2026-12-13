@@ -9,6 +9,7 @@ import "./styles.css";
 import "./plans.css";
 import "./workspaces.css";
 import "./themes/index.css";
+import "./settings-controls.css";
 import "katex/dist/katex.min.css";
 
 mount(App, {

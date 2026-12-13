@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { session } from "../../stores/session.svelte";
-  import IosSwitch from "./IosSwitch.svelte";
+  import SettingsSwitch from "../../settings/SettingsSwitch.svelte";
   import StatusBadge from "./StatusBadge.svelte";
 
   let {
@@ -42,7 +42,7 @@
     {#if showEnabledRow}
       <div class="settings-row">
         <strong>{session.text.providerEnabledLabel}</strong>
-        <IosSwitch checked={enabled} {ariaLabel} onCheckedChange={onEnabledChange} />
+        <SettingsSwitch checked={enabled} {ariaLabel} onCheckedChange={onEnabledChange} />
       </div>
     {/if}
     {@render children()}

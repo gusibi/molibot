@@ -8,7 +8,7 @@
   import { formatDurationMs, formatLongDurationMs, formatTokenCount, loadDesktopActiveRuns, stopDesktopActiveRun } from "../api";
   import EmptyState from "../components/ui/EmptyState.svelte";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
-  import OverflowMenu from "../components/ui/OverflowMenu.svelte";
+  import DirectoryActions from "../components/ui/DirectoryActions.svelte";
   import PaginationBar from "../components/ui/PaginationBar.svelte";
   import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SegmentedControl from "../components/ui/SegmentedControl.svelte";
@@ -369,7 +369,13 @@
 <div class="settings-card trace-active-runs">
   {#if activeRunsLoading}<SkeletonRows count={3} label={session.text.loading} />
   {:else if activeRuns.length === 0}<EmptyState title={session.text.traceNoActiveRuns} description={session.text.traceNoActiveRunsHint} icon="activity" />
-  {:else}{#each activeRuns as item (item.runId)}<div class="settings-row trace-active-run-row"><div class="profile-info"><div class="trace-active-run-title"><strong>{item.agentName} · {item.botName}</strong><StatusBadge label={item.status === "running" ? session.text.traceRunRunning : item.status === "stuck" ? session.text.traceRunStuck : session.text.traceRunOrphan} state={item.status === "running" ? "ready" : item.status === "stuck" ? "warning" : "disconnected"} /></div><p>{item.channel} · {formatLongDurationMs(item.durationMs, session.locale)} · {formatNaturalDateTime(item.startedAt, session.locale)}</p><details class="trace-run-technical technical-detail"><summary>{session.text.technicalDetails}</summary><dl><div><dt>{session.text.traceTask}</dt><dd>{item.taskPreview || session.text.traceTaskUnavailable}</dd></div><div><dt>{session.text.traceRunId}</dt><dd><code>{item.runId}</code></dd></div></dl></details></div><OverflowMenu label={session.text.more}><button role="menuitem" class="danger-action" type="button" disabled={Boolean(activeRunBusy)} onclick={() => void requestActiveRunAction(item)}>{#if item.status === "orphan"}<Trash size={14} aria-hidden="true" />{:else}<StopCircle size={14} aria-hidden="true" />{/if}{item.status === "orphan" ? session.text.traceClearOrphan : session.text.traceStopRun}</button></OverflowMenu></div>{/each}{/if}
+  {:else}{#each activeRuns as item (item.runId)}<div class="settings-row trace-active-run-row"><div class="profile-info"><div class="trace-active-run-title"><strong>{item.agentName} · {item.botName}</strong><StatusBadge label={item.status === "running" ? session.text.traceRunRunning : item.status === "stuck" ? session.text.traceRunStuck : session.text.traceRunOrphan} state={item.status === "running" ? "ready" : item.status === "stuck" ? "warning" : "disconnected"} /></div><p>{item.channel} · {formatLongDurationMs(item.durationMs, session.locale)} · {formatNaturalDateTime(item.startedAt, session.locale)}</p><details class="trace-run-technical technical-detail"><summary>{session.text.technicalDetails}</summary><dl><div><dt>{session.text.traceTask}</dt><dd>{item.taskPreview || session.text.traceTaskUnavailable}</dd></div><div><dt>{session.text.traceRunId}</dt><dd><code>{item.runId}</code></dd></div></dl></details></div><DirectoryActions label={session.text.workspaceMore} items={[{
+    label: item.status === "orphan" ? session.text.traceClearOrphan : session.text.traceStopRun,
+    icon: item.status === "orphan" ? Trash : StopCircle,
+    danger: true,
+    disabled: Boolean(activeRunBusy),
+    onSelect: () => void requestActiveRunAction(item)
+  }]} /></div>{/each}{/if}
 </div>
 {#if activeRunMessage}<p class="settings-section-hint" aria-live="polite">{activeRunMessage}</p>{/if}
 {#if pendingActiveRun}<AlertDialog open={Boolean(pendingActiveRun)} busy={Boolean(activeRunBusy)} contentClass="task-delete-confirm-modal" labelledBy="trace-confirm-title" describedBy="trace-confirm-description" onOpenChange={(next) => { if (!next) cancelActiveRunAction(); }}><header class="modal-head"><div><strong id="trace-confirm-title">{pendingActiveRun.status === "orphan" ? session.text.traceClearOrphan : session.text.traceStopRun}</strong><p id="trace-confirm-description">{pendingActiveRun.status === "orphan" ? session.text.traceClearOrphanConfirm : session.text.traceStopRunConfirm}</p></div></header><footer class="entity-editor-foot"><button class="secondary-button" type="button" disabled={Boolean(activeRunBusy)} onclick={cancelActiveRunAction}>{session.text.cancel}</button><button class="primary-button danger-action" type="button" disabled={Boolean(activeRunBusy)} onclick={() => void stopActiveRun()}>{pendingActiveRun.status === "orphan" ? session.text.traceClearOrphan : session.text.traceStopRun}</button></footer></AlertDialog>{/if}

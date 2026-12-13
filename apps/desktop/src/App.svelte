@@ -65,7 +65,7 @@
   import SettingGroup from "./lib/components/ui/SettingGroup.svelte";
   import SettingRow from "./lib/components/ui/SettingRow.svelte";
   import SettingsActionMessage from "./lib/components/ui/SettingsActionMessage.svelte";
-  import IosSwitch from "./lib/components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./lib/settings/SettingsSwitch.svelte";
   import StatusBadge from "./lib/components/ui/StatusBadge.svelte";
   import type { ReiconComponent } from "./lib/components/ui/iconTypes";
   import { humanizeModelOption } from "./lib/presentation";
@@ -1283,7 +1283,7 @@
     </aside>
     <section class="settings-content">
       {#if activeSection === "agents" && agentsStore.agentEdit}
-        <AgentSettingsPage backLabel={locale === "zh-CN" ? "返回 Agent 列表" : "Back to Agent list"} />
+        <AgentSettingsPage SwitchControl={SettingsSwitch} backLabel={locale === "zh-CN" ? "返回 Agent 列表" : "Back to Agent list"} />
       {:else}
       {#key activeSection}
         <div class="settings-motion-stage" data-motion-surface="settings">
@@ -1298,7 +1298,7 @@
             <SelectControl value={locale} ariaLabel={text.uiLanguage} options={[{ value: "zh-CN", label: "简体中文" }, { value: "en", label: "English" }]} onChange={changeLocale} />
           </SettingRow>
           <SettingRow title={text.launchAtLogin} description={text.launchAtLoginDescription}>
-            <IosSwitch
+            <SettingsSwitch
               checked={status?.launchAtLogin ?? false}
               ariaLabel={text.launchAtLogin}
               disabled={!status || busy}
@@ -1306,7 +1306,7 @@
             />
           </SettingRow>
           <SettingRow title={text.closeToMenuBar} description={text.closeToMenuBarDescription}>
-            <IosSwitch
+            <SettingsSwitch
               checked={status?.closeBehavior === "background"}
               ariaLabel={text.closeToMenuBar}
               disabled={!status || busy}
@@ -1314,7 +1314,7 @@
             />
           </SettingRow>
           <SettingRow title={text.nativeNotifications} description={text.nativeNotificationsDescription}>
-            <IosSwitch
+            <SettingsSwitch
               checked={status?.notificationPreference === "enabled"}
               ariaLabel={text.nativeNotifications}
               disabled={!status || busy}
@@ -1322,7 +1322,7 @@
             />
           </SettingRow>
           <SettingRow title={text.hapticFeedback} description={text.hapticFeedbackDescription}>
-            <IosSwitch
+            <SettingsSwitch
               checked={status?.hapticPreference === "system"}
               ariaLabel={text.hapticFeedback}
               disabled={!status || busy}
@@ -1330,10 +1330,10 @@
             />
           </SettingRow>
           <SettingRow title={text.lowPerformanceMode} description={text.lowPerformanceModeDescription}>
-            <IosSwitch checked={lowPerformance} ariaLabel={text.lowPerformanceMode} onCheckedChange={changePerformanceMode} />
+            <SettingsSwitch checked={lowPerformance} ariaLabel={text.lowPerformanceMode} onCheckedChange={changePerformanceMode} />
           </SettingRow>
           <SettingRow title={text.settingsDeveloperMode} description={text.settingsDeveloperModeDescription}>
-            <IosSwitch
+            <SettingsSwitch
               checked={settingsMode === "developer"}
               ariaLabel={text.settingsDeveloperMode}
               onCheckedChange={(checked) => setSettingsMode(checked ? "developer" : "basic")}
@@ -1535,7 +1535,7 @@
       {:else if activeSection === "channels"}
         <ChannelsSection />
       {:else if activeSection === "memory"}
-        <MemorySection />
+        <MemorySection SwitchControl={SettingsSwitch} />
       {:else if activeSection === "media"}
         <MediaToolsSection bind:activeTab={activeTabs.media} />
       {:else if activeSection === "extensions"}

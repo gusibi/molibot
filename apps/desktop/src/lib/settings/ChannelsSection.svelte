@@ -10,7 +10,7 @@
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import { session } from "../stores/session.svelte";
@@ -185,7 +185,7 @@
         <SettingsField label={session.text.channelPermissionMode}><SelectControl value={channelsStore.channelEdit.permissionMode ?? "inherit"} ariaLabel={session.text.channelPermissionMode} options={[{ value: "inherit", label: session.text.agentPermissionModeInherit }, { value: "plan", label: session.text.permissionModePlan }, { value: "manual", label: session.text.permissionModeManual }, { value: "accept_edits", label: session.text.permissionModeAcceptEdits }, { value: "auto", label: session.text.permissionModeAuto }]} onChange={(value) => updateChannelEdit((draft) => ({ ...draft, permissionMode: value === "inherit" ? null : value as "plan" | "manual" | "accept_edits" | "auto" }))} /></SettingsField>
         {#if !editingWeb}<SettingsField label={session.text.channelAllowedChatIds} wide><textarea rows="3" value={channelsStore.channelEdit.allowedChatIds.join("\n")} placeholder={session.text.channelAllowedChatHint} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, allowedChatIds: (event.currentTarget as HTMLTextAreaElement).value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean) }))}></textarea></SettingsField>{/if}
       </div>
-      <div class="provider-inline-options"><div class="inline-switch-row"><span>{session.text.channelEnabled}</span><IosSwitch checked={channelsStore.channelEdit.enabled} ariaLabel={session.text.channelEnabled} onCheckedChange={(checked) => updateChannelEdit((draft) => ({ ...draft, enabled: checked }))} /></div></div>
+      <div class="provider-inline-options"><div class="inline-switch-row"><span>{session.text.channelEnabled}</span><SettingsSwitch checked={channelsStore.channelEdit.enabled} ariaLabel={session.text.channelEnabled} onCheckedChange={(checked) => updateChannelEdit((draft) => ({ ...draft, enabled: checked }))} /></div></div>
       {#if !editingWeb}
       <div class="provider-editor-toolbar"><strong>{session.text.channelDisplaySection}</strong></div>
       <div class="settings-form">
@@ -208,7 +208,7 @@
             </div>
             <p>{session.text.channelIdleCompactionHint}</p>
           </div>
-          <IosSwitch
+          <SettingsSwitch
             checked={channelsStore.channelEdit.idleCompaction.enabled}
             ariaLabel={session.text.channelIdleCompactionEnable}
             onCheckedChange={(checked) => updateChannelEdit((draft) => ({ ...draft, idleCompaction: { ...draft.idleCompaction, enabled: checked } }))}

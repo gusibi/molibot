@@ -25,18 +25,14 @@
   ariaLabel={session.text.observabilityHub}
   idPrefix="observability-hub"
   onSelect={(id) => (activeTab = id)}
-/>
-
-{#if activeTab === "history"}
-  <div id="observability-hub-history-panel" role="tabpanel" aria-labelledby="observability-hub-history-tab">
-    <RunHistorySection />
-  </div>
-{:else if activeTab === "trace"}
-  <div id="observability-hub-trace-panel" role="tabpanel" aria-labelledby="observability-hub-trace-tab">
-    <TraceSection />
-  </div>
-{:else}
-  <div id="observability-hub-logs-panel" role="tabpanel" aria-labelledby="observability-hub-logs-tab">
-    <LogsSection />
-  </div>
-{/if}
+>
+  {#snippet children(tab)}
+    {#if tab === "history"}
+      <RunHistorySection />
+    {:else if tab === "trace"}
+      <TraceSection />
+    {:else}
+      <LogsSection />
+    {/if}
+  {/snippet}
+</SettingsTabs>

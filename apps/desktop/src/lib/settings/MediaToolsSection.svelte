@@ -27,22 +27,16 @@
   ariaLabel={session.text.mediaTools}
   idPrefix="media-hub"
   onSelect={(id) => (activeTab = id)}
-/>
-
-{#if activeTab === "search"}
-  <div id="media-hub-search-panel" role="tabpanel" aria-labelledby="media-hub-search-tab">
-    <WebSearchSection />
-  </div>
-{:else if activeTab === "image"}
-  <div id="media-hub-image-panel" role="tabpanel" aria-labelledby="media-hub-image-tab">
-    <ImageSettingsSection />
-  </div>
-{:else if activeTab === "video"}
-  <div id="media-hub-video-panel" role="tabpanel" aria-labelledby="media-hub-video-tab">
-    <VideoGenerateSection />
-  </div>
-{:else}
-  <div id="media-hub-speech-panel" role="tabpanel" aria-labelledby="media-hub-speech-tab">
-    <TtsGenerateSection />
-  </div>
-{/if}
+>
+  {#snippet children(tab)}
+    {#if tab === "search"}
+      <WebSearchSection />
+    {:else if tab === "image"}
+      <ImageSettingsSection />
+    {:else if tab === "video"}
+      <VideoGenerateSection />
+    {:else}
+      <TtsGenerateSection />
+    {/if}
+  {/snippet}
+</SettingsTabs>

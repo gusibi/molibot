@@ -8,7 +8,7 @@
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
   import EmptyState from "../components/ui/EmptyState.svelte";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import SecretInput from "../components/ui/SecretInput.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import SettingsField from "../components/ui/SettingsField.svelte";
@@ -123,7 +123,7 @@
 {:else}
   <SettingGroup ariaLabel={session.text.imageGenerate}>
     <SettingRow title={session.text.imageGenerateEnabled}>
-      <IosSwitch checked={toolsStore.imageGenerateEdit.enabled} ariaLabel={session.text.imageGenerateEnabled} onCheckedChange={(checked) => { if (toolsStore.imageGenerateEdit) toolsStore.imageGenerateEdit = { ...toolsStore.imageGenerateEdit, enabled: checked }; markToolSettingsDirty("imageGenerate"); }} />
+      <SettingsSwitch checked={toolsStore.imageGenerateEdit.enabled} ariaLabel={session.text.imageGenerateEnabled} onCheckedChange={(checked) => { if (toolsStore.imageGenerateEdit) toolsStore.imageGenerateEdit = { ...toolsStore.imageGenerateEdit, enabled: checked }; markToolSettingsDirty("imageGenerate"); }} />
     </SettingRow>
     <SettingRow title={session.text.imageDefaultEngine}>
       <SelectControl

@@ -54,7 +54,7 @@
   - 优先复用 shadcn-svelte / Bits UI 原语与共享语义组件：`PageHeader`、`SettingGroup`、`SettingRow`、`SelectControl`、`Button`、`Dialog`、`AlertDialog`、`Popover`、菜单、空状态、`AppFooterMark`、`ConversationRow`、`AgentConversationRow`、`ChatHeader`、`ChatInputArea`、`ConversationTranscript`、共享代码（`CodeViewer`）/ Mermaid / D2 渲染器。
   - 禁止在页面内复制私有控件副本，禁止在通用共享组件中写入特定项目或渠道的分支逻辑（差异由调用方通过 props / adapter 注入，`pitfall #7`）。
 - **表单与选择器约定**：
-  - **开关**：所有布尔开关统一使用 `IosSwitch`（`$lib/components/ui/ios-switch`），禁用普通 `Switch` 或常驻描边按钮代替开关。
+  - **开关**：桌面设置使用基于 Bits UI 的 `SettingsSwitch`。A2UI 表单和其它桌面界面沿用共享 `IosSwitch`。Web 开关使用 `$lib/components/ui/ios-switch`。
   - **枚举选择**：桌面端枚举字段统一使用基于 Bits UI 的 `SelectControl`（禁止渲染原生 `<select>`），由组件统一维护触发器高度、宽度上下限（`--select-min-w` / `--select-max-w`）、弹出菜单尺寸、内部滚动與键盘导航。
   - **数值与时间**：时间输入保留原生 `input[type="time"]`（整框触发系统时间选择器）；紧凑数值设置框保持固定宽度、不随 flex 收缩，预留六位数与原生步进器空间。
 - **样式与第三方组件边界**：

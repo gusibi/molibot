@@ -3,7 +3,7 @@
   import ArrowRight from "reicon-svelte/icons/ArrowRight";
   import SquareArrowUp from "reicon-svelte/icons/SquareArrowUp";
   import { invoke } from "@tauri-apps/api/core";
-  import IosSwitch from "../components/ui/IosSwitch.svelte";
+  import SettingsSwitch from "./SettingsSwitch.svelte";
   import RefreshButton from "../components/ui/RefreshButton.svelte";
   import SearchField from "../components/ui/SearchField.svelte";
   import SecretInput from "../components/ui/SecretInput.svelte";
@@ -99,7 +99,7 @@
     <div class="connector-config-body">
       <div class="settings-row">
         <div class="profile-info"><strong>{session.text.openConnectorEnabled}</strong><p>{session.text.openConnectorEnabledHint}</p></div>
-        <IosSwitch checked={openConnectorStore.draft.enabled} ariaLabel={session.text.openConnectorEnabled} onCheckedChange={(enabled) => (openConnectorStore.draft.enabled = enabled)} />
+        <SettingsSwitch checked={openConnectorStore.draft.enabled} ariaLabel={session.text.openConnectorEnabled} onCheckedChange={(enabled) => (openConnectorStore.draft.enabled = enabled)} />
       </div>
       <div class="settings-form connector-config-form">
         <SettingsField label={session.text.openConnectorBaseUrl} wide><input bind:value={openConnectorStore.draft.baseUrl} autocomplete="url" spellcheck="false" /></SettingsField>
