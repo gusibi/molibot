@@ -438,3 +438,15 @@ test("Pi discovers every tool across cursor pages and reconnect preserves scoped
   assert.equal(await invoke(tool(reloaded, "last")), "called last");
   assert.deepEqual(await registry.getTools([], { workspaceDir: process.cwd() }), []);
 });
+
+test("stdio MCP connect failure appends child stderr to lastError instead of bare connection closed", async (t) => {
+  const registry = new McpToolRegistry();
+  t.after(() => registry.closeAll());
+  const config = server("failing-stdio");
+  config.stdio.command = process.execPath;
+  config.stdio.args = ["-e", "console.error('missing ChatGPT.app helper'); process.exit(1);"];
+  await registry.reconcile([config], { workspaceDir: process.cwd(), connectEnabled: true });
+  const status = registry.getStatuses([config], process.cwd())[0];
+  assert.equal(status.state, "error");
+  assert.match(status.lastError ?? "", /missing ChatGPT\.app helper/);
+});

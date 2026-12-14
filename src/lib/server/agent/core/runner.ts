@@ -1735,10 +1735,18 @@ export class MomRunner implements RunnerLike {
     // Extension chat is provider traffic too: share the model transport so a
     // slow handshake behind a local proxy is not read as a dead provider.
     const transportOptions = withModelFetch(model, streamOptions) as Parameters<typeof models.stream>[2];
+    // A built-in provider configured through a settings provider row keeps its
+    // key in settings, not in Pi's auth.json; Models only reads the override
+    // from stream options. Providers without a settings row keep resolving
+    // their own OAuth/API-key credential inside Models.
+    const settingsApiKey = settings.customProviders.find((provider) => provider.id === model.provider)?.apiKey?.trim() || undefined;
+    const builtinModel = Boolean(models.getModel(model.provider, model.id));
     let message = await nativeModelResult({ model: input.model, context: input.context, options: input.options, simple: input.simple }, async () => {
-      const stream = models.getModel(model.provider, model.id)
-        ? input.simple ? models.streamSimple(model, context, transportOptions as Parameters<typeof models.streamSimple>[2]) : models.stream(model, context, transportOptions)
-        : streamWithPiRuntime(model, context, { ...streamOptions, apiKey: await resolveApiKeyForModel(model, settings), sessionId: this.sessionId } as Parameters<typeof streamWithPiRuntime>[2]);
+      const stream = builtinModel
+        ? input.simple
+          ? models.streamSimple(model, context, { ...transportOptions, ...(settingsApiKey ? { apiKey: settingsApiKey } : {}) } as Parameters<typeof models.streamSimple>[2])
+          : models.stream(model, context, { ...transportOptions, ...(settingsApiKey ? { apiKey: settingsApiKey } : {}) })
+        : streamWithPiRuntime(model, context, { ...streamOptions, apiKey: settingsApiKey ?? await resolveApiKeyForModel(model, settings), sessionId: this.sessionId } as Parameters<typeof streamWithPiRuntime>[2]);
       for await (const event of stream) emit(event);
       return stream.result();
     }, account);

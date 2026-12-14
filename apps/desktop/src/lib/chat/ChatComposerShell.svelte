@@ -3,21 +3,26 @@
   import Stop from "reicon-svelte/icons/Stop";
   import Expand from "reicon-svelte/icons/Expand";
   import ExitFullscreen from "reicon-svelte/icons/ExitFullscreen";
+  import Upload from "reicon-svelte/icons/Upload";
   import { onDestroy, onMount, tick } from "svelte";
   import type { Translation } from "../i18n";
   import { segmentComposerValue } from "./composerSuggestions.svelte";
   import { clipboardImageFiles } from "./clipboardFiles";
+  import { droppedFiles, isFileDrag } from "./composerDrop";
   import BeamRing from "./BeamRing.svelte";
   export let copy: Translation;
   export let value = "";
   export let sending = false;
   export let disabled = false;
+  /** Files are unavailable even though the composer may still accept text (no session, model still loading, …). */
+  export let filesDisabled = false;
   export let canSend = false;
   export let placeholder = "";
   export let onSend: () => void;
   export let onStop: (() => void) | undefined = undefined;
   export let onKeydown: (event: KeyboardEvent) => void;
-  export let onPasteFiles: (files: File[]) => void;
+  /** Both paste and drop hand files to the same sink; they are one operation. */
+  export let onAddFiles: (files: File[]) => void;
   export let onPasteText: ((text: string) => boolean) | undefined = undefined;
   export let enhanceDraftEditor = false;
   export let editorKey = "";
@@ -165,10 +170,75 @@
     const files = clipboardImageFiles(event.clipboardData?.items ?? []);
     if (files.length > 0) {
       event.preventDefault();
-      onPasteFiles(files);
+      onAddFiles(files);
     } else if (onPasteText?.(event.clipboardData?.getData("text/plain") ?? "")) {
       event.preventDefault();
     }
+  }
+
+  // Drop target. `dragenter`/`dragleave` fire for every child the pointer
+  // crosses, so a depth counter keeps the overlay up until the drag really
+  // leaves the card instead of flickering as it moves over the textarea.
+  let dragDepth = 0;
+  let dragActive = false;
+  $: dropBlocked = sending || disabled || filesDisabled;
+  $: if (dropBlocked) resetDrag();
+
+  function resetDrag(): void {
+    dragDepth = 0;
+    dragActive = false;
+  }
+
+  function acceptsFileDrag(event: DragEvent): boolean {
+    return !dropBlocked && isFileDrag(event.dataTransfer);
+  }
+
+  function handleDragEnter(event: DragEvent): void {
+    if (!acceptsFileDrag(event)) return;
+    event.preventDefault();
+    dragDepth += 1;
+    dragActive = true;
+  }
+
+  function handleDragOver(event: DragEvent): void {
+    if (!acceptsFileDrag(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    dragActive = true;
+  }
+
+  function handleDragLeave(): void {
+    if (!dragActive) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragActive = false;
+  }
+
+  function handleDrop(event: DragEvent): void {
+    if (!isFileDrag(event.dataTransfer)) return;
+    // Always stop the webview's default, even while blocked: WebKit/Safari
+    // would otherwise navigate away and replace the app with the dropped file.
+    event.preventDefault();
+    resetDrag();
+    if (dropBlocked) return;
+    const files = droppedFiles(event.dataTransfer);
+    if (files.length > 0) onAddFiles(files);
+  }
+
+  /** A file input accepts OS drops natively; the window guard must not eat them. */
+  function isNativeFileDropTarget(event: DragEvent): boolean {
+    const target = event.target;
+    return target instanceof Element && target.closest('input[type="file"]') !== null;
+  }
+
+  /** A file released anywhere outside the composer must not navigate the webview. */
+  function handleWindowDragOver(event: DragEvent): void {
+    if (isFileDrag(event.dataTransfer) && !isNativeFileDropTarget(event)) event.preventDefault();
+  }
+
+  function handleWindowDrop(event: DragEvent): void {
+    if (!isFileDrag(event.dataTransfer) || isNativeFileDropTarget(event)) return;
+    event.preventDefault();
+    resetDrag();
   }
 
   $: value, editorKey, expanded, tick().then(() => {
@@ -192,9 +262,24 @@
   onDestroy(cancelScrollFlow);
 </script>
 
-<svelte:window onresize={syncHeight} />
+<svelte:window onresize={syncHeight} ondragover={handleWindowDragOver} ondrop={handleWindowDrop} />
 
-<div class="composer" class:editor-expanded={expanded}>
+<div
+  class="composer"
+  role="group"
+  class:editor-expanded={expanded}
+  class:drag-over={dragActive}
+  ondragenter={handleDragEnter}
+  ondragover={handleDragOver}
+  ondragleave={handleDragLeave}
+  ondrop={handleDrop}
+>
+  {#if dragActive}
+    <div class="composer-drop-overlay" aria-hidden="true">
+      <Upload size={20} />
+      <span>{copy.dropFilesHint}</span>
+    </div>
+  {/if}
   <slot name="status" />
   <slot name="context" />
   <slot />

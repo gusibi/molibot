@@ -95,7 +95,6 @@
   let appliedInsertionId = 0;
   let appliedMiniAppInsertionId = 0;
   let pendingFiles: File[] = [];
-  let fileInput: HTMLInputElement;
   let thinkingLevel: DesktopThinkingSelection = "medium";
   let clampedThinkingLevel: DesktopThinkingSelection = "medium";
 
@@ -467,13 +466,6 @@
     message = insertComposerText(message, request.text, request.mode);
     showMiniAppFeedback(copy.miniAppComposerInserted);
     focusComposerAtEnd();
-  }
-
-  function onFilesPicked(event: Event): void {
-    const input = event.currentTarget as HTMLInputElement;
-    const picked = Array.from(input.files ?? []).filter((file) => file.size > 0);
-    if (picked.length > 0) pendingFiles = [...pendingFiles, ...picked];
-    input.value = "";
   }
 
   function addPastedFiles(files: File[]): void {
@@ -1193,7 +1185,6 @@
     {/if}
   </ChatMessagesPane>
 
-  <input bind:this={fileInput} type="file" multiple hidden onchange={onFilesPicked} />
   {#if miniAppActionFeedback}
     <MiniAppActionToast
       text={miniAppActionFeedback}
@@ -1242,11 +1233,11 @@
     fileToolDisabled={!projectsStore.selectedSessionId || sending || !modelReady}
     recordingToolDisabled={!projectsStore.selectedSessionId || sending || !modelReady}
     inferAttachmentKind={inferAttachmentKind}
+    editorKey={projectsStore.selectedSessionId || ""}
     onSend={sendMessage}
     onStop={stopRun}
     onKeydown={handleComposerKeydown}
-    onPasteFiles={addPastedFiles}
-    onPickFiles={() => fileInput?.click()}
+    onAddFiles={addPastedFiles}
     onToggleRecording={toggleRecording}
     onFinishRecording={(send) => void finishRecording(send)}
     onRemoveQueued={removeQueued}

@@ -173,6 +173,7 @@
   import ApprovalCard from "./lib/chat/ApprovalCard.svelte";
   import ChatInputArea from "./lib/chat/ChatInputArea.svelte";
   import { inferAttachmentKind, textFromPastedAttachment } from "./lib/chat/composerAttachments";
+  import { compressImageFiles } from "./lib/chat/imageCompression";
   import ChatMessagesPane from "./lib/chat/ChatMessagesPane.svelte";
   import ConversationPromptNavigator from "./lib/chat/ConversationPromptNavigator.svelte";
   import { PROMPT_NAVIGATOR_MIN_TURNS } from "./lib/chat/conversationNavigation";
@@ -365,7 +366,6 @@
   let messageInput = "";
   let pendingFiles: File[] = [];
   let requestBodyLimitBytes: number | null | undefined;
-  let fileInput: HTMLInputElement;
   let chatInputArea: ChatInputArea;
   let thinkingLevel: DesktopThinkingSelection = "medium";
   let clampedThinkingLevel: DesktopThinkingSelection = "medium";
@@ -3896,15 +3896,6 @@
       file.mediaType === "video"
     );
   }
-  function onFilesPicked(event: Event): void {
-    const input = event.currentTarget as HTMLInputElement;
-    const picked = Array.from(input.files ?? []).filter(
-      (file) => file.size > 0,
-    );
-    if (picked.length > 0) pendingFiles = [...pendingFiles, ...picked];
-    input.value = "";
-  }
-
   function addPastedFiles(files: File[]): void {
     pendingFiles = [...pendingFiles, ...files];
   }
@@ -4385,7 +4376,10 @@
         mimeFromFilename(request.name) ?? "application/octet-stream",
       );
       workspacePane = "chat";
-      pendingFiles = [...pendingFiles, file];
+      // Mini Apps can hand over full-size captures too; the same pre-upload
+      // compression keeps the batch under the multipart limit.
+      const [prepared] = await compressImageFiles([file]);
+      pendingFiles = [...pendingFiles, prepared];
       showMiniAppFeedback(
         copy.miniAppComposerAttached.replace("{name}", file.name),
       );
@@ -5548,8 +5542,7 @@
     onSend={sendMessage}
     onStop={stopRun}
     onKeydown={handleComposerKeydown}
-    onPasteFiles={addPastedFiles}
-    onPickFiles={() => fileInput?.click()}
+    onAddFiles={addPastedFiles}
     onToggleRecording={toggleRecording}
     onFinishRecording={(send) => void finishRecording(send)}
     onRemoveQueued={removeQueued}
@@ -6616,13 +6609,6 @@
                 {/if}
               </ChatMessagesPane>
             {/if}
-            <input
-              bind:this={fileInput}
-              type="file"
-              multiple
-              hidden
-              onchange={onFilesPicked}
-            />
             {#if (!draftMode || !selectedAgent) && !memberSessionReadOnly}{@render conversationComposer()}{/if}
           {/if}
         {/if}

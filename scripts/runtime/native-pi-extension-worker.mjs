@@ -108,6 +108,7 @@ async function run(input, signal) {
   let selectedImages = [];
   let imageError;
   let shutdownError;
+  let primaryError;
   const controlledTools = new Set(input.tools.map(tool => tool.name));
   const { hostToken: token, snapshot, agentDir } = input;
   const statePath = join(agentDir, "state.json");
@@ -234,6 +235,7 @@ async function run(input, signal) {
     completedState = { status: "completed", sessionFile: runtime.session.sessionFile };
     return { sharingStatus: sharingSnapshot().status, text: text + (outputImages.length && !selectedImages.length ? "\nNo image was selected for delivery; observed images have not been sent to the user." : ""), images: selectedImages, sessionId: runtime.session.sessionId };
   } catch (error) {
+    primaryError = error;
     if (!signal.aborted) saveState(statePath, { status: "failed", requiresReview: true, sessionFile: runtime.session.sessionFile });
     throw error;
   } finally {
@@ -253,6 +255,10 @@ async function run(input, signal) {
     } catch (error) {
       if (!hooksCompleted) send({kind:"nativeLifecycle",stage:"cleanup_failed"});
       saveState(statePath, { cleanupStatus: hooksCompleted ? "hooks_completed" : "unknown", sharingStatus:sharingSnapshot().status, sharingRetryable:sharingSnapshot().retryable, status: signal.aborted ? "interrupted" : "failed", requiresReview: true, sessionFile: runtime.session.sessionFile });
+      if (primaryError && error !== primaryError) {
+        const message = (value) => value instanceof Error ? value.message : String(value);
+        throw new Error(`${message(primaryError)} (cleanup failed: ${message(error)})`);
+      }
       throw error;
     } finally {
       terminal.stop();

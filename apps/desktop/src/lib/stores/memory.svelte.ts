@@ -19,6 +19,7 @@ export const memoryStore = $state({
   candidates: [] as DesktopMemoryCandidate[],
   candidateEdit: null as DesktopMemoryCandidate | null,
   candidateSaveError: "",
+  candidateActionError: "",
   memoryEdit: null as DesktopMemoryItem | null,
   memoryVersions: [] as DesktopMemoryItem[],
   sourcePreview: null as null | { sessionId: string; messages: Array<{ id: string; role: string; content: string; createdAt: string; selected: boolean }> },
@@ -48,6 +49,7 @@ export async function loadMemory(endpoint: string): Promise<void> {
     memoryStore.items = [];
     memoryStore.profile = null;
     memoryStore.candidates = [];
+    memoryStore.candidateActionError = "";
     memoryStore.rejections = [];
     memoryStore.rejectionsError = false;
   }
@@ -120,7 +122,9 @@ export async function confirmMemoryCandidate(candidate: DesktopMemoryCandidate, 
   const endpoint = session.endpoint;
   if (!endpoint || memoryStore.busyAction) return;
   memoryStore.busyAction = candidate.id;
+  session.error = "";
   memoryStore.candidateSaveError = "";
+  memoryStore.candidateActionError = "";
   try {
     const { candidate: saved } = await runDesktopMemoryAction(endpoint, {
       action: keepExisting ? "keep-existing-candidate" : "confirm-candidate",
@@ -141,9 +145,12 @@ export async function confirmMemoryCandidate(candidate: DesktopMemoryCandidate, 
     memoryStore.busyAction = "";
     await refreshMemoryRecords();
   } catch (cause) {
+    const message = cause instanceof Error ? cause.message : session.text.homeMemoryChanged;
     if (memoryStore.candidateEdit?.id === candidate.id) {
-      memoryStore.candidateSaveError = cause instanceof Error ? cause.message : session.text.homeMemoryChanged;
-    } else setError(cause);
+      memoryStore.candidateSaveError = message;
+    } else {
+      memoryStore.candidateActionError = message;
+    }
   } finally { memoryStore.busyAction = ""; }
 }
 
@@ -151,12 +158,16 @@ export async function ignoreMemoryCandidate(candidate: DesktopMemoryCandidate): 
   const endpoint = session.endpoint;
   if (!endpoint || memoryStore.busyAction) return;
   memoryStore.busyAction = candidate.id;
+  session.error = "";
+  memoryStore.candidateActionError = "";
   try {
     await runDesktopMemoryAction(endpoint, { action: "ignore-candidate", id: candidate.id });
     memoryStore.candidates = memoryStore.candidates.filter((item) => item.id !== candidate.id);
     memoryStore.candidateEdit = null;
     memoryStore.actionMessage = session.text.memoryCandidateIgnored;
-  } catch (cause) { setError(cause); } finally { memoryStore.busyAction = ""; }
+  } catch (cause) {
+    memoryStore.candidateActionError = cause instanceof Error ? cause.message : String(cause);
+  } finally { memoryStore.busyAction = ""; }
 }
 
 export async function refreshMemoryRecords(): Promise<void> {

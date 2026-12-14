@@ -3275,9 +3275,9 @@ test("collapsed transcript cards mount their body only once opened", () => {
 test("shared composer turns pasted clipboard images into attachments", () => {
   assert.match(chatComposerShell, /onpaste=\{handlePaste\}/);
   assert.match(chatComposerShell, /clipboardImageFiles\(event\.clipboardData\?\.items \?\? \[\]\)/);
-  assert.match(chatInputArea, /\{onPasteFiles\}/);
-  assert.match(view, /onPasteFiles=\{addPastedFiles\}/);
-  assert.match(projectChat, /onPasteFiles=\{addPastedFiles\}/);
+  assert.match(chatInputArea, /onAddFiles=\{addFiles\}/);
+  assert.match(view, /onAddFiles=\{addPastedFiles\}/);
+  assert.match(projectChat, /onAddFiles=\{addPastedFiles\}/);
   assert.match(conversationController, /onUploadComplete: hasFiles \? \(\) => \(this\.activity = hasImages \? labels\.recognizingImage : labels\.working\)/);
   // Tokens must be buffered and flushed per animation frame, never written to
   // the reactive field directly (per-token writes rebuild the whole {@html}
@@ -3285,6 +3285,41 @@ test("shared composer turns pasted clipboard images into attachments", () => {
   assert.match(conversationController, /onToken: \(delta\) => \{\s*this\.activity = "";\s*this\.bufferLiveText\("text", delta\);/);
   assert.match(conversationController, /private pendingLiveChunks: Array<\{ kind: "text" \| "thinking"; content: string \}>/);
   assert.doesNotMatch(conversationController, /onToken:[^}]*this\.streamingText \+= delta/);
+});
+
+test("composer accepts files dropped onto it and keeps the webview from navigating", () => {
+  assert.match(chatComposerShell, /ondragenter=\{handleDragEnter\}/);
+  assert.match(chatComposerShell, /ondragover=\{handleDragOver\}/);
+  assert.match(chatComposerShell, /ondrop=\{handleDrop\}/);
+  assert.match(chatComposerShell, /isFileDrag\(event\.dataTransfer\)/);
+  assert.match(chatComposerShell, /droppedFiles\(event\.dataTransfer\)/);
+  assert.match(chatComposerShell, /onAddFiles\(files\)/);
+  assert.match(chatComposerShell, /class="composer-drop-overlay"/);
+  assert.match(chatComposerShell, /copy\.dropFilesHint/);
+  // A window-level guard swallows file drops outside the card so WebKit never
+  // replaces the app with the dropped file.
+  assert.match(chatComposerShell, /function handleWindowDrop\(event: DragEvent\)/);
+  // HTML5 drop events only reach the webview when Tauri's native handler is off.
+  assert.equal(tauriConfig.app.windows[0].dragDropEnabled, false);
+});
+
+test("composer compresses large images before they join the attachment bar", () => {
+  const room = read("./lib/chat/RoomWorkspace.svelte");
+  // Pick, paste and drop all pass through one compression gate in the shared
+  // composer, and the picker input moved there so no host can bypass it.
+  assert.match(chatInputArea, /await compressImageFiles\(files\)/);
+  assert.match(chatInputArea, /isCompressibleImage\(file\)/);
+  assert.match(chatInputArea, /copy\.preparingAttachments/);
+  // Sending waits for the compressed bytes so attachments never land after the
+  // message has already gone out.
+  assert.match(chatInputArea, /canSend=\{canSend && preparingFiles === 0\}/);
+  assert.match(chatInputArea, /preparingFiles > 0 && shouldSubmitComposer\(event\)/);
+  assert.match(chatInputArea, /<input bind:this=\{fileInput\} type="file" multiple hidden onchange=\{onFilesPicked\}/);
+  assert.doesNotMatch(view, /onFilesPicked/);
+  assert.doesNotMatch(projectChat, /onFilesPicked/);
+  assert.doesNotMatch(room, /type="file"/);
+  // A Mini App can also hand over a full-size capture.
+  assert.match(view, /compressImageFiles\(\[file\]\)/);
 });
 
 test("local Chat and Project Chat share the live conversation, composer, and turn controller", () => {
@@ -4810,7 +4845,7 @@ test("OpenConnector is a first-class peer to MCP with a safe catalog and fixed s
   assert.match(extensionsHub, /import OpenConnectorSection from "\.\/OpenConnectorSection\.svelte"/);
   const navigation = read("./lib/settings/settingsNavigation.ts");
   assert.match(navigation, /openConnector: \{ kind: "settings", section: "extensions", tab: "connectors" \}/);
-  assert.match(app, /sections: \["media", "extensions"\]/);
+  assert.match(app, /sections: \["computerUse", "media", "extensions"\]/);
   assert.match(connector, /SearchField/);
   assert.match(connector, /SelectControl/);
   assert.match(connector, /MultiSelectControl/);
@@ -6262,7 +6297,7 @@ test("Room messages reuse the complete ordinary composer and submission controls
   assert.match(room, /draftStore\.update\(activeDraftKey, \{ text: input, files, thinkingLevel: thinking \?\? defaultThinking, modelKey \}\)/);
   assert.match(view, /draftStore=\{chatStore\.draftStore\}/);
   assert.match(room, /pendingFiles=\{files\}/);
-  assert.match(room, /onPasteFiles=\{addFiles\}/);
+  assert.match(room, /onAddFiles=\{addFiles\}/);
   assert.match(room, /shouldSubmitComposer\(event\)/);
   assert.match(room, /modelKey: draft.modelKey \|\| undefined, thinkingLevel: draft.thinkingLevel/);
   assert.match(room, /onToggleRecording.*onFinishRecording/);
@@ -6923,4 +6958,52 @@ test("agent home exposes notification history secondary page with filters and ev
   assert.match(styles, /\.sidebar-titlebar-dot/);
   assert.match(styles, /\.notification-icon-tile\[data-type="session-completed"\]/);
   assert.match(styles, /\.notification-error-link/);
+});
+
+test("image lightbox supports zoom, fit, actual size and panning controls", () => {
+  assert.match(imageLightbox, /icon\("zoom-in"/);
+  assert.match(imageLightbox, /icon\("zoom-out"/);
+  assert.match(imageLightbox, /icon\("compress"/);
+  assert.match(imageLightbox, /image-lightbox-zoom-readout/);
+  assert.match(imageLightbox, /addEventListener\("wheel",\s*onWheel/);
+  assert.match(imageLightbox, /addEventListener\("pointerdown",\s*onPointerDown/);
+  assert.match(styles, /\.image-lightbox-stage\.is-zoomed/);
+  assert.match(styles, /\.image-lightbox-stage\.is-panning/);
+  assert.match(styles, /\.image-lightbox img\.is-fitted/);
+});
+
+test("PDF preview renders in an iframe through molibot-artifact in Tauri", () => {
+  const artifactPanel = read("./lib/artifacts/ArtifactPanel.svelte");
+  assert.doesNotMatch(mediaViewer, /<embed\b[^>]*media-viewer-pdf/);
+  assert.match(mediaViewer, /<iframe\s+class="media-viewer-pdf"/);
+  assert.match(artifactPanel, /const pdfPreviewSrc = \$derived\.by/);
+  assert.match(artifactPanel, /isTauriRuntime\(\)/);
+  assert.match(artifactPanel, /artifactPreviewUrl\("session"/);
+});
+
+test("memory candidate actions surface errors inline inside the pending panel", () => {
+  const memoryStore = read("./lib/stores/memory.svelte.ts");
+  const memorySection = read("./lib/settings/MemorySection.svelte");
+  assert.match(memoryStore, /candidateActionError/);
+  assert.match(memorySection, /memoryStore\.candidateActionError/);
+  assert.match(memorySection, /class="memory-candidate-error"/);
+});
+
+test("Computer Use settings section is wired under capabilities with LCU, DSH CUA and macOS permission actions", () => {
+  const nav = read("./lib/settings/settingsNavigation.ts");
+  const section = read("./lib/settings/ComputerUseSection.svelte");
+  const store = read("./lib/stores/computerUse.svelte.ts");
+  assert.match(nav, /"computerUse"/);
+  assert.match(app, /<ComputerUseSection/);
+  assert.match(section, /executeComputerUseAction\("install"/);
+  assert.match(section, /executeComputerUseAction\("reconnect"/);
+  assert.match(section, /executeComputerUseAction\("open-permission"/);
+  assert.match(section, /executeComputerUseAction\("reveal-helper"/);
+  assert.match(section, /DSH Computer Use\.app|computerUseDshHelperTitle/);
+  assert.match(section, /cu-helper-guide/);
+  assert.match(section, /computerUseStore\.agentPromptByProvider/);
+  assert.match(styles, /\.cu-helper-guide\s*\{/);
+  assert.match(store, /busyByProvider/);
+  assert.match(store, /notifySettingsChanged\(\)/);
+  assert.match(styles, /\.cu-page\s*\{[^}]*width:\s*var\(--settings-col\)/s);
 });

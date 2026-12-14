@@ -21,11 +21,22 @@ export const mcpStore = $state({
   endpoint: "",
   mcpEdit: null as McpEditor | null,
   saving: false,
-  busyId: "",
+  /** Per-server busy flags so acting on one MCP row never disables sibling rows. */
+  busyIds: {} as Record<string, boolean>,
   actionMessageKey: "" as "" | "mcpAuthPending" | "mcpAuthAuthorized" | "mcpAuthSignedOut" | "mcpAuthError" | "mcpAuthExpired" | "mcpSaved" | "mcpDeleted" | "mcpEnabledMessage" | "mcpDisabledMessage" | "mcpReconnectFinished" | "mcpReconnectFailed",
   actionFailed: false,
   oauthServerId: ""
 });
+
+function setRowBusy(id: string, busy: boolean): void {
+  if (busy) {
+    mcpStore.busyIds = { ...mcpStore.busyIds, [id]: true };
+  } else {
+    const next = { ...mcpStore.busyIds };
+    delete next[id];
+    mcpStore.busyIds = next;
+  }
+}
 
 // The loopback callback completes in the system browser; poll the status until
 // the shared authorization attempt settles so the list reflects it without a
@@ -73,8 +84,8 @@ function startMcpOauthPoll(id: string): void {
 /** Start OAuth in the system browser; returns the URL the caller must open. */
 export async function oauthMcpLogin(id: string, reauthorize: boolean): Promise<string> {
   const endpoint = session.endpoint;
-  if (!endpoint || mcpStore.busyId) return "";
-  mcpStore.busyId = id;
+  if (!endpoint || mcpStore.busyIds[id]) return "";
+  setRowBusy(id, true);
   session.error = "";
   clearActionFeedback();
   try {
@@ -90,15 +101,15 @@ export async function oauthMcpLogin(id: string, reauthorize: boolean): Promise<s
     setError(cause);
     return "";
   } finally {
-    mcpStore.busyId = "";
+    setRowBusy(id, false);
   }
 }
 
 export async function oauthMcpLogout(id: string): Promise<void> {
   const endpoint = session.endpoint;
-  if (!endpoint || mcpStore.busyId) return;
+  if (!endpoint || mcpStore.busyIds[id]) return;
   stopMcpOauthPoll();
-  mcpStore.busyId = id;
+  setRowBusy(id, true);
   session.error = "";
   clearActionFeedback();
   try {
@@ -107,7 +118,7 @@ export async function oauthMcpLogout(id: string): Promise<void> {
   } catch (cause) {
     setError(cause);
   } finally {
-    mcpStore.busyId = "";
+    setRowBusy(id, false);
   }
 }
 
@@ -211,10 +222,33 @@ export async function saveMcpEditor(): Promise<void> {
   }
 }
 
+export async function saveMcpJsonBatch(servers: DesktopMcpSaveRequest[]): Promise<boolean> {
+  const endpoint = session.endpoint;
+  if (!endpoint || servers.length === 0 || mcpStore.saving) return false;
+  mcpStore.saving = true;
+  session.error = "";
+  clearActionFeedback();
+  try {
+    let latest = mcpStore.mcp;
+    for (const server of servers) {
+      latest = await saveDesktopMcp(endpoint, server);
+    }
+    if (latest) mcpStore.mcp = latest;
+    mcpStore.mcpEdit = null;
+    setActionFeedback("mcpSaved");
+    return true;
+  } catch (cause) {
+    setError(cause);
+    return false;
+  } finally {
+    mcpStore.saving = false;
+  }
+}
+
 export async function removeMcpServer(id: string): Promise<void> {
   const endpoint = session.endpoint;
-  if (!endpoint || mcpStore.saving || !window.confirm(session.text.mcpDeleteConfirm)) return;
-  mcpStore.saving = true;
+  if (!endpoint || mcpStore.busyIds[id]) return;
+  setRowBusy(id, true);
   clearActionFeedback();
   try {
     mcpStore.mcp = await deleteDesktopMcp(endpoint, id);
@@ -223,14 +257,14 @@ export async function removeMcpServer(id: string): Promise<void> {
   } catch (cause) {
     setError(cause);
   } finally {
-    mcpStore.saving = false;
+    setRowBusy(id, false);
   }
 }
 
 export async function toggleMcpServer(id: string, enabled: boolean): Promise<void> {
   const endpoint = session.endpoint;
-  if (!endpoint || mcpStore.busyId) return;
-  mcpStore.busyId = id;
+  if (!endpoint || mcpStore.busyIds[id]) return;
+  setRowBusy(id, true);
   session.error = "";
   clearActionFeedback();
   try {
@@ -239,14 +273,14 @@ export async function toggleMcpServer(id: string, enabled: boolean): Promise<voi
   } catch (cause) {
     setError(cause);
   } finally {
-    mcpStore.busyId = "";
+    setRowBusy(id, false);
   }
 }
 
 export async function reconnectMcp(id: string): Promise<void> {
   const endpoint = session.endpoint;
-  if (!endpoint || mcpStore.busyId) return;
-  mcpStore.busyId = id;
+  if (!endpoint || mcpStore.busyIds[id]) return;
+  setRowBusy(id, true);
   session.error = "";
   clearActionFeedback();
   try {
@@ -263,6 +297,6 @@ export async function reconnectMcp(id: string): Promise<void> {
       // The section keeps the last known summary; the feedback line still explains the failure.
     }
   } finally {
-    mcpStore.busyId = "";
+    setRowBusy(id, false);
   }
 }

@@ -1,3 +1,33 @@
+## 2026-12-15 — Computer Use helper 权限指引
+
+Computer Use 设置页在 macOS 权限区域为已安装的 DeepSeek Harness CUA 增加 helper 授权指引：说明 `DSH Computer Use.app` 随安装包自带、不会出现在「应用程序」，列出定位与拖入「辅助功能」「屏幕录制」的步骤，并提供「在访达中显示」调用 Finder 定位 helper；服务端解析受管理安装中的 helper 路径，不把主机绝对路径回传 WebView。
+
+验证：`desktopComputerUse.test.ts` 7 项通过（含 helper 定位与 Finder reveal 参数）；`apps/desktop/src/chat-ui.test.mjs` 332 项通过；`pnpm --dir apps/desktop run check` 0 错误/0 警告；`pnpm check` 通过。未验证：真实 macOS 权限弹窗与图形界面点击走查。
+
+## 2026-12-14 — Computer Use 配置页与原生扩展修复
+
+设置 → 能力新增 Computer Use 页：检测并一键安装/升级内置 LCU（ChatGPT Computer Use）与 DeepSeek Harness CUA，自动写入对应 MCP 服务配置；提供版本检查、macOS 辅助功能与屏幕录制权限入口、连接诊断与「交给 Agent 协助排查」。两个引擎的安装与操作状态互不阻塞，启用一个时自动停用另一个，MCP 连接失败会显示具体原因并支持原位重连。添加 MCP 服务同时支持直接粘贴 JSON 配置，条目级操作只锁定当前条目。
+
+修复原生 Pi 扩展调用内置服务商时的鉴权缺口：扩展模型流现在会把设置中该服务商行配置的 API Key 传入内置 `Models` 流式路径，不再因只读取 Pi `auth.json` 而报 `Provider is not configured`。LCU 自动停止增强只对实际调用过 LCU 工具的回合执行宿主控制查询与 Stop，空回合直接结束，避免未建立受信任控制桥时清理超时；worker 清理失败时会同时保留原始错误。Computer Use 设置中安装、升级或重新配置 LCU 时自动刷新已有的受管理 Pi 扩展覆盖层。
+
+验证：`scripts/runtime/lcu-auto-stop.test.mjs` 7 项、`scripts/runtime/install-lcu-auto-stop.test.mjs` 1 项通过；`desktopComputerUse.test.ts` 6 项通过；`nativeTerminal.test.ts` 的 LCU auto-stop 3 个场景通过；`runnerModels.integration.test.ts` 的 `native_builtin_key` 与 `native_custom` 通过；`pnpm check` 通过。未验证：真实 LCU 0.17.0 与 ChatGPT CUA 共享服务的端到端手工操作，需在刷新后的扩展与重启服务上验证。
+
+## 2026-12-13 — 图片附件上传前自动压缩
+
+桌面端输入框在选择、粘贴、拖入或小程序回传大图时，先在 WebView 内把图片缩到长边 2048px 并以 JPEG 重新编码（检测到透明通道时保持 PNG），再放入待发送附件条。2–3 MB 的 Retina 截图通常会降到几百 KB，五张截图的批量上传不再撞上 12 MB 的单次上传上限。压缩在附件出现前完成，因此待发送区的总大小与限额提示反映的是真正会上传的字节；压缩期间显示「正在压缩图片…」。
+
+文件选择器移入共享 `ChatInputArea`，选择、粘贴、拖放与小程序附件统一走同一个压缩入口，三个宿主不再各自持有隐藏 `<input type="file">`。无法解码、体积未达阈值（512 KiB）或压缩后反而更大的文件原样保留；解码期间切换草稿/会话时结果会丢弃，不会落到新草稿。批量解码并发限制为 3，避免一次拖入大量截图时内存冲高。
+
+验证：`imageCompression.test.ts` 3 项、`composerDrop.test.ts` 2 项通过；`chat-ui.test.mjs` 328/328；桌面 `svelte-check` 0 错误 0 警告；桌面 `vite build` 通过。既有失败（`reactive-statement-guard` 的 `EmptyState` 动态组件、`motion-system` 的 `--dur-fast` 原始值）与本次无关。未验证：真实 Tauri 窗口内的压缩观感与拖放——需要重新构建桌面二进制。
+
+## 2026-12-13 — 输入框支持拖入图片与文件
+
+桌面端输入框（Agent 首页、普通会话、Room、Project 共用 `ChatComposerShell`）现在可以直接从 Finder 拖入图片或文件：拖到 composer 上方显示虚线投放层，松开后文件进入与选择器、粘贴相同的待发送附件条。只接管 `Files` 类型拖拽，拖入选中文本或链接时仍保持 textarea 的原生行为；在 `sending`、模型未就绪或文件入口禁用时拒绝投放。拖到应用其他区域会被窗口级守卫吞掉，避免 WKWebView 直接导航到被拖文件。
+
+实现上把粘贴与拖放收敛到单一入口 `onAddFiles`（原 `onPasteFiles`），新增 `composerDrop.ts` 解析拖拽负载并跳过目录/空文件；Tauri 窗口设置 `dragDropEnabled: false`，把文件拖放交还给 WebView 的 HTML5 `drop` 事件。
+
+验证：新增 `composerDrop.test.ts` 2 项通过，`chat-ui` 拖放守卫通过；`chat-ui.test.mjs` 327/327，桌面 `svelte-check` 0 错误 0 警告，桌面 `vite build` 通过。`reactive-statement-guard.test.mjs`（`EmptyState.svelte` 的 `Icon` 动态组件）与 `motion-system.test.mjs`（`--dur-fast` 回退里的 `120ms`/`ease` 原始值）各有 1 条既有失败，均与本次改动无关。未验证：真实 Tauri 窗口内的拖放——`tauri.conf.json` 改动需要重新构建桌面二进制并重启窗口，当前运行实例仍是改动前的构建。
+
 ## 2026-12-12 — 首页称呼、GitHub 触发与模型网络恢复
 
 **称呼成为结构化字段**：设置 → 通用新增「个人资料」，上方「怎么称呼你」通过 `GET/PUT /api/desktop/owner-profile` 读写全局 `USER.md`；保存时在文件里维护 `<!-- molibot:owner-profile:start -->` 结构化区块，只替换区块本身，不改动手写正文、frontmatter 与末尾元数据。区块存在时它就是唯一来源（留空也不再回退到旧的手写行），旧文件中的 `昵称`、`称呼`、`Preferred name` 等标注仍作为兼容回退；两步引导的称呼也改走同一区块，不再往 USER.md 写 prose 行。同一分组下方提供完整 `USER.md` 编辑器（走全局 profile-files 读写），保存后重新解析称呼，完整正文、frontmatter 与区块一一对应。

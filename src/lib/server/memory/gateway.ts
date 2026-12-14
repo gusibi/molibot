@@ -270,6 +270,7 @@ export class MemoryGateway {
         channel: merged.sources[0]?.channel ?? "web",
         externalUserId: merged.sources[0]?.sessionId ?? "memory-candidate",
         botId: this.botIdFromNamespace(merged.namespace),
+        agentId: merged.domain === "agent_self" ? this.botIdFromNamespace(merged.namespace) : undefined,
         projectId: merged.domain === "project" ? this.projectIdFromNamespace(merged.namespace) : undefined
       }, {
         content: merged.value,

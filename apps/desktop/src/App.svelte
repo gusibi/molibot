@@ -3,6 +3,7 @@
   import Chart from "reicon-svelte/icons/Chart";
   import Cpu from "reicon-svelte/icons/Cpu";
   import Database from "reicon-svelte/icons/Database";
+  import Desktop from "reicon-svelte/icons/Desktop";
   import Gear from "reicon-svelte/icons/Gear";
   import Globe from "reicon-svelte/icons/Globe";
   import History from "reicon-svelte/icons/History";
@@ -30,6 +31,7 @@
   import OwnerProfileSection from "./lib/settings/OwnerProfileSection.svelte";
   import ChannelsSection from "./lib/settings/ChannelsSection.svelte";
   import MemorySection from "./lib/settings/MemorySection.svelte";
+  import ComputerUseSection from "./lib/settings/ComputerUseSection.svelte";
   import ProvidersSection from "./lib/settings/ProvidersSection.svelte";
   import ModelsHubSection from "./lib/settings/ModelsHubSection.svelte";
   import MediaToolsSection from "./lib/settings/MediaToolsSection.svelte";
@@ -595,6 +597,7 @@
     { id: "agents", icon: Users2 },
     { id: "channels", icon: Radio },
     { id: "memory", icon: Database },
+    { id: "computerUse", icon: Desktop },
     { id: "media", icon: Globe },
     { id: "extensions", icon: PuzzlePiece },
     { id: "permissions", icon: ShieldCheck },
@@ -610,7 +613,7 @@
     { id: "general", sections: ["general", "appearance"] },
     { id: "models", sections: ["providers", "models"] },
     { id: "assistant", sections: ["agents", "channels", "memory"] },
-    { id: "capabilities", sections: ["media", "extensions"] },
+    { id: "capabilities", sections: ["computerUse", "media", "extensions"] },
     { id: "system", sections: ["permissions", "data", "observability", "system"] }
   ];
 
@@ -662,6 +665,7 @@
       case "agents": return copy.agents;
       case "channels": return copy.channels;
       case "memory": return copy.memory;
+      case "computerUse": return copy.computerUse;
       case "media": return copy.mediaTools;
       case "extensions": return copy.extensions;
       case "permissions": return copy.permissionsHub;
@@ -680,6 +684,7 @@
       case "agents": return copy.agentsHint;
       case "channels": return copy.channelsHint;
       case "memory": return copy.memoryHint;
+      case "computerUse": return copy.computerUseHint;
       case "media": return copy.mediaToolsHint;
       case "extensions": return copy.extensionsHint;
       case "permissions": return copy.permissionsHubHint;
@@ -1536,6 +1541,8 @@
         <ChannelsSection />
       {:else if activeSection === "memory"}
         <MemorySection SwitchControl={SettingsSwitch} />
+      {:else if activeSection === "computerUse"}
+        <ComputerUseSection onAskAgent={() => closeSettings()} />
       {:else if activeSection === "media"}
         <MediaToolsSection bind:activeTab={activeTabs.media} />
       {:else if activeSection === "extensions"}

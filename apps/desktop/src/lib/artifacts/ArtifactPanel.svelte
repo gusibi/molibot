@@ -32,7 +32,7 @@
   import type { Translation } from "../i18n";
   import { tablist } from "../a11y/tablist";
   import { rawPreviewKindFromName } from "@molibot/shared/filePreview";
-  import { desktopFileContentUrl, fetchDesktopFileBlob, fetchDesktopProjectRawBlob, filterDesktopFiles, listDesktopSessionFiles, artifactPreviewUrl, sessionArtifactToken, revealDesktopSessionFile, type DesktopFileFilter } from "../api";
+  import { desktopFileContentUrl, fetchDesktopFileBlob, fetchDesktopProjectRawBlob, filterDesktopFiles, isTauriRuntime, listDesktopSessionFiles, artifactPreviewUrl, sessionArtifactToken, revealDesktopSessionFile, type DesktopFileFilter } from "../api";
   import { saveBlobAsFile } from "../saveFile";
   import { html as renderDiffHtml } from "diff2html";
   import CodeViewer from "../projects/CodeViewer.svelte";
@@ -307,6 +307,34 @@
     const token = sessionArtifactToken({ profileId, sessionId, projectId: projectId || undefined });
     return artifactPreviewUrl("session", token, activeTab.path, locale, theme);
   });
+
+  /**
+   * Iframe URL for PDF previews. In Tauri, loopback URLs are blocked by CSP
+   * `frame-src` / `object-src`, so PDFs route through the same `molibot-artifact://`
+   * scheme as HTML previews; browser dev mode and external sessions without a
+   * workspace path fall back to the direct media stream.
+   */
+  const pdfPreviewSrc = $derived.by(() => {
+    if (rawKind !== "pdf" || !activeTab) return "";
+    if (!isTauriRuntime()) return activeMediaSrc;
+    let url = "";
+    if (activeTab.scope === "project") {
+      url = projectId && activeTab.path ? artifactPreviewUrl("project", projectId, activeTab.path, locale, theme) : "";
+    } else if (sessionId && activeTab.path) {
+      const token = sessionArtifactToken({ profileId, sessionId, projectId: projectId || undefined });
+      url = artifactPreviewUrl("session", token, activeTab.path, locale, theme);
+    }
+    if (!url) return activeMediaSrc;
+    return activeTab.version ? `${url}&v=${encodeURIComponent(String(activeTab.version))}` : url;
+  });
+
+  function inlineAttachmentMediaSrc(file: DesktopSessionFile, kind: ReturnType<typeof rawPreviewKindFromName>, fallbackUrl: string): string {
+    if (kind === "pdf" && isTauriRuntime() && sessionId && file.local) {
+      const token = sessionArtifactToken({ profileId, sessionId, projectId: projectId || undefined });
+      return artifactPreviewUrl("session", token, file.local, locale, theme);
+    }
+    return fallbackUrl;
+  }
 
   /**
    * Rewrites a markdown preview's relative image references to loadable URLs.
@@ -1254,7 +1282,7 @@
                         {:else}
                           <MediaViewer
                             kind={attachmentKind}
-                            src={attachmentUrl}
+                            src={inlineAttachmentMediaSrc(attachmentPreview, attachmentKind, attachmentUrl)}
                             name={attachmentPreview.original}
                             sizeBytes={attachmentPreview.size}
                             {copy}
@@ -1526,7 +1554,7 @@
                   {:else if activeTab.diff.status !== "unavailable" && rawKind !== "file"}
                     <!-- A newly added image or video has no text diff; show the file itself. -->
                     <p class="project-preview-label">{copy.projectFileUntracked}</p>
-                    <MediaViewer kind={rawKind} src={rawUrl} name={activeTab.name} {copy} />
+                    <MediaViewer kind={rawKind} src={rawKind === "pdf" ? (pdfPreviewSrc || rawUrl) : rawUrl} name={activeTab.name} {copy} />
                   {:else}
                     <p class="project-viewer-note">{activeTab.diff.status === "unavailable" ? activeTab.diff.reason : copy.projectBinaryFile}</p>
                   {/if}
@@ -1587,11 +1615,11 @@
                     {:else if activeTab.scope === "session"}
                       <JsonTree content={activeTab.textContent} name={activeTab.name} sizeBytes={activeTab.size} {copy} />
                     {/if}
-                  {:else if viewer === "media" && activeMediaSrc}
+                  {:else if viewer === "media" && (rawKind === "pdf" ? (pdfPreviewSrc || activeMediaSrc) : activeMediaSrc)}
                     <!-- Streamed raw bytes: works for any size, and lets video seek. -->
                     <MediaViewer
                       kind={rawKind}
-                      src={activeMediaSrc}
+                      src={rawKind === "pdf" ? (pdfPreviewSrc || activeMediaSrc) : activeMediaSrc}
                       name={activeTab.name}
                       sizeBytes={activeTab.scope === "project" ? (activeTab.preview?.sizeBytes ?? 0) : activeTab.size}
                       {copy}

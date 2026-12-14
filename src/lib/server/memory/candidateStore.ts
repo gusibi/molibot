@@ -228,13 +228,12 @@ export class MemoryCandidateStore {
   }
 
   reserveConfirmation(id: string): MemoryCandidate | null {
-    const now = new Date().toISOString();
-    const result = this.db.prepare("UPDATE memory_candidates SET status = 'confirming', updated_at = ? WHERE id = ? AND status = 'pending'").run(now, id);
+    const result = this.db.prepare("UPDATE memory_candidates SET status = 'confirming' WHERE id = ? AND status = 'pending'").run(id);
     return Number(result.changes) > 0 ? this.get(id) : null;
   }
 
   releaseConfirmation(id: string): void {
-    this.db.prepare("UPDATE memory_candidates SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'confirming'").run(new Date().toISOString(), id);
+    this.db.prepare("UPDATE memory_candidates SET status = 'pending' WHERE id = ? AND status = 'confirming'").run(id);
   }
 
   completeConfirmation(id: string, payload: MemoryCandidateCreateInput, memoryId: string, edited: boolean): MemoryCandidate | null {

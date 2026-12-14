@@ -193,7 +193,10 @@ import type {
   DesktopWebProfilePatch,
   DesktopWebProfilesResponse,
   DesktopKanbanBoardPage,
-  DesktopKanbanTaskBundle
+  DesktopKanbanTaskBundle,
+  DesktopComputerUseActionRequest,
+  DesktopComputerUseResponse,
+  DesktopComputerUseSummary
 } from "@molibot/desktop-contract";
 
 type SseHandler = (event: string, data: Record<string, unknown>) => void | Promise<void>;
@@ -202,8 +205,12 @@ function serviceUrl(endpoint: string, route: string): string {
   return `${endpoint.replace(/\/$/, "")}${route.startsWith("/") ? route : `/${route}`}`;
 }
 
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
 function fetchFromDesktop(input: string, init?: RequestInit): Promise<Response> {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+  if (isTauriRuntime()) {
     return tauriFetch(input, init);
   }
   return globalThis.fetch(input, init);
@@ -4925,4 +4932,35 @@ export function loadDesktopSystemPrompt(endpoint: string, profileId: string, ses
     prompt: string;
     sources: { global: string[]; agent: string[]; bot: string[] };
   }>(endpoint, `/api/web/system-prompt?${params}`, { signal });
+}
+
+export async function loadDesktopComputerUse(
+  endpoint: string,
+  options: { checkUpdates?: boolean } = {}
+): Promise<DesktopComputerUseSummary> {
+  const route = options.checkUpdates ? "/api/desktop/computer-use?checkUpdates=1" : "/api/desktop/computer-use";
+  const payload = await requestJson<DesktopComputerUseResponse>(endpoint, route);
+  return payload.summary;
+}
+
+export async function runDesktopComputerUseAction(
+  endpoint: string,
+  input: DesktopComputerUseActionRequest
+): Promise<DesktopComputerUseResponse> {
+  const response = await fetchFromDesktop(serviceUrl(endpoint, "/api/desktop/computer-use"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  const text = await response.text();
+  let payload: DesktopComputerUseResponse | null = null;
+  try {
+    payload = text ? (JSON.parse(text) as DesktopComputerUseResponse) : null;
+  } catch {
+    payload = null;
+  }
+  if (!payload) {
+    throw new Error(text || `Request failed (${response.status})`);
+  }
+  return payload;
 }

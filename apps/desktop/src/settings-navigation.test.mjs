@@ -71,8 +71,8 @@ test("basic and developer tiers partition all settings sections without overlap"
   const combined = [...BASIC_SETTINGS_SECTIONS, ...DEVELOPER_SETTINGS_SECTIONS];
   assert.equal(new Set(combined).size, combined.length, "Duplicate section across basic/developer tiers");
   assert.deepEqual([...declared].sort(), [...combined].sort(), "Basic + Developer tiers must cover all sections");
-  assert.equal(BASIC_SETTINGS_SECTIONS.length, 6);
-  assert.equal(DEVELOPER_SETTINGS_SECTIONS.length, 7);
+  assert.equal(BASIC_SETTINGS_SECTIONS.length, 8);
+  assert.equal(DEVELOPER_SETTINGS_SECTIONS.length, 6);
 });
 
 test("settings complexity mode hides developer sections in basic mode except during search or active deep link", () => {

@@ -4175,3 +4175,92 @@ export interface DesktopSystemConfig {
 export type DesktopSystemUpdate = {
   [K in keyof DesktopSystemConfig]?: DesktopSystemConfig[K] extends object ? Partial<DesktopSystemConfig[K]> : DesktopSystemConfig[K];
 };
+
+export type ComputerUseProviderId = "lcu" | "dsh-cua";
+export type ComputerUseConsentMode = "allow" | "elicit";
+export type ComputerUsePermissionId = "accessibility" | "screen-recording";
+
+export interface ComputerUsePrerequisite {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail?: string;
+  helpUrl?: string;
+}
+
+export interface ComputerUseProviderView {
+  id: ComputerUseProviderId;
+  name: string;
+  tagline: string;
+  docsUrl: string;
+  mcpServerId: string;
+  installed: boolean;
+  installSource: "system" | "managed" | "none";
+  installedVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  /** Redacted display path (e.g. `~/.local/share/lcu/current/bin/lcu` or `<managed>/dsh`), never an absolute home path. */
+  commandDisplay: string;
+  mcpConfigured: boolean;
+  mcpEnabled: boolean;
+  connectionState: DesktopMcpConnectionState;
+  toolCount: number;
+  lastError: string;
+  consentMode?: ComputerUseConsentMode;
+  /** macOS helper app that owns Accessibility/Screen Recording permissions for this provider. */
+  helperAppName?: string;
+  /** Whether the provider's helper app was found on disk and can be revealed in Finder. */
+  helperAppAvailable?: boolean;
+  prerequisites: ComputerUsePrerequisite[];
+  supportedOnPlatform: boolean;
+  unsupportedReason?: string;
+}
+
+export interface DesktopComputerUsePermissionItem {
+  id: ComputerUsePermissionId;
+  supported: boolean;
+}
+
+export interface DesktopComputerUseSummary {
+  platform: string;
+  arch: string;
+  activeProviderId: ComputerUseProviderId | null;
+  permissions: {
+    supported: boolean;
+    canOpenSystemSettings: boolean;
+    items: DesktopComputerUsePermissionItem[];
+  };
+  providers: ComputerUseProviderView[];
+}
+
+export type DesktopComputerUseAction =
+  | "refresh"
+  | "check-updates"
+  | "install"
+  | "upgrade"
+  | "configure-mcp"
+  | "reconnect"
+  | "enable"
+  | "disable"
+  | "remove-mcp"
+  | "uninstall"
+  | "doctor"
+  | "set-consent"
+  | "open-permission"
+  | "reveal-helper";
+
+export interface DesktopComputerUseActionRequest {
+  action: DesktopComputerUseAction;
+  providerId?: ComputerUseProviderId;
+  consentMode?: ComputerUseConsentMode;
+  permission?: ComputerUsePermissionId;
+}
+
+export interface DesktopComputerUseResponse {
+  ok: boolean;
+  summary: DesktopComputerUseSummary;
+  message?: string;
+  doctorOutput?: string;
+  agentPrompt?: string;
+  error?: string;
+}

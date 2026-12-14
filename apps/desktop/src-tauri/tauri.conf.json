@@ -34,7 +34,8 @@
           "x": 18,
           "y": 36
         },
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {

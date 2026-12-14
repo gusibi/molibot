@@ -379,6 +379,9 @@
           {#if center.pendingCandidates.length > 0}
         <details class="memory-overview-panel memory-pending-panel">
           <summary class="memory-review-summary"><Inbox size={15} aria-hidden="true" /><strong>{session.text.memoryPendingReview}</strong><span>{center.pendingCandidates.length}</span><span class="memory-review-open">{session.text.memoryReviewQueue}</span><AngleDown size={12} aria-hidden="true" /></summary>
+          {#if memoryStore.candidateActionError}
+            <p class="memory-candidate-error" role="alert">{memoryStore.candidateActionError}</p>
+          {/if}
             {#snippet candidateRow(candidate: DesktopMemoryCandidate)}
               <article>
                 <button class="memory-candidate-copy" type="button" onclick={() => beginCandidateEdit(candidate)}>

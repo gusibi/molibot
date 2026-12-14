@@ -113,7 +113,7 @@
   }
 </script>
 
-<div class="media-viewer" class:is-image={kind === "image"}>
+<div class="media-viewer" class:is-image={kind === "image"} class:is-pdf={kind === "pdf"}>
   {#if kind === "image"}
     <div class="media-viewer-toolbar">
       <span class="media-viewer-meta">
@@ -173,7 +173,9 @@
     {:else if kind === "audio"}
       <AudioPlayer {src} title={name} labels={copy} onError={() => (failed = true)} />
     {:else if kind === "pdf"}
-      <embed class="media-viewer-pdf" src={src} type="application/pdf" title={name} />
+      {#key src}
+        <iframe class="media-viewer-pdf" src={src} title={name} referrerpolicy="no-referrer"></iframe>
+      {/key}
     {/if}
   </div>
 </div>

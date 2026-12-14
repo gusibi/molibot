@@ -182,10 +182,13 @@ export function buildMoryWritePlan(
   // the owner namespace in `promptMemoryNamespaces`, so writing there would put
   // the row somewhere the writer itself cannot read back; it stays chat-scoped.
   // Structured writes keep going to their declared domain namespace.
-  const unstructuredNamespace =
-    scope.shareOwner === false ? chatNamespace(scope) : namespaceForDomain(scope, domain);
   const namespace =
-    input.namespace ?? (structured ? namespaceForDomain(scope, domain) : unstructuredNamespace);
+    input.namespace ??
+    (structured
+      ? namespaceForDomain(scope, domain)
+      : scope.shareOwner === false
+        ? chatNamespace(scope)
+        : namespaceForDomain(scope, domain));
   const type = input.type ?? defaultMemoryTypeForLayer(layer);
   const subject = structured ? normalizeSubject(input.subject!, "memory") : slugify(content);
   if (structured) {

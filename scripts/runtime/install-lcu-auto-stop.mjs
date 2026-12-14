@@ -14,7 +14,7 @@ export function installLcuAutoStop({extensionDir,releaseRoot,appRoot}) {
   const helper=join(app,'scripts','runtime','lcu-auto-stop.mjs');
   if(!existsSync(helper))throw new Error('Molibot LCU cleanup helper is missing.');
   const source=readFileSync(adapter,'utf8'), client=readFileSync(originalClient,'utf8'), helperSource=readFileSync(helper,'utf8');
-  const generation=digest(source+client+helperSource).slice(0,16);
+  const generation=digest([release,app,source,client,helperSource].join('\0')).slice(0,16);
   if(!source.includes("from '../client.mjs'")||!source.includes('async function finish(')||!client.includes('async controlStatus(')||!client.includes('async controlStop('))throw new Error('Unsupported LCU adapter shape; no installed files were changed.');
   const entry=join(extensionDir,'index.ts'), overlay=join(extensionDir,'.molibot-lcu-auto-stop'), manifestPath=join(overlay,'manifest.json');
   const prior=existsSync(entry)?readFileSync(entry,'utf8'):undefined;

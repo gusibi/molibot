@@ -137,3 +137,23 @@ test("an explicit type is never overridden by the default", () => {
   assert.equal(plan.type, "skill");
   assert.equal(plan.path, "mory://skill/deploy");
 });
+
+/** Explicit agent_self namespace must not require scope.agentId to re-derive it. */
+test("an explicit agent_self namespace short-circuits domain namespace derivation", () => {
+  const plan = buildMoryWritePlan(
+    scope,
+    {
+      content: "Grabby 插件通过返回条目数量影响日志显示。",
+      namespace: "agent:writer",
+      domain: "agent_self",
+      type: "skill",
+      subject: "grabby_log_summary"
+    },
+    "Grabby 插件通过返回条目数量影响日志显示。",
+    "long_term",
+    "2026-08-09T01:57:19.575Z"
+  );
+  assert.equal(plan.namespace, "agent:writer");
+  assert.equal(plan.domain, "agent_self");
+  assert.equal(plan.path, "mory://skill/grabby_log_summary");
+});

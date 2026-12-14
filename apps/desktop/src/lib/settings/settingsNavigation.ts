@@ -6,6 +6,7 @@ export type SettingsSection =
   | "agents"
   | "channels"
   | "memory"
+  | "computerUse"
   | "media"
   | "extensions"
   | "permissions"
@@ -24,7 +25,9 @@ export const BASIC_SETTINGS_SECTIONS: readonly SettingsSection[] = [
   "providers",
   "agents",
   "channels",
-  "memory"
+  "memory",
+  "computerUse",
+  "data"
 ] as const;
 
 /** Power-user / engineering settings revealed in Developer mode, search, or direct deep link. */
@@ -33,7 +36,6 @@ export const DEVELOPER_SETTINGS_SECTIONS: readonly SettingsSection[] = [
   "media",
   "extensions",
   "permissions",
-  "data",
   "observability",
   "system"
 ] as const;
@@ -100,6 +102,7 @@ const LEGACY_SECTION_MAP: Record<string, ResolvedSettingsTarget> = {
   agents: { kind: "settings", section: "agents" },
   channels: { kind: "settings", section: "channels" },
   memory: { kind: "settings", section: "memory" },
+  computerUse: { kind: "settings", section: "computerUse" },
   media: { kind: "settings", section: "media", tab: "search" },
   extensions: { kind: "settings", section: "extensions", tab: "mcp" },
   permissions: { kind: "settings", section: "permissions", tab: "execution" },
@@ -148,6 +151,7 @@ export const SETTINGS_SEARCH_KEYWORDS: Record<SettingsSection, string> = {
   providers: "api key oauth openai anthropic 服务商 密钥",
   models: "routing decision embedding vector thinking compaction 模型 路由 决策 向量",
   agents: "agent persona rules template 助手 角色 模板",
+  computerUse: "computer use cua lcu dsh mcp accessibility screen recording 桌面操控 电脑控制 辅助功能 屏幕录制",
   channels: "telegram feishu qq wechat bot 渠道 机器人",
   memory: "memory mory profile dreaming topic wiki 记忆 画像 深度整理 主题",
   media: "web search image recognition video tts speech voice 搜索 图像 识图 视频 语音",

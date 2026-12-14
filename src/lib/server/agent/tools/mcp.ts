@@ -364,14 +364,28 @@ export class McpToolRegistry {
     };
     const key = this.serverKey(options.workspaceDir, server.id);
     this.servers.set(key, entry);
+    const appendStdioStderr = (base: string): string => {
+      if (!(transport instanceof StdioTransport)) return base;
+      const raw = transport.stderr.trim();
+      if (!raw) return base;
+      const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      const tail = lines.slice(-6).join(" | ").slice(0, 500);
+      if (!tail) return base;
+      const redacted = redactMcpError(tail, server);
+      return base ? `${base}: ${redacted}` : redacted;
+    };
+
     const markDisconnected = (error?: Error): void => {
       // A transport that closes/errors while `connect()` is still running is
       // reporting the connect failure itself; the catch below owns that
       // transition (and the single warning). React only to a live connection
       // dropping.
       if (this.servers.get(key) !== entry || entry.closing || entry.state === "connecting") return;
-      entry.state = error ? "error" : "disconnected";
-      entry.lastError = error ? redactMcpError(error.message, server) : undefined;
+      const detail = error
+        ? appendStdioStderr(redactMcpError(error.message, server))
+        : appendStdioStderr("");
+      entry.state = error || detail ? "error" : "disconnected";
+      entry.lastError = detail || undefined;
       entry.client = undefined;
       entry.transport = undefined;
       entry.tools = [];
@@ -379,7 +393,7 @@ export class McpToolRegistry {
       options.onWarn?.(error ? "mcp_server_transport_error" : "mcp_server_disconnected", {
         serverId: server.id,
         serverName: server.name,
-        ...(error ? { error: redactMcpError(error.message, server) } : {})
+        ...(detail ? { error: detail } : {})
       });
     };
     transport.onClose(() => markDisconnected());
@@ -394,9 +408,12 @@ export class McpToolRegistry {
       entry.connectedAt = new Date().toISOString();
       return entry;
     } catch (error) {
-      const message = error instanceof McpOAuthAuthorizationRequiredError
+      const baseMessage = error instanceof McpOAuthAuthorizationRequiredError
         ? `Authorization required for MCP server "${server.name}". Open MCP settings, sign in, then reconnect.`
         : redactMcpError(error instanceof Error ? error.message : String(error), server);
+      const message = error instanceof McpOAuthAuthorizationRequiredError
+        ? baseMessage
+        : appendStdioStderr(baseMessage);
       entry.closing = true;
       entry.client = undefined;
       entry.transport = undefined;

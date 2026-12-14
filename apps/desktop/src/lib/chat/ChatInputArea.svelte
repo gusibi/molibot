@@ -22,6 +22,8 @@
   import { deriveSessionUsageView, formatContextTokens } from "../presentation";
   import ChatComposerShell from "./ChatComposerShell.svelte";
   import { makePastedTextAttachment, textFromPastedAttachment } from "./composerAttachments";
+  import { shouldSubmitComposer } from "./composerInput";
+  import { compressImageFiles, isCompressibleImage } from "./imageCompression";
   import ComposerContextMenu from "./ComposerContextMenu.svelte";
   import ComposerModelMenu from "./ComposerModelMenu.svelte";
   import ComposerPermissionMenu from "./ComposerPermissionMenu.svelte";
@@ -80,8 +82,8 @@
   export let onSend: () => void;
   export let onStop: () => void;
   export let onKeydown: (event: KeyboardEvent) => void;
-  export let onPasteFiles: (files: File[]) => void;
-  export let onPickFiles: () => void;
+  /** Both paste and drop hand files to the same sink; they are one operation. */
+  export let onAddFiles: (files: File[]) => void;
   export let onToggleRecording: () => void;
   export let onFinishRecording: (send: boolean) => void;
   export let onRemoveQueued: (index: number) => void;
@@ -111,11 +113,47 @@
   let activeSuggestionIndex = 0;
   let suggestionsDismissed = false;
   let shell: ChatComposerShell;
+  let fileInput: HTMLInputElement;
+  /** Add operations in flight; each one still owns the attachments it accepted. */
+  let preparingFiles = 0;
+
+  /**
+   * The single attachment entry point for pick, paste and drop. Large images
+   * are downscaled here, before the chip exists, so the pending-size readout
+   * (and the server's multipart limit) sees the bytes that will actually be
+   * uploaded. A draft switch during a slow decode drops the result instead of
+   * attaching it to the draft the user just opened.
+   */
+  async function addFiles(files: File[]): Promise<void> {
+    const draftKey = editorKey;
+    // Only announce work that will actually take a frame or more; a plain
+    // document must not flash a "compressing" line.
+    const compressing = files.some((file) => isCompressibleImage(file));
+    if (compressing) preparingFiles += 1;
+    try {
+      const prepared = await compressImageFiles(files);
+      if (editorKey !== draftKey) return;
+      onAddFiles(prepared);
+    } finally {
+      if (compressing) preparingFiles -= 1;
+    }
+  }
+
+  function pickFiles(): void {
+    fileInput?.click();
+  }
+
+  function onFilesPicked(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    const picked = Array.from(input.files ?? []).filter((file) => file.size > 0);
+    input.value = "";
+    if (picked.length > 0) void addFiles(picked);
+  }
 
   function attachPastedText(text: string): boolean {
     const file = makePastedTextAttachment(text, pendingFiles);
     if (!file) return false;
-    onPasteFiles([file]);
+    void addFiles([file]);
     return true;
   }
 
@@ -254,6 +292,12 @@
       }
     }
     if (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete") suggestionsDismissed = false;
+    // Attachments still being compressed are not in `pendingFiles` yet; a send
+    // now would leave them behind in the composer.
+    if (preparingFiles > 0 && shouldSubmitComposer(event)) {
+      event.preventDefault();
+      return;
+    }
     onKeydown(event);
   }
 
@@ -321,6 +365,9 @@
     steerLabel={copy.steerQueued}
     onSteer={onSteerQueued}
   />
+  {#if preparingFiles > 0}
+    <p class="pending-upload-info" role="status">{copy.preparingAttachments}</p>
+  {/if}
   <PendingFilesBar files={pendingFiles} audioUrls={pendingAudioUrls} {copy} showDetails={enhanceDraftEditor} {requestBodyLimitBytes} disabled={sending} inferKind={inferAttachmentKind} onRemove={onRemoveFile} onRestoreText={restorePastedText} />
 
   <ChatComposerShell
@@ -329,11 +376,12 @@
     {copy}
     {sending}
     {disabled}
-    {canSend}
+    canSend={canSend && preparingFiles === 0}
     {placeholder}
     {onSend}
     {onStop}
-    {onPasteFiles}
+    onAddFiles={addFiles}
+    filesDisabled={fileToolDisabled}
     {enhanceDraftEditor}
     {editorKey}
     onPasteText={attachLongPastes ? attachPastedText : undefined}
@@ -372,7 +420,7 @@
           aria-label={copy.addFiles}
           title={copy.addFiles}
           disabled={fileToolDisabled}
-          onclick={onPickFiles}
+          onclick={pickFiles}
         ><Paperclip size={18} aria-hidden="true" /></button>
       {/if}
       {#if onChangePermissionMode && permissionModeOptions.length > 1}
@@ -440,4 +488,7 @@
       </span>
     </div>
   {/if}
+  <!-- Owned here so pick, paste and drop all pass through `addFiles` (and its
+       image compression) before the host sees an attachment. -->
+  <input bind:this={fileInput} type="file" multiple hidden onchange={onFilesPicked} />
 </footer>

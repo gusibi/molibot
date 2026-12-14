@@ -56,3 +56,33 @@ test('an end that outlives the deadline is awaited on retry without opening a ne
  await client.turnEnded(turn);
  assert.equal(f.calls.filter(call=>call[0]==='end').length,1);
 });
+test('a turn that never called the LCU runtime ends without host-control verification',async()=>{
+ const calls=[];
+ const client=withLcuAutoStop({
+  hasHostControl:false,
+  call:async()=>{calls.push(['call']);},
+  controlStatus:async()=>{calls.push(['status']);throw new Error('Unexpected host-control status');},
+  controlStop:async()=>{calls.push(['stop']);throw new Error('Unexpected host-control stop');},
+  turnEnded:async turn=>{calls.push(['end',turn]);},
+  close:async()=>{calls.push(['close']);}
+ },{deadlineMs:50,pollMs:1});
+ const turn={sessionId:'unused-session',turnId:'unused-turn',event:'Stop'};
+ await client.turnEnded(turn);await client.close();
+ assert.deepEqual(calls.map(call=>call[0]),['end','close']);
+ assert.equal(sharingSnapshot().status,'released');assert.equal(sharingSnapshot().retryable,false);
+});
+test('a turn that called the LCU runtime still stops and verifies before ending',async()=>{
+ const calls=[];let apps=['app.fixture'];
+ const client=withLcuAutoStop({
+  hasHostControl:true,
+  call:async name=>{calls.push(['call',name]);return {content:[]};},
+  controlStatus:async()=>{calls.push(['status']);return {computerUse:{activeApplications:apps.map(bundleIdentifier=>({bundleIdentifier}))}};},
+  controlStop:async turn=>{calls.push(['stop']);apps=apps.filter(app=>app!==turn.app);return {accepted:true,applicationId:turn.app};},
+  turnEnded:async()=>{calls.push(['end']);},
+  close:async()=>{calls.push(['close']);}
+ },{deadlineMs:100,pollMs:1});
+ await client.call('js',{}, {sessionId:'used-session',turnId:'used-turn'});
+ await client.turnEnded({sessionId:'used-session',turnId:'used-turn',event:'Stop'});
+ await client.close();
+ assert.deepEqual(calls.map(call=>call[0]),['call','status','stop','status','end','close']);
+});

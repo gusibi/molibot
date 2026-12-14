@@ -13,7 +13,10 @@ const REICON_PATHS = {
   grid: '<path d="M9 22H15C20 22 22 20 22 15V9C22 4 20 2 15 2H9C4 2 2 4 2 9V15C2 20 4 22 9 22Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.03 8.5H22" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.03 15.5H22" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.51 21.99V2.01001" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M15.51 21.99V2.01001" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
   copy: '<path d="M8 8V5.5A2.5 2.5 0 0 1 10.5 3h8A2.5 2.5 0 0 1 21 5.5v8a2.5 2.5 0 0 1-2.5 2.5H16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="8" width="13" height="13" rx="2.5" stroke="currentColor" stroke-width="1.6"/>',
   wrap: '<path d="M3 6h18M3 11h12a3 3 0 0 1 0 6h-4M3 18h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M9 15l-2 2 2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
-  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" stroke="currentColor" stroke-width="1.6"/>'
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" stroke="currentColor" stroke-width="1.6"/>',
+  'zoom-in': '<circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M20 20l-3.8-3.8M11 8v6M8 11h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  'zoom-out': '<circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M20 20l-3.8-3.8M8 11h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  compress: '<path d="M4 14h6v6M20 10h-6V4M14 10l6-6M10 14l-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
 } as const;
 
 export type RawReiconName = keyof typeof REICON_PATHS;

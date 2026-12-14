@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-for (const mode of ["codemode", "extension", "manual", "plan", "command", "stream", "deferred", "stream_cancel", "manual_stream", "compact", "native_extension", "native_command", "native_custom", "native_failure", "native_image", "native_blank", "native_many_images", "native_observe", "native_route", "native_missing"]) test(`production Runner ${mode} uses native model ownership and the original Session`, { timeout: 60000 }, async () => {
+for (const mode of ["codemode", "extension", "manual", "plan", "command", "stream", "deferred", "stream_cancel", "manual_stream", "compact", "native_extension", "native_command", "native_custom", "native_builtin_key", "native_failure", "native_image", "native_blank", "native_many_images", "native_observe", "native_route", "native_missing"]) test(`production Runner ${mode} uses native model ownership and the original Session`, { timeout: 60000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "molibot-model-runner-"));
   const child = fork("evals/fixtures/pi-model-runner-worker.ts", [], {
     execArgv: ["--import", "./scripts/register-loader.js", "--import", "tsx"],
@@ -87,6 +87,14 @@ for (const mode of ["codemode", "extension", "manual", "plan", "command", "strea
       const admittedEvents = result.events.filter((event: any) => String(event.payload?.modelAttemptId).includes(":extension:model:"));
       assert.deepEqual(admittedEvents.map((event: any) => event.stage), ["model.call.before", "model.call.after"], JSON.stringify(result.events.map((event: any) => event.stage)));
       assert.equal(admittedEvents[1].payload.usage.totalTokens, 4);
+      return;
+    }
+    if (mode === "native_builtin_key") {
+      assert.deepEqual(result.ledger, ["builtin-model"], JSON.stringify(result));
+      assert.equal(result.nativeChoice, "accepted");
+      assert.equal(result.nativeTerminals[0].status, "completed");
+      assert.ok(JSON.stringify(result.messages).includes("Builtin fixture"));
+      assert.equal(result.receipts.filter((row:any)=>String(row.requestId).includes(":extension:model:") && row.provider==="opencode-go" && row.model==="deepseek-v4.1-flash").length,1);
       return;
     }
     if (mode === "native_extension") {

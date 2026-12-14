@@ -128,7 +128,6 @@
   let replyToId = "";
   let input = "";
   let files: File[] = [];
-  let fileInput: HTMLInputElement;
   let submitting = false;
   let pendingSend: { key: string; submissionId: string; attachmentIds: string[] } | undefined;
   let abort: AbortController | undefined;
@@ -420,7 +419,6 @@
 
 {#snippet roomComposer()}
   {#if view}
-    <input type="file" multiple hidden bind:this={fileInput} onchange={() => { addFiles(Array.from(fileInput.files ?? [])); fileInput.value = ""; }} />
     <ChatInputArea {mentionSuggestions} {copy} {locale} {endpoint} projectId={view.room.projectId ?? ""} bind:value={input}
       pendingFiles={files} {pendingAudioUrls} {inferAttachmentKind} {recording} {recordingSeconds} {recordingError}
       {onToggleRecording} {onFinishRecording} {onDismissRecordingError} {onOpenSettings}
@@ -432,10 +430,10 @@
       streamingText={liveResponses.map(response => response.streamingText).join("\n")}
       activity={liveResponses[0]?.activity ?? ""}
       activities={liveResponses.flatMap(response => response.activities)}
-      fileToolDisabled={submitting} recordingToolDisabled={submitting} placeholder={words.placeholder}
+      fileToolDisabled={submitting} recordingToolDisabled={submitting} placeholder={words.placeholder} editorKey={activeDraftKey}
       onSend={() => void send()} onStop={() => void action("stop")}
       onKeydown={event => { if (shouldSubmitComposer(event)) { event.preventDefault(); void send(); } }}
-      onPasteFiles={addFiles} onPickFiles={() => fileInput?.click()} onRemoveFile={index => files = files.filter((_, i) => i !== index)}
+      onAddFiles={addFiles} onRemoveFile={index => files = files.filter((_, i) => i !== index)}
       onRemoveQueued={() => {}} {error} onDismissError={() => error = ""}>
       <svelte:fragment slot="mention">
         <BotMention bots={participants.map(agent => ({id: agent.id, name: agent.name, subtitle: agent.description}))}

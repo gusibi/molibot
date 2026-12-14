@@ -295,3 +295,65 @@ test("review candidates filter namespaces and drafts before applying the bound a
     assert.deepEqual(store.listReviewCandidates([]), []);
   });
 });
+
+test("confirming an agent_self candidate forwards agentId and a failed confirmation preserves updatedAt", () => withStore(async (store) => {
+  let failOnce = true;
+  let capturedAgentId: string | undefined;
+  const backend: MemoryBackend = {
+    capabilities: () => ({ supportsHybridSearch: true, supportsVectorSearch: false, supportsIncrementalFlush: true, supportsLayeredMemory: true, supportsCandidates: true }),
+    add: async (scope, input) => {
+      capturedAgentId = scope.agentId;
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("transient write failure");
+      }
+      return {
+        id: "memory-agent-1",
+        channel: scope.channel,
+        externalUserId: scope.externalUserId,
+        content: input.content,
+        namespace: input.namespace,
+        domain: input.domain,
+        tags: [],
+        layer: input.layer ?? "long_term",
+        state: "active",
+        version: 1,
+        accessCount: 0,
+        injectionCount: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+    },
+    get: async () => null, search: async () => [], searchAll: async () => [], delete: async () => false, update: async () => null,
+    flush: async () => ({ scannedMessages: 0, addedCount: 0, memories: [], updatedCursorConversations: 0 }),
+    compact: async () => ({ scannedCount: 0, removedCount: 0, scopesAffected: 0 })
+  };
+  const gateway = new MemoryGateway(
+    () => ({ plugins: { memory: { enabled: true, backend: "mory" } } }) as any,
+    {} as any,
+    undefined,
+    { candidateStore: store, backends: { mory: backend }, backendDefinitions: [{ key: "mory", name: "mory", description: "test", create: () => backend }], importers: [] }
+  );
+  const pending = gateway.createCandidate({
+    ...candidate("Grabby 插件通过返回条目数量影响日志显示。"),
+    namespace: "agent:researcher",
+    domain: "agent_self",
+    type: "skill",
+    subject: "grabby_log_summary",
+    path: "mory://skill/grabby_log_summary"
+  });
+  assert.ok(pending);
+  const originalUpdatedAt = pending.updatedAt;
+
+  // Delay slightly so a timestamp mutation on rollback would be observable.
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await assert.rejects(() => gateway.confirmCandidate(pending.id), /transient write failure/);
+  const afterRollback = gateway.getCandidate(pending.id);
+  assert.equal(afterRollback?.status, "pending");
+  assert.equal(afterRollback?.updatedAt, originalUpdatedAt);
+  assert.equal(capturedAgentId, "researcher");
+
+  const confirmed = await gateway.confirmCandidate(pending.id);
+  assert.equal(confirmed?.status, "confirmed");
+  assert.equal(confirmed?.confirmedMemoryId, "memory-agent-1");
+}));

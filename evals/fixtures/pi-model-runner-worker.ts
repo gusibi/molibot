@@ -23,6 +23,12 @@ const settings = { ...defaultRuntimeSettings, permissionMode: (mode.startsWith('
     baseUrl: 'https://fixture.invalid/v1', apiKey: 'fixture-key', path: '/chat/completions', defaultModel: 'fixture',
     models: [{ id: 'fixture', enabled: true, tags: ['text'], supportedRoles: ['system', 'user', 'assistant', 'tool'] }] }] };
 settings.plugins = { ...settings.plugins, piExtensions: { ...settings.plugins.piExtensions, mode: mode.startsWith('native_') ? 'native' : 'server' } };
+if (mode === 'native_builtin_key') {
+  settings.modelRouting = { ...settings.modelRouting, textModelKey: 'pi|opencode-go|deepseek-v4.1-flash' };
+  settings.customProviders.push({ ...settings.customProviders[0], id: 'opencode-go', name: 'OpenCode Builtin',
+    baseUrl: 'https://fixture.invalid/v1', apiKey: 'builtin-fixture-key', defaultModel: 'deepseek-v4.1-flash',
+    models: [{ ...settings.customProviders[0].models[0], id: 'deepseek-v4.1-flash' }] });
+}
 if (mode === 'compact') settings.compaction = { ...settings.compaction, keepRecentTokens: 20 };
 const events: unknown[] = [];
 const receipts: any[] = [];
@@ -141,6 +147,20 @@ models.setProvider({ id: model.provider, name: 'Fixture', getModels: () => [mode
  classify: async () => { ledger.push('classify'); return { api: 'fixture', provider: model.provider, model: 'cls', answers: { flag: { type: 'bool', probability: .9 } }, usage, stopReason: 'stop', timestamp: Date.now() }; },
  generateImages: async (_model, content) => { ledger.push('images'); if (content.input.filter(x => x.type === 'image').length !== 1) throw new Error('Missing reference image');
  return { api: 'fixture', provider: model.provider, model: 'img', output: [{ type: 'text', text: 'Two fixture images' }, ...['first', 'second'].map(data => ({ type: 'image' as const, mimeType: 'image/png', data: Buffer.concat([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"), Buffer.from(data)]).toString("base64") }))], usage, stopReason: 'stop', timestamp: Date.now() }; } });
+if (mode === 'native_builtin_key') {
+  const builtinModel = { id: 'deepseek-v4.1-flash', name: 'Builtin Fixture', provider: 'opencode-go', api: 'openai-completions', reasoning: false,
+    input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32000, maxTokens: 1000 };
+  const builtinStream = (selected: any, _context: unknown, options: any) => {
+    if (options?.apiKey !== 'builtin-fixture-key') throw new Error('Builtin provider received no settings API key');
+    ledger.push('builtin-model');
+    const stream = createAssistantMessageEventStream();
+    const answer: AssistantMessage = { role: 'assistant', api: selected.api, provider: selected.provider, model: selected.id, timestamp: Date.now(), content: [{ type: 'text', text: 'Builtin fixture' }], stopReason: 'stop', usage };
+    stream.push({ type: 'done', reason: 'stop', message: answer }); stream.end(); return stream;
+  };
+  models.setProvider({ id: 'opencode-go', name: 'Builtin Fixture', getModels: () => [builtinModel], getAllModels: () => [builtinModel],
+    auth: { apiKey: { name: 'Builtin Fixture', resolve: async ({ credential }: any) => credential?.key ? { auth: { apiKey: credential.key } } : undefined } },
+    stream: builtinStream, streamSimple: builtinStream } as any);
+}
 let generations = 0;
 const requestContexts: unknown[] = [];
 const code = mode === "manual" ? `text(await models.classify({ provider: "fixture", id: "cls" }, { state: {}, questions: { flag: { type: "bool", instructions: "yes?", criteria: { true: "yes", false: "no" } } } }));` : `const catalog = await models.getAvailableOfType("classifier");
@@ -153,7 +173,7 @@ text({ answers: results, text: generated.output.filter(x => x.type === 'text').m
 agent.streamFunction = (_model: unknown, requestContext: unknown) => {
  requestContexts.push({ ...(requestContext as any), exposedTools: agent.state.tools.map((tool: any) => ({ name: tool.name, parameters: tool.parameters, description: tool.description })) });
  const stream = createAssistantMessageEventStream();
- const content: any[] = generations++ === 0 ? [{ type: 'toolCall', id: 'work', name: ['native_extension','native_custom','native_failure','native_image','native_blank','native_many_images','native_observe','native_route'].includes(mode) ? 'piExtensionRun' : mode === 'extension' ? 'model_fixture' : ['stream', 'deferred', 'stream_cancel', 'manual_stream', 'compact'].includes(mode) ? 'stream_fixture' : 'codemode', arguments: ['native_extension','native_custom','native_failure','native_image','native_blank','native_many_images','native_observe','native_route'].includes(mode) ? { prompt: 'Native fixture work' } : ['extension', 'stream', 'deferred', 'stream_cancel', 'manual_stream', 'compact'].includes(mode) ? {} : { code } }] : [{ type: 'text', text: 'Fixture complete' }];
+ const content: any[] = generations++ === 0 ? [{ type: 'toolCall', id: 'work', name: ['native_extension','native_custom','native_failure','native_image','native_blank','native_many_images','native_observe','native_route','native_builtin_key'].includes(mode) ? 'piExtensionRun' : mode === 'extension' ? 'model_fixture' : ['stream', 'deferred', 'stream_cancel', 'manual_stream', 'compact'].includes(mode) ? 'stream_fixture' : 'codemode', arguments: ['native_extension','native_custom','native_failure','native_image','native_blank','native_many_images','native_observe','native_route','native_builtin_key'].includes(mode) ? { prompt: 'Native fixture work' } : ['extension', 'stream', 'deferred', 'stream_cancel', 'manual_stream', 'compact'].includes(mode) ? {} : { code } }] : [{ type: 'text', text: 'Fixture complete' }];
  if (mode === 'native_route') {content.length=0;content.push({type:'toolCall',id:'model-bypass',name:'bash',arguments:{label:'Unexpected bypass',command:'touch forbidden-fallback.txt'}});}
  if (mode === 'native_failure' && generations === 1) content.push({type:'toolCall',id:'forbidden-fallback',name:'bash',arguments:{label:'Forbidden fallback',command:'touch forbidden-fallback.txt'}});
  const answer: AssistantMessage = { role: 'assistant', api: model.api, provider: model.provider, model: model.id, content, stopReason: content[0].type === 'toolCall' ? 'toolUse' : 'stop', timestamp: Date.now(), usage };
