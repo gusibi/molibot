@@ -265,6 +265,10 @@ export interface MomContext {
   awaitToolQuiescence?: boolean;
   approvalWaitTimeoutMs?: number;
   retention?: import("$lib/shared/types/message.js").TurnRetentionPolicy;
+  /** Runtime-injected continuation prompts may reach the model without becoming transcript messages. */
+  persistUserPrompt?: boolean;
+  /** Overrides the retention of assistant replies when a control-only turn must still keep its visible answer. */
+  assistantRetention?: import("$lib/shared/types/message.js").TurnRetentionPolicy;
   sharedRoomContext?: string;
   roomRouting?: { agentId: string; agentName: string; recipients: Array<{ id: string; name: string }> };
   executionPolicy?: import("$lib/server/agent/permissions/resolvePermissionMode.js").EffectiveExecutionPolicy;

@@ -1,5 +1,8 @@
 <script lang="ts">
   import AgentAvatar from "../components/ui/AgentAvatar.svelte";
+  import Button from "../components/ui/Button.svelte";
+  import TerminalSquare from "reicon-svelte/icons/TerminalSquare";
+  import { backgroundJobsHeader } from "./backgroundJobsHeader";
   import { windowHeader } from "./windowHeader";
 
   /**
@@ -67,6 +70,15 @@
       <div class="chat-session-head-actions">
         {@render $windowHeader.actions()}
       </div>
+    {/if}
+    {#if $backgroundJobsHeader.visible && $backgroundJobsHeader.onOpen}
+      <Button
+        variant="icon"
+        title={$backgroundJobsHeader.label}
+        onclick={$backgroundJobsHeader.onOpen}
+      >
+        <TerminalSquare size={16} aria-hidden="true" />
+      </Button>
     {/if}
   </header>
 {/if}

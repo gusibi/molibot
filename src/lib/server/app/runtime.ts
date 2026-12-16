@@ -7,6 +7,7 @@ import { isDirectEventDelivery } from "$lib/server/agent/events.js";
 import { HomeNotificationStore } from "$lib/server/app/homeNotifications.js";
 import { recordReflectionHomeNotification, recordMaterialsHomeNotification, recordTaskHomeNotification, recordFollowUpHomeNotification } from "$lib/server/app/homeNotificationWriters.js";
 import { desktopHomeMemoryNamespaces } from "$lib/server/app/desktopMemory.js";
+import { recordDesktopBackgroundJobNotification } from "$lib/server/app/desktopBackgroundJobs.js";
 import {
   DEFAULT_AGENT_ID,
   DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES
@@ -83,6 +84,9 @@ import { planExecutionPolicy } from "$lib/server/agent/plans/sessionDelivery.js"
 import { deliverDurableAttempt, ensureDurableConversationResponse, updateDurableConversationOutput, updateDurableConversationProgress } from "$lib/server/agent/durable/conversation.js";
 import { isChineseLocale } from "$lib/server/agent/commands/i18n.js";
 import { DurableExecutionRuntime } from "$lib/server/agent/durable/runtime.js";
+import { BackgroundJobService } from "$lib/server/agent/backgroundJobs/service.js";
+import { createBackgroundJobContinuation } from "$lib/server/agent/backgroundJobs/continuation.js";
+import { setActiveBackgroundJobService } from "$lib/server/agent/backgroundJobs/index.js";
 import { getMemoryTraceStore } from "$lib/server/memory/traceStore.js";
 import {
   configureConversationProjectionRuntime,
@@ -118,6 +122,7 @@ interface RuntimeState {
   sessionTrashCleanup: SessionTrashCleanupService;
   sessionBulk: SessionBulkService;
   sessionExtraction: SessionExtractionService;
+  backgroundJobs: BackgroundJobService;
   runInternalEvent: (event: MomEvent, filename: string) => Promise<InternalTaskExecutionResult | void>;
   hookManager: HookManager;
   getSettings: () => RuntimeSettings;
@@ -376,7 +381,11 @@ function initializeRuntime(): RuntimeState {
     // cleanup service is built first so "delete" from the trash view can
     // purge immediately through the same cross-store ports as the scheduled
     // 30-day sweep.
-    const sessionTrashCleanup = buildSessionTrashCleanup(sessions);
+    const sessionTrashCleanup = buildSessionTrashCleanup(sessions, undefined, undefined, {
+      deleteBackgroundJobs: (conversationId) => {
+        backgroundJobService?.removeJobsForSession(conversationId);
+      }
+    });
     const sessionLifecycle = buildProductionSessionLifecycle({
       sessions,
       extraction: sessionExtractionStore,
@@ -742,6 +751,7 @@ function initializeRuntime(): RuntimeState {
     );
     let state!: RuntimeState;
     let durableExecutionRuntime!: DurableExecutionRuntime;
+    let backgroundJobService: BackgroundJobService | undefined;
     const sendMemoryNotice = async (
       text: string,
       kind: "memory-reflection" | "daily-materials",
@@ -1054,11 +1064,33 @@ function initializeRuntime(): RuntimeState {
         error: context.error
       });
     });
+    const channelManagers = new Map<string, Map<string, ChannelManager>>();
+    const backgroundJobs = new BackgroundJobService({
+      dbFile: storagePaths.backgroundJobsDbFile,
+      logDir: storagePaths.backgroundJobsDir,
+      getSettings: () => state.getSettings(),
+      continueJob: createBackgroundJobContinuation({
+        sessions,
+        getSettings: () => state.getSettings(),
+        updateSettings: (patch) => state.updateSettings(patch),
+        usageTracker,
+        modelErrorTracker,
+        memory,
+        hookManager,
+        channelManagers
+      }),
+      onContinuationDelivered: (job, answer) => {
+        recordDesktopBackgroundJobNotification(homeNotifications, job, answer);
+      }
+    });
+    backgroundJobService = backgroundJobs;
+    setActiveBackgroundJobService(backgroundJobs);
     state = {
       sessions,
       sessionLifecycle,
       router,
-      channelManagers: new Map<string, Map<string, ChannelManager>>(),
+      channelManagers,
+      backgroundJobs,
       pluginCatalog: { channels: [], providers: [], features: [], memoryBackends: [], extensions: [], miniApps: [] },
       providerPlugins: [],
       memory,
@@ -1291,6 +1323,7 @@ function initializeRuntime(): RuntimeState {
         });
       applyChannelPlugins(state, applySettingsPatch);
       state.taskScheduler.start(state.channelManagers, state.settings);
+      backgroundJobs.start({ installExitHook: true });
     }
 
     // Third-party pi extensions load off the critical path: a slow or broken

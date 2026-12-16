@@ -75,6 +75,7 @@ import { buildRunOutputLayout } from "$lib/server/agent/tools/outputLayout.js";
 import { getConversationSearchIndex } from "$lib/server/sessions/conversationSearch.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { config } from "$lib/server/app/env.js";
+import { getActiveBackgroundJobService, type BackgroundJobsToolApi } from "$lib/server/agent/backgroundJobs/index.js";
 
 function wrapSerializedTool<T extends AgentTool<any>>(tool: T): T {
   let chain = Promise.resolve();
@@ -182,6 +183,11 @@ export function createMomTools(options: {
   chatId: string;
   sessionId: string;
   executionSessionId?: string;
+  /** Actual transport target for out-of-band notices (channel notifications / background job results). */
+  deliveryTarget?: { channel: string; instanceId: string; workspaceDir: string; chatId: string };
+  /** Original inbound message chat id; differs from the runner chat key in Project conversations. */
+  messageChatId?: string;
+  modelKeyOverride?: string;
   isolateSessionHostApproval?: boolean;
   /** Unattended automation run: approval-gated work is denied and reported, never parked. */
   unattendedDenials?: boolean;
@@ -490,6 +496,69 @@ export function createMomTools(options: {
   const ensureAllowedPath = createPathGuard(options.cwd, options.workspaceDir, { hostWideAccess: policy.mode === "auto" });
 
   const nestedToolCallIds = new Set<string>();
+  const buildShellRequest = (
+    cmd: string,
+    runOpts?: { cwd?: string; timeoutMs?: number; onOutput?: (output: string) => void },
+    signal?: AbortSignal
+  ) => ({
+    command: cmd,
+    cwd: runOpts?.cwd ?? options.cwd,
+    timeoutSeconds: runOpts?.timeoutMs ? runOpts.timeoutMs / 1000 : undefined,
+    signal,
+    onOutput: runOpts?.onOutput,
+    env: artifactDir ? { MOLIBOT_SCRATCH_ARTIFACT_DIR: artifactDir } : {}
+  });
+  const mapShellResult = (result: {
+    code: number; stdout: string; stderr: string; sandboxApplied: boolean; warning?: string;
+    timedOut?: boolean; timeoutSeconds?: number;
+  }) => ({
+    exitCode: result.code,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    sandboxApplied: result.sandboxApplied,
+    warning: result.warning,
+    timedOut: result.timedOut,
+    timeoutSeconds: result.timeoutSeconds
+  });
+  const backgroundJobsApi: BackgroundJobsToolApi = {
+    start: async (input) => {
+      const service = getActiveBackgroundJobService();
+      if (!service) throw new Error("Background jobs are unavailable in this runtime.");
+      const deliveryTarget = options.deliveryTarget ?? {
+        channel: options.channel,
+        instanceId: options.store.getBotId(),
+        workspaceDir: options.workspaceDir,
+        chatId: options.chatId
+      };
+      return service.startJob({
+        command: input.command,
+        cwd: input.cwd,
+        workspaceDir: options.workspaceDir,
+        workspaceId: options.workspaceId ?? "personal",
+        executionTarget: input.executionTarget,
+        env: input.env,
+        sessionId: options.sessionId,
+        runId: options.runId ?? "default-run",
+        toolCallId: input.toolCallId ?? null,
+        invocationKey: input.toolCallId ? `${options.runId ?? "default-run"}:${input.toolCallId}` : null,
+        channel: deliveryTarget.channel || options.channel,
+        storeBotId: options.store.getBotId(),
+        runnerChatId: options.chatId,
+        messageChatId: options.messageChatId ?? options.chatId,
+        modelKeyOverride: options.modelKeyOverride ?? null,
+        deliveryTarget,
+        projectId: options.project?.id ?? null,
+        agentId: options.agentId ?? null
+      });
+    },
+    get: (jobId) => getActiveBackgroundJobService()?.getJob(jobId, options.sessionId),
+    list: () => getActiveBackgroundJobService()?.listJobs(options.sessionId) ?? [],
+    kill: async (jobId) => {
+      const service = getActiveBackgroundJobService();
+      if (!service) return { outcome: "failed", error: "Background jobs are unavailable in this runtime." };
+      return service.killJob(jobId, options.sessionId);
+    }
+  };
   const buildExecutionContext = (
     signal?: AbortSignal,
     toolCallId?: string,
@@ -502,6 +571,7 @@ export function createMomTools(options: {
       sessionId: options.executionSessionId ?? options.sessionId,
       workspaceId: options.workspaceId ?? "personal",
       actorId: options.agentId ?? options.chatId,
+      backgroundJobs: backgroundJobsApi,
       assertAuthority: options.assertToolAuthority,
       awaitToolQuiescence: options.awaitToolQuiescence || toolId === "codemode" || Boolean(toolCallId?.includes("/")) || (toolCallId !== undefined && nestedToolCallIds.has(toolCallId)),
       approvalWaitTimeoutMs: options.approvalWaitTimeoutMs,
@@ -539,26 +609,17 @@ export function createMomTools(options: {
       },
       shell: {
         run: async (cmd, runOpts) => {
-          const targetCwd = runOpts?.cwd ?? options.cwd;
-          const timeoutSeconds = runOpts?.timeoutMs ? runOpts.timeoutMs / 1000 : undefined;
-          const sandboxEnv = artifactDir ? { MOLIBOT_SCRATCH_ARTIFACT_DIR: artifactDir } : {};
-
-          const result = await executionEnvironment.execute({
-            command: cmd,
-            cwd: targetCwd,
-            timeoutSeconds,
-            signal,
-            onOutput: runOpts?.onOutput,
-            env: sandboxEnv
-          });
-
-          return {
-            exitCode: result.code,
-            stdout: result.stdout,
-            stderr: result.stderr,
-            sandboxApplied: result.sandboxApplied,
-            warning: result.warning
-          };
+          const request = buildShellRequest(cmd, runOpts, signal);
+          const result = await executionEnvironment.execute(request);
+          return mapShellResult(result);
+        },
+        prepare: async (cmd, runOpts) => {
+          const request = buildShellRequest(cmd, runOpts, signal);
+          if (executionEnvironment.prepareCommand) {
+            const prepared = await executionEnvironment.prepareCommand(request);
+            return { execute: async () => mapShellResult(await prepared.execute()) };
+          }
+          return { execute: async () => mapShellResult(await executionEnvironment.execute(request)) };
         }
       },
       network: {

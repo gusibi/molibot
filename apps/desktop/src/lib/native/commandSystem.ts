@@ -35,6 +35,7 @@ export type CommandId =
   | "service.restart"
   | "diagnostics.open"
   | "workspace.automations"
+  | "workspace.backgroundJobs"
   | "workspace.skills"
   | "workspace.memory"
   | "workspace.agents"
@@ -42,7 +43,7 @@ export type CommandId =
   | `settings.${SettingsDestination}`;
 
 export type CommandScope = "application" | "chat" | "workspace" | "settings" | "service";
-export type CommandWorkspace = "chat" | "automations" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "project";
+export type CommandWorkspace = "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "project";
 
 export type CommandContext = {
   locale: Locale;
@@ -141,6 +142,7 @@ const managedServiceAvailability = (context: CommandContext): { enabled: boolean
 const recommendedRank = (context: CommandContext, command: CommandId): number => {
   if (command === "chat.new" && context.workspace === "chat") return 0;
   if (command === "workspace.automations" && context.workspace === "automations") return 0;
+  if (command === "workspace.backgroundJobs" && context.workspace === "backgroundJobs") return 0;
   if (command === "workspace.skills" && context.workspace === "skills") return 0;
   if (command === "workspace.agents" && context.workspace === "agents") return 0;
   if (command === "workspace.plans" && context.workspace === "plans") return 0;
@@ -212,6 +214,12 @@ const definitions: CommandDefinition[] = [
     id: "workspace.automations",
     label: (locale) => translator(locale).tasks,
     keywords: ["automation", "tasks", "schedule"],
+    scope: "workspace"
+  },
+  {
+    id: "workspace.backgroundJobs",
+    label: (locale) => translator(locale).backgroundJobsNav,
+    keywords: ["background", "jobs", "processes", "后台", "进程", "任务"],
     scope: "workspace"
   },
   {

@@ -31,6 +31,7 @@
     type DesktopModelOption,
     type DesktopAgentItem,
     type DesktopAgentActivityItem,
+    type DesktopBackgroundJobItem,
     type DesktopChannelsSummary,
     type DesktopApprovalDecision,
     type DesktopApprovalOwner,
@@ -77,6 +78,7 @@
     listDesktopSessionFiles,
     loadDesktopAgents,
     loadDesktopAgentActivity,
+    loadDesktopBackgroundJobs,
     loadDesktopBootstrap,
     loadDesktopChannels,
     loadDesktopExternalTranscript,
@@ -141,6 +143,7 @@
   const sessionPermissionModes = new Map<string, PermissionMode>();
   let permissionHydrationSession = "";
   import ChatWorkspacePane from "./lib/chat/ChatWorkspacePane.svelte";
+  import SessionBackgroundJobsPanel from "./lib/chat/SessionBackgroundJobsPanel.svelte";
   import Refresh from "reicon-svelte/icons/Refresh";
   import ChatHeader from "./lib/chat/ChatHeader.svelte";
   import ChatSessionHead from "./lib/chat/ChatSessionHead.svelte";
@@ -158,6 +161,7 @@
   import ConversationStatsPage from "./lib/chat/ConversationStatsPage.svelte";
   import AgentHome from "./lib/chat/AgentHome.svelte";
   import { windowHeader } from "./lib/chat/windowHeader";
+  import { backgroundJobsHeader } from "./lib/chat/backgroundJobsHeader";
   import { handoverApprovalAction } from "./lib/chat/handoverApproval";
   import { saveBlobAsFile } from "./lib/saveFile";
   import { formatMessageTime } from "./lib/chat/messageTime";
@@ -557,8 +561,63 @@
   let unreadNotifications: DesktopHomeNotification[] = [];
   let unreadNotificationsRequest = 0;
   let lastUnreadNotificationsRefreshAt = 0;
+  let observedNotificationKey = "";
+  let observedNotificationSignatures = new Set<string>();
   const UNREAD_NOTIFICATIONS_MIN_MS = 1_500;
   $: unreadNotificationCount = unreadNotifications.length;
+  let backgroundJobsPresent = false;
+  let backgroundJobsPresenceRequest = 0;
+  let backgroundJobsPresenceTimer: ReturnType<typeof setInterval> | null = null;
+  const BACKGROUND_JOBS_HEADER_POLL_MS = 3_000;
+
+  async function refreshBackgroundJobsPresence(): Promise<void> {
+    const endpoint = connectedEndpoint;
+    const generation = connectionGeneration;
+    if (!connectionReady || !endpoint) {
+      backgroundJobsPresent = false;
+      return;
+    }
+    const request = ++backgroundJobsPresenceRequest;
+    try {
+      const items = await loadDesktopBackgroundJobs(endpoint, { limit: 1 });
+      if (
+        request !== backgroundJobsPresenceRequest ||
+        generation !== connectionGeneration ||
+        endpoint !== connectedEndpoint ||
+        !connectionReady
+      )
+        return;
+      backgroundJobsPresent = items.length > 0;
+    } catch {
+      // Keep the last known header state on transient network failures.
+    }
+  }
+
+  function startBackgroundJobsPresencePolling(): void {
+    stopBackgroundJobsPresencePolling();
+    void refreshBackgroundJobsPresence();
+    backgroundJobsPresenceTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void refreshBackgroundJobsPresence();
+    }, BACKGROUND_JOBS_HEADER_POLL_MS);
+  }
+
+  function stopBackgroundJobsPresencePolling(): void {
+    if (backgroundJobsPresenceTimer) clearInterval(backgroundJobsPresenceTimer);
+    backgroundJobsPresenceTimer = null;
+    backgroundJobsPresenceRequest += 1;
+    backgroundJobsPresent = false;
+  }
+
+  $: backgroundJobsHeader.set({
+    visible:
+      connectionReady &&
+      backgroundJobsPresent &&
+      workspacePane !== "backgroundJobs",
+    label: copy.backgroundJobsAllTitle,
+    onOpen: () => openWorkspacePane("backgroundJobs"),
+  });
+
 
   async function refreshUnreadNotifications(force = false): Promise<void> {
     const endpoint = connectedEndpoint;
@@ -584,6 +643,40 @@
         !connectionReady
       )
         return;
+      const observationKey = `${endpoint}:${generation}`;
+      const baseline = observedNotificationKey !== observationKey;
+      if (baseline) {
+        observedNotificationKey = observationKey;
+        observedNotificationSignatures = new Set();
+      }
+      const nextSignatures = new Set<string>();
+      for (const item of items) {
+        const signature = `${item.id}:${item.updatedAt}`;
+        nextSignatures.add(signature);
+        if (
+          baseline ||
+          observedNotificationSignatures.has(signature) ||
+          item.type !== "session-completed" ||
+          typeof item.payload.backgroundJobId !== "string"
+        )
+          continue;
+        const preview = typeof item.payload.preview === "string"
+          ? item.payload.preview.replace(/\s+/g, " ").trim().slice(0, 180)
+          : "";
+        const title = typeof item.payload.title === "string" && item.payload.title.trim()
+          ? item.payload.title.trim()
+          : locale === "zh-CN"
+            ? "后台任务已完成"
+            : "Background job finished";
+        onFeedback({
+          id: `notification:${signature}`,
+          kind: "task",
+          terminal: true,
+          title,
+          body: preview || title,
+        });
+      }
+      observedNotificationSignatures = nextSignatures;
       unreadNotifications = items;
     } catch {
       // Unread dot stays at its last known state on transient network failure.
@@ -882,6 +975,7 @@
       void refreshHandover();
     }
     void refreshUnreadNotifications(true);
+    void refreshBackgroundJobsPresence();
   }
 
   function onHandoverPageHide(): void {
@@ -2269,6 +2363,7 @@
     stopConversationPolling();
     stopAutomationUnreadPolling();
     stopDurableExecutionPolling();
+    stopBackgroundJobsPresencePolling();
     stopReconnectPoll();
     unreadNotifications = [];
     notificationsReturnState = null;
@@ -2828,6 +2923,7 @@
         afterMutate: () => {
           if (connectedEndpoint && connectionReady)
             void refreshUnreadNotifications(true);
+          void refreshBackgroundJobsPresence();
           if (viewMode === "external" || !activeProfileId || !activeSessionId)
             return;
           void refreshFiles(activeProfileId, activeSessionId);
@@ -2844,6 +2940,7 @@
       startConversationPolling();
       startAutomationUnreadPolling();
       startDurableExecutionPolling();
+      startBackgroundJobsPresencePolling();
       const restoreView = reconnectRestore;
       reconnectRestore = null;
       if (restoreView) {
@@ -3023,6 +3120,21 @@
       projectsStore.projects.find((project) => project.id === room.projectId)
         ?.name ?? roomsCopy[locale].regular;
     return `${count} · ${project}`;
+  }
+
+  function openBackgroundJobSession(job: DesktopBackgroundJobItem): void {
+    if (job.roomId) {
+      openRoom(job.roomId);
+      return;
+    }
+    const external = Boolean(job.channel && job.channel !== "web");
+    void openHandoverSource({
+      sessionId: job.sessionId,
+      projectId: external ? undefined : job.projectId ?? undefined,
+      channel: job.channel,
+      title: job.sessionTitle,
+      agentId: job.agentId ?? undefined,
+    });
   }
 
   function openRoom(roomId: string): void {
@@ -3212,7 +3324,7 @@
       return;
     }
     if (
-      ["agents", "skills", "plans", "miniapps", "automations"].includes(
+      ["agents", "skills", "plans", "miniapps", "automations", "backgroundJobs"].includes(
         saved.page,
       )
     ) {
@@ -4790,6 +4902,9 @@
       case "workspace.automations":
         openWorkspacePane("automations");
         return;
+      case "workspace.backgroundJobs":
+        openWorkspacePane("backgroundJobs");
+        return;
       case "workspace.skills":
         openWorkspacePane("skills");
         return;
@@ -5464,6 +5579,8 @@
     stopConversationPolling();
     stopAutomationUnreadPolling();
     stopDurableExecutionPolling();
+    stopBackgroundJobsPresencePolling();
+    backgroundJobsHeader.set({ visible: false, label: "", onOpen: null });
     chatStore.disposeAll();
     projectChatStore.disposeAll();
     stopRecordingTimer();
@@ -5990,6 +6107,7 @@
             targetPlanId={requestedPlanId}
             onContinuePlan={continuePlan}
             onOpenMemberSession={openTaskMemberSession}
+            onOpenBackgroundJobSession={openBackgroundJobSession}
           />
         {:else}
           <ChatHeader
@@ -6428,6 +6546,15 @@
               {/if}
             </div>
             {#if externalTranscript}
+              <div class="session-jobs-dock">
+                <SessionBackgroundJobsPanel
+                  endpoint={connectedEndpoint || ""}
+                  serviceReady={connectionReady}
+                  sessionId={activeExternalSessionId}
+                  {copy}
+                  formatTime={formatListTime}
+                />
+              </div>
               <footer class="composer-wrap" data-theme-region="composer">
                 <p class="external-readonly-notice">
                   <span
@@ -6608,6 +6735,17 @@
                   </div>
                 {/if}
               </ChatMessagesPane>
+            {/if}
+            {#if !draftMode && contextSessionId && !memberSessionReadOnly}
+              <div class="session-jobs-dock">
+                <SessionBackgroundJobsPanel
+                  endpoint={connectedEndpoint || ""}
+                  serviceReady={connectionReady}
+                  sessionId={contextSessionId}
+                  {copy}
+                  formatTime={formatListTime}
+                />
+              </div>
             {/if}
             {#if (!draftMode || !selectedAgent) && !memberSessionReadOnly}{@render conversationComposer()}{/if}
           {/if}

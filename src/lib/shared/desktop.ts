@@ -1012,6 +1012,58 @@ export interface DesktopTaskActionResponse extends DesktopTaskResponse {
   history?: DesktopTaskExecutionPage;
 }
 
+export type DesktopBackgroundJobStatus = "starting" | "running" | "completed" | "failed" | "killed" | "unknown";
+export type DesktopBackgroundJobContinuationStatus = "none" | "pending" | "running" | "delivered" | "failed";
+
+export interface DesktopBackgroundJobItem {
+  id: string;
+  /** Desktop navigation id for the owning session (opaque external ids included). */
+  sessionId: string;
+  sessionTitle: string;
+  projectId: string | null;
+  roomId: string | null;
+  agentId: string | null;
+  channel: string;
+  status: DesktopBackgroundJobStatus;
+  command: string;
+  cwd: string;
+  executionTarget: "sandbox" | "host";
+  sandboxApplied: boolean;
+  pid: number | null;
+  exitCode: number | null;
+  signal: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  continuationStatus: DesktopBackgroundJobContinuationStatus;
+}
+
+export interface DesktopBackgroundJobsResponse {
+  ok: true;
+  generatedAt: string;
+  items: DesktopBackgroundJobItem[];
+}
+
+export interface DesktopBackgroundJobLogResponse {
+  ok: true;
+  jobId: string;
+  content: string;
+  truncated: boolean;
+  sizeBytes: number;
+}
+
+export interface DesktopBackgroundJobActionRequest {
+  action: "kill";
+  jobId: string;
+}
+
+export interface DesktopBackgroundJobActionResponse {
+  ok: true;
+  outcome: "killed" | "already_finished" | "failed";
+  job?: DesktopBackgroundJobItem;
+  message?: string;
+}
+
 export type DesktopDurableExecutionStatus = "planned" | "queued" | "running" | "verifying" | "waiting_for_user" | "waiting_for_approval" | "paused" | "recovery_required" | "partial" | "completed" | "failed" | "cancelled";
 export type DesktopDurableExecutionStepStatus = "pending" | "running" | "completed" | "uncertain" | "blocked" | "skipped" | "failed";
 

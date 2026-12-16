@@ -78,6 +78,7 @@
 - **#78** Chord `Context` 用官方派生 API 保留取消、遥测与值，不用对象展开复制。
 - **#79** OpenCode 会话头依赖 Pi 的 `sessionId`；分别验证连接探测与后台请求的出站头。
 - **#83** 版本是唤醒的 CAS 键：任何写版本的动作都要重排触发；实时检查点必须以执行 + 轮次为键，且交付后不得回写 `running`。
+- **#94** 命令自身超时是已知终态，不是“结果未知”；准备阶段必须先于 intent。长时间命令用服务端后台进程监督 + 同会话续报，不用一次性 `runtimeTask` / watched event 文件；重启接管先核对 PID 身份，无法核对则不杀。
 - **#85** 单次模型请求共用瞬时错误分类，按入口应用重试上限。传输重试保留工具回执。恢复轮询以任务终态、审批卡片和持久化活动为准。
 - **#93** 父级生成的瞬时传输失败在输出前原位吸收（45s 窗口 + 指数退避 + 次数上限）；模型流量用专用 dispatcher 拉长连接超时，先量真实握手耗时再判断超时。
 
@@ -591,3 +592,15 @@ Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观�
 守卫：`providers/modelFetch.test.ts` 断言 dispatcher 的 `allowH2 === false`，并断言 `undici` 出现在 `dependencies`、不在 `devDependencies`（防止被重新内联）。
 
 守卫：`core/runnerModelRetry.test.ts` 覆盖窗口耗尽、首 token 超时与 429 分流；`core/runner.test.ts` 经真实 Runner 验证首轮连接重置在同一次生成内重发同一上下文并正常回复；`providers/modelFetch.test.ts` 用本地 HTTP 服务验证 dispatcher 真实生效、调用方自带 `fetch` 与 Bedrock 不被覆盖。
+
+## 94. 命令超时不能算作持久准备“结果未知”，后台进程也不是一次性任务
+
+（2026-12-16，用户会话中 `sh ff-install.sh` 等下载安装慢命令超时，会话直接显示失败。）根因有两层：Bash 的 `execCommand` 与 Host Bash 在超时后 reject 普通 Error；该异常发生在 `piPreparationEffects.run` 写入 `intent` 之后，被包装成 `PiPreparationRecoveryError("Preparation stage ... outcome is unknown")`。同时沙箱准备原先在 `execute()` 内进行，准备失败也会污染 intent。另一方面，用户想要的“后台慢慢跑，过会儿 AI 自己看结果”被误当成一次性定时任务问题；它实际需要一个随服务存活的进程监督器，并在完成后延续原会话。
+
+规则：
+- 命令自身的 `timeout` 是确定的终态：返回结构化 `{ code: 124, timedOut: true, timeoutSeconds, stdout, stderr }`（保留超时前输出），由工具结果告诉模型，不允许抛进意图/收据的未知恢复分支。owner Stop 才按取消传播，`ToolExecutionTimeoutError` 是独立的运行时硬上限原因。
+- 无副作用准备（如沙箱可用性检查、命令包装）必须通过 `preparationEffects.run(..., { prepare })` 在写 `intent` 之前完成；准备失败直接作为已知拒绝返回，既不写 intent 也不伪造 receipt。真正的持久副作用仍在 intent 之后执行，普通失败继续保留未知恢复语义。
+- 后台进程由服务端监督（SQLite 记录意图/状态、detached 进程组、日志与退出码文件），不得复用一次性 `runtimeTask` 或 watched event 文件。按调用键幂等去重，显式 kill 不通知；会话忙碌或等待审批时延后完成续报。续报控制消息用 `turn_only` 进入当前轮而不污染未来上下文，助手答复保留 `standard` 并在投递前落库以便重试不重跑模型。
+- 重启协调先核对 PID 身份（进程启动时间）：匹配的宿主进程才接管，缺失/不匹配标记未知并保持进程存活；沙箱进程不能跨服务存活，必须回收。会话过期清理与显式删除都要删掉任务行与日志。
+
+守卫：`src/lib/server/agent/tools/bashTimeout.test.ts`（结构化超时、准备先于 intent、取消传播与恢复语义）、`src/lib/server/agent/backgroundJobs/backgroundJobs.test.ts`（启动/日志/去重/终止/忙碌延后/答复重试/重启接管与身份核对/会话清理/Bash 后台工具面）、`src/lib/server/app/sessionMaintenance.test.ts`（回收站清理端口）与既有 `bash-output` / `hostBashExec` / `executionBackend` / `preparedTool` / `bashApprovalWait` / `toolRuntime` 回归。

@@ -17,6 +17,7 @@ import { APPROVAL_INLINE_HANDSHAKE_WINDOW_MS, buildApprovalSuspensionResult, UNA
 import { classifyToolSideEffect } from "$lib/server/agent/tools/sideEffectClassification.js";
 import { formatReuseNotice, markReusedResult, ResultReuseCache } from "$lib/server/agent/tools/resultReuse.js";
 import { generateDiffString } from "@earendil-works/pi-coding-agent";
+import { ToolExecutionTimeoutError } from "$lib/server/agent/tools/helpers.js";
 
 /**
  * Build the Host-Bash-shaped approval record the ApprovalBroker path reuses to
@@ -460,7 +461,7 @@ export class ToolRuntime {
     );
     const deadline = new Promise<{ type: "timeout" }>((resolve) => {
       timer = setTimeout(() => {
-        timeoutController.abort(new Error(`Tool ${tool.id} timed out after ${timeoutMs}ms.`));
+        timeoutController.abort(new ToolExecutionTimeoutError(`Tool ${tool.id} timed out after ${timeoutMs}ms.`));
         resolve({ type: "timeout" });
       }, timeoutMs);
     });

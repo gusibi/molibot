@@ -36,4 +36,5 @@ test("workspace navigation leaves a running Project session in the background", 
     searchOpen: false,
     filePanelOpen: false
   });
+  assert.equal(openWorkspacePaneState("backgroundJobs").workspacePane, "backgroundJobs");
 });

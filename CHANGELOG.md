@@ -1,3 +1,21 @@
+## 2026-12-16 — 后台任务管理面板：会话内可见、条件式全局入口与完成通知
+
+- **会话内后台任务**：对话窗口输入框上方新增后台任务停靠面板，仅展示当前会话关联的后台进程（外部渠道会话同样按规范身份归属），显示状态、命令、执行目标、PID、开始时间、耗时、退出码/信号与错误；运行中默认展开并自动轮询，可手动折叠、展开日志尾部与二次确认停止进程。项目会话与 Agent 房间输入区同步接入；不再提供「查看全部」按钮。
+- **条件式全局入口**：全局后台任务不再占用常驻侧栏项，改为会话身份栏右上角的图标入口（`TerminalSquare`，命令面板仍保留 `workspace.backgroundJobs`），仅当存在任务且未处在该工作区时显示；无任务时完全隐藏。打开后跨会话列出全部任务（运行中优先、其余按创建时间倒序），支持全部/运行中/已结束筛选、按命令/目录/会话标题/PID 搜索、刷新、查看日志、二次确认停止，以及按会话标题跳回所属会话（Web、项目、房间与外部渠道）。
+- **日志可读化**：日志预览把 curl 类终端进度表解析为清晰的进度条与已传输/总量、速度、剩余时间摘要，同时折叠回车覆盖序列、移除 ANSI 控制序列并保留普通日志正文。
+- **完成通知与内部提示隔离**：后台任务续报投递成功后写入 `session-completed` 首页通知（含规范会话身份与 `backgroundJobId`），通知中心可收到未读提醒并直达会话；续报的内部 `[Background job update]` 控制提示不再作为用户消息持久化到会话上下文，外部会话投影也过滤既有内部提示，不再在桌面端显示成聊天气泡。
+- **管理 API 与日志**：新增 `GET/POST /api/desktop/background-jobs` 与 `GET /api/desktop/background-jobs/log`，服务端统一投影桌面会话身份（外部渠道原始上下文 id → 桌面不透明会话 id），终止任务复用后台进程服务；日志接口仅返回受管日志目录内的有界尾部（默认 32 KB），按 UTF-8 边界截断并标注是否截断。
+
+验证：服务端 `backgroundJobsAdmin.test.ts` 3 项、`desktopBackgroundJobs.test.ts` 5 项、`backgroundJobs.test.ts` 12 项、`backgroundConversation.test.ts` 3 项、`externalSessionsFromContexts.test.ts` 12 项与桌面 `backgroundJobsView.test.ts` 7 项通过；`apps/desktop` `svelte-check` 0 错误 0 警告；`chat-ui.test.mjs` 334 项通过；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 的 node_modules 基线错误。未验证：桌面原生窗口/浏览器中的实际面板视觉与交互走查、跨渠道真实后台任务的日志与终止手测、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-16 — Bash 超时不再误判为未知恢复，新增服务端后台进程与同会话续报
+
+- 修复慢命令（如长时间下载/安装脚本）超时后被 Pi 持久准备层包装成 `PiPreparationRecoveryError` 的问题：命令自身超时现在返回结构化终态（`code: 124`、`timedOut`、`timeoutSeconds`，保留已产生的部分输出）；主动 Stop 仍按取消传播。沙箱可用性/包装准备移到写入执行意图之前，准备失败直接返回已知拒绝而不留下未知意图；工具运行时硬上限使用独立的超时原因。
+- Bash 工具新增 `background: true`、`jobAction`（status/list/kill）与 `jobId`：后台命令作为服务端独立进程组运行，记录到独立的 `background-jobs.sqlite`，日志和退出状态落盘；按调用键幂等去重，支持查询、终止与重启协调（宿主进程经 PID 身份核对后接管，沙箱进程随服务退出/重启回收），会话删除时同步清理任务与日志，运行中的后台任务会让会话保持忙碌。
+- 后台任务结束后自动在同一会话续跑并汇报：控制消息不进入后续上下文（`turn_only`），助手的最终答复正常保留；答复在投递前持久化，会话忙碌或等待审批时暂缓重试，投递失败按上限重试且不重复调用模型；Web/项目会话写回原会话，外部渠道经统一通知出口按 `deliveryKey` 幂等发送；显式 kill 不触发通知。
+
+验证：`bashTimeout.test.ts` 11 项、`backgroundJobs.test.ts` 12 项、`sessionMaintenance.test.ts` 5 项、既有相关回归 93 项与存储/后台会话/回收站清理测试通过；`pnpm check` 未引入新错误（仅剩既有 `gaxios` 缺少 `undici-types` 类型声明的基线错误）。未验证：真实外部渠道通知投递、真实 Provider 续聊、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
 ## 2026-12-16 — 服务商工作台排序与独立滚动优化
 
 - 服务商列表与模型分组改为按名称字母排序（分组与组内模型均排序，支持数字自然顺序）；「已启用优先」模式仍先展示已启用项，再按名称排序；模型搜索同时匹配别名与模型 ID。

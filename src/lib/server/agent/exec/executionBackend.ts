@@ -52,6 +52,14 @@ export interface CommandExecutionResult {
   stderr: string;
   sandboxApplied: boolean;
   warning?: string;
+  /** The command was terminated by its own timeout; partial output and status are known. */
+  timedOut?: boolean;
+  timeoutSeconds?: number;
+}
+
+/** A prepared command whose sandbox/environment setup has already succeeded; executing starts the process. */
+export interface PreparedCommandExecution {
+  execute(): Promise<CommandExecutionResult>;
 }
 
 export interface ExecutionAvailability {
@@ -65,6 +73,8 @@ export interface BoundExecutionEnvironment {
   /** Workspace identity the whole attempt's commands and file operations share. */
   readonly workspaceDir: string;
   execute(request: CommandExecutionRequest): Promise<CommandExecutionResult>;
+  /** Perform any side-effect-free preparation (sandbox wrapping/initialization) before execution intent. */
+  prepareCommand?(request: CommandExecutionRequest): Promise<PreparedCommandExecution>;
 }
 
 export interface ExecutionBackend {
@@ -95,21 +105,30 @@ export class HostExecutionBackend implements ExecutionBackend {
   }
 
   bindEnvironment(bind: { workspaceDir: string; sandboxSettings: ToolSandboxSettings }): BoundExecutionEnvironment {
+    const envFileKeys = buildSandboxEnvFileInjection(bind.sandboxSettings);
+    const run = async (request: CommandExecutionRequest): Promise<CommandExecutionResult> => {
+      const result = await execCommand(wrapCommandWithVenv(request.command), {
+        cwd: request.cwd,
+        timeoutSeconds: request.timeoutSeconds,
+        signal: request.signal,
+        onOutput: request.onOutput,
+        env: { ...envFileKeys, ...(request.env ?? {}) },
+        inheritProcessEnv: true
+      });
+      return {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        sandboxApplied: false,
+        timedOut: result.timedOut,
+        timeoutSeconds: result.timeoutSeconds
+      };
+    };
     return {
       backend: this.capabilities,
       workspaceDir: bind.workspaceDir,
-      execute: async (request) => {
-        const envFileKeys = buildSandboxEnvFileInjection(bind.sandboxSettings);
-        const result = await execCommand(wrapCommandWithVenv(request.command), {
-          cwd: request.cwd,
-          timeoutSeconds: request.timeoutSeconds,
-          signal: request.signal,
-          onOutput: request.onOutput,
-          env: { ...envFileKeys, ...(request.env ?? {}) },
-          inheritProcessEnv: true
-        });
-        return { code: result.code, stdout: result.stdout, stderr: result.stderr, sandboxApplied: false };
-      }
+      execute: run,
+      prepareCommand: async (request) => ({ execute: () => run(request) })
     };
   }
 }
@@ -158,34 +177,42 @@ export class AnthropicLocalSandboxBackend implements ExecutionBackend {
   }
 
   bindEnvironment(bind: { workspaceDir: string; sandboxSettings: ToolSandboxSettings }): BoundExecutionEnvironment {
+    const prepareCommand = async (request: CommandExecutionRequest): Promise<PreparedCommandExecution> => {
+      const prepared = await prepareToolSandboxExecution({
+        settings: bind.sandboxSettings,
+        workspaceDir: bind.workspaceDir,
+        cwd: request.cwd,
+        command: wrapCommandWithVenv(request.command),
+        env: request.env,
+        signal: request.signal
+      });
+      return {
+        execute: async () => {
+          const result = await execCommand(prepared.command, {
+            cwd: request.cwd,
+            timeoutSeconds: request.timeoutSeconds,
+            signal: request.signal,
+            onOutput: request.onOutput,
+            env: prepared.env,
+            inheritProcessEnv: prepared.inheritProcessEnv
+          });
+          return {
+            code: result.code,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            sandboxApplied: prepared.sandboxApplied,
+            warning: prepared.warning,
+            timedOut: result.timedOut,
+            timeoutSeconds: result.timeoutSeconds
+          };
+        }
+      };
+    };
     return {
       backend: this.capabilities,
       workspaceDir: bind.workspaceDir,
-      execute: async (request) => {
-        const prepared = await prepareToolSandboxExecution({
-          settings: bind.sandboxSettings,
-          workspaceDir: bind.workspaceDir,
-          cwd: request.cwd,
-          command: wrapCommandWithVenv(request.command),
-          env: request.env,
-          signal: request.signal
-        });
-        const result = await execCommand(prepared.command, {
-          cwd: request.cwd,
-          timeoutSeconds: request.timeoutSeconds,
-          signal: request.signal,
-          onOutput: request.onOutput,
-          env: prepared.env,
-          inheritProcessEnv: prepared.inheritProcessEnv
-        });
-        return {
-          code: result.code,
-          stdout: result.stdout,
-          stderr: result.stderr,
-          sandboxApplied: prepared.sandboxApplied,
-          warning: prepared.warning
-        };
-      }
+      execute: async (request) => prepareCommand(request).then((prepared) => prepared.execute()),
+      prepareCommand
     };
   }
 }
@@ -226,12 +253,14 @@ export function bindExecutionEnvironment(options: {
       supportsFilesystemRestrictions: false,
       supportsEnvInjection: false
     };
+    const refuse = async (): Promise<never> => {
+      throw new Error("Plan mode is read-only: shell execution is unavailable.");
+    };
     return {
       backend: noneBackend,
       workspaceDir: options.workspaceDir,
-      execute: async () => {
-        throw new Error("Plan mode is read-only: shell execution is unavailable.");
-      }
+      execute: refuse,
+      prepareCommand: refuse
     };
   }
   return getExecutionBackend(options.executionTarget).bindEnvironment({

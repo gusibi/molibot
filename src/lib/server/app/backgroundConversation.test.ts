@@ -5,6 +5,7 @@ import { runBackgroundConversation } from "./backgroundConversation.js";
 test("approval continuation stores one sourced answer and structured tool activity", async () => {
   const saved: unknown[][] = [];
   await runBackgroundConversation({ run: async (ctx) => {
+    assert.equal(ctx.persistUserPrompt, false);
     await ctx.respond("→ Read other blog files", false);
     await ctx.replaceMessage("draft");
     await ctx.respondInThread("tool diagnostic");

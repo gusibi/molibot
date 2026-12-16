@@ -10,7 +10,12 @@ export class PiPreparationRecoveryError extends Error {}
 export function createPiPreparationEffects(api: Pick<HookApi, "memo">, context: Context, assertAuthority: () => void): NonNullable<ToolExecutionContext["preparationEffects"]> {
   const running = new Set<string>();
   return {
-    async run<T>(stage: string, input: unknown, execute: () => Promise<T>): Promise<T> {
+    async run<T>(
+      stage: string,
+      input: unknown,
+      execute: () => Promise<T>,
+      options?: { prepare?: () => Promise<void> }
+    ): Promise<T> {
       if (running.has(stage)) throw new Error(`Preparation stage ${stage} is already running.`);
       running.add(stage);
       try {
@@ -26,6 +31,14 @@ export function createPiPreparationEffects(api: Pick<HookApi, "memo">, context: 
           return structuredClone(receipt.value) as T;
         }
         if (intent !== undefined) throw new PiPreparationRecoveryError(`Preparation stage ${stage} outcome is unknown; review it before continuing.`);
+        // Preparation (e.g. sandbox availability/wrapping) has no command side
+        // effect and must settle before intent: its failure is a known refusal,
+        // not an unknown outcome requiring recovery.
+        if (options?.prepare) {
+          await options.prepare();
+          assertAuthority();
+          context.abortSignal?.throwIfAborted();
+        }
         await api.memo(`${key}:intent`, fingerprint, context);
         assertAuthority();
         context.abortSignal?.throwIfAborted();

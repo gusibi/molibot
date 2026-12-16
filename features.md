@@ -1,3 +1,25 @@
+## 2026-12-16 — 后台任务管理面板
+
+为服务端后台进程补齐用户可见、可查、可控的管理界面：
+
+- **会话内展示**：对话输入框上方的 `SessionBackgroundJobsPanel` 仅请求并展示当前会话的后台任务（使用会话规范身份；外部渠道原始上下文 id 由服务端映射为桌面不透明会话 id）。行内展示状态、命令、执行目标（沙箱/宿主）、PID、开始时间、耗时、退出码与信号；运行中默认展开并轮询，支持折叠、查看日志尾部与二次确认终止。已接入普通对话、外部渠道会话、项目会话与 Agent 房间输入区。
+- **条件式全局入口与工作区**：不再保留常驻侧栏项；存在后台任务时在会话身份栏右上角显示 `TerminalSquare` 图标入口（处于后台任务工作区或无任务时隐藏），命令面板仍提供 `workspace.backgroundJobs`。`BackgroundJobsWorkspace` 跨会话汇总任务并提供全部/运行中/已结束筛选、搜索、刷新、日志预览、二次确认终止和跳转到所属会话（Web、项目、房间、外部渠道）。
+- **日志进度可读化**：`formatBackgroundJobLog` 折叠回车覆盖与 ANSI 控制序列，把 curl 类进度行解析为进度条和已传输/总量、速度、剩余时间摘要，普通日志正文保留。
+- **完成通知与提示隔离**：后台任务续报投递成功后写入 `session-completed` 通知（携带规范会话身份与 `backgroundJobId`），通知中心未读提醒可定位到会话；续报的 `[Background job update]` 控制提示不持久化为用户消息，`externalSessionsFromContexts` 也过滤既有内部提示，避免在桌面端显示成聊天气泡。
+- **服务与 API**：`BackgroundJobStore.listAll` 与 `BackgroundJobService.listAllJobs` 提供运行中优先的全局列表；`readJobLog` 限制在受管日志目录内读取日志尾部（默认 32 KB、UTF-8 安全截断）。`/api/desktop/background-jobs`（GET 列表含可选 `sessionId`/`limit`，POST `kill`）与 `/api/desktop/background-jobs/log`（GET 日志）均由 `desktopBackgroundJobs.ts` 投影为带会话标题、项目、房间、Agent 和渠道信息的 `DesktopBackgroundJobItem`。
+
+验证：`backgroundJobsAdmin.test.ts` 3 项、`desktopBackgroundJobs.test.ts` 5 项、`backgroundJobs.test.ts` 12 项、`backgroundConversation.test.ts` 3 项、`externalSessionsFromContexts.test.ts` 12 项、桌面 `backgroundJobsView.test.ts` 7 项、`chat-ui.test.mjs` 334 项通过；`apps/desktop` `svelte-check` 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：桌面原生窗口中的实际视觉与交互走查、真实渠道任务跳转与日志/终止手测、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-16 — Bash 结构化超时、服务端后台进程与同会话续报
+
+修复慢命令超时被当作持久执行“结果未知”的问题，并补上长时间命令的服务端后台执行与自动续报：
+
+- **命令超时与准备边界**：`execCommand` / Host Bash / 沙箱执行把命令自身超时转为结构化终态（退出码 124、`timedOut`、`timeoutSeconds` 与部分输出），不再在 `piPreparationEffects` 写入 intent 后抛出并被包装为 `PiPreparationRecoveryError`。沙箱准备通过 `preparationEffects.run(..., { prepare })` 在 intent 之前完成；依赖缺失等准备失败直接作为已知拒绝返回且不写 intent。owner Stop 仍传播取消；`ToolRuntime` 硬超时使用独立 `ToolExecutionTimeoutError`。
+- **服务端后台进程监督**（`src/lib/server/agent/backgroundJobs/`，非 `runtimeTask` / 一次性定时任务）：Bash `background: true` 启动 detached 进程组，`background-jobs.sqlite` 持久化任务意图与状态，日志与退出码文件落在数据目录 `background-jobs/`；`invocationKey` 幂等去重；`jobAction` 支持 `status` / `list` / `kill`。重启协调核对 PID 身份：仍存活的宿主任务接管并监视退出文件，身份无法核对时标记 `unknown` 且不杀进程；沙箱任务不能跨服务实例存活，退出/重启时回收；进程退出钩子清理沙箱任务；会话回收站清理（含过期自动清理）会删除对应任务与日志；活跃后台任务会阻止会话归档/删除。
+- **同会话完成续报**：任务终态后经 `runBackgroundConversation` 在同一会话运行续报，控制消息以 `turn_only` 不进入后续上下文，最终助手答复以 `assistantRetention: standard` 保留。答复在投递前落库，重试不重复调用模型；会话忙碌或等待审批时持久化为 `pending` 延后；外部渠道通过 `sendInternalNotice` + `deliveryKey` 幂等投递，Web / 项目会话写回原会话；显式 kill 不触发续报。运行事件不混入普通会话上下文。
+
+验证：`src/lib/server/agent/tools/bashTimeout.test.ts` 11 项、`src/lib/server/agent/backgroundJobs/backgroundJobs.test.ts` 12 项、`src/lib/server/app/sessionMaintenance.test.ts` 5 项、既有 P0 相关 93 项及存储/后台会话/回收站清理定向测试通过；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：真实外部渠道通知、真实 Provider 续报、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
 ## 2026-12-16 — 服务商工作台排序与独立滚动优化
 
 服务商列表和模型分组按名称字母序展示，分组与组内模型都会排序，已启用优先模式在保持启用项靠前的同时按名称排序；模型搜索同时匹配显示别名与模型 ID。

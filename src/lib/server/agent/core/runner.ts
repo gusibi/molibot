@@ -1210,7 +1210,9 @@ export class MomRunner implements RunnerLike {
     const sideEffectPreflight = ctx.onToolSideEffectPreflight;
     const appendRunContextMessage = (message: AgentMessage, contextBreakdown?: SessionContextSnapshot): string =>
       this.store.appendContextMessage(this.chatId, message, this.sessionId, {
-        runId: this.agent.projectionRunId ?? runId, retention: turnRetention, contextBreakdown,
+        runId: this.agent.projectionRunId ?? runId,
+        retention: message.role === "assistant" ? (ctx.assistantRetention ?? turnRetention) : turnRetention,
+        contextBreakdown,
         delivery: message.role === "assistant" ? "process" : undefined,
         sourceId: this.agent.sourceIdFor(message)
       });
@@ -1853,6 +1855,9 @@ export class MomRunner implements RunnerLike {
       chatId: this.chatId,
       sessionId: this.sessionId,
       executionSessionId: executionScopeSessionId,
+      deliveryTarget: ctx.deliveryTarget,
+      messageChatId: ctx.message.chatId,
+      modelKeyOverride: ctx.modelKeyOverride,
       isolateSessionHostApproval: isIsolatedAutomationRun,
       unattendedDenials: isIsolatedAutomationRun,
       runId,
@@ -2343,7 +2348,7 @@ export class MomRunner implements RunnerLike {
           const isCurrentPrompt = getMessageText(message).trim() === currentModelPromptMessage.trim();
           const isTransientRuntimeNotice = stripTransientRuntimeNoticesFromMessages([message]).length === 0;
           const isAcceptedRuntimeSteer = this.activeRunAcceptedSteering.includes(message);
-          if (!isCurrentPrompt && !isTransientRuntimeNotice && !isAcceptedRuntimeSteer) {
+          if (ctx.persistUserPrompt !== false && !isCurrentPrompt && !isTransientRuntimeNotice && !isAcceptedRuntimeSteer) {
             appendRunContextMessage(persisted);
           }
         } else if (message.role === "assistant" || message.role === "toolResult") {
@@ -2497,7 +2502,7 @@ export class MomRunner implements RunnerLike {
           storagePath: join(resolveDataRootFromWorkspacePath(this.store.getWorkspaceDir()), "runtime", "pi", `${createHash("sha256").update(executionKey).digest("hex")}.sqlite`),
           sessionId: this.sessionId, channel: this.channel, actor: ctx.message.userId, workspaceId,
           budgetId: ctx.message.budgetId, runtimeIdentity: this.runtimeIdentity,
-          context: { project: ctx.project, modelKeyOverride: ctx.modelKeyOverride, retryPolicy: this.activeRetryPolicy, retention: turnRetention, executionPolicy,
+          context: { project: ctx.project, modelKeyOverride: ctx.modelKeyOverride, retryPolicy: this.activeRetryPolicy, retention: turnRetention, assistantRetention: ctx.assistantRetention, executionPolicy,
             roomRouting: ctx.roomRouting, nativeToolCall: selectedNativeToolCall },
           transport: ctx.deliveryTarget,
           models: modelCandidates.map(({ model }) => { const { headers: _headers, ...safe } = model; return safe as Model<any>; }), deferred: false });
@@ -2841,7 +2846,7 @@ export class MomRunner implements RunnerLike {
           ? Boolean(resolvedKey)
           : await hasPiProviderAuth(selectedModel.provider, selectedCustom?.apiKey);
         if (!hasModelAuth) {
-          if (!promptUserPersisted && !this.agent.isRecovering) {
+          if (ctx.persistUserPrompt !== false && !promptUserPersisted && !this.agent.isRecovering) {
             appendRunContextMessage(createPersistedUserMessage(promptInput.persistedMessage, ctx.message.ts));
             promptUserPersisted = true;
           }
@@ -2974,7 +2979,7 @@ export class MomRunner implements RunnerLike {
             });
           }
         }
-        if (!promptUserPersisted && !this.agent.isRecovering) {
+        if (ctx.persistUserPrompt !== false && !promptUserPersisted && !this.agent.isRecovering) {
           appendRunContextMessage(createPersistedUserMessage(promptInput.persistedMessage, ctx.message.ts));
           promptUserPersisted = true;
         }

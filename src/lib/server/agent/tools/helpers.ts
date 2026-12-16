@@ -92,6 +92,17 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   code: number;
+  /** The command was terminated by its own timeout; this is a known terminal outcome, not an unknown effect. */
+  timedOut?: boolean;
+  timeoutSeconds?: number;
+}
+
+/** Abort reason used by ToolRuntime's no-output ceiling, distinct from an owner Stop. */
+export class ToolExecutionTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolExecutionTimeoutError";
+  }
 }
 
 export function shellEscape(input: string): string {
@@ -137,6 +148,14 @@ export function commandOutputProgress(onOutput?: (output: string) => void, signa
 
 export async function execCommand(command: string, opts: ExecOptions): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
+    if (opts.signal?.aborted) {
+      const reason = opts.signal.reason;
+      if (reason instanceof ToolExecutionTimeoutError) {
+        resolve({ stdout: "", stderr: "", code: 124, timedOut: true, timeoutSeconds: opts.timeoutSeconds });
+        return;
+      }
+      opts.signal.throwIfAborted();
+    }
     const child = spawn("sh", ["-lc", command], {
       cwd: opts.cwd,
       env: opts.inheritProcessEnv === false ? { ...opts.env } : { ...process.env, ...opts.env },
@@ -211,12 +230,18 @@ export async function execCommand(command: string, opts: ExecOptions): Promise<E
       if (opts.signal) opts.signal.removeEventListener("abort", onAbort);
 
       if (opts.signal?.aborted) {
-        reject(new Error("Command aborted"));
+        const reason = opts.signal.reason;
+        if (reason instanceof ToolExecutionTimeoutError) {
+          resolve({ stdout, stderr, code: 124, timedOut: true, timeoutSeconds: opts.timeoutSeconds });
+          return;
+        }
+        try { opts.signal.throwIfAborted(); }
+        catch (error) { reject(error); }
         return;
       }
 
       if (timedOut) {
-        reject(new Error(`Command timed out after ${opts.timeoutSeconds} seconds`));
+        resolve({ stdout, stderr, code: 124, timedOut: true, timeoutSeconds: opts.timeoutSeconds });
         return;
       }
 
@@ -273,37 +298,60 @@ export function toolDefToAgentTool(
         },
         shell: {
           run: async (cmd, opts) => {
-            // A bound execution environment (the shared backend boundary) owns
-            // the run when supplied — sandbox participation and host execution
-            // follow the attempt's effective policy instead of the host.
-            if (options?.executionEnvironment) {
-              const result = await options.executionEnvironment.execute({
-                command: cmd,
-                cwd: opts?.cwd ?? cwd,
-                timeoutSeconds: opts?.timeoutMs ? opts.timeoutMs / 1000 : undefined,
-                signal,
-                onOutput: opts?.onOutput,
-                env
-              });
+            const prepared = await ctx.shell.prepare?.(cmd, opts);
+            if (prepared) return prepared.execute();
+            return ctx.shell.run(cmd, opts);
+          },
+          prepare: async (cmd, opts) => {
+            const request = {
+              command: cmd,
+              cwd: opts?.cwd ?? cwd,
+              timeoutSeconds: opts?.timeoutMs ? opts.timeoutMs / 1000 : undefined,
+              signal,
+              onOutput: opts?.onOutput,
+              env
+            };
+            const mapResult = (result: import("$lib/server/agent/exec/executionBackend.js").CommandExecutionResult) => ({
+              exitCode: result.code,
+              stdout: result.stdout,
+              stderr: result.stderr,
+              sandboxApplied: result.sandboxApplied,
+              warning: result.warning,
+              timedOut: result.timedOut,
+              timeoutSeconds: result.timeoutSeconds
+            });
+            const executionEnvironment = options?.executionEnvironment;
+            if (executionEnvironment) {
+              // A bound execution environment (the shared backend boundary) owns
+              // the run when supplied — sandbox participation and host execution
+              // follow the attempt's effective policy instead of the host.
               // Metadata must survive: the bash handler reads sandboxApplied to
               // recognize sandbox denials and escalate into the Host Bash
               // approval flow, and warning feeds the result details.
-              return {
-                exitCode: result.code,
-                stdout: result.stdout,
-                stderr: result.stderr,
-                sandboxApplied: result.sandboxApplied,
-                warning: result.warning
-              };
+              if (executionEnvironment.prepareCommand) {
+                const prepared = await executionEnvironment.prepareCommand(request);
+                return { execute: async () => mapResult(await prepared.execute()) };
+              }
+              return { execute: async () => mapResult(await executionEnvironment.execute(request)) };
             }
-            const res = await execCommand(cmd, {
-              cwd: opts?.cwd ?? cwd,
-              timeoutSeconds: opts?.timeoutMs ? opts.timeoutMs / 1000 : undefined,
-              env: env,
-              onOutput: opts?.onOutput,
-              signal
-            });
-            return { exitCode: res.code, stdout: res.stdout, stderr: res.stderr };
+            return {
+              execute: async () => {
+                const res = await execCommand(cmd, {
+                  cwd: request.cwd,
+                  timeoutSeconds: request.timeoutSeconds,
+                  env: env,
+                  onOutput: opts?.onOutput,
+                  signal
+                });
+                return {
+                  exitCode: res.code,
+                  stdout: res.stdout,
+                  stderr: res.stderr,
+                  timedOut: res.timedOut,
+                  timeoutSeconds: res.timeoutSeconds
+                };
+              }
+            };
           }
         },
         network: {

@@ -10,6 +10,7 @@ import {
 import { snapshotAllRuntimeRuns } from "$lib/server/agent/core/runnerPool.js";
 import { getDurableExecutionStore } from "$lib/server/agent/durable/store.js";
 import { getHostBashStore } from "$lib/server/hostBash/index.js";
+import { getActiveBackgroundJobSessionIds } from "$lib/server/agent/backgroundJobs/index.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { getConversationSearchIndex } from "$lib/server/sessions/conversationSearch.js";
 import { getSessionLifecycleStore } from "$lib/server/sessions/sessionLifecycleStore.js";
@@ -69,7 +70,10 @@ export function realSessionBusyReaders(): SessionBusyReaders {
   return {
     listRunningSessionIds: () => {
       try {
-        return snapshotAllRuntimeRuns().map((run) => run.sessionId);
+        return [
+          ...snapshotAllRuntimeRuns().map((run) => run.sessionId),
+          ...getActiveBackgroundJobSessionIds()
+        ];
       } catch {
         return [];
       }
@@ -198,7 +202,13 @@ export function buildSessionTrashPorts(
 export function buildSessionTrashCleanup(
   sessions: SessionStore,
   lifecycle = getSessionLifecycleStore(),
-  clock?: () => Date
+  clock?: () => Date,
+  extraPorts?: Pick<SessionTrashCleanupPorts, "deleteBackgroundJobs">
 ): SessionTrashCleanupService {
-  return new SessionTrashCleanupService({ ...buildSessionTrashPorts(sessions, lifecycle), lifecycle, clock });
+  return new SessionTrashCleanupService({
+    ...buildSessionTrashPorts(sessions, lifecycle),
+    ...extraPorts,
+    lifecycle,
+    clock
+  });
 }

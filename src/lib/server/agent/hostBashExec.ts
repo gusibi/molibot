@@ -12,12 +12,14 @@ import {
   type TruncationResult
 } from "$lib/server/agent/tools/truncate.js";
 
-interface HostBashExecutionDetails {
+export interface HostBashExecutionDetails {
   hostBash: true;
   toolId: string;
   command: string;
   args: string[];
   exitCode: number;
+  timedOut?: boolean;
+  timeoutSeconds?: number;
   truncation?: TruncationResult;
   fullOutputPath?: string;
 }
@@ -26,9 +28,16 @@ interface HostRunResult {
   stdout: string;
   stderr: string;
   code: number;
+  timedOut?: boolean;
+  timeoutSeconds?: number;
 }
 
 export interface ApprovedHostBashRunOutput {
+  /** False for a known terminal failure (timeout or non-zero exit); the envelope itself reached a verdict. */
+  ok: boolean;
+  error?: string;
+  timedOut?: boolean;
+  timeoutSeconds?: number;
   rendered: string;
   details: HostBashExecutionDetails;
 }
@@ -157,11 +166,12 @@ async function runHostCommand(input: {
       clearTimeout(timer);
       if (input.signal) input.signal.removeEventListener("abort", onAbort);
       if (input.signal?.aborted) {
-        reject(new Error("Host Bash command aborted"));
+        try { input.signal.throwIfAborted(); }
+        catch (error) { reject(error); }
         return;
       }
       if (timedOut) {
-        reject(new Error(`Host Bash command timed out after ${timeoutSeconds} seconds`));
+        resolve({ stdout, stderr, code: 124, timedOut: true, timeoutSeconds });
         return;
       }
       resolve({ stdout, stderr, code: code ?? 0 });
@@ -169,6 +179,34 @@ async function runHostCommand(input: {
 
     if (input.stdin) child.stdin?.end(input.stdin); else child.stdin?.end();
   });
+}
+
+function hostBashOutcome(input: {
+  result: HostRunResult;
+  rendered: string;
+  details: HostBashExecutionDetails;
+}): ApprovedHostBashRunOutput {
+  const { result, rendered } = input;
+  if (result.timedOut) {
+    const timeoutSeconds = result.timeoutSeconds;
+    return {
+      ok: false,
+      error: `${rendered}\n\nHost Bash timed out after ${timeoutSeconds} seconds and was terminated.`.trim(),
+      timedOut: true,
+      timeoutSeconds,
+      rendered,
+      details: { ...input.details, timedOut: true, timeoutSeconds }
+    };
+  }
+  if (result.code !== 0) {
+    return {
+      ok: false,
+      error: `${rendered}\n\nHost Bash exited with code ${result.code}`.trim(),
+      rendered,
+      details: input.details
+    };
+  }
+  return { ok: true, rendered, details: input.details };
 }
 
 export async function executeApprovedHostBash(input: {
@@ -214,11 +252,7 @@ export async function executeApprovedHostBash(input: {
     details.fullOutputPath = fullOutputPath;
   }
 
-  if (result.code !== 0) {
-    throw new Error(`${rendered}\n\nHost Bash exited with code ${result.code}`.trim());
-  }
-
-  return { rendered, details };
+  return hostBashOutcome({ result, rendered, details });
 }
 
 async function runOneTimeHostScript(input: {
@@ -264,11 +298,7 @@ async function runOneTimeHostScript(input: {
     details.fullOutputPath = fullOutputPath;
   }
 
-  if (result.code !== 0) {
-    throw new Error(`${rendered}\n\nHost Bash exited with code ${result.code}`.trim());
-  }
-
-  return { rendered, details };
+  return hostBashOutcome({ result, rendered, details });
 }
 
 async function runApprovedRecordHostBash(input: {
@@ -314,11 +344,7 @@ async function runApprovedRecordHostBash(input: {
     details.fullOutputPath = fullOutputPath;
   }
 
-  if (result.code !== 0) {
-    throw new Error(`${rendered}\n\nHost Bash exited with code ${result.code}`.trim());
-  }
-
-  return { rendered, details };
+  return hostBashOutcome({ result, rendered, details });
 }
 
 export async function executeHostBashApproval(input: {

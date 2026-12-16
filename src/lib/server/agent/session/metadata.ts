@@ -77,6 +77,13 @@ function messageEntriesOf(entries: SessionFileEntry[]): SessionMessageEntry[] {
   return entries.filter((entry): entry is SessionMessageEntry => entry.type === "message");
 }
 
+/** Internal runtime prompt injected by background job continuation, never user content. */
+export function isBackgroundJobUpdatePrompt(text: string): boolean {
+  return /^\[Background job update\]\r?\nA background shell command started earlier in this session has finished\./.test(
+    String(text ?? "").trimStart()
+  );
+}
+
 export function isEventPromptSession(entries: SessionFileEntry[]): boolean {
   const firstUser = messageEntriesOf(entries).find((entry) => entry.message.role === "user");
   if (!firstUser) return false;
@@ -95,7 +102,9 @@ export function deriveSessionDisplayMetadata(entries: SessionFileEntry[]): Sessi
     const entry = messageEntries[i];
     if (entry.message.role !== "user" && entry.message.role !== "assistant") continue;
     if (!retentionCapabilities(entry.retention).searchable) continue;
-    const text = contentText(messageContent(entry.message)).replace(/\s+/g, " ").trim().slice(0, PREVIEW_MAX);
+    const rawText = contentText(messageContent(entry.message));
+    if (entry.message.role === "user" && isBackgroundJobUpdatePrompt(rawText)) continue;
+    const text = rawText.replace(/\s+/g, " ").trim().slice(0, PREVIEW_MAX);
     latestPreview = text || undefined;
     break;
   }

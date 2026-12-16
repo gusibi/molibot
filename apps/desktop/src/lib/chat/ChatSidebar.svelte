@@ -80,7 +80,7 @@
     conversationsExpanded: boolean;
     projectsExpanded: boolean;
     roomsExpanded: boolean;
-    activeWorkspacePane?: "chat" | "automations" | "skills" | "memory" | "agents" | "miniapps" | "plans";
+    activeWorkspacePane?: "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans";
     automationUnreadCount?: number;
     expandedChannels: Record<string, boolean>;
     channelItems: Record<string, DesktopConversationItem[]>;

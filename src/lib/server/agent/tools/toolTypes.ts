@@ -5,6 +5,7 @@ import type { DurableEvidenceRead } from "$lib/server/agent/durable/evidence.js"
 import type { HostBashApprovalPrompt } from "$lib/server/hostBash/types.js";
 import type { ThirdPartyHint, ToolEffect } from "$lib/server/agent/tools/toolClassification.js";
 import type { Usage } from "@earendil-works/pi-ai";
+import type { BackgroundJobsToolApi } from "$lib/server/agent/backgroundJobs/index.js";
 
 export type ToolRiskLevel = "low" | "medium" | "high" | "critical";
 export type ToolSource = "builtin" | "mcp" | "plugin" | "host" | "skill_script";
@@ -17,14 +18,24 @@ export interface SafeFsApi {
   stat?(path: string): Promise<{ version: string } | undefined>;
 }
 
+export interface ShellRunResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  sandboxApplied?: boolean;
+  warning?: string;
+  timedOut?: boolean;
+  timeoutSeconds?: number;
+}
+
+export interface PreparedShellRun {
+  execute(): Promise<ShellRunResult>;
+}
+
 export interface SafeShellApi {
-  run(command: string, options?: { cwd?: string; timeoutMs?: number; onOutput?: (output: string) => void }): Promise<{
-    exitCode: number;
-    stdout: string;
-    stderr: string;
-    sandboxApplied?: boolean;
-    warning?: string;
-  }>;
+  run(command: string, options?: { cwd?: string; timeoutMs?: number; onOutput?: (output: string) => void }): Promise<ShellRunResult>;
+  /** Run sandbox/environment preparation before a command's intent is recorded. */
+  prepare?(command: string, options?: { cwd?: string; timeoutMs?: number; onOutput?: (output: string) => void }): Promise<PreparedShellRun>;
 }
 
 export interface SafeNetworkApi {
@@ -77,6 +88,8 @@ export interface ToolExecutionContext {
   fs: SafeFsApi;
   shell: SafeShellApi;
   network: SafeNetworkApi;
+  /** Server-side background process supervision for this session. */
+  backgroundJobs?: BackgroundJobsToolApi;
   emit: (event: RunDetailEntry) => void;
   signal?: AbortSignal;
   /** The originating agent tool-call id. Unique per call, unlike runId which is shared by every call in a run. */
@@ -85,7 +98,7 @@ export interface ToolExecutionContext {
   resumeApprovalRequestId?: string;
   /** Native pre-intent stages retain receipts and reject interrupted effects with unknown outcomes. */
   preparationEffects?: {
-    run<T>(stage: string, input: unknown, execute: () => Promise<T>): Promise<T>;
+    run<T>(stage: string, input: unknown, execute: () => Promise<T>, options?: { prepare?: () => Promise<void> }): Promise<T>;
   };
   /** Streaming progress callback from the agent loop; handlers that delegate to AgentTool.execute must pass it through. */
   onUpdate?: (update: any) => void;

@@ -19,6 +19,7 @@
   import BotMention from "./BotMention.svelte";
   import BotAvatar from "./BotAvatar.svelte";
   import ChatInputArea from "./ChatInputArea.svelte";
+  import SessionBackgroundJobsPanel from "./SessionBackgroundJobsPanel.svelte";
   import { shouldSubmitComposer, resolveComposerThinking, thinkingSelectionLabel } from "./composerInput";
   import { formatMessageTime } from "./messageTime";
   import { formatTurnCopyText } from "../a2ui/turnSurfaces";
@@ -419,6 +420,17 @@
 
 {#snippet roomComposer()}
   {#if view}
+    {#if selectedSession && !showHome}
+      <div class="session-jobs-dock">
+        <SessionBackgroundJobsPanel
+          {endpoint}
+          serviceReady={Boolean(endpoint)}
+          sessionId={selectedSession}
+          {copy}
+          formatTime={(value) => formatMessageTime(value, copy.groupYesterday)}
+        />
+      </div>
+    {/if}
     <ChatInputArea {mentionSuggestions} {copy} {locale} {endpoint} projectId={view.room.projectId ?? ""} bind:value={input}
       pendingFiles={files} {pendingAudioUrls} {inferAttachmentKind} {recording} {recordingSeconds} {recordingError}
       {onToggleRecording} {onFinishRecording} {onDismissRecordingError} {onOpenSettings}

@@ -197,7 +197,12 @@ import type {
   DesktopKanbanTaskBundle,
   DesktopComputerUseActionRequest,
   DesktopComputerUseResponse,
-  DesktopComputerUseSummary
+  DesktopComputerUseSummary,
+  DesktopBackgroundJobActionRequest,
+  DesktopBackgroundJobActionResponse,
+  DesktopBackgroundJobItem,
+  DesktopBackgroundJobLogResponse,
+  DesktopBackgroundJobsResponse
 } from "@molibot/desktop-contract";
 
 type SseHandler = (event: string, data: Record<string, unknown>) => void | Promise<void>;
@@ -1491,6 +1496,40 @@ export async function loadDesktopTasks(endpoint: string): Promise<DesktopTaskSum
     if (item.type === "one-shot" && item.category === "user" && item.reminderUnread) counts.unreadOneShot += 1;
   }
   return { items, counts, targets: Array.isArray(payload.summary.targets) ? payload.summary.targets : [] };
+}
+
+export async function loadDesktopBackgroundJobs(
+  endpoint: string,
+  options?: { sessionId?: string; limit?: number }
+): Promise<DesktopBackgroundJobItem[]> {
+  const query = new URLSearchParams();
+  if (options?.sessionId) query.set("sessionId", options.sessionId);
+  if (options?.limit) query.set("limit", String(options.limit));
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  const payload = await requestJson<DesktopBackgroundJobsResponse>(endpoint, `/api/desktop/background-jobs${suffix}`);
+  return payload.items;
+}
+
+export async function loadDesktopBackgroundJobLog(
+  endpoint: string,
+  jobId: string
+): Promise<DesktopBackgroundJobLogResponse> {
+  return requestJson<DesktopBackgroundJobLogResponse>(
+    endpoint,
+    `/api/desktop/background-jobs/log?jobId=${encodeURIComponent(jobId)}`
+  );
+}
+
+export async function killDesktopBackgroundJob(
+  endpoint: string,
+  jobId: string
+): Promise<DesktopBackgroundJobActionResponse> {
+  const body: DesktopBackgroundJobActionRequest = { action: "kill", jobId };
+  return requestJson<DesktopBackgroundJobActionResponse>(endpoint, "/api/desktop/background-jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
 }
 
 export async function loadDesktopTaskUnreadCount(endpoint: string): Promise<number> {

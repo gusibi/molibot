@@ -22,14 +22,28 @@ import { APPROVAL_INLINE_HANDSHAKE_WINDOW_MS, buildApprovalSuspensionResult, UNA
 import { execCommand, normalizeCommandOutput, stripAnsi, wrapCommandWithVenv, toolDefToAgentTool } from "$lib/server/agent/tools/helpers.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateMiddle, type TruncationResult } from "$lib/server/agent/tools/truncate.js";
 import { buildTempOutputPath as buildSpillPath } from "$lib/server/agent/tools/outputSpill.js";
-import type { PreparedToolInvocation, ToolDefinition, ToolExecutionContext, ToolResult } from "$lib/server/agent/tools/toolTypes.js";
+import type { PreparedShellRun, PreparedToolInvocation, ToolDefinition, ToolExecutionContext, ToolResult } from "$lib/server/agent/tools/toolTypes.js";
+import {
+  BackgroundJobSandboxUnavailableError,
+  BackgroundJobSpawnError,
+  type BackgroundJobPublicInfo
+} from "$lib/server/agent/backgroundJobs/index.js";
 
 const bashSchema = Type.Object({
   label: Type.String(),
-  command: Type.String({
-    description: "Shell command to execute in the scratch workspace."
-  }),
-  timeout: Type.Optional(Type.Number({ description: "Maximum command duration in seconds, not milliseconds." })),
+  command: Type.Optional(Type.String({
+    description: "Shell command to execute in the scratch workspace. Required for normal and background commands; omit for jobAction."
+  })),
+  timeout: Type.Optional(Type.Number({ description: "Maximum command duration in seconds, not milliseconds. Ignored for background jobs." })),
+  background: Type.Optional(Type.Boolean({
+    description: "Run the command as a detached server-side background process and return immediately with a job id and log path. Use for slow downloads, installs, builds, or other long-running commands. The runtime keeps the process alive on the server and automatically continues this same session when it finishes, so tell the user it is running in the background and the result will be reported later; do not poll it. Do not combine with hostApproval."
+  })),
+  jobAction: Type.Optional(Type.Union([
+    Type.Literal("status"),
+    Type.Literal("list"),
+    Type.Literal("kill")
+  ], { description: "Inspect or stop background commands for this session. Use status/kill with jobId; list needs no command." })),
+  jobId: Type.Optional(Type.String({ description: "Background job id returned by a background bash call; required for jobAction status and kill." })),
   hostApproval: Type.Optional(Type.Union([Type.Null(), Type.Object({
     reason: Type.String({
       minLength: 1,
@@ -64,7 +78,15 @@ interface BashToolDetails {
   sandboxWarning?: string;
   sandboxBlocked?: boolean;
   sandboxErrorCode?: "sandbox_unavailable";
+  timedOut?: boolean;
+  timeoutSeconds?: number;
   hostBashApproval?: HostBashApprovalPrompt;
+  background?: boolean;
+  jobId?: string;
+  jobStatus?: string;
+  jobLogPath?: string;
+  job?: BackgroundJobPublicInfo;
+  jobs?: BackgroundJobPublicInfo[];
 }
 
 interface ParsedHostBashCommand {
@@ -592,6 +614,11 @@ export async function prepareHostBashApproval(input: HostBashApprovalInvocationI
               cwd: executionContext.cwd, signal: executionContext.signal,
               onOutput: output => executionContext.onUpdate?.({ content: [{ type: "text", text: output }], details: {} })
             });
+            if (!executed.ok) {
+              const error = executed.error || "Host Bash failed during execution.";
+              store.markExecution(current.id, "failed", error);
+              return { ok: false, error, details: executed.details };
+            }
             store.markExecution(current.id, "executed");
             return { ok: true, content: [{ type: "text", text: executed.rendered }], details: executed.details };
           } catch (error) {
@@ -714,6 +741,145 @@ export function getBashToolDefinition(
   const artifactDir = options.artifactDir?.trim();
   const relocateRootArtifacts = options.relocateRootArtifacts !== false;
   const hostFullAccess = options.executionTarget === "host";
+  const formatBackgroundJob = (job: BackgroundJobPublicInfo): string => {
+    const lines = [
+      `Background job ${job.id}: ${job.status}`,
+      `Command: ${job.command}`,
+      `Working directory: ${job.cwd}`,
+      `Execution target: ${job.executionTarget}${job.sandboxApplied ? " (sandbox applied)" : ""}`,
+      `PID: ${job.pid ?? "none"}`,
+      `Exit code: ${job.exitCode === null ? "none" : job.exitCode}${job.signal ? ` (signal ${job.signal})` : ""}`,
+      `Log file: ${job.logPath}`,
+      `Started: ${job.startedAt}`,
+      ...(job.finishedAt ? [`Finished: ${job.finishedAt}`] : []),
+      ...(job.error ? [`Error: ${job.error}`] : [])
+    ];
+    if (job.status === "starting" || job.status === "running") {
+      lines.push("The process is running in the background on the server. The runtime will automatically continue this session when it finishes; tell the user it is running in the background and the result will be reported later, and do not poll it.");
+    }
+    return lines.join("\n");
+  };
+  const backgroundJobDetails = (job: BackgroundJobPublicInfo): BashToolDetails => ({
+    background: true,
+    jobId: job.id,
+    jobStatus: job.status,
+    jobLogPath: job.logPath,
+    job
+  });
+  const runBackgroundAction = async (params: any, ctx: ToolExecutionContext): Promise<ToolResult> => {
+    const action = typeof params.jobAction === "string" ? params.jobAction : undefined;
+    if (action) {
+      if (!ctx.backgroundJobs) {
+        return { ok: false, error: "Background jobs are unavailable in this runtime." };
+      }
+      if (action === "list") {
+        const jobs = ctx.backgroundJobs.list();
+        if (jobs.length === 0) {
+          return {
+            ok: true,
+            content: [{ type: "text", text: "No background jobs in this session." }],
+            details: { background: true, jobs }
+          };
+        }
+        return {
+          ok: true,
+          content: [{
+            type: "text",
+            text: jobs.map(formatBackgroundJob).join("\n\n")
+          }],
+          details: { background: true, jobs }
+        };
+      }
+      if (action !== "status" && action !== "kill") {
+        return { ok: false, error: `Unknown bash jobAction: ${action}` };
+      }
+      const jobId = String(params.jobId ?? "").trim();
+      if (!jobId) {
+        return { ok: false, error: `jobId is required for bash jobAction "${action}".` };
+      }
+      if (action === "status") {
+        const job = ctx.backgroundJobs.get(jobId);
+        if (!job) return { ok: false, error: `Background job not found: ${jobId}` };
+        return {
+          ok: true,
+          content: [{ type: "text", text: formatBackgroundJob(job) }],
+          details: backgroundJobDetails(job)
+        };
+      }
+      const killed = await ctx.backgroundJobs.kill(jobId);
+      if (killed.outcome === "not_found") {
+        return { ok: false, error: killed.error ?? `Background job not found: ${jobId}` };
+      }
+      if (killed.outcome === "failed") {
+        return {
+          ok: false,
+          error: killed.error ?? `Failed to kill background job: ${jobId}`,
+          ...(killed.job ? { details: backgroundJobDetails(killed.job) } : {})
+        };
+      }
+      const job = killed.job!;
+      const text = killed.outcome === "already_finished"
+        ? `Background job ${job.id} had already finished (${job.status}).\n${formatBackgroundJob(job)}`
+        : `Background job ${job.id} was terminated.\n${formatBackgroundJob(job)}`;
+      return {
+        ok: true,
+        content: [{ type: "text", text }],
+        details: backgroundJobDetails(job)
+      };
+    }
+
+    if (!params.background) {
+      return { ok: false, error: "Background command is missing the background flag." };
+    }
+    if (params.hostApproval) {
+      return { ok: false, error: "Background jobs cannot be combined with hostApproval. Use a normal host-approved bash command instead." };
+    }
+    if (options.hostApproval?.unattendedDenials) {
+      return { ok: false, error: "Background jobs are not available in unattended automation runs." };
+    }
+    const command = String(params.command ?? "").trim();
+    if (!command) {
+      return { ok: false, error: "command is required when background is true." };
+    }
+    if (!ctx.backgroundJobs) {
+      return { ok: false, error: "Background jobs are unavailable in this runtime." };
+    }
+    const executionTarget = options.executionTarget === "host"
+      ? "host"
+      : options.executionTarget === "none"
+        ? "none"
+        : "sandbox";
+    if (executionTarget === "none") {
+      return { ok: false, error: "Plan mode is read-only: shell execution is unavailable." };
+    }
+    try {
+      const { job } = await ctx.backgroundJobs.start({
+        command,
+        cwd: ctx.cwd,
+        executionTarget,
+        env: artifactDir ? { MOLIBOT_SCRATCH_ARTIFACT_DIR: artifactDir } : undefined,
+        toolCallId: ctx.toolCallId
+      });
+      return {
+        ok: true,
+        content: [{ type: "text", text: formatBackgroundJob(job) }],
+        details: backgroundJobDetails(job)
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof BackgroundJobSandboxUnavailableError || message.startsWith("Sandbox unavailable:")) {
+        return {
+          ok: false,
+          error: message,
+          details: { sandboxApplied: false, sandboxBlocked: true, sandboxErrorCode: "sandbox_unavailable" }
+        };
+      }
+      if (error instanceof BackgroundJobSpawnError) {
+        return { ok: false, error: message, details: { background: true, command } };
+      }
+      return { ok: false, error: `Failed to start background job: ${message}`, details: { background: true, command } };
+    }
+  };
   const prepareHostCall = async (params: any, ctx: ToolExecutionContext): Promise<ToolResult | PreparedToolInvocation | undefined> => {
     if (hostFullAccess) return undefined;
     if (!options.hostApproval) {
@@ -736,6 +902,7 @@ export function getBashToolDefinition(
           args: parsed.args, timeoutSeconds: params.timeout, signal: executionContext.signal,
           onOutput: output => executionContext.onUpdate?.({ content: [{ type: "text", text: output }], details: {} })
         });
+        if (!executed.ok) return { ok: false, error: executed.error, details: executed.details };
         return { ok: true, content: [{ type: "text", text: executed.rendered }], details: executed.details };
       } };
     }
@@ -759,12 +926,18 @@ export function getBashToolDefinition(
     if (artifactDir) {
       mkdirSync(resolve(ctx.cwd, artifactDir), { recursive: true });
     }
-    const sandboxAttempt = async () => {
+    const shellRunOptions = () => ({
+      cwd: ctx.cwd,
+      timeoutMs: params.timeout ? params.timeout * 1000 : undefined,
+      onOutput: (output: string) => ctx.onUpdate?.({ content: [{ type: "text", text: output }], details: {} })
+    });
+    const prepareShellRun = async (): Promise<PreparedShellRun> => {
+      if (ctx.shell.prepare) return ctx.shell.prepare(params.command, shellRunOptions());
+      return { execute: () => ctx.shell.run(params.command, shellRunOptions()) };
+    };
+    const sandboxAttempt = async (preparedShell: PreparedShellRun) => {
       const rootFilesBefore = relocateRootArtifacts ? snapshotRootFiles(ctx.cwd) : new Map<string, number>();
-      const result = await ctx.shell.run(params.command, {
-        cwd: ctx.cwd, timeoutMs: params.timeout ? params.timeout * 1000 : undefined,
-        onOutput: output => ctx.onUpdate?.({ content: [{ type: "text", text: output }], details: {} })
-      });
+      const result = await preparedShell.execute();
       const movedArtifacts = relocateRootArtifacts
         ? moveNewRootArtifacts(ctx.cwd, artifactDir, rootFilesBefore)
         : [];
@@ -780,17 +953,35 @@ export function getBashToolDefinition(
       if (result.stderr) output += `${output ? "\n" : ""}${result.stderr}`;
       output = normalizeCommandOutput(stripAnsi(output));
 
-      const details: BashToolDetails | undefined = result.sandboxApplied || result.warning
-        ? { sandboxApplied: result.sandboxApplied, sandboxWarning: result.warning }
+      const timedOut = result.timedOut === true;
+      const timeoutSeconds = timedOut ? (result.timeoutSeconds ?? params.timeout) : undefined;
+      const details: BashToolDetails | undefined = result.sandboxApplied || result.warning || timedOut
+        ? {
+            sandboxApplied: result.sandboxApplied,
+            sandboxWarning: result.warning,
+            ...(timedOut ? { timedOut: true, timeoutSeconds } : {})
+          }
         : undefined;
       const built = buildBashOutput(ctx.cwd, options.toolOutputDir, output, details, movedArtifacts);
       return { result, rootFilesBefore: [...rootFilesBefore.entries()], built };
     };
+    let preparedShell: PreparedShellRun | undefined;
     let attempt: Awaited<ReturnType<typeof sandboxAttempt>>;
     try {
-      attempt = ctx.preparationEffects
-        ? await ctx.preparationEffects.run("sandbox", { command: params.command, cwd: ctx.cwd, timeout: params.timeout }, sandboxAttempt)
-        : await sandboxAttempt();
+      if (ctx.preparationEffects) {
+        attempt = await ctx.preparationEffects.run(
+          "sandbox",
+          { command: params.command, cwd: ctx.cwd, timeout: params.timeout },
+          async () => {
+            if (!preparedShell) throw new Error("Sandbox preparation did not complete.");
+            return sandboxAttempt(preparedShell);
+          },
+          { prepare: async () => { preparedShell = await prepareShellRun(); } }
+        );
+      } else {
+        preparedShell = await prepareShellRun();
+        attempt = await sandboxAttempt(preparedShell);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.startsWith("Sandbox unavailable:")) return { ok: false, error: message,
@@ -801,6 +992,15 @@ export function getBashToolDefinition(
     const rootFilesBefore = new Map(attempt.rootFilesBefore);
     const rendered = built.rendered;
     const details = built.details;
+
+    if (result.timedOut) {
+      const timeoutSeconds = result.timeoutSeconds ?? params.timeout;
+      return {
+        ok: false,
+        error: `${rendered}\n\nCommand timed out after ${timeoutSeconds} seconds and was terminated.`.trim(),
+        details: { ...(details ?? {}), timedOut: true, timeoutSeconds }
+      };
+    }
 
     if (result.exitCode !== 0) {
       let errorBody = `${rendered}\n\nCommand exited with code ${result.exitCode}`.trim();
@@ -827,6 +1027,10 @@ export function getBashToolDefinition(
           if (fallbackResult.stdout) fallbackOutput += fallbackResult.stdout;
           if (fallbackResult.stderr) fallbackOutput += `${fallbackOutput ? "\n" : ""}${fallbackResult.stderr}`;
           fallbackOutput = normalizeCommandOutput(stripAnsi(fallbackOutput));
+          const fallbackTimedOut = fallbackResult.timedOut === true;
+          const fallbackTimeoutSeconds = fallbackTimedOut
+            ? (fallbackResult.timeoutSeconds ?? params.timeout)
+            : undefined;
           const fallbackBuilt = buildBashOutput(
             ctx.cwd,
             options.toolOutputDir,
@@ -835,10 +1039,18 @@ export function getBashToolDefinition(
               ...details,
               hostBash: true,
               sandboxApplied: false,
-              sandboxWarning: "Sandbox blocked this command. Re-ran with session-approved host bash fallback."
+              sandboxWarning: "Sandbox blocked this command. Re-ran with session-approved host bash fallback.",
+              ...(fallbackTimedOut ? { timedOut: true, timeoutSeconds: fallbackTimeoutSeconds } : {})
             },
             fallbackMovedArtifacts
           );
+          if (fallbackResult.timedOut) {
+            return {
+              ok: false,
+              error: `${fallbackBuilt.rendered}\n\nCommand timed out after ${fallbackTimeoutSeconds} seconds and was terminated.`.trim(),
+              details: fallbackBuilt.details
+            };
+          }
           if (fallbackResult.code !== 0) {
             return { ok: false, error: `${fallbackBuilt.rendered}\n\nCommand exited with code ${fallbackResult.code}`.trim() };
           }
@@ -895,12 +1107,18 @@ export function getBashToolDefinition(
     id: "bash",
     name: "bash",
     description:
-      `Execute shell commands in the scratch workspace. In restricted permission modes commands run under a runtime-managed sandbox; with Full Access they run directly on the host. Use for shell-native work such as scripts, builds, tests, package installs, and data processing. IMPORTANT: Do NOT use bash for reading, writing, or editing files — the dedicated read, write, and edit tools MUST be used instead. Avoid commands like \`cat\`, \`head\`, \`tail\`, \`less\` for reading files (use the read tool), \`cat > file\`, \`echo > file\`, heredocs, or \`tee\` for creating files (use the write tool), and \`sed -i\`, \`awk\`, or \`perl -i\` for modifying files (use the edit tool). Only fall back to shell file manipulation when those tools genuinely cannot express the operation (e.g. bulk renames, chmod, binary processing). Use hostApproval only for host-only capabilities in modes where approval applies. For normal commands omit hostApproval or pass null, never an empty approval object. Long output is compressed to preserve both the beginning and the end within ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
+      `Execute shell commands in the scratch workspace. In restricted permission modes commands run under a runtime-managed sandbox; with Full Access they run directly on the host. Use for shell-native work such as scripts, builds, tests, package installs, and data processing. For long-running downloads, installs, builds, or other slow commands that should not block the conversation, set background: true to start a detached server-side background process and return immediately with a job id and log path; tell the user it is running in the background and the result will be reported later. Use jobAction status/kill with jobId or jobAction list to inspect or stop background jobs in this session. Do not set background for short commands. IMPORTANT: Do NOT use bash for reading, writing, or editing files — the dedicated read, write, and edit tools MUST be used instead. Avoid commands like \`cat\`, \`head\`, \`tail\`, \`less\` for reading files (use the read tool), \`cat > file\`, \`echo > file\`, heredocs, or \`tee\` for creating files (use the write tool), and \`sed -i\`, \`awk\`, or \`perl -i\` for modifying files (use the edit tool). Only fall back to shell file manipulation when those tools genuinely cannot express the operation (e.g. bulk renames, chmod, binary processing). Use hostApproval only for host-only capabilities in modes where approval applies. For normal commands omit hostApproval or pass null, never an empty approval object. Long output is compressed to preserve both the beginning and the end within ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
     inputSchema: bashSchema,
     risk: "high",
     source: "host",
     sideEffectClass: "non_idempotent",
     prepare: async (params: any, ctx) => {
+      if (params.jobAction || params.background) {
+        return { execute: async (executionContext) => runBackgroundAction(params, executionContext ?? ctx) };
+      }
+      if (!String(params.command ?? "").trim()) {
+        return { ok: false, error: "command is required unless jobAction is set." };
+      }
       const host = await prepareHostCall(params, ctx);
       if (host || !ctx.preparationEffects || hostFullAccess) return host;
       const result = await runSandboxAttempt(params, ctx);
@@ -908,6 +1126,12 @@ export function getBashToolDefinition(
       return "execute" in result ? result : { execute: async () => result };
     },
     handler: async (params: any, ctx) => {
+      if (params.jobAction || params.background) {
+        return runBackgroundAction(params, ctx);
+      }
+      if (!String(params.command ?? "").trim()) {
+        return { ok: false, error: "command is required unless jobAction is set." };
+      }
       const prepared = await prepareHostCall(params, ctx);
       if (prepared) {
         if (!("execute" in prepared)) return prepared;

@@ -176,6 +176,42 @@ test("readExternalTranscriptFromContexts projects messages and drops non-text bl
   }
 });
 
+test("readExternalTranscriptFromContexts hides the internal background-job continuation prompt", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-ctx-bg-"));
+  try {
+    const dir = contextsDir(root, "moli-wx", "bot-wx", "chat-wx");
+    seedSession(
+      dir,
+      "s-bg",
+      [
+        { role: "user", content: "安装应用", timestamp: "2026-07-01T00:00:00.000Z" },
+        { role: "assistant", content: "开始下载", timestamp: "2026-07-01T00:00:01.000Z" },
+        {
+          role: "user",
+          content: "[Background job update]\nA background shell command started earlier in this session has finished.\nJob ID: bg-1",
+          timestamp: "2026-07-01T00:00:02.000Z"
+        },
+        { role: "assistant", content: "下载完成", timestamp: "2026-07-01T00:00:03.000Z" }
+      ],
+      "2026-07-01T00:00:00.000Z"
+    );
+
+    const id = encodeExternalSessionId({ channel: "weixin", botId: "bot-wx", chatId: "chat-wx", sessionId: "s-bg" });
+    const result = readExternalTranscriptFromContexts(root, id);
+    assert.ok(result);
+    assert.deepEqual(
+      result!.messages.map((m) => ({ role: m.role, content: m.content })),
+      [
+        { role: "user", content: "安装应用" },
+        { role: "assistant", content: "开始下载" },
+        { role: "assistant", content: "下载完成" }
+      ]
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("readExternalTranscriptFromContexts carries assistant usage and the context snapshot for the desktop panel", () => {
   const root = mkdtempSync(path.join(tmpdir(), "molibot-ctx-usage-"));
   try {

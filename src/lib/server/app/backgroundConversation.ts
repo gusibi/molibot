@@ -5,7 +5,7 @@ import { ConversationActivityCollector } from "$lib/server/app/conversationActiv
 /** Background turns persist one context-backed answer; progress stays in activities. */
 export async function runBackgroundConversation(
   runner: Pick<RunnerLike, "run">,
-  context: Pick<MomContext, "channel" | "message" | "workspaceDir" | "chatDir" | "project" | "modelKeyOverride" | "deliveryTarget">,
+  context: Pick<MomContext, "channel" | "message" | "workspaceDir" | "chatDir" | "project" | "modelKeyOverride" | "deliveryTarget" | "retention" | "assistantRetention">,
   sessions: Pick<SessionStore, "appendMessage"> & Partial<Pick<SessionStore, "listMessageMetadata">>
 ): Promise<RunResult & { answer: string; recorded: boolean }> {
   const activities = new ConversationActivityCollector();
@@ -14,6 +14,7 @@ export async function runBackgroundConversation(
   const startedAt = Date.now();
   const result = await runner.run({
     ...context,
+    persistUserPrompt: false,
     respond: async (text, shouldLog = true) => { if (shouldLog) answer += text; },
     replaceMessage: async (text) => { answer = text; },
     respondInThread: async () => {},

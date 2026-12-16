@@ -101,6 +101,25 @@ test("B3: expired trash purges through the real production ports", (t) => {
   assert.equal(fx.service.queryManaged({ state: "trashed" }).total, 0);
 });
 
+test("expired and explicit trash purges remove session background jobs through the cleanup port", (t) => {
+  const fx = setup();
+  t.after(() => fx.teardown());
+  const removed: string[] = [];
+  const cleanup = buildSessionTrashCleanup(fx.sessions, fx.lifecycle, undefined, {
+    deleteBackgroundJobs: (conversationId) => removed.push(conversationId)
+  });
+  const expiredId = makeExpiredTrash(fx, "bg-expired");
+  const outcomes = cleanup.purgeExpiredTrash();
+  assert.equal(outcomes.find((item) => item.conversationId === expiredId)?.status, "succeeded");
+  assert.deepEqual(removed, [expiredId]);
+
+  const immediate = fx.sessions.createWebConversation(OWNER);
+  fx.sessions.appendMessage(immediate.id, "user", "bg immediate trash");
+  assert.equal(fx.service.trash({ conversationId: immediate.id, requesterExternalUserId: OWNER }).status, "succeeded");
+  cleanup.purgeTrashedNow(immediate.id);
+  assert.deepEqual(removed, [expiredId, immediate.id]);
+});
+
 test("B3: purge of another owner's trash is refused without touching it", (t) => {
   const fx = setup();
   t.after(() => fx.teardown());

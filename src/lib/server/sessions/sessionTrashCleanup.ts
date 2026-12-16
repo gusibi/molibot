@@ -28,6 +28,8 @@ export interface SessionTrashCleanupPorts {
   deleteExternalProjection: (conversationId: string) => void;
   /** Finalizes search deletion (durable tombstone; nothing can resurrect the projection). */
   finalizeSearchConversation: (conversationId: string) => void;
+  /** Removes background job rows and log files owned by the Session (kills active jobs). */
+  deleteBackgroundJobs?: (conversationId: string) => void;
   /** Ownership recheck before purging someone else's trash. Defaults to allow. */
   isAuthorized?: (conversationId: string, requesterExternalUserId: string) => boolean;
 }
@@ -161,6 +163,10 @@ export class SessionTrashCleanupService {
             this.ports.deleteAgentSession(chatId, conversationId);
           }
         }
+      },
+      {
+        name: "background-jobs",
+        run: () => this.ports.deleteBackgroundJobs?.(conversationId)
       }
     ];
     for (const step of steps) {

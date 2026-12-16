@@ -10,6 +10,7 @@ import type { SessionFileEntry, SessionMessageEntry } from "$lib/server/agent/se
 import {
   contentText,
   deriveSessionDisplayMetadata,
+  isBackgroundJobUpdatePrompt,
   isEventPromptSession,
   messageContent,
   readSessionMetadataFile,
@@ -252,6 +253,7 @@ function buildMessages(ref: ExternalSessionRef, entries: SessionFileEntry[], wor
     }
     if (role !== "user" && role !== "assistant") continue;
     const content = contentText(messageContent(entry.message));
+    if (role === "user" && isBackgroundJobUpdatePrompt(content)) continue;
 
     const attachments: ConversationAttachment[] = [];
     const messageAttachments = (
@@ -368,10 +370,12 @@ function resolveContextSessionById(root: string, id: string): ContextSessionRef 
 }
 
 function previewFromMessageEntries(messageEntries: SessionMessageEntry[]): string {
-  const lastMessage = [...messageEntries].reverse().find((message) =>
-    (message.message.role === "user" || message.message.role === "assistant")
-    && retentionCapabilities(message.retention).searchable
-  );
+  const lastMessage = [...messageEntries].reverse().find((message) => {
+    if (message.message.role !== "user" && message.message.role !== "assistant") return false;
+    if (!retentionCapabilities(message.retention).searchable) return false;
+    const content = contentText(messageContent(message.message));
+    return !(message.message.role === "user" && isBackgroundJobUpdatePrompt(content));
+  });
   return lastMessage
     ? contentText(messageContent(lastMessage.message)).replace(/\s+/g, " ").trim().slice(0, 300)
     : "";

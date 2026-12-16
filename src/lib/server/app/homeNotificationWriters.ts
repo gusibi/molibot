@@ -75,6 +75,7 @@ export interface SessionCompletedNotificationInput {
   projectId?: string;
   channel?: string;
   completedAt?: string;
+  backgroundJobId?: string;
 }
 
 export function recordSessionCompletedHomeNotification(
@@ -99,7 +100,8 @@ export function recordSessionCompletedHomeNotification(
       ...(preview ? { preview } : {}),
       ...(input.agentId ? { agentId: input.agentId } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}),
-      ...(input.channel ? { channel: input.channel } : {})
+      ...(input.channel ? { channel: input.channel } : {}),
+      ...(input.backgroundJobId ? { backgroundJobId: input.backgroundJobId } : {})
     }
   });
 }
