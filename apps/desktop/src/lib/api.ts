@@ -2,6 +2,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { sanitizeMiniAppResultCard } from "@molibot/shared/miniappCard";
 import { parseMiniAppDeepLink } from "@molibot/shared/miniappDeepLink";
 import { sanitizeA2uiSurface } from "@molibot/shared/a2ui/sanitize";
+import { sanitizeComputerUseActivityInfo, type ComputerUseLiveActivity, type DesktopComputerUseActivityResponse } from "@molibot/shared/computerUse";
 import type {
   DesktopAgentsResponse,
   DesktopAgentActivityResponse,
@@ -3575,6 +3576,7 @@ export function parseDesktopActivity(
         ? sanitizeMiniAppResultCard(rawMiniAppCard, miniAppCardAppId)
         : null;
       const a2uiSurface = item.a2uiSurface !== undefined ? sanitizeA2uiSurface(item.a2uiSurface) : null;
+      const computerUse = sanitizeComputerUseActivityInfo(item.computerUse);
       const rawRetry = item.retry && typeof item.retry === "object" ? item.retry as Record<string, unknown> : null;
       const retry = rawRetry && ["scheduled", "countdown", "attempt_start", "recovered", "failed", "cancelled"].includes(String(rawRetry.phase))
         && [rawRetry.attempt, rawRetry.maxRetries, rawRetry.remainingSeconds].every(value => typeof value === "number" && Number.isInteger(value) && value >= 0)
@@ -3593,6 +3595,7 @@ export function parseDesktopActivity(
         ...(outputPath && outputAction && outputRootKind ? { fileOutput: { path: outputPath, action: outputAction, rootKind: outputRootKind } } : {}),
         ...(miniAppCard ? { miniAppCard } : {}),
         ...(a2uiSurface ? { a2uiSurface } : {}),
+        ...(computerUse ? { computerUse } : {}),
         ...(typeof item.startedAt === "string" ? { startedAt: item.startedAt } : {}),
         ...(typeof item.finishedAt === "string" ? { finishedAt: item.finishedAt } : {}),
         ...(Number.isFinite(item.durationMs) ? { durationMs: Number(item.durationMs) } : {}),
@@ -4963,4 +4966,18 @@ export async function runDesktopComputerUseAction(
     throw new Error(text || `Request failed (${response.status})`);
   }
   return payload;
+}
+
+export async function loadDesktopComputerUseActivity(
+  endpoint: string,
+  signal?: AbortSignal
+): Promise<ComputerUseLiveActivity> {
+  const payload = await requestJson<DesktopComputerUseActivityResponse>(endpoint, "/api/desktop/computer-use/activity", { signal });
+  return payload.activity;
+}
+
+export function desktopComputerUseScreenshotUrl(endpoint: string, key: string, version?: string): string {
+  const params = new URLSearchParams({ key });
+  if (version) params.set("v", version);
+  return serviceUrl(endpoint, `/api/desktop/computer-use/screenshot?${params.toString()}`);
 }

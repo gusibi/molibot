@@ -261,13 +261,19 @@ export function updateProviderEdit(updater: (draft: ProviderEditor) => ProviderE
   providersStore.providerEdit = updater(providersStore.providerEdit);
 }
 
-export function addProviderModel(modelId = ""): void {
+export function addProviderModel(
+  modelId = "",
+  preset?: { alias?: string; tags?: DesktopProviderModelTag[]; contextWindow?: number },
+  autoDetect = true
+): void {
   if (!providersStore.providerEdit) return;
   const id = modelId.trim();
   if (id && providersStore.providerEdit.models.some((model) => model.id === id)) return;
   const model: DesktopProviderModel = {
     id,
-    tags: ["text"],
+    ...(preset?.alias ? { alias: preset.alias } : {}),
+    ...(preset?.contextWindow ? { contextWindow: preset.contextWindow } : {}),
+    tags: preset?.tags && preset.tags.length > 0 ? [...preset.tags] : ["text"],
     supportedRoles: ["system", "user", "assistant", "tool"],
     enabled: true,
     verification: {}
@@ -275,6 +281,7 @@ export function addProviderModel(modelId = ""): void {
   const nextIndex = providersStore.providerEdit.models.length;
   updateProviderEdit((draft) => ({ ...draft, models: [...draft.models, model] }));
 
+  if (!autoDetect || preset) return;
   // Auto-detect capabilities in the background
   const endpoint = session.endpoint;
   if (endpoint && id) {

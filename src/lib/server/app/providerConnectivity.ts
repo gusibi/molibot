@@ -22,7 +22,9 @@ import { safeErrorMessage } from "$lib/server/agent/identity/auth.js";
 
 const PROBE_SYSTEM_PROMPT = "Reply with exactly: PONG";
 const PROBE_TEXT = "ping";
-const PROBE_MAX_TOKENS = 16;
+// Reasoning models may spend a small wording budget entirely on hidden
+// thinking before emitting any visible text, so leave room for both.
+const PROBE_MAX_TOKENS = 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface ProviderConnectivityResult {
@@ -40,11 +42,18 @@ export interface ProviderConnectivityOptions {
   providerId: string;
   /** Preferred model; falls back to the provider's first catalog entry. */
   modelId?: string;
+  /**
+   * Explicit model definition for built-in providers when the requested id is
+   * not in the bundled catalog (manually added model).
+   */
+  model?: Model<any>;
   /** Optional API-key override from the saved provider settings. */
   apiKey?: string;
   timeoutMs?: number;
   /** Overrides the shared pi runtime stream; used by tests. */
   streamFn?: StreamFn;
+  /** Overrides the HTTP transport used by the default Pi stream; used by tests. */
+  fetchImpl?: typeof globalThis.fetch;
   catalog?: (providerId: string) => readonly Model<any>[];
 }
 
@@ -96,7 +105,7 @@ export async function checkProviderConnectivity(
 ): Promise<ProviderConnectivityResult> {
   const providerId = options.providerId.trim();
   const catalog = (options.catalog ?? getPiCatalogModels)(providerId);
-  const model = pickProbeModel(catalog, options.modelId);
+  const model = options.model ?? pickProbeModel(catalog, options.modelId);
   const startedAt = Date.now();
 
   if (!model) {
@@ -127,16 +136,20 @@ export async function checkProviderConnectivity(
         maxTokens: PROBE_MAX_TOKENS,
         sessionId: `provider-test:${randomUUID()}`,
         signal: controller.signal,
+        ...(options.fetchImpl ? { fetch: options.fetchImpl } : {}),
         ...(options.apiKey?.trim() ? { apiKey: options.apiKey.trim() } : {})
       } as never
     );
 
     let reply = "";
+    let thinking = "";
     let streamError = "";
     for await (const event of stream as AsyncIterable<Record<string, unknown>>) {
       const type = String(event.type ?? "");
       if (type === "text_delta") reply += String(event.delta ?? "");
       if (type === "text_end" && !reply) reply += String(event.content ?? "");
+      if (type === "thinking_delta") thinking += String(event.delta ?? "");
+      if (type === "thinking_end" && !thinking) thinking += String(event.content ?? "");
       if (type === "error") {
         const partial = event.message as { errorMessage?: unknown } | undefined;
         streamError ||= describeError(event.error ?? partial?.errorMessage ?? "Stream error");
@@ -151,9 +164,11 @@ export async function checkProviderConnectivity(
     if (streamError) {
       return { ok: false, providerId, modelId: model.id, elapsedMs, error: safeErrorMessage(streamError) };
     }
-    // A provider that answers with nothing at all is not a working route, even
-    // though the transport did not fail.
-    if (!reply.trim()) {
+    // Reasoning models can exhaust the probe's output budget on thinking and
+    // return no visible text. A non-empty thinking stream still proves the
+    // provider, credential and protocol path work.
+    const content = reply.trim() || thinking.trim();
+    if (!content) {
       return {
         ok: false,
         providerId,
@@ -162,7 +177,7 @@ export async function checkProviderConnectivity(
         error: "The provider accepted the request but returned no content."
       };
     }
-    return { ok: true, providerId, modelId: model.id, elapsedMs, reply: firstLine(reply) };
+    return { ok: true, providerId, modelId: model.id, elapsedMs, reply: firstLine(content) };
   } catch (error) {
     const elapsedMs = Date.now() - startedAt;
     const aborted = controller.signal.aborted;

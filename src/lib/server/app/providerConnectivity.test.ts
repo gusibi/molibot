@@ -2,22 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checkProviderConnectivity, pickProbeModel } from "$lib/server/app/providerConnectivity.js";
 import { getPiModels } from "$lib/server/providers/piRuntime.js";
+import { resolveBuiltinProviderModel } from "$lib/server/providers/builtinCatalog.js";
 
 for (const providerId of ["opencode", "opencode-go"]) {
   test(`${providerId} connectivity probes send a fresh session header through Pi`, async (t) => {
     const model = getPiModels().getModels(providerId).find(model => model.api === "openai-completions")!;
     assert.ok(model);
     const sessions: string[] = [];
-    t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const fetchImpl = (async (_input: unknown, init?: RequestInit) => {
       const session = new Headers(init?.headers).get("x-opencode-session");
       sessions.push(session ?? "");
       if (!session) return new Response(JSON.stringify({ error: { type: "MissingSessionID" } }), { status: 400 });
       return new Response('data: {"id":"fixture","choices":[{"index":0,"delta":{"content":"PONG"},"finish_reason":null}]}\n\ndata: {"id":"fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
         headers: { "content-type": "text/event-stream" }
       });
-    });
+    }) as typeof fetch;
     for (let index = 0; index < 2; index++) {
-      const result = await checkProviderConnectivity({ providerId, modelId: model.id, apiKey: "fixture-key" });
+      const result = await checkProviderConnectivity({ providerId, modelId: model.id, apiKey: "fixture-key", fetchImpl });
       assert.equal(result.ok, true, result.error);
       assert.equal(result.reply, "PONG");
     }
@@ -47,8 +48,57 @@ test("a named model is honoured, and an unknown one falls back instead of failin
   assert.equal(pickProbeModel([], "model-a"), undefined);
 });
 
-test("a reply through the shared stream path counts as reachable", async () => {
+test("an explicit model override is probed even when it is not in the catalog", async () => {
+  const override = {
+    id: "manual-model",
+    provider: "opencode-go",
+    api: "openai-completions",
+    baseUrl: "https://example.test/v1"
+  } as any;
+  let received: unknown;
   const result = await checkProviderConnectivity({
+    providerId: "opencode-go",
+    modelId: "manual-model",
+    model: override,
+    streamFn: ((model: unknown) => {
+      received = model;
+      return streamOf([
+        { type: "text_delta", delta: "PONG" },
+        { type: "done", message: { stopReason: "stop" } }
+      ])();
+    }) as any
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.modelId, "manual-model");
+  assert.equal(received, override);
+});
+
+test("a manual built-in model reaches the provider through the real Pi stream path", async () => {
+  const model = resolveBuiltinProviderModel("opencode-go", "manual-fresh-model");
+  assert.ok(model);
+  let requestedUrl = "";
+  let session = "";
+  const fetchImpl = (async (input: unknown, init?: RequestInit) => {
+    requestedUrl = String(input);
+    session = new Headers(init?.headers).get("x-opencode-session") ?? "";
+    return new Response('data: {"id":"fixture","choices":[{"index":0,"delta":{"content":"PONG"},"finish_reason":null}]}\n\ndata: {"id":"fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+      headers: { "content-type": "text/event-stream" }
+    });
+  }) as typeof fetch;
+  const result = await checkProviderConnectivity({
+    providerId: "opencode-go",
+    modelId: model.id,
+    model,
+    apiKey: "fixture-key",
+    fetchImpl
+  });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.reply, "PONG");
+  assert.equal(requestedUrl, "https://opencode.ai/inference/go/openai/v1/chat/completions");
+  assert.ok(session);
+});
+
+test("a reply through the shared stream path counts as reachable", async () => {  const result = await checkProviderConnectivity({
     providerId: "fake",
     catalog: () => catalog,
     streamFn: streamOf([
@@ -111,6 +161,20 @@ test("an accepted request that returns nothing is not a working route", async ()
 
   assert.equal(result.ok, false);
   assert.match(result.error ?? "", /no content/i);
+});
+
+test("a reasoning-only response still proves the provider route works", async () => {
+  const result = await checkProviderConnectivity({
+    providerId: "fake",
+    catalog: () => catalog,
+    streamFn: streamOf([
+      { type: "thinking_delta", delta: "Considering the reply..." },
+      { type: "done", message: { stopReason: "length" } }
+    ])
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.reply, "Considering the reply...");
 });
 
 test("a provider with no built-in models reports that instead of throwing", async () => {

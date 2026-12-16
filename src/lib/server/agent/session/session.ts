@@ -52,6 +52,8 @@ export interface SessionMessageEntry extends SessionEntryBase {
    * semantics and must not be re-classified on read.
    */
   delivery?: "process" | "final" | "partial";
+  /** Verified replacement for display only. Preserve the original provider message. */
+  deliveredText?: string;
   /**
    * Context-usage snapshot of the model call that produced an assistant
    * message: category estimates from the dispatch preflight plus that call's

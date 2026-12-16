@@ -354,3 +354,47 @@ test("capacity or cooldown failures fail over to the next candidate", () => {
   // Account exhaustion is terminal, not a capacity event worth falling over.
   assert.equal(isProviderCapacityError("429 insufficient_quota: usage limit reached"), false);
 });
+
+test("article staging, past status and unrelated links are not project edits", () => {
+  for (const finalText of [
+    "原文已抓取并保存为 markdown 文件，但有一个地方需要你决定：\n已保存到 /tmp/article.md",
+    "还没发。我只抓取了原文并保存为 markdown 文件，之后一直在等你选择处理方案。\n原文已保存到 `/tmp/article.md`",
+    "昨天已修改文件 a.md。今天未做修改。",
+    "已更新发布状态。详见 https://example.com",
+    "文件尚未保存成功。"
+  ]) assert.deepEqual(verifyProjectFileMutationClaim({ finalText, userMessage: "发了吗", successfulMutationCount: 0 }),
+    { text: finalText, corrected: false });
+});
+
+test("an unverified project claim cannot erase the rest of an answer", () => {
+  const { text, corrected } = verifyProjectFileMutationClaim({
+    finalText: "还没发布。文件已保存到 docs/a.md，但还需要你决定语言。\n下一步请选择。", userMessage: "保存", successfulMutationCount: 0
+  });
+  assert.ok(corrected);
+  assert.match(text, /还没发布。/);
+  assert.match(text, /还需要你决定语言/);
+  assert.match(text, /下一步请选择/);
+  assert.doesNotMatch(text, /文件已保存|修正路径/);
+});
+
+test("temporary copies cannot vouch for another project file, and English sentences survive", () => {
+  for (const [finalText, keep] of [
+    ["已保存到 /tmp/source.md。项目文件已修改。还没发布。", "还没发布。"],
+    ["Not published. I saved the file docs/a.md. Choose a language.", "Choose a language."],
+    ["昨天已保存到 /tmp/a.md。刚刚已修改文件 b.md。", "昨天已保存到 /tmp/a.md。"]
+  ]) {
+    const result = verifyProjectFileMutationClaim({ finalText, userMessage: "status", successfulMutationCount: 0 });
+    assert.equal(result.corrected, true);
+    assert.ok(result.text.includes(keep));
+  }
+});
+
+test("quoted code is not a completion claim and remains intact beside a correction", () => {
+  const example = '```js\nconsole.log("文件已保存");\n```';
+  assert.equal(describesProjectFileMutationClaim(example), false);
+  const result = verifyProjectFileMutationClaim({
+    finalText: example + "\n项目文件已修改。", userMessage: "修改", successfulMutationCount: 0
+  });
+  assert.ok(result.corrected);
+  assert.ok(result.text.startsWith(example));
+});

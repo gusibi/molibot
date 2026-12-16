@@ -24,6 +24,7 @@ const view = read("./ChatView.svelte");
 const sessionHead = read("./lib/chat/ChatSessionHead.svelte");
 const headerStore = read("./lib/chat/windowHeader.ts");
 const app = read("./App.svelte");
+const themeRecipes = read("./lib/theme/recipes.ts");
 const appFooterMark = read("./lib/components/AppFooterMark.svelte");
 const i18n = read("./lib/i18n.ts");
 const styles = baseStyles + "\n" + read("./plans.css") + "\n" + read("./workspaces.css") + "\n" + themeStyles + "\n" + recipeStyles;
@@ -540,7 +541,7 @@ test("theme visual recipes decouple component grammar from family palettes", () 
   assert.match(app, /root\.dataset\.themeRecipe = THEME_RECIPE_BY_FAMILY\[family\]/);
   assert.match(app, /delete root\.dataset\.themeRecipe/);
   for (const family of THEME_FAMILIES) {
-    assert.match(app, new RegExp(`"${family}": "(?:native|material|messenger|retro|editorial|technical|product|expressive)"`), `${family} is missing a visual recipe assignment`);
+    assert.match(themeRecipes, new RegExp(`"${family}": "(?:native|material|messenger|retro|editorial|technical|product|expressive)"`), `${family} is missing a visual recipe assignment`);
   }
   assert.match(recipeStyles, /data-theme-recipe="material"[\s\S]*message-row\.assistant \.message-bubble/);
   assert.match(recipeStyles, /data-theme-recipe="messenger"[\s\S]*background-image:\s*radial-gradient/);
@@ -693,7 +694,7 @@ test("Settings and Chat expose one edge-to-edge native macOS sidebar material", 
   const daybreak = styles.match(/:root\[data-theme-family="midnight"\]\[data-resolved-appearance="light"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
   assert.equal(tauriConfig.app.macOSPrivateApi, true);
   assert.match(tauriCargo, /tauri\s*=\s*\{[^\n]*features\s*=\s*\[[^\]]*"macos-private-api"/);
-  for (const window of tauriConfig.app.windows) {
+  for (const window of tauriConfig.app.windows.filter((candidate) => candidate.label === "chat")) {
     assert.equal(window.transparent, true);
     assert.deepEqual(window.windowEffects, {
       effects: ["sidebar"],
@@ -4480,10 +4481,14 @@ test("AI provider configuration is an inline workbench, not a modal, and separat
   assert.match(styles, /\.provider-model-discovery-body\s*\{[^}]*display:\s*flex;[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/s);
   assert.match(styles, /\.provider-model-discovery-body\s*>\s*\.provider-model-groups\s*\{[^}]*overflow-y:\s*auto;/s);
   // A model connection check belongs to the model dialog that initiated it.
-  // Its success/failure sits immediately left of the test button; it must not
-  // leak through the provider pane's generic action message behind the modal.
+  // Its success/failure sits in its own full-width status row above the footer
+  // (long errors must wrap instead of being ellipsized), and must not leak
+  // through the provider pane's generic action message behind the modal.
   assert.match(sections.providers, /let modelVerificationMessage = \$state\(""\)/);
-  assert.match(sections.providers, /class="provider-modal-foot-leading"[\s\S]{0,500}modelVerificationMessage[\s\S]{0,500}verifyModelEditorConnection/);
+  assert.match(sections.providers, /class="provider-model-test-status"[^>]*role="status"[^>]*aria-live="polite"[^>]*>\{modelVerificationMessage\}/);
+  assert.match(sections.providers, /modelVerificationMessage\}\s*<\/div>\s*\{\/if\}\s*<footer class="provider-modal-foot">/);
+  assert.match(sections.providers, /class="provider-modal-foot-leading"[\s\S]{0,300}verifyModelEditorConnection/);
+  assert.match(styles, /\.provider-model-test-status\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/s);
   assert.match(styles, /\.provider-modal-foot-leading\s*\{[^}]*margin-right:\s*auto;/s);
   assert.match(sections.providers, /\{#if providersStore\.actionMessage && !modelEditorDraft\}[\s\S]{0,180}provider-pane-message/);
   const verifyProviderModelSource = providersStore.slice(
@@ -4497,6 +4502,34 @@ test("AI provider model inventory groups by the prefix before the first hyphen",
   assert.match(sections.providers, /const \[prefix\] = tail\.split\("-"\);/);
   assert.match(sections.providers, /return prefix \|\| tail;/);
   assert.doesNotMatch(sections.providers, /parts\.length <= 1 \? tail : `\$\{parts\[0\]\}-\$\{parts\[1\]\}`/);
+  // Groups and rows sort alphabetically so a long model list stays scannable.
+  assert.match(sections.providers, /function compareAlphabetically\([\s\S]{0,160}localeCompare/);
+  assert.match(sections.providers, /modelGroups[\s\S]{0,700}compareAlphabetically\(a\.name, b\.name\)/);
+  assert.match(sections.providers, /discoveryGroups[\s\S]{0,1600}compareAlphabetically\(a\.name, b\.name\)/);
+});
+
+test("provider workbench keeps rail, pane body and save footer independently usable", () => {
+  assert.match(styles, /\.provider-workbench\s*\{[^}]*height:\s*clamp\(520px, calc\(100dvh - 220px\), 820px\);/s);
+  assert.match(styles, /\.provider-rail\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/s);
+  assert.match(styles, /\.provider-rail-list\s*\{[^}]*overflow-y:\s*auto;/s);
+  assert.match(styles, /\.provider-pane\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/s);
+  assert.match(styles, /\.provider-pane-body\s*\{[^}]*overflow-y:\s*auto;/s);
+  assert.match(styles, /@media \(max-width: 820px\)[\s\S]*\.provider-workbench\s*\{[^}]*height:\s*auto;/s);
+});
+
+test("provider globals render as one compact toolbar above the workbench", () => {
+  // The mode/provider/model selection stays available, but no longer uses the
+  // tall SettingGroup header + three stacked SettingsRows that pushed the
+  // workbench down.
+  assert.match(sections.providers, /<section class="provider-globals-bar" aria-label=\{session\.text\.providerGlobalSettings\}>/);
+  assert.doesNotMatch(sections.providers, /<SettingGroup title=\{session\.text\.providerGlobalSettings\}>/);
+  assert.match(sections.providers, /class="provider-globals-field"[\s\S]{0,3000}role="tablist"[\s\S]{0,600}providers-mode-pi-panel/);
+  assert.match(sections.providers, /id="providers-mode-pi-panel" role="tabpanel" aria-labelledby="providers-mode-pi-tab" class="provider-globals-panel"/);
+  assert.match(sections.providers, /id="providers-mode-custom-panel" role="tabpanel" aria-labelledby="providers-mode-custom-tab" class="provider-globals-panel"/);
+  assert.match(sections.providers, /providersStore\.globals = \{ \.\.\.providersStore\.globals, piProvider, piModel \}/);
+  assert.match(sections.providers, /providersStore\.globals = \{ \.\.\.providersStore\.globals, defaultCustomProviderId \}/);
+  assert.match(styles, /\.provider-globals-bar\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*width:\s*var\(--settings-col\);[^}]*padding:\s*8px 12px;/s);
+  assert.match(styles, /\.provider-globals-bar\s*\.select-control-trigger\s*\{[^}]*max-width:\s*180px;/s);
 });
 
 test("switching providers never silently drops an unsaved draft", () => {

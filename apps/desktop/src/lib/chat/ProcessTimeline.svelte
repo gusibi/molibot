@@ -52,13 +52,13 @@
               </summary>
               <div class="process-activity-group-list" role="list">
                 {#each item.activities as activity (activity.key)}
-                  <ProcessActivityItem {activity} {copy} {onOpenPath} />
+                  <ProcessActivityItem {activity} {copy} {onOpenPath} {endpoint} />
                 {/each}
               </div>
             </details>
           </div>
         {:else}
-          <ProcessActivityItem activity={item.activity} {copy} {onOpenPath} />
+          <ProcessActivityItem activity={item.activity} {copy} {onOpenPath} {endpoint} />
         {/if}
       {/each}
     {:else if block.kind === "thinking"}

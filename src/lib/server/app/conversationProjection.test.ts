@@ -662,3 +662,24 @@ test("projects external tool receipts and marks only the active run as running",
   assert.equal(stopped.messages[3].stopReason, "stop");
   assert.equal(stopped.messages[3].content, "Done");
 });
+
+test("legacy file warning resolves to the same run's original status reply despite intake lag", () => {
+  const warning = "⚠️ 运行时校验：本轮没有成功的文件写入回执，因此无法确认任何文件已创建、修改或保存。工具失败或空 diff 不构成文件改动；请修正路径后重试。";
+  const answer = "还没发。原文已保存到 /tmp/article.md";
+  const entries = [entry("u", "user", "发了吗", 0), delivered("a", [{ type: "text", text: answer }], 1, "final")]
+    .map(e => ({ ...e, runId: "r" }));
+  const metadata: UiMessageMetadata[] = [
+    { id: "mu", conversationId: "s", role: "user", createdAt: "2026-07-14T10:00:01.051Z", contextBacked: false, content: "发了吗" },
+    { id: "ma", conversationId: "s", role: "assistant", createdAt: entries[1].timestamp, contextBacked: false, content: warning }
+  ];
+  const project = (runId: string) => projectConversationMessages({ conversationId: "s", entries, metadata, runSummaries: [{ runId, finalText: warning }] });
+  assert.deepEqual(project("r").messages.map(m => m.content), ["发了吗", answer]);
+  assert.ok(project("other").messages.some(m => m.content === warning));
+  const first = project("r");
+  const reopened = metadata.map(row => ({
+    ...row, content: undefined, contextBacked: true,
+    sourceEntryId: first.sourceEntryByMessageId.get(row.id)
+  }));
+  assert.deepEqual(projectConversationMessages({ conversationId: "s", entries, metadata: reopened })
+    .messages.map(m => m.content), ["发了吗", answer]);
+});

@@ -1,5 +1,6 @@
 import type { MiniAppResultCard } from "../miniappCard.js";
 import type { A2uiSurface } from "../a2ui/types.js";
+import type { ComputerUseActivityInfo } from "../computerUse.js";
 
 export type Channel = "telegram" | "cli" | "web" | "feishu" | "qq" | "weixin";
 export type Role = "user" | "assistant" | "system";
@@ -81,6 +82,8 @@ export interface ConversationActivity {
   miniAppCard?: MiniAppResultCard;
   /** Declarative A2UI surface emitted by a successful `render_ui` tool call. */
   a2uiSurface?: A2uiSurface;
+  /** Engine-agnostic Computer Use metadata for desktop-control tool calls. */
+  computerUse?: ComputerUseActivityInfo;
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;

@@ -11,6 +11,8 @@ import {
   createPiModelRuntime,
   getPiCatalogModels as getModels
 } from "$lib/server/providers/piRuntime.js";
+import { resolveBuiltinProviderModel } from "$lib/server/providers/builtinCatalog.js";
+import { withDefaultThinkingLevels } from "$lib/server/providers/modelThinking.js";
 import {
   type ModelRuntime
 } from "@earendil-works/pi-coding-agent";
@@ -587,9 +589,12 @@ async function buildModelFromRoute(
 ): Promise<Model<any> | null> {
   if (route.mode === "pi" || isKnownProvider(route.provider)) {
     const providerId = route.provider;
-    const found = getModels(providerId).find((row) => row.id === route.model);
+    const configured = settings.customProviders.find((provider) => provider.id === providerId);
+    const found = resolveBuiltinProviderModel(providerId, route.model, {
+      configured: configured?.models.find((row) => row.id === route.model) ?? null,
+      maxOutputTokens: settings.maxOutputTokens
+    });
     if (found) {
-      const configured = settings.customProviders.find((provider) => provider.id === providerId);
       const apiKey = configured?.apiKey?.trim();
       if (apiKey) {
         await modelRuntime.setRuntimeApiKey(providerId, apiKey);
@@ -663,10 +668,13 @@ async function buildSubagentFallbackModel(
   modelRuntime: ModelRuntime
 ): Promise<Model<any> | null> {
   const fallbackProvider = settings.piModelProvider;
-  const fallbackModel = getModels(fallbackProvider).find((row) => row.id === settings.piModelName) ?? getModels(fallbackProvider)[0];
+  const configured = settings.customProviders.find((provider) => provider.id === fallbackProvider);
+  const fallbackModel = resolveBuiltinProviderModel(fallbackProvider, settings.piModelName, {
+    configured: configured?.models.find((row) => row.id === settings.piModelName) ?? null,
+    maxOutputTokens: settings.maxOutputTokens
+  }) ?? (getModels(fallbackProvider)[0] ? withDefaultThinkingLevels(getModels(fallbackProvider)[0]) : null);
   if (!fallbackModel) return null;
-  const fallbackConfigured = settings.customProviders.find((provider) => provider.id === fallbackProvider);
-  const apiKey = fallbackConfigured?.apiKey?.trim();
+  const apiKey = configured?.apiKey?.trim();
   if (apiKey) {
     await modelRuntime.setRuntimeApiKey(fallbackProvider, apiKey);
   }

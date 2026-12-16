@@ -127,6 +127,11 @@ export class ConversationActivityCollector {
           ? { paths: [...event.paths], mutates: event.mutates === true }
           : existing?.paths?.length
             ? { paths: existing.paths, mutates: existing.mutates === true }
+            : {}),
+        ...(event.computerUse
+          ? { computerUse: { ...event.computerUse } }
+          : existing?.computerUse
+            ? { computerUse: { ...existing.computerUse } }
             : {})
       };
       if (existingIndex >= 0) this.activities[existingIndex] = activity;
@@ -170,7 +175,17 @@ export class ConversationActivityCollector {
       ...(event.fileOutput ? { fileOutput: { ...event.fileOutput } } : {}),
       ...(event.miniAppCard ? { miniAppCard: { ...event.miniAppCard, fields: event.miniAppCard.fields.map((field) => ({ ...field })) } } : {}),
       ...(event.a2uiSurface ? { a2uiSurface: structuredClone(event.a2uiSurface) } : {}),
-      ...(started?.paths?.length ? { paths: started.paths, mutates: started.mutates === true } : {})
+      ...(started?.paths?.length ? { paths: started.paths, mutates: started.mutates === true } : {}),
+      ...(() => {
+        const computerUse = event.computerUse ?? started?.computerUse;
+        if (!computerUse) return {};
+        return {
+          computerUse: {
+            ...computerUse,
+            ...(event.computerUseScreenshot ? { screenshot: true } : {})
+          }
+        };
+      })()
     };
 
     if (index >= 0) this.activities[index] = activity;

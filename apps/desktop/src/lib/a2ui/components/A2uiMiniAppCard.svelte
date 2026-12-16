@@ -2,6 +2,7 @@
   import SquareArrowUp from "reicon-svelte/icons/SquareArrowUp";
   import type { A2uiMiniAppCardNode } from "@molibot/shared/a2ui/types";
   import type { A2uiRenderContext } from "../context";
+  import { cardIcon } from "../../chat/activityIcons";
 
   let {
     node,
@@ -23,7 +24,10 @@
 <div class="a2ui-miniapp" class:is-clickable={clickable}>
   <div class="a2ui-miniapp-head">
     {#if node.icon}
-      <span class="a2ui-miniapp-icon" aria-hidden="true">{node.icon}</span>
+      {@const CardIcon = cardIcon(node.icon)}
+      <span class="a2ui-miniapp-icon" aria-hidden="true">
+        <CardIcon size={16} />
+      </span>
     {/if}
     <div class="a2ui-miniapp-titles">
       <div class="a2ui-miniapp-title">{node.title}</div>

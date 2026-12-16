@@ -176,6 +176,13 @@ import {
   modelStreamRetryConfig
 } from "$lib/server/agent/core/runnerHelpers.js";
 
+import {
+  computerUseActivityInfo,
+  computerUseActivityTracker,
+  extractComputerUseScreenshot,
+  resolveComputerUseCall,
+  type ResolvedComputerUseCall
+} from "$lib/server/agent/computerUse/index.js";
 import { prepareEnrichedInput } from "$lib/server/agent/core/runnerInputEnricher.js";
 import { resolvePiExtensionInvocation } from "$lib/server/plugins/piExtensions/invocation.js";
 import { resolveMiniAppInvocation } from "$lib/server/miniapps/invocation.js";
@@ -1647,6 +1654,7 @@ export class MomRunner implements RunnerLike {
     // runtime — never the projection — decides which persisted entry is the
     // turn's deliverable, and stamps it at run end.
     const answerEntryIds: string[] = [];
+    const verifiedAnswers = new Map<string, string>();
     let lastAnswerTextEntryId: string | undefined;
     let structuredPlanCompleted = false;
     this.activeMemoryWriteReceipts = [];
@@ -1991,6 +1999,7 @@ export class MomRunner implements RunnerLike {
     let streamedAssistantStopReason: string | undefined;
     let lastAssistantProgressText = "";
     const toolProgress = new Map<string, RunToolProgress>();
+    const computerUseCalls = new Map<string, ResolvedComputerUseCall>();
     let firstAssistantTokenLogged = false;
     let promptStartedAt = 0;
     // Citation markers ([[mem:M1]]) are model-facing bookkeeping; hold back
@@ -2078,19 +2087,33 @@ export class MomRunner implements RunnerLike {
 
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown; label?: string };
-        const displayName = event.toolName === "bash"
-          ? resolvePlannedBashDisplayName({
-              command: args.command,
-              hostBashStore: getHostBashStore(),
-              executionTarget: this.getExecutionTarget()
-            })
-          : resolveToolDisplayName(event.toolName);
-        const rawLabel = args.label || event.toolName;
-        const label = displayName !== event.toolName
-          ? rawLabel && rawLabel !== event.toolName
-            ? `${displayName}: ${rawLabel}`
-            : displayName
-          : rawLabel;
+        const computerUse = resolveComputerUseCall(event.toolName, event.args);
+        if (computerUse) computerUseCalls.set(event.toolCallId, computerUse);
+        const displayName = computerUse
+          ? `Computer Use · ${computerUse.engineShortName}`
+          : event.toolName === "bash"
+            ? resolvePlannedBashDisplayName({
+                command: args.command,
+                hostBashStore: getHostBashStore(),
+                executionTarget: this.getExecutionTarget()
+              })
+            : resolveToolDisplayName(event.toolName);
+        const rawLabel = computerUse ? computerUse.label : args.label || event.toolName;
+        const label = computerUse
+          ? computerUse.label
+          : displayName !== event.toolName
+            ? rawLabel && rawLabel !== event.toolName
+              ? `${displayName}: ${rawLabel}`
+              : displayName
+            : rawLabel;
+        if (computerUse) {
+          computerUseActivityTracker.toolStarted({
+            ...computerUse,
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            runId
+          });
+        }
         usedToolNames.push(event.toolName);
         toolProgress.set(event.toolCallId, { label, status: "running" });
         logRunDetail({
@@ -2109,21 +2132,30 @@ export class MomRunner implements RunnerLike {
             label,
             paths: fileTarget?.paths,
             mutates: fileTarget?.mutates,
+            computerUse: computerUse ? computerUseActivityInfo(computerUse) : undefined,
             startedAt: new Date().toISOString()
           }));
         }
         enqueue(() => ctx.respond(`_→ ${label}_`, false));
       }
 
-      if (event.type === "tool_execution_update" && ctx.onRunnerEvent) {
-        const partial = event.partialResult as { content?: Array<{ type: string; text?: string }> };
-        const summary = partial?.content?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n") ?? "";
-        if (summary) enqueue(() => ctx.onRunnerEvent!({
-          type: "tool_execution_update", toolCallId: event.toolCallId, toolName: event.toolName, summary
-        }));
+      if (event.type === "tool_execution_update") {
+        computerUseActivityTracker.toolUpdated(event.toolCallId);
+        if (ctx.onRunnerEvent) {
+          const partial = event.partialResult as { content?: Array<{ type: string; text?: string }> };
+          const summary = partial?.content?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n") ?? "";
+          if (summary) enqueue(() => ctx.onRunnerEvent!({
+            type: "tool_execution_update", toolCallId: event.toolCallId, toolName: event.toolName, summary
+          }));
+        }
       }
 
       if (event.type === "tool_execution_end") {
+        const computerUse = computerUseCalls.get(event.toolCallId) ?? resolveComputerUseCall(event.toolName);
+        computerUseCalls.delete(event.toolCallId);
+        const computerUseScreenshot = computerUse
+          ? computerUseActivityTracker.toolEnded(event.toolCallId, extractComputerUseScreenshot(event.result))
+          : false;
         const body = extractTextFromResult(event.result);
         toolProgress.set(event.toolCallId, {
           label: toolProgress.get(event.toolCallId)?.label ?? event.toolName,
@@ -2230,7 +2262,9 @@ export class MomRunner implements RunnerLike {
             })(),
             lineCount: body ? body.split(/\r?\n/).length : 0,
             tokenUsage: countTextTokens(body),
-            hostBashApproval: forwardHostBashApproval ? hostBashApproval : undefined
+            hostBashApproval: forwardHostBashApproval ? hostBashApproval : undefined,
+            computerUse: computerUse ? computerUseActivityInfo(computerUse) : undefined,
+            computerUseScreenshot: computerUseScreenshot || undefined
           }));
         }
         logRunDetail({
@@ -3527,13 +3561,20 @@ export class MomRunner implements RunnerLike {
               decision.kind === "success" &&
               !describesUnexecutedMiniAppChange(candidateFinalText)
             ) {
-              const fileClaimVerification = verifyProjectFileMutationClaim({
-                finalText: candidateFinalText,
-                userMessage: persistedInputText,
-                successfulMutationCount: successfulFileMutationReceipts.size
-              });
-              if (fileClaimVerification.corrected) {
-                candidateFinalText = fileClaimVerification.text;
+              const verifyAnswer = (text: string, index: number) => {
+                const checked = verifyProjectFileMutationClaim({
+                  finalText: text,
+                  userMessage: persistedInputText,
+                  successfulMutationCount: successfulFileMutationReceipts.size
+                });
+                const entryId = answerEntryIds[index];
+                if (checked.corrected && entryId) verifiedAnswers.set(entryId, checked.text);
+                return checked.text;
+              };
+              finalSupplements = finalSupplements.map((text, index) => verifyAnswer(text, index + 1));
+              const verifiedText = verifyAnswer(candidateFinalText, 0);
+              if (verifiedText !== candidateFinalText) {
+                candidateFinalText = verifiedText;
                 momWarn("runner", "project_file_completion_claim_without_receipt", {
                   runId,
                   chatId: this.chatId,
@@ -3991,7 +4032,7 @@ export class MomRunner implements RunnerLike {
       // unfinished. Approval waits and answer-less turns stay unmarked.
       if (stopReason === "stop" && finalText.trim() && answerEntryIds.length > 0) {
         for (const entryId of answerEntryIds) {
-          this.store.markSessionMessageDelivery(this.chatId, this.sessionId, entryId, "final");
+          this.store.markSessionMessageDelivery(this.chatId, this.sessionId, entryId, "final", verifiedAnswers.get(entryId));
         }
       } else if (
         lastAnswerTextEntryId &&
@@ -4219,6 +4260,7 @@ export class MomRunner implements RunnerLike {
       }
       try { await this.agent.close(); }
       catch (cause) { momWarn("runner", "pi_close_failed", { runId, error: String(cause) }); }
+      try { computerUseActivityTracker.clearRun(runId); } catch { /* ignore cleanup error */ }
       try { unsubscribe(); } catch { /* ignore cleanup error */ }
       try { unsubscribeHooks(); } catch { /* ignore cleanup error */ }
       try { await finishHookRun(); }

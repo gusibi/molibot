@@ -2402,6 +2402,9 @@ version = "0.9.88"
 dependencies = [
  "base64 0.22.1",
  "block2",
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "core-graphics",
  "cpal",
  "file-rotate",
  "hound",

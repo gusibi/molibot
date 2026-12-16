@@ -110,6 +110,7 @@
   let providerTab = $state<"builtin" | "custom">("builtin");
   let providerSortActive = $state(true);
   let selectedProviderId = $state("");
+  let paneBody = $state<HTMLDivElement | undefined>();
   let pendingDeleteProviderId = $state("");
   let pendingSwitchProviderId = $state("");
   let apiKeyVisible = $state(false);
@@ -215,6 +216,10 @@
     return humanizeProviderName(name, id).label;
   }
 
+  function compareAlphabetically(a: string, b: string): number {
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+  }
+
   let draftProvider = $derived(
     providersStore.providerEdit?.isNew && !providersStore.providerEdit.isBuiltin ? providersStore.providerEdit : null
   );
@@ -237,8 +242,12 @@
         const aVal = providerEnabled(a) ? 1 : 0;
         const bVal = providerEnabled(b) ? 1 : 0;
         if (aVal !== bVal) return bVal - aVal;
-        return a.index - b.index;
+        return compareAlphabetically(providerLabel(a.provider.name, a.provider.id), providerLabel(b.provider.name, b.provider.id));
       });
+    } else {
+      list = [...list].sort((a, b) =>
+        compareAlphabetically(providerLabel(a.provider.name, a.provider.id), providerLabel(b.provider.name, b.provider.id))
+      );
     }
 
     // An unsaved new provider lives in the rail like any other row so selection,
@@ -302,6 +311,7 @@
     apiKeyVisible = false;
     modelSearch = "";
     collapsedGroups = [];
+    paneBody?.scrollTo({ top: 0 });
   }
 
   function selectProvider(id: string): void {
@@ -394,21 +404,31 @@
     return prefix || tail;
   }
 
+  function modelDisplayLabel(model: Pick<DesktopProviderModel, "id" | "alias">): string {
+    return model.alias?.trim() || model.id.trim();
+  }
+
   let editModelIds = $derived(new Set((editor?.models ?? []).map((model) => model.id.trim()).filter(Boolean)));
 
   let visibleModelsList = $derived.by(() => {
     if (!editor) return [] as Array<{ model: DesktopProviderModel; index: number }>;
     let list = editor.models.map((model, index) => ({ model, index }));
     const query = modelSearch.trim().toLowerCase();
-    if (query) list = list.filter((item) => item.model.id.toLowerCase().includes(query));
-    if (sortActiveFirst) {
-      list = [...list].sort((a, b) => {
+    if (query) {
+      list = list.filter((item) =>
+        item.model.id.toLowerCase().includes(query) ||
+        (item.model.alias?.toLowerCase().includes(query) ?? false)
+      );
+    }
+    list = [...list].sort((a, b) => {
+      if (sortActiveFirst) {
         const aVal = a.model.enabled ? 1 : 0;
         const bVal = b.model.enabled ? 1 : 0;
         if (aVal !== bVal) return bVal - aVal;
-        return a.index - b.index;
-      });
-    }
+      }
+      return compareAlphabetically(modelDisplayLabel(a.model), modelDisplayLabel(b.model)) ||
+        compareAlphabetically(a.model.id, b.model.id);
+    });
     return list;
   });
 
@@ -420,7 +440,13 @@
       if (bucket) bucket.push(item);
       else groups.set(key, [item]);
     }
-    return [...groups.entries()].map(([name, items]) => ({ name, items }));
+    return [...groups.entries()]
+      .map(([name, items]) => ({ name, items }))
+      .sort((a, b) => {
+        if (a.name === session.text.providerModelGroupOther) return 1;
+        if (b.name === session.text.providerModelGroupOther) return -1;
+        return compareAlphabetically(a.name, b.name);
+      });
   });
 
   function toggleGroup(name: string): void {
@@ -433,7 +459,11 @@
     const query = modelDiscoveryQuery.trim().toLowerCase();
     const groups = new Map<string, string[]>();
     for (const id of providersStore.discoveredModels) {
-      if (query && !id.toLowerCase().includes(query)) continue;
+      if (
+        query &&
+        !id.toLowerCase().includes(query) &&
+        !(providersStore.discoveredItems[id]?.alias?.toLowerCase().includes(query) ?? false)
+      ) continue;
       const added = editModelIds.has(id);
       if (modelDiscoveryFilter === "added" && !added) continue;
       if (modelDiscoveryFilter === "new" && added) continue;
@@ -442,7 +472,13 @@
       if (bucket) bucket.push(id);
       else groups.set(key, [id]);
     }
-    return [...groups.entries()].map(([name, ids]) => ({ name, ids }));
+    return [...groups.entries()]
+      .map(([name, ids]) => ({ name, ids: [...ids].sort(compareAlphabetically) }))
+      .sort((a, b) => {
+        if (a.name === session.text.providerModelGroupOther) return 1;
+        if (b.name === session.text.providerModelGroupOther) return -1;
+        return compareAlphabetically(a.name, b.name);
+      });
   });
 
   let discoveryVisibleCount = $derived(discoveryGroups.reduce((total, group) => total + group.ids.length, 0));
@@ -450,7 +486,7 @@
   function addDiscoveredModel(id: string): void {
     const value = id.trim();
     if (!value || editModelIds.has(value)) return;
-    addProviderModel(value);
+    addProviderModel(value, providersStore.discoveredItems[value]);
   }
 
   function removeModelById(id: string): void {
@@ -574,7 +610,7 @@
     const draft = { ...modelEditorDraft, id: modelEditorDraft.id.trim(), samplingParams };
     if (modelEditorIndex === null) {
       const index = providersStore.providerEdit.models.length;
-      addProviderModel(draft.id);
+      addProviderModel(draft.id, undefined, false);
       updateProviderModel(index, draft);
     } else {
       const previousId = providersStore.providerEdit.models[modelEditorIndex]?.id;
@@ -659,8 +695,9 @@
       </div>
     </div>
   {/if}
-  <SettingGroup title={session.text.providerGlobalSettings}>
-    <SettingRow title={session.text.providersMode}>
+  <section class="provider-globals-bar" aria-label={session.text.providerGlobalSettings}>
+    <div class="provider-globals-field">
+      <span class="provider-globals-label">{session.text.providersMode}</span>
       <SegmentedControl
         role="tablist"
         ariaLabel={session.text.providersMode}
@@ -674,75 +711,74 @@
           providersStore.globalsDirty = true;
         }}
       />
-    </SettingRow>
+    </div>
     {#if providersStore.globals.providerMode !== "custom"}
-      <div id="providers-mode-pi-panel" role="tabpanel" aria-labelledby="providers-mode-pi-tab">
-      <SettingRow title={session.text.providersPiProvider}>
-        <SelectControl
-          value={providersStore.globals.piProvider}
-          ariaLabel={session.text.providersPiProvider}
-          options={[
-            { value: "", label: "—" },
-            ...providersStore.providers.builtinProviders
-              .filter((provider) => provider.source !== "molibot")
-              .map((provider) => ({
+      <div id="providers-mode-pi-panel" role="tabpanel" aria-labelledby="providers-mode-pi-tab" class="provider-globals-panel">
+        <div class="provider-globals-field">
+          <span class="provider-globals-label">{session.text.providersPiProvider}</span>
+          <SelectControl
+            value={providersStore.globals.piProvider}
+            ariaLabel={session.text.providersPiProvider}
+            options={[
+              { value: "", label: "—" },
+              ...providersStore.providers.builtinProviders
+                .filter((provider) => provider.source !== "molibot")
+                .map((provider) => ({
+                  value: provider.id,
+                  label: providerLabel(provider.name, provider.id)
+                }))
+            ]}
+            onChange={(piProvider) => {
+              const piModel = providersStore.providers?.builtinProviders.find((provider) => provider.id === piProvider)?.models[0] ?? "";
+              providersStore.globals = { ...providersStore.globals, piProvider, piModel };
+              providersStore.globalsDirty = true;
+            }}
+          />
+        </div>
+        <div class="provider-globals-field">
+          <span class="provider-globals-label">{session.text.providersPiModel}</span>
+          <SelectControl
+            value={providersStore.globals.piModel}
+            ariaLabel={session.text.providersPiModel}
+            options={[
+              { value: "", label: "—" },
+              ...(providersStore.providers.builtinProviders.find((provider) => provider.id === providersStore.globals.piProvider)?.models ?? []).map((model) => ({
+                value: model,
+                label: humanizeProviderName(model.split("/").at(-1) ?? model, model).label
+              }))
+            ]}
+            onChange={(piModel) => {
+              providersStore.globals = { ...providersStore.globals, piModel };
+              providersStore.globalsDirty = true;
+            }}
+          />
+        </div>
+      </div>
+    {:else}
+      <div id="providers-mode-custom-panel" role="tabpanel" aria-labelledby="providers-mode-custom-tab" class="provider-globals-panel">
+        <div class="provider-globals-field">
+          <span class="provider-globals-label">{session.text.providerSetDefault}</span>
+          <SelectControl
+            value={defaultProviderOptions.some(provider => provider.id === providersStore.globals.defaultCustomProviderId)
+              ? providersStore.globals.defaultCustomProviderId
+              : ""}
+            ariaLabel={session.text.providerSetDefault}
+            options={[
+              { value: "", label: "—" },
+              ...defaultProviderOptions.map((provider) => ({
                 value: provider.id,
                 label: providerLabel(provider.name, provider.id)
               }))
-          ]}
-          technicalId={providersStore.globals.piProvider}
-          technicalLabel={session.text.technicalDetails}
-          onChange={(piProvider) => {
-            const piModel = providersStore.providers?.builtinProviders.find((provider) => provider.id === piProvider)?.models[0] ?? "";
-            providersStore.globals = { ...providersStore.globals, piProvider, piModel };
-            providersStore.globalsDirty = true;
-          }}
-        />
-      </SettingRow>
-      <SettingRow title={session.text.providersPiModel}>
-        <SelectControl
-          value={providersStore.globals.piModel}
-          ariaLabel={session.text.providersPiModel}
-          options={[
-            { value: "", label: "—" },
-            ...(providersStore.providers.builtinProviders.find((provider) => provider.id === providersStore.globals.piProvider)?.models ?? []).map((model) => ({
-              value: model,
-              label: humanizeProviderName(model.split("/").at(-1) ?? model, model).label
-            }))
-          ]}
-          technicalId={providersStore.globals.piModel}
-          technicalLabel={session.text.technicalDetails}
-          onChange={(piModel) => {
-            providersStore.globals = { ...providersStore.globals, piModel };
-            providersStore.globalsDirty = true;
-          }}
-        />
-      </SettingRow>
-      </div>
-    {:else}
-      <div id="providers-mode-custom-panel" role="tabpanel" aria-labelledby="providers-mode-custom-tab">
-      <SettingRow title={session.text.providerSetDefault}>
-        <SelectControl
-          value={defaultProviderOptions.some(provider => provider.id === providersStore.globals.defaultCustomProviderId)
-            ? providersStore.globals.defaultCustomProviderId
-            : ""}
-          ariaLabel={session.text.providerSetDefault}
-          options={[
-            { value: "", label: "—" },
-            ...defaultProviderOptions.map((provider) => ({
-              value: provider.id,
-              label: providerLabel(provider.name, provider.id)
-            }))
-          ]}
-          onChange={(defaultCustomProviderId) => {
-            providersStore.globals = { ...providersStore.globals, defaultCustomProviderId };
-            providersStore.globalsDirty = true;
-          }}
-        />
-      </SettingRow>
+            ]}
+            onChange={(defaultCustomProviderId) => {
+              providersStore.globals = { ...providersStore.globals, defaultCustomProviderId };
+              providersStore.globalsDirty = true;
+            }}
+          />
+        </div>
       </div>
     {/if}
-  </SettingGroup>
+  </section>
 
   <section class="provider-workbench" aria-label={session.text.providerListTitle}>
     <aside class="provider-rail">
@@ -848,7 +884,7 @@
           </div>
         </header>
 
-        <div class="provider-pane-body">
+        <div class="provider-pane-body" bind:this={paneBody}>
           {#if selectedProviderAuth && !selectedProviderAuth.credential}
             <section class="provider-login-card">
               <ProviderAvatar id={editor.id} name={editor.name} size="xl" />
@@ -1134,12 +1170,12 @@
             </div>
           {/if}
         </div>
+        {#if modelEditorIndex !== null && editor && !editor.isNew && modelVerificationMessage}
+          <div class:failed={modelVerificationFailed} class="provider-model-test-status" role="status" aria-live="polite">{modelVerificationMessage}</div>
+        {/if}
         <footer class="provider-modal-foot">
           {#if modelEditorIndex !== null && editor && !editor.isNew}
             <div class="provider-modal-foot-leading">
-              {#if modelVerificationMessage}
-                <span class:failed={modelVerificationFailed} class="provider-model-test-result" role="status" aria-live="polite" title={modelVerificationMessage}>{modelVerificationMessage}</span>
-              {/if}
               <button class="secondary-button" type="button" disabled={providersStore.testingId !== null} onclick={() => void verifyModelEditorConnection()}>{providersStore.testingId === `${editor.id}:${modelEditorDraft.id}` ? session.text.onboardingProviderTesting : session.text.onboardingProviderTest}</button>
             </div>
           {/if}

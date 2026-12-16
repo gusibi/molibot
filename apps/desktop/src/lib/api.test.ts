@@ -332,6 +332,53 @@ test("structured tool activity merges start and end into one stable item", () =>
   assert.equal(retryActivity.label, "服务器繁忙，正在重新连接 1/5 (30s)");
 });
 
+test("Computer Use metadata survives Desktop SSE projection and drops invalid payloads", () => {
+  assert.deepEqual(parseDesktopActivity("runner_event", {
+    activity: {
+      kind: "tool",
+      key: "cu-1",
+      tool: "mcp__computer-use-dsh__cua_run_code",
+      label: "Computer Use · DeepSeek Harness · Open Settings",
+      state: "success",
+      summary: "Opened Settings",
+      computerUse: {
+        engineId: "dsh-cua",
+        engineName: "DeepSeek Harness CUA",
+        engineShortName: "DeepSeek Harness",
+        action: "run",
+        task: "Open Settings",
+        detail: "await openApp('Settings')",
+        screenshot: true
+      }
+    }
+  }), {
+    kind: "tool",
+    key: "cu-1",
+    tool: "mcp__computer-use-dsh__cua_run_code",
+    label: "Computer Use · DeepSeek Harness · Open Settings",
+    state: "success",
+    summary: "Opened Settings",
+    computerUse: {
+      engineId: "dsh-cua",
+      engineName: "DeepSeek Harness CUA",
+      engineShortName: "DeepSeek Harness",
+      action: "run",
+      task: "Open Settings",
+      detail: "await openApp('Settings')",
+      screenshot: true
+    }
+  });
+  assert.equal(parseDesktopActivity("runner_event", {
+    activity: {
+      kind: "tool",
+      key: "cu-2",
+      label: "Computer Use",
+      state: "running",
+      computerUse: { engineId: "broken" }
+    }
+  })?.computerUse, undefined);
+});
+
 test("structured scratch output keeps its root through the Desktop SSE projection", () => {
   assert.deepEqual(parseDesktopActivity("runner_event", {
     activity: {

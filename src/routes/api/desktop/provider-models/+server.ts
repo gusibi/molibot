@@ -7,6 +7,11 @@ import {
   listProviderModels,
   resolveCustomProviderProtocol
 } from "$lib/server/providers/customProtocol";
+import {
+  fetchOpencodeLiveModels,
+  isOpencodeProvider,
+  toDiscoveredItemFromLiveModel
+} from "$lib/server/providers/builtinCatalog";
 import { ModelRegistryService } from "$lib/server/providers/modelRegistry";
 import { isKnownProvider } from "$lib/server/settings/schema";
 import type { DesktopDiscoveredModelItem, DesktopProviderModelsResponse } from "$lib/shared/desktop";
@@ -46,6 +51,27 @@ export const POST: RequestHandler = async ({ request }) => {
   await registry.ensureLoaded();
 
   if (isKnownProvider(providerId)) {
+    if (isOpencodeProvider(providerId)) {
+      try {
+        const live = await fetchOpencodeLiveModels(providerId);
+        const models = live.map((model) => model.id);
+        const response: DesktopProviderModelsResponse = {
+          ok: true,
+          models,
+          items: live.map((model) => {
+            const inferred = registry.inferModelCapabilities(model.id);
+            return toDiscoveredItemFromLiveModel(model, {
+              alias: inferred.matched ? inferred.alias : undefined,
+              contextWindow: inferred.matched ? inferred.contextWindow : undefined,
+              reasoning: inferred.matched ? inferred.reasoning : undefined
+            });
+          })
+        };
+        return json(response, { headers: { "Cache-Control": "no-store" } });
+      } catch {
+        // Live discovery is best-effort; the bundled catalog remains usable offline.
+      }
+    }
     const models = getBuiltinProviderModelIds(providerId);
     const response: DesktopProviderModelsResponse = {
       ok: true,

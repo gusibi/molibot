@@ -1264,17 +1264,19 @@ export class MomRuntimeStore {
     chatId: string,
     sessionId: string | undefined,
     entryId: string,
-    delivery: "final" | "partial"
+    delivery: "final" | "partial",
+    deliveredText?: string
   ): void {
     const id = sessionId ? this.sanitizeSessionId(sessionId) : this.getActiveSession(chatId);
     const entries = this.readSessionFileEntries(chatId, id);
     const index = entries.findIndex((entry) => entry.id === entryId && entry.type === "message");
     if (index < 0) return;
     const entry = entries[index];
-    if (entry.type !== "message" || entry.delivery === delivery) return;
+    if (entry.type !== "message") return;
+    if (entry.delivery === delivery && (deliveredText === undefined || entry.deliveredText === deliveredText)) return;
     this.writeSessionFileEntries(chatId, id, [
       ...entries.slice(0, index),
-      { ...entry, delivery },
+      { ...entry, delivery, ...(deliveredText !== undefined ? { deliveredText } : {}) },
       ...entries.slice(index + 1)
     ]);
   }

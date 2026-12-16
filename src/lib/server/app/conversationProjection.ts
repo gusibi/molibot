@@ -1,3 +1,4 @@
+import { describesProjectFileMutationClaim } from "$lib/server/agent/core/runnerRetryState.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SessionMessageEntry } from "$lib/server/agent/session/session.js";
 import type { ConversationActivity, ConversationMessage, ConversationPlan, ConversationResultKind, ConversationStep } from "$lib/shared/types/message.js";
@@ -344,9 +345,12 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
     // guard, user Stop, provider abort). Treating that entry's error string as
     // "content" made it overwrite the real answer the same turn had already
     // produced — the user lost the reply and got a bare "Request aborted".
-    const content = displayAssistantText(contentText(entry.message.content).trim());
+    const displayed = entry.delivery === "final" && entry.deliveredText !== undefined
+      ? { ...entry.message, content: [...entry.message.content.filter(part => part.type !== "text"), { type: "text" as const, text: entry.deliveredText }] }
+      : entry.message;
+    const content = displayAssistantText(contentText(displayed.content).trim());
     const thinking = thinkingText(entry.message.content);
-    const steps = orderedAssistantSteps(entry.message, entry.id).map(step => {
+    const steps = orderedAssistantSteps(displayed, entry.id).map(step => {
       const tr = step.kind === "activity" ? toolResults.get(step.activity.key) : undefined;
       return step.kind === "activity" && tr
         ? {
@@ -482,8 +486,13 @@ export function projectConversationMessages(input: {
     const belongsToTurn = (candidate: AgentDisplayMessage): boolean => {
       if (metadata.role === "assistant" && metadataTurnId) return turnIdByEntryId.get(candidate.sourceEntryId) === metadataTurnId;
       const sourceTime = turnTimeByEntryId.get(candidate.sourceEntryId);
+      // Channel intake can precede UI persistence. Extend the lower bound only
+      // for matching text or its persisted source binding after migration.
+      const sameUser = metadata.role === "user" && (metadata.sourceEntryId === candidate.sourceEntryId
+        || (metadata.content?.trim() && normalized(metadata.content) === normalized(candidate.content)));
+      const intakeTolerance = sameUser ? 5000 : 1000;
       return !Number.isFinite(metadataTurnTime) || sourceTime === undefined || !Number.isFinite(sourceTime)
-        || (sourceTime >= metadataTurnTime - 1000 && sourceTime <= upperTime + 1000);
+        || (sourceTime >= metadataTurnTime - intakeTolerance && sourceTime <= upperTime + 1000);
     };
     let matchIndex = -1;
     // Phase 1: authoritative id match — order-independent, survives reordering.
@@ -505,6 +514,16 @@ export function projectConversationMessages(input: {
         && normalized(candidate.content) === normalized(metadata.content));
     }
 
+    // Recover old false positives only when the same run recorded the exact
+    // warning as its final output and the original answer passes today's guard.
+    if (matchIndex < 0 && metadata.role === "assistant" && metadataRunId && metadataTurnId
+        && metadata.content?.startsWith("⚠️ 运行时校验：本轮没有成功的文件写入回执")
+        && summaries.get(metadataRunId)?.finalText === metadata.content) {
+      const runId = metadataRunId;
+      matchIndex = scanFromCursor(candidate => candidate.role === "assistant" && belongsToTurn(candidate)
+        && candidate.traceRunIds?.includes(runId) === true && !!candidate.content.trim()
+        && !describesProjectFileMutationClaim(candidate.content));
+    }
     if (matchIndex < 0) {
       // Never silently drop a row: keep display-only content, or an empty
       // placeholder for a context-backed row whose Agent source has rotated away.

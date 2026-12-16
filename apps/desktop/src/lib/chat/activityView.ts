@@ -204,13 +204,14 @@ export type ActivityToolIconName =
   | "image"
   | "audio"
   | "wifi"
+  | "desktop"
   | "tool";
 
 /**
  * Maps a tool activity to its semantic icon class.
  */
 export function activityToolIcon(
-  activity: Pick<DesktopConversationActivity, "tool" | "key"> & Partial<Pick<DesktopConversationActivity, "label" | "mutates">>
+  activity: Pick<DesktopConversationActivity, "tool" | "key"> & Partial<Pick<DesktopConversationActivity, "label" | "mutates" | "computerUse">>
 ): ActivityToolIconName {
   const tool = activityToolName(activity).toLowerCase();
   const label = (activity.label ?? "").toLowerCase();
@@ -311,6 +312,9 @@ export function activityToolIcon(
     return "agent";
   }
 
+  if (activity.computerUse || /(?:^|__)(?:cua_|js_reset$)/i.test(tool) || tool.includes("computer-use")) {
+    return "desktop";
+  }
   if (tool.startsWith("miniapp__") || tool === "miniappmanage" || tool.startsWith("miniapp")) {
     return "app";
   }

@@ -26,6 +26,7 @@
     busy: boolean;
     copy: Translation;
     formatTime: (iso: string) => string;
+    endpoint?: string;
     onBack: () => void;
     onOpenSession: (input: { sessionId: string; projectId?: string }) => void;
     onOpenMemberSession: (input: { sessionId: string; agentId: string; title: string }) => void;
@@ -41,7 +42,7 @@
     onFollowUpSnooze?: () => void;
     onFollowUpComplete?: () => void;
   }
-  let { bundle, loading, error, busy, copy, formatTime, onBack, onOpenSession, onOpenMemberSession, onStart, onPause, onCancel, onComplete, onAnswer, onAddBudget, onApproval, onDecide, onConditions, onFollowUpSnooze, onFollowUpComplete }: Props = $props();
+  let { bundle, loading, error, busy, copy, formatTime, endpoint = "", onBack, onOpenSession, onOpenMemberSession, onStart, onPause, onCancel, onComplete, onAnswer, onAddBudget, onApproval, onDecide, onConditions, onFollowUpSnooze, onFollowUpComplete }: Props = $props();
 
   let answerText = $state("");
   let conditionsEditing = $state(false);
@@ -273,7 +274,7 @@
             </header>
             {#if entry.blocks.length > 0}
               <div class="kanban-feed-process">
-                <ProcessTimeline blocks={entry.blocks} {copy} stateKey={entry.attemptId} />
+                <ProcessTimeline blocks={entry.blocks} {copy} stateKey={entry.attemptId} {endpoint} />
               </div>
             {/if}
             {#if entry.text.trim()}

@@ -2773,3 +2773,40 @@ for (const scenario of ["fails", "succeeds", "takes over after a circuit opens"]
     } finally { sharedModelHealthCircuit.reset(); await (runner as any)?.agent.close(); rmSync(workspaceDir, { recursive: true, force: true }); }
   });
 }
+
+for (const staged of [true, false]) test(`project file verification keeps Feishu and reopened history aligned (temporary=${staged})`, async () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-claim-"));
+  try {
+    const chatId = "file-verification";
+    const runner = await createRunnerForHookTest({ chatId, workspaceDir, hookManager: createRunnerHookManager([]) });
+    const answer = staged ? "还没发。原文已保存到 /tmp/article.md。" : "还没发。文件已保存到 docs/article.md。请选择语言。";
+    (runner as any).agent.streamFunction = (model: any) => {
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "done", reason: "stop", message: {
+        role: "assistant", content: [{ type: "text", text: answer }], stopReason: "stop",
+        api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
+      } });
+      stream.end();
+      return stream;
+    };
+    const replies: string[] = [];
+    const ctx = createRunnerContext("发了吗");
+    ctx.channel = "feishu";
+    ctx.project = { id: "article", name: "article", scratchDir: join(workspaceDir, "scratch"), rootPath: workspaceDir };
+    ctx.replaceMessage = async (text: string) => { replies.push(text); };
+    const result = await runner.run(ctx);
+    assert.equal(result.stopReason, "stop");
+    assert.equal(replies.length, 1);
+    if (staged) assert.equal(replies[0], answer);
+    else assert.match(replies[0], /还没发。.*无法确认.*请选择语言/);
+    const { MomRuntimeStore } = await import("$lib/server/agent/session/store.js");
+    const { projectConversationMessages } = await import("$lib/server/app/conversationProjection.js");
+    const entries = new MomRuntimeStore(workspaceDir).listSessionMessageEntries(chatId, (runner as any).sessionId);
+    const messages = projectConversationMessages({ conversationId: "s", entries, metadata: [
+      { id: "reply", conversationId: "s", role: "assistant", contextBacked: false, content: replies[0], createdAt: new Date().toISOString() }
+    ] }).messages.filter(m => m.role === "assistant");
+    assert.deepEqual(messages.map(m => m.content), replies);
+    assert.deepEqual(messages[0].steps?.filter(s => s.kind === "result").map(s => s.content), replies);
+  } finally { rmSync(workspaceDir, { recursive: true, force: true }); }
+});

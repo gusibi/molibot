@@ -10,6 +10,7 @@ import type { ConversationPlan } from "$lib/shared/types/message.js";
 import type { MiniAppResultCard } from "$lib/shared/miniappCard.js";
 import type { A2uiSurface } from "$lib/shared/a2ui/types.js";
 import type { SessionContextSnapshot } from "$lib/server/agent/session/session.js";
+import type { ComputerUseActivityInfo } from "$lib/shared/computerUse.js";
 
 export type AttachmentMediaType = "image" | "audio" | "video" | "file";
 
@@ -170,6 +171,8 @@ export type RunnerUiEvent =
       paths?: string[];
       /** True when those paths are written rather than read. */
       mutates?: boolean;
+      /** Engine-agnostic Computer Use metadata, when this call drives a desktop-control engine. */
+      computerUse?: ComputerUseActivityInfo;
       startedAt?: string;
     }
   | {
@@ -207,6 +210,10 @@ export type RunnerUiEvent =
       lineCount?: number;
       tokenUsage?: number;
       hostBashApproval?: HostBashApprovalPrompt;
+      /** Engine-agnostic Computer Use metadata carried through to the terminal activity. */
+      computerUse?: ComputerUseActivityInfo;
+      /** True when the tool result contained a screenshot cached for the transcript/HUD. */
+      computerUseScreenshot?: boolean;
     }
   | {
       type: "durable_preflight";

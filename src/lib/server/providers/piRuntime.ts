@@ -21,11 +21,17 @@ const models = getPiModels();
 
 function isBuiltinModel(model: Model<any>): boolean {
   const builtin = models.getModel(model.provider, model.id);
-  return Boolean(
-    builtin &&
-    builtin.api === model.api &&
-    (builtin.baseUrl ?? "") === (model.baseUrl ?? "")
-  );
+  if (builtin) {
+    return (
+      builtin.api === model.api &&
+      (builtin.baseUrl ?? "") === (model.baseUrl ?? "")
+    );
+  }
+  // A manually configured model on a built-in provider may not be in pi's
+  // bundled catalog yet (for example a newly released OpenCode Go model). It
+  // still belongs to pi's provider so credentials, session headers and API
+  // dispatch go through Models rather than the custom-endpoint path.
+  return Boolean(models.getProvider(model.provider));
 }
 
 export { getPiModels } from "$lib/server/providers/piRegistry.js";

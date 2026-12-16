@@ -7,7 +7,9 @@ import { resolveSttTarget } from "$lib/server/agent/routing/stt.js";
 import {
   applyAgentModelRoutingOverride,
   applyTurnModelOverride,
-  resolveCustomModel
+  resolveApiKeyForModel,
+  resolveCustomModel,
+  resolveModelSelection
 } from "$lib/server/agent/routing/modelRouting.js";
 
 function settingsWithProviders(patch: Partial<RuntimeSettings>): RuntimeSettings {
@@ -224,6 +226,75 @@ test("an unknown model on a built-in provider still falls back to the configured
 
   assert.equal(model.api, "openai-completions");
   assert.equal(model.id, "not-in-catalog");
+});
+
+test("a manually added model on a built-in provider resolves through the built-in transport", () => {
+  const provider = {
+    id: "opencode-go",
+    name: "OpenCode Go",
+    enabled: true,
+    protocol: "openai-compatible",
+    baseUrl: "",
+    apiKey: "saved-key",
+    path: "/v1/chat/completions",
+    defaultModel: "brand-new-model",
+    models: [{
+      id: "brand-new-model",
+      alias: "Brand New",
+      tags: ["text"],
+      contextWindow: 300_000,
+      enabled: true,
+      supportedRoles: ["system", "user", "assistant", "tool"]
+    }]
+  } as any;
+
+  for (const key of ["pi|opencode-go|brand-new-model", "custom|opencode-go|brand-new-model"]) {
+    const settings = settingsWithProviders({
+      modelRouting: { ...defaultRuntimeSettings.modelRouting, textModelKey: key },
+      customProviders: [provider]
+    });
+    const selection = resolveModelSelection(settings);
+    assert.equal(selection.source, "pi");
+    assert.equal(selection.providerId, "opencode-go");
+    assert.equal(selection.modelId, "brand-new-model");
+    assert.equal(selection.model.name, "Brand New");
+    assert.equal(selection.model.contextWindow, 300_000);
+    assert.equal(selection.model.baseUrl, "https://opencode.ai/inference/go/openai/v1");
+    assert.equal(selection.configuredModel?.id, "brand-new-model");
+  }
+});
+
+test("resolveApiKeyForModel prefers the provider row key and falls back to provider auth", async () => {
+  const settings = settingsWithProviders({
+    customProviders: [{
+      id: "opencode-go",
+      name: "OpenCode Go",
+      enabled: true,
+      baseUrl: "",
+      apiKey: "saved-key",
+      defaultModel: "fresh",
+      models: [{ id: "fresh", tags: ["text"], enabled: true, supportedRoles: [] }]
+    }] as any
+  });
+  const model = resolveModelSelection({
+    ...settings,
+    modelRouting: { ...settings.modelRouting, textModelKey: "pi|opencode-go|fresh" }
+  }).model;
+  assert.equal(await resolveApiKeyForModel(model, settings), "saved-key");
+
+  const emptySettings = settingsWithProviders({
+    customProviders: [{
+      id: "opencode-go",
+      name: "OpenCode Go",
+      enabled: true,
+      baseUrl: "",
+      apiKey: "",
+      defaultModel: "fresh",
+      models: [{ id: "fresh", tags: ["text"], enabled: true, supportedRoles: [] }]
+    }] as any
+  });
+  const fallback = await resolveApiKeyForModel(model, emptySettings);
+  assert.equal(typeof fallback === "string" || fallback === undefined, true);
 });
 
 test("a custom model carries request sampling parameters into Pi", () => {

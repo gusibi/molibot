@@ -427,3 +427,48 @@ test("tool_execution_end preserves miniAppCard on the recorded activity", () => 
   });
   assert.deepEqual(collector.finalSnapshot()[0]?.miniAppCard, ended?.miniAppCard);
 });
+
+test("computer use metadata and screenshot availability survive the start/end merge", () => {
+  const collector = new ConversationActivityCollector();
+  collector.record({
+    type: "tool_execution_start",
+    toolCallId: "call-cu-1",
+    toolName: "mcp__computer-use-dsh__cua_run_code",
+    displayName: "Computer Use · DeepSeek Harness",
+    label: "Computer Use · DeepSeek Harness · Open Settings",
+    computerUse: {
+      engineId: "dsh-cua",
+      engineName: "DeepSeek Harness CUA",
+      engineShortName: "DeepSeek Harness",
+      action: "run",
+      task: "Open Settings",
+      detail: "await openApp('Settings')"
+    }
+  });
+  const ended = collector.record({
+    type: "tool_execution_end",
+    toolCallId: "call-cu-1",
+    toolName: "mcp__computer-use-dsh__cua_run_code",
+    displayName: "Computer Use · DeepSeek Harness",
+    isError: false,
+    summary: "Opened Settings",
+    computerUse: {
+      engineId: "dsh-cua",
+      engineName: "DeepSeek Harness CUA",
+      engineShortName: "DeepSeek Harness",
+      action: "run",
+      task: "Open Settings",
+      detail: "await openApp('Settings')"
+    },
+    computerUseScreenshot: true
+  });
+  assert.deepEqual(ended?.computerUse, {
+    engineId: "dsh-cua",
+    engineName: "DeepSeek Harness CUA",
+    engineShortName: "DeepSeek Harness",
+    action: "run",
+    task: "Open Settings",
+    detail: "await openApp('Settings')",
+    screenshot: true
+  });
+});

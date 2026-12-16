@@ -164,6 +164,9 @@ test("activityToolIcon maps tools to distinct icons", () => {
   assert.equal(activityToolIcon({ tool: "ls", key: "ls-1" }), "folder");
   assert.equal(activityToolIcon({ tool: "memory_store", key: "mem-1" }), "memory");
   assert.equal(activityToolIcon({ tool: "subagent", key: "sub-1" }), "agent");
+  assert.equal(activityToolIcon({ tool: "mcp__computer-use-lcu__js", key: "cu-1" }), "desktop");
+  assert.equal(activityToolIcon({ tool: "mcp__computer-use-dsh__cua_run_code", key: "cu-2" }), "desktop");
+  assert.equal(activityToolIcon({ tool: "custom", key: "cu-3", computerUse: { engineId: "future", engineName: "Future", engineShortName: "Future", action: "run" } }), "desktop");
   assert.equal(activityToolIcon({ tool: "miniapp__todo", key: "app-1" }), "app");
   assert.equal(activityToolIcon({ tool: "mcp__github", key: "mcp-1" }), "mcp");
   assert.equal(activityToolIcon({ key: "generic-1", label: "Run shell command" }), "terminal");

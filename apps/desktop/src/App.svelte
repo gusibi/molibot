@@ -93,43 +93,13 @@
   } from "./lib/api";
   import { hydrateImportedTheme, ThemeImportError, toStoredImportedTheme, type ImportedTheme } from "./lib/theme/vscodeTheme";
   import { applyImportedThemeStyle, clearImportedThemeStyle } from "./lib/theme/themeStyle";
+  import { THEME_RECIPE_BY_FAMILY } from "./lib/theme/recipes";
   import { deleteImportedTheme, listImportedThemes, listThemeDirectories, openThemeDirectory, pickThemeSourceFile, saveImportedTheme, type ThemeSourceDirectory } from "./lib/native/importedThemes";
 
   type Ownership = "managed" | "external";
   type CloseBehavior = "background" | "quit";
   type NotificationPreference = "off" | "enabled";
   type HapticPreference = "off" | "system";
-  type ThemeRecipe = "native" | "material" | "messenger" | "retro" | "editorial" | "technical" | "product" | "expressive";
-
-  const THEME_RECIPE_BY_FAMILY: Record<DesktopThemeFamily, ThemeRecipe> = {
-    "macos": "native",
-    "copilotkit": "product",
-    "rose-pine": "native",
-    "catppuccin": "native",
-    "midnight": "native",
-    "ios": "native",
-    "android": "material",
-    "google": "material",
-    "qq": "messenger",
-    "wechat": "messenger",
-    "telegram": "messenger",
-    "whatsapp": "messenger",
-    "facebook": "messenger",
-    "discord": "messenger",
-    "feishu": "messenger",
-    "win98": "retro",
-    "system6": "retro",
-    "terminal": "retro",
-    "raft": "editorial",
-    "brutalism": "editorial",
-    "blueprint": "technical",
-    "cyberpunk": "technical",
-    "office": "product",
-    "wps": "product",
-    "candy": "expressive",
-    "cartoon": "expressive"
-  };
-
   type DesktopStatus = {
     service: {
       endpoint: string | null;

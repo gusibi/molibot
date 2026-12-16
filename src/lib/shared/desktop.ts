@@ -1,5 +1,6 @@
 import type { MiniAppMessageLocator } from "./miniappBridge";
 import type { ImageCostTotals } from "./usageCosts";
+import type { ComputerUseActivityInfo } from "./computerUse.js";
 export interface DesktopProfileSummary {
   id: string;
   name: string;
@@ -1765,6 +1766,8 @@ export interface DesktopConversationActivity {
   miniAppCard?: DesktopMiniAppResultCard;
   /** Declarative A2UI surface emitted by a successful `render_ui` tool call. */
   a2uiSurface?: import("./a2ui/types.js").A2uiSurface;
+  /** Engine-agnostic Computer Use metadata for desktop-control tool calls. */
+  computerUse?: ComputerUseActivityInfo;
   startedAt?: string;
   finishedAt?: string;
   durationMs?: number;

@@ -11,12 +11,16 @@
   import CodeViewer from "../projects/CodeViewer.svelte";
   import { activityPreview, activityToolIcon, classifyActivityBody, formatActivityMetadata } from "./activityView";
   import { retryActivityLabel } from "./retryPresentation";
+  import { desktopComputerUseScreenshotUrl } from "../api";
 
   export let activity: DesktopConversationActivity;
   export let copy: Translation;
   export let onOpenPath: ((path: string, mutates: boolean) => void) | null = null;
+  export let endpoint = "";
 
   let expanded = false;
+  let screenshotFailed = false;
+  let screenshotKey = "";
   let now = Date.now();
   onMount(() => {
     if (activity.state !== "running") return;
@@ -36,6 +40,15 @@
   $: ToolIcon = ACTIVITY_TOOL_ICONS[activityToolIcon(activity)];
   $: isRetry = activity.kind === "retry" || activity.tool === "retry";
   $: retryLabel = retryActivityLabel(activity, copy);
+  $: computerUse = activity.computerUse;
+  $: if (screenshotKey !== activity.key) {
+    screenshotKey = activity.key;
+    screenshotFailed = false;
+  }
+  $: screenshotUrl = computerUse?.screenshot && endpoint
+    ? desktopComputerUseScreenshotUrl(endpoint, activity.key, activity.finishedAt ?? activity.startedAt ?? "")
+    : "";
+  $: hasDetail = Boolean(body || computerUse);
 
   const STATUS_ICONS = {
     success: CheckCircle,
@@ -90,8 +103,8 @@
       {@const StatusIcon = statusIcon(activity.state)}
       <StatusIcon weight="Filled" size={14} aria-hidden="true" />
     {/if}
-    {#if body}
-      <details class="process-tool-detail" open={activity.state === "error" || activity.state === "running"}>
+    {#if hasDetail}
+      <details class="process-tool-detail" open={activity.state === "error" || activity.state === "running" || Boolean(computerUse?.screenshot)}>
         <summary>
           <span class="process-tool-title">
             <ToolIcon class={activity.state === "running" ? "process-tool-icon process-tool-running" : "process-tool-icon"} size={14} aria-hidden="true" />
@@ -101,15 +114,31 @@
           <CaretRight size={14} aria-hidden="true" />
         </summary>
         <div class="run-activity-body">
-          {#if body.kind === "diff" && body.diff}
+          {#if computerUse}
+            <div class="process-computer-use" data-engine={computerUse.engineId}>
+              <div class="process-computer-use-head">
+                <span class="process-computer-use-engine">{computerUse.engineName}</span>
+                {#if computerUse.task}<span class="process-computer-use-task">{computerUse.task}</span>{/if}
+              </div>
+              {#if computerUse.detail}
+                <pre class="process-computer-use-code">{computerUse.detail}</pre>
+              {/if}
+              {#if screenshotUrl && !screenshotFailed}
+                <figure class="process-computer-use-shot">
+                  <img src={screenshotUrl} alt={copy.computerUseScreenshotAlt} loading="lazy" onerror={() => screenshotFailed = true} />
+                </figure>
+              {/if}
+            </div>
+          {/if}
+          {#if body && body.kind === "diff" && body.diff}
             <div class="project-diff-preview run-activity-diff">{@html diffHtml(bodyContent)}</div>
-          {:else if body.kind === "code" || body.kind === "json"}
+          {:else if body && (body.kind === "code" || body.kind === "json")}
             <div class="run-activity-viewer">
               <CodeViewer content={bodyContent} filePath={body.kind === "json" ? `${activity.key}.json` : (body.filePath ?? "")} {copy} />
             </div>
-          {:else if body.kind === "terminal"}
+          {:else if body && body.kind === "terminal"}
             <pre class="run-activity-terminal">{bodyContent}</pre>
-          {:else}
+          {:else if body}
             <pre>{bodyContent}</pre>
           {/if}
           {#if preview.truncated}
@@ -122,7 +151,7 @@
           {/if}
         </div>
       </details>
-    {:else}
+    {:else if !hasDetail}
       <div class="process-tool-row">
         <span class="process-timeline-label">
           <ToolIcon class={activity.state === "running" ? "process-tool-icon process-tool-running" : "process-tool-icon"} size={14} aria-hidden="true" />

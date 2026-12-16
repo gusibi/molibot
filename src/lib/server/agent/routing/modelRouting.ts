@@ -13,6 +13,7 @@ import {
   resolveCustomProviderProtocol
 } from "$lib/server/providers/customProtocol.js";
 import { resolveProviderApiKey } from "$lib/server/agent/identity/auth.js";
+import { resolveBuiltinProviderModel } from "$lib/server/providers/builtinCatalog.js";
 import { resolveModelOutputTokens } from "$lib/server/providers/modelRegistry.js";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker.js";
 
@@ -40,14 +41,24 @@ export function applyTurnModelOverride(settings: RuntimeSettings, modelKey?: str
 }
 
 export function resolvePiModel(settings: RuntimeSettings): Model<any> {
-  const models = getModels(settings.piModelProvider);
+  const providerId = settings.piModelProvider;
+  const models = getModels(providerId);
   const preferredModelId = resolveBuiltInProviderDefaultModel(
     settings,
-    settings.piModelProvider,
+    providerId,
     settings.piModelName
   );
-  const found = models.find((m) => m.id === preferredModelId);
-  if (found) return withDefaultThinkingLevels(found);
+  const configuredProvider = settings.customProviders.find(
+    (provider) => provider.id === providerId && isKnownProvider(provider.id)
+  );
+  const configuredModel = configuredProvider?.models.find(
+    (model) => model.id === preferredModelId && model.enabled !== false
+  );
+  const resolved = resolveBuiltinProviderModel(providerId, preferredModelId, {
+    configured: configuredModel,
+    maxOutputTokens: settings.maxOutputTokens
+  });
+  if (resolved) return resolved;
   if (models[0]) return withDefaultThinkingLevels(models[0]);
   throw new Error(
     `No models available for provider '${settings.piModelProvider}'`,
@@ -64,10 +75,12 @@ export function parseModelKey(key: string): { mode: "pi" | "custom"; provider: s
   return { mode, provider: provider.trim(), model };
 }
 
-export function resolvePiModelByKey(provider: string, modelId: string): Model<any> | null {
-  const models = getModels(provider as any);
-  const found = models.find((m) => m.id === modelId);
-  return found ? withDefaultThinkingLevels(found) : null;
+export function resolvePiModelByKey(
+  provider: string,
+  modelId: string,
+  options: { configured?: CustomProviderConfig["models"][number] | null; maxOutputTokens?: number } = {}
+): Model<any> | null {
+  return resolveBuiltinProviderModel(provider, modelId, options);
 }
 
 export function isCustomProviderUsable(provider: CustomProviderConfig): boolean {
@@ -154,7 +167,10 @@ export function resolveCustomModel(selected: CustomProviderConfig, modelId: stri
   // that injects an OAuth credential. Settings even tells the user those fields
   // are ignored for built-ins; this is where that becomes true.
   if (isKnownProvider(selected.id)) {
-    const builtin = resolvePiModelByKey(selected.id, modelId);
+    const builtin = resolvePiModelByKey(selected.id, modelId, {
+      configured: selected.models.find((model) => model.id === modelId),
+      maxOutputTokens
+    });
     if (builtin) return builtin;
   }
 
@@ -227,26 +243,40 @@ export function resolveModelSelection(
 ): ResolvedModelSelection {
   const routedKey = settings.modelRouting.textModelKey;
   const routed = parseModelKey(routedKey);
+  const configuredModelFor = (providerId: string, modelId: string) =>
+    settings.customProviders
+      .find((provider) => provider.id === providerId)
+      ?.models.find((model) => model.id === modelId);
   if (routed) {
     if (routed.mode === "pi") {
-      const pi = resolvePiModelByKey(routed.provider, routed.model);
+      const configuredModel = configuredModelFor(routed.provider, routed.model);
+      const pi = resolvePiModelByKey(routed.provider, routed.model, {
+        configured: configuredModel,
+        maxOutputTokens: settings.maxOutputTokens
+      });
       if (pi) {
         return {
           model: pi,
           source: "pi",
           providerId: routed.provider,
-          modelId: routed.model
+          modelId: routed.model,
+          ...(configuredModel ? { configuredModel } : {})
         };
       }
     } else {
       if (isKnownProvider(routed.provider)) {
-        const pi = resolvePiModelByKey(routed.provider, routed.model);
+        const configuredModel = configuredModelFor(routed.provider, routed.model);
+        const pi = resolvePiModelByKey(routed.provider, routed.model, {
+          configured: configuredModel,
+          maxOutputTokens: settings.maxOutputTokens
+        });
         if (pi) {
           return {
             model: pi,
             source: "pi",
             providerId: routed.provider,
-            modelId: routed.model
+            modelId: routed.model,
+            ...(configuredModel ? { configuredModel } : {})
           };
         }
       }
@@ -403,7 +433,7 @@ export function buildModelFallbackSelections(
   }
 
   const sameProviderAlternatives = settings.customProviders
-    .filter((provider) => provider.enabled !== false && isCustomProviderUsable(provider))
+    .filter((provider) => provider.enabled !== false && (isKnownProvider(provider.id) || isCustomProviderUsable(provider)))
     .filter((provider) => provider.id === primary.providerId)
     .flatMap((provider) =>
       provider.models
@@ -412,7 +442,7 @@ export function buildModelFallbackSelections(
         .filter((model) => model.id !== primary.modelId)
         .map((model) => ({
           model: resolveCustomModel(provider, model.id, settings.maxOutputTokens),
-          source: "custom" as const,
+          source: (isKnownProvider(provider.id) ? "pi" : "custom") as ResolvedModelSelection["source"],
           providerId: provider.id,
           modelId: model.id,
           configuredModel: provider.models.find((row) => row.id === model.id)
@@ -428,7 +458,7 @@ export function buildModelFallbackSelections(
 
   const differentProviderCustom: ResolvedModelSelection[] = [];
   for (const provider of settings.customProviders) {
-    if (provider.enabled === false || !isCustomProviderUsable(provider) || provider.id === primary.providerId) {
+    if (provider.enabled === false || isKnownProvider(provider.id) || !isCustomProviderUsable(provider) || provider.id === primary.providerId) {
       continue;
     }
     const modelId = pickCustomModelId(provider, useCase);
@@ -524,8 +554,8 @@ export async function resolveApiKeyForModel(
   settings: RuntimeSettings,
 ): Promise<string | undefined> {
   const mapped = settings.customProviders.find((p) => p.id === model.provider);
-  if (mapped) {
-    return mapped.apiKey?.trim() || undefined;
+  if (mapped?.apiKey?.trim()) {
+    return mapped.apiKey.trim();
   }
 
   return resolveProviderApiKey(model.provider);

@@ -328,6 +328,7 @@
           {busy}
           {copy}
           {formatTime}
+          {endpoint}
           onStart={startKanban}
           onBack={clearSelection}
           onOpenSession={(input) => onContinuePlan({ planId: selectedId, sessionId: input.sessionId, projectId: input.projectId, resume: false })}

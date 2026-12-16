@@ -1,3 +1,32 @@
+## 2026-12-16 — 服务商工作台排序与独立滚动优化
+
+服务商列表和模型分组按名称字母序展示，分组与组内模型都会排序，已启用优先模式在保持启用项靠前的同时按名称排序；模型搜索同时匹配显示别名与模型 ID。
+
+- **独立滚动与固定保存栏**：服务商工作台在桌面端高度适配视口，左侧服务商列表独立滚动，右侧编辑区采用固定标题栏、独立滚动内容区和底部操作栏；存在未保存修改时保存栏始终留在面板底部。切换服务商时右侧内容自动回到顶部，窄屏下恢复上下堆叠布局。
+- **全局选择压缩为单行工具栏**：顶部「服务商来源 / 默认服务商或内置服务商与模型」不再占用完整的标题分组与三行设置项，改为工作台上方的一条紧凑工具栏，保留全部切换能力与脏状态保存栏；模型校验入口的原始 ID 折叠详情不再重复出现在工具栏，窄屏下自动换行。
+
+验证：`apps/desktop/src/chat-ui.test.mjs` 334 项通过；`pnpm desktop:check` 0 错误 0 警告。未验证：桌面原生窗口实际滚动与视觉走查，需要重新构建/重启桌面端。
+
+## 2026-12-16 — 内置 OpenCode 模型列表实时拉取与手动模型支持
+
+内置 OpenCode（Zen）与 OpenCode Go 的「拉取模型」改为实时请求官方公开模型列表接口，解析聊天模型的显示名称、视觉/工具/思考能力、上下文与输出上限，并在添加模型时直接带入别名、标签和上下文窗口；接口不可用时回退到随包目录。实时结果同时缓存到服务端，供手动模型补全能力。
+
+- **手动添加内置模型**：内置服务商的模型校验不再以「不在目录」为由拒绝，手动输入的新模型会依据实时元数据（若已拉取）或命名规则合成 API、Base URL 与兼容参数，并继续走 Pi 内置服务商的凭据、会话头和传输链路；模型路由、`custom|` 兼容键、子代理与同服务商回退均支持这类模型。
+- **依赖升级**：`@earendil-works/*` 系列升级到 1.10.0。pi-ai 1.10.0 的随包 OpenCode Go 目录未变化，因此实时拉取与手动模型是使用新模型的必要能力。
+- **验证探针与展示**：内置服务商连通性探测输出预算提升至 1024 token，并能将非空思考流判定为连接可用，解决推理模型（如 DeepSeek V4.1 Flash）探测误报无内容；模型编辑弹窗中的验证结果整行换行显示，不再截断。
+
+验证：`builtinCatalog.test.ts`、`modelRouting.test.ts`、`providerConnectivity.test.ts`、`piRuntime.sessionHeaders.test.ts`、`desktopProviders.test.ts` 37 项通过，`apps/desktop/src/lib/api.test.ts` 114 项通过；`pnpm desktop:check` 0 错误 0 警告，`tsc --noEmit --skipLibCheck` 通过；公开 OpenCode Go 模型列表实际解析出 31 个聊天模型。未验证：真实用户凭据的模型请求、桌面原生窗口交互走查与完整 `pnpm verify:feature`。
+
+## 2026-12-15 — Computer Use 过程可见性与桌面 HUD
+
+新增引擎无关的 Computer Use 公共层（`src/lib/server/agent/computerUse/`）：每个桌面操控引擎只实现一个适配器（工具名匹配、任务/代码摘要），注册到适配器列表后，Runner 转发的工具事件、会话活动元数据、桌面端解析、HUD 与接口全部通用；新增引擎只需补充适配器，不修改 UI 或运行时链路。当前内置 LCU（`js` / `js_reset`）与 DeepSeek Harness CUA（`cua_run_code` / `cua_reset` / `cua_get_api_reference`）适配器。
+
+- **对话内可见性**：Computer Use 工具调用在时间线中显示引擎名称、由参数提取的任务摘要与代码预览；工具结果中的最后一张截图缓存到内存（按调用 ID、最多 8 张、10 分钟过期、单张 base64 上限 6MB），经 `GET /api/desktop/computer-use/screenshot?key=…` 提供，活动卡片在完成后可展开查看操作画面；MCP `onProgress` 进度消息也会转发到实时的工具进度文本。截图不写入会话持久化数据，服务重启后历史截图不再可用。
+- **桌面 HUD 小窗**：新增隐藏的 Tauri 无边框置顶窗口 `computer-use-hud`，由服务端 `GET /api/desktop/computer-use/activity` 的内存活动快照驱动：有 Computer Use 调用时以 `orderFront` 显示且不抢焦点，结束后自动隐藏；展示当前引擎、任务、耗时、最新截图缩略图，以及通过 macOS `NSWorkspace.frontmostApplication` 与 `CGWindowListCopyWindowInfo` 实时读取的最前应用和窗口标题（窗口标题需要屏幕录制权限，无权限时仅显示应用名）。跟随桌面端主题与中英文文案，隐藏时以低频轮询等待下一次操控。
+- **接口与边界**：新增 `ComputerUseActivityInfo` / `ComputerUseLiveActivity` 共享契约；活动跟踪器只记录当前调用与最近截图，不落盘。MCP 代码工具仍是调用级粒度，无法提供引擎内部的逐个点击/输入步骤；HUD 显示的是当前工具调用与系统最前应用/窗口。后续接入其他电脑操作工具时，在 `src/lib/server/agent/computerUse/adapters/` 新增适配器并注册即可。
+
+验证：`computerUse.test.ts` 7 项、`conversationActivity.test.ts` 16 项、Desktop `api.test.ts` + `activityView.test.ts` 128 + 14 项、`chat-ui.test.mjs` 332 项通过；`pnpm --dir apps/desktop check`（0 错误 0 警告）、`tsc --noEmit --skipLibCheck` 与 Rust `cargo check` 通过。未验证：原生 Tauri 窗口的实机显示、拖动、置顶与多显示器位置走查，真实 LCU / DeepSeek Harness CUA 的端到端操控与截图；Rust 单元测试因工作区磁盘空间不足未跑完。
+
 ## 2026-12-15 — Computer Use helper 权限指引
 
 Computer Use 设置页在 macOS 权限区域为已安装的 DeepSeek Harness CUA 增加 helper 授权指引：说明 `DSH Computer Use.app` 随安装包自带、不会出现在「应用程序」，列出定位与拖入「辅助功能」「屏幕录制」的步骤，并提供「在访达中显示」调用 Finder 定位 helper；服务端解析受管理安装中的 helper 路径，不把主机绝对路径回传 WebView。

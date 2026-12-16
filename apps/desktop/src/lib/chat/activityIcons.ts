@@ -6,6 +6,7 @@ import ChatRound from "reicon-svelte/icons/ChatRound";
 import CheckSquare from "reicon-svelte/icons/CheckSquare";
 import Component from "reicon-svelte/icons/Component";
 import Database from "reicon-svelte/icons/Database";
+import Desktop from "reicon-svelte/icons/Desktop";
 import DiagramTree from "reicon-svelte/icons/DiagramTree";
 import Eye from "reicon-svelte/icons/Eye";
 import File from "reicon-svelte/icons/File";
@@ -47,6 +48,7 @@ export const ACTIVITY_TOOL_ICONS: Record<ActivityToolIconName, ReiconComponent> 
   image: Image,
   audio: Soundwave,
   wifi: Wifi,
+  desktop: Desktop,
   tool: Component
 };
 

@@ -5,7 +5,8 @@ import { checkProviderConnectivity } from "$lib/server/app/providerConnectivity"
 import { config } from "$lib/server/app/env";
 import { testCustomProvider } from "$lib/server/providers/customProtocol";
 import { readWorkspaceVisionSmokeImage } from "$lib/server/providers/visionSmokeFixture";
-import { getBuiltinProviderModelIds } from "$lib/server/app/desktopProviders";
+import { getPiCatalogModels } from "$lib/server/providers/piRuntime";
+import { resolveBuiltinProviderModel } from "$lib/server/providers/builtinCatalog";
 import { isKnownProvider } from "$lib/server/settings/schema";
 import type {
   DesktopProviderTestRequest,
@@ -50,17 +51,21 @@ export const POST: RequestHandler = async ({ request }) => {
   }
 
   if (isKnownProvider(provider.id)) {
-    if (requestedModel && !getBuiltinProviderModelIds(provider.id).includes(requestedModel)) {
-      return json(
-        { ok: false, error: `Built-in provider model '${requestedModel}' is not in its catalog.` } satisfies DesktopProviderTestResponse,
-        { status: 400 }
-      );
-    }
+    const targetModel = requestedModel || provider.defaultModel;
+    const configuredModel = provider.models?.find((row) => row.id === targetModel) ?? null;
+    const inCatalog = getPiCatalogModels(provider.id).some((row) => row.id === targetModel);
+    const probeModel = !inCatalog && targetModel
+      ? resolveBuiltinProviderModel(provider.id, targetModel, {
+          configured: configuredModel,
+          maxOutputTokens: settings.maxOutputTokens
+        })
+      : null;
 
     const result = await checkProviderConnectivity({
       providerId: provider.id,
-      modelId: requestedModel || provider.defaultModel,
-      apiKey: provider.apiKey
+      modelId: targetModel,
+      apiKey: provider.apiKey,
+      ...(probeModel ? { model: probeModel } : {})
     });
     const response: DesktopProviderTestResponse = {
       ok: result.ok,

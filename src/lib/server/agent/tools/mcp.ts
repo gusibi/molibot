@@ -71,7 +71,8 @@ export async function callMcpToolWithTimeout(
   name: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
-  timeoutMs = MCP_EXECUTION_TIMEOUT_MS
+  timeoutMs = MCP_EXECUTION_TIMEOUT_MS,
+  onProgress?: (progress: { progress: number; total?: number; message?: string }) => void
 ): Promise<Awaited<ReturnType<McpClient["callTool"]>>> {
   signal?.throwIfAborted();
   const controller = new AbortController();
@@ -87,7 +88,7 @@ export async function callMcpToolWithTimeout(
   });
   try {
     return await Promise.race([
-      withMcpOAuthSignal(executionSignal, () => client.callTool(name, args, { signal: executionSignal, timeoutMs })),
+      withMcpOAuthSignal(executionSignal, () => client.callTool(name, args, { signal: executionSignal, timeoutMs, ...(onProgress ? { onProgress } : {}) })),
       interrupted
     ]);
   } finally {
@@ -286,9 +287,23 @@ export class McpToolRegistry {
       label: `mcp:${server.name}/${remote.name}`,
       description: `[MCP:${server.name}] ${remote.description || remote.name}`,
       parameters,
-      execute: async (_toolCallId, params, signal): Promise<{ content: Array<TextContent | ImageContent>; details: McpToolDetails }> => {
+      execute: async (_toolCallId, params, signal, onUpdate): Promise<{ content: Array<TextContent | ImageContent>; details: McpToolDetails }> => {
         const toolArgs = params && typeof params === "object" ? params as Record<string, unknown> : {};
-        const result = await withMcpOAuthCall({ signal, interactive: options.allowInteractiveAuthorization === true, replaySafe: remote.annotations?.readOnlyHint === true }, () => callMcpToolWithTimeout(client, remote.name, toolArgs, signal, server.timeoutMs));
+        let progressSent = "";
+        const result = await withMcpOAuthCall({ signal, interactive: options.allowInteractiveAuthorization === true, replaySafe: remote.annotations?.readOnlyHint === true }, () => callMcpToolWithTimeout(client, remote.name, toolArgs, signal, server.timeoutMs, (progress) => {
+          const message = progress.message?.trim();
+          if (!message || message === progressSent) return;
+          progressSent = message;
+          onUpdate?.({
+            content: [{ type: "text", text: message }],
+            details: {
+              serverId: server.id,
+              serverName: server.name,
+              remoteToolName: remote.name,
+              isError: false
+            } satisfies McpToolDetails
+          });
+        }));
         const converted = toLlmContent(result);
         // Pi maps a content-less result (no blocks, no `structuredContent`) to
         // an empty array; keep the explicit placeholder so the model sees that

@@ -240,23 +240,47 @@ export function isProjectFileMutationReceipt(toolName: string, isError: boolean,
   return getFileMutationReceipt(toolName, isError, result)?.rootKind === "project";
 }
 
+const temporaryPath = /(?:^|[\s`'"(到至])(?:\/private)?\/tmp\//m;
+
 /**
  * Detect strong first-person/runtime completion claims, not suggestions or an
  * honest report that a file is still unchanged.
  */
-export function describesProjectFileMutationClaim(finalText: string): boolean {
-  const text = String(finalText ?? "").replace(/\s+/g, " ").trim();
-  if (!text) return false;
-  const namesFileTarget =
-    /文件|目录|文档|路径|diff --git|\bfile\b|\bfiles\b|\bdirectory\b|\bdocument\b|\bpath\b|(?:^|[\s`'"(])[^\s`'"]+\.[a-z0-9]{1,12}\b/i.test(text);
-  if (!namesFileTarget) return false;
-  const chineseClaim =
-    /(?:我|文件|内容|改动|变更|目录)?\s*(?:已(?:经)?|成功|完成).{0,24}(?:修改|更新|写入|保存|创建|新增|生成|落盘)/i.test(text) ||
-    /(?:修改|更新|写入|保存|创建|新增|生成|落盘).{0,16}(?:完成|成功)/i.test(text);
-  const englishClaim =
+function claimsFileChange(clause: string, hasTemporaryTarget: boolean): boolean {
+  const text = clause.replace(/https?:\/\/\S+/gi, "").trim();
+  if (/(?:此前|之前|上次|昨天|上一轮|先前|previously|yesterday)/i.test(text) && !/本轮|这次|刚刚|now\b/i.test(text)) return false;
+  if (/(?:尚未|没有|并未|未能|无法|未曾|还没)(?:成功)?(?:修改|更新|写入|保存|创建|新增|生成|落盘)/.test(text)) return false;
+  if ((temporaryPath.test(text) || /临时文件|临时目录/.test(text)) && !/项目|仓库|\bproject\b/i.test(text)) return false;
+  // A format-only description can refer to the temporary copy named later.
+  if (hasTemporaryTarget && /保存为\s*(?:markdown|md|txt|pdf)\s*文件$/i.test(text) && !/项目|仓库|目录|路径/.test(text)) return false;
+  if (!/文件|目录|文档|路径|diff --git|\b(?:files?|directory|document|path)\b|[^\s`'"<>]\.[a-z][a-z0-9]{0,11}\b/i.test(text)) return false;
+  return /(?:已(?:经)?|成功|完成).{0,24}(?:修改|更新|写入|保存|创建|新增|生成|落盘)/.test(text) ||
+    /(?:修改|更新|写入|保存|创建|新增|生成|落盘).{0,16}(?:完成|成功)/.test(text) ||
     /\bI(?:'ve| have)?\s+(?:updated|modified|edited|saved|created|wrote|written)\b/i.test(text) ||
-    /\b(?:the\s+)?(?:file|files|changes?|content)\s+(?:has|have|was|were)\s+(?:been\s+)?(?:updated|modified|edited|saved|created|written)\b/i.test(text);
-  return chineseClaim || englishClaim;
+    /\b(?:files?|changes?|content)\s+(?:has|have|was|were)\s+(?:been\s+)?(?:updated|modified|edited|saved|created|written)\b/i.test(text);
+}
+
+function checkFileClaims(text: string, replacement: string): { text: string; corrected: boolean } {
+  const temporary = temporaryPath.test(text);
+  let corrected = false;
+  // Match the action and its object locally. Keep adjacent explanations and decisions intact.
+  const result = text.split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$|[，。！？；\n]|[.!?;,](?=\s|$))/mu).map(clause => {
+    if (clause.startsWith("```")) return clause;
+    if (!claimsFileChange(clause, temporary)) return clause;
+    corrected = true;
+    const target = clause.match(/([\w./@-]{1,256}\.[a-z][a-z0-9]{0,11})\b/i)?.[1];
+    const note = target ? `${replacement} (\`${target}\`)` : replacement;
+    return clause.replace(/\S.*$/u, () => note);
+  }).join("");
+  if (!corrected) return { text, corrected };
+  // Suppress fabricated git output, while preserving ordinary code examples.
+  const cleaned = result.replace(/^```diff[^\n]*\n[\s\S]*?^```[ \t]*$/gm,
+    block => /^diff --git /m.test(block) ? "" : block);
+  return { text: cleaned.trim(), corrected };
+}
+
+export function describesProjectFileMutationClaim(finalText: string): boolean {
+  return checkFileClaims(finalText, "").corrected;
 }
 
 export function verifyProjectFileMutationClaim(input: {
@@ -264,16 +288,10 @@ export function verifyProjectFileMutationClaim(input: {
   userMessage: string;
   successfulMutationCount: number;
 }): { text: string; corrected: boolean } {
-  if (input.successfulMutationCount > 0 || !describesProjectFileMutationClaim(input.finalText)) {
-    return { text: input.finalText, corrected: false };
-  }
-  const chinese = /[\u3400-\u9fff]/u.test(input.userMessage);
-  return {
-    text: chinese
-      ? "⚠️ 运行时校验：本轮没有成功的文件写入回执，因此无法确认任何文件已创建、修改或保存。工具失败或空 diff 不构成文件改动；请修正路径后重试。"
-      : "⚠️ Runtime verification: this run has no successful file-mutation receipt, so no file creation, edit, or save can be confirmed. A failed tool or empty diff is not a file change; correct the path and try again.",
-    corrected: true
-  };
+  if (input.successfulMutationCount > 0) return { text: input.finalText, corrected: false };
+  return checkFileClaims(input.finalText, /[\u3400-\u9fff]/u.test(input.userMessage)
+    ? "本轮没有成功的文件写入回执，无法确认这项文件改动"
+    : "This file change could not be verified from this run’s write receipts");
 }
 
 /**

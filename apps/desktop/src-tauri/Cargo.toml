@@ -39,7 +39,10 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSString"] }
 block2 = "0.6"
 objc2-av-foundation = { version = "0.3", features = ["AVCaptureDevice", "AVMediaFormat"] }
-objc2-app-kit = { version = "0.3", features = ["NSHapticFeedback", "NSApplication", "NSImage", "NSWorkspace", "NSBitmapImageRep"] }
+objc2-app-kit = { version = "0.3", features = ["NSHapticFeedback", "NSApplication", "NSImage", "NSWorkspace", "NSRunningApplication", "NSWindow", "NSBitmapImageRep"] }
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+core-graphics = "0.25"
 
 [profile.dev]
 debug = "line-tables-only"
