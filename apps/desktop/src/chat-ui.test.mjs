@@ -5070,7 +5070,7 @@ test("Chat mounts one shared inspector host for artifact, durable, and session P
   // ONE inspector host, every surface. Durable Execution and the Session Plan
   // are modes in the same right-hand host, so neither can introduce another
   // width budget or replace the conversation.
-  assert.match(view, /\$: inspectorVisible =\s*artifactPanelVisible\s*\|\|\s*durablePanelVisible\s*\|\|\s*inspector\?\.kind === "session-plan";/);
+  assert.match(view, /\$: inspectorVisible =\s*artifactPanelVisible\s*\|\|\s*durablePanelVisible\s*\|\|\s*inspector\?\.kind === "session-plan"\s*\|\|\s*inspector\?\.kind === "session-activity";/);
   assert.match(view, /kind: "durable-execution"/);
   assert.match(view, /kind: "session-plan"/);
   assert.doesNotMatch(view, /sessionFilesAsideVisible/);

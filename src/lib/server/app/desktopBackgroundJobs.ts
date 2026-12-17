@@ -9,6 +9,7 @@ import {
 import type { ExternalSessionEntry } from "$lib/server/app/desktopExternalSessions.js";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { getRoomStore } from "$lib/server/rooms/runtime.js";
+import { getSessionLifecycleStore } from "$lib/server/sessions/sessionLifecycleStore.js";
 import type { AgentRoom } from "$lib/shared/rooms.js";
 import type { Channel, Conversation } from "$lib/shared/types/message.js";
 import type {
@@ -254,23 +255,51 @@ export function buildDesktopBackgroundJobItem(
   };
 }
 
+export interface DesktopBackgroundJobsFilter {
+  sessionId?: string;
+  agentId?: string;
+  projectId?: string;
+  roomId?: string;
+}
+
 export function projectDesktopBackgroundJobs(
   jobs: readonly BackgroundJobPublicInfo[],
-  input: { sessionId?: string } = {},
-  resolveSession: BackgroundJobSessionResolver = createDesktopBackgroundJobSessionResolver()
+  input: DesktopBackgroundJobsFilter = {},
+  resolveSession: BackgroundJobSessionResolver = createDesktopBackgroundJobSessionResolver(),
+  isSessionTrashed?: (sessionId: string) => boolean
 ): DesktopBackgroundJobItem[] {
   const sessionId = String(input.sessionId ?? "").trim();
+  const agentId = String(input.agentId ?? "").trim();
+  const projectId = String(input.projectId ?? "").trim();
+  const roomId = String(input.roomId ?? "").trim();
   return jobs
-    .map((job) => buildDesktopBackgroundJobItem(job, resolveSession))
-    .filter((item) => !sessionId || item.sessionId === sessionId);
+    .map((job) => ({ rawSessionId: job.sessionId, item: buildDesktopBackgroundJobItem(job, resolveSession) }))
+    .filter(({ rawSessionId, item }) => {
+      if (isSessionTrashed && (isSessionTrashed(item.sessionId) || (rawSessionId && rawSessionId !== item.sessionId && isSessionTrashed(rawSessionId)))) {
+        return false;
+      }
+      if (sessionId && item.sessionId !== sessionId) return false;
+      if (agentId && item.agentId !== agentId) return false;
+      if (projectId && item.projectId !== projectId) return false;
+      if (roomId && item.roomId !== roomId) return false;
+      return true;
+    })
+    .map(({ item }) => item);
+}
+
+export function isDesktopSessionTrashed(sessionId: string): boolean {
+  const id = String(sessionId ?? "").trim();
+  if (!id) return false;
+  return tryCall(() => getSessionLifecycleStore().get(id)?.state === "trashed", false);
 }
 
 export function listDesktopBackgroundJobs(
-  input: { sessionId?: string; limit?: number } = {},
+  input: DesktopBackgroundJobsFilter & { limit?: number } = {},
   resolveSession: BackgroundJobSessionResolver = createDesktopBackgroundJobSessionResolver()
 ): DesktopBackgroundJobsResponse {
   const limit = input.limit ?? 100;
   const sessionId = String(input.sessionId ?? "").trim();
+  const hasScopeFilter = Boolean(input.agentId?.trim() || input.projectId?.trim() || input.roomId?.trim());
   const service = getRuntime().backgroundJobs;
   let jobs: BackgroundJobPublicInfo[];
   if (sessionId) {
@@ -279,12 +308,15 @@ export function listDesktopBackgroundJobs(
     if (decoded?.sessionId) candidates.add(decoded.sessionId);
     jobs = service.listJobsForSessions([...candidates], limit);
   } else {
-    jobs = service.listAllJobs(limit);
+    // When filtering by agent/project/room or excluding trashed sessions, read a wider window before slicing to limit.
+    const fetchLimit = hasScopeFilter ? Math.max(limit * 4, 200) : Math.max(limit, 100);
+    jobs = service.listAllJobs(fetchLimit);
   }
+  const projected = projectDesktopBackgroundJobs(jobs, input, resolveSession, isDesktopSessionTrashed);
   return {
     ok: true,
     generatedAt: new Date().toISOString(),
-    items: projectDesktopBackgroundJobs(jobs, input, resolveSession)
+    items: projected.slice(0, Math.max(1, Math.min(1000, Math.floor(limit))))
   };
 }
 

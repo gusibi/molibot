@@ -32,6 +32,7 @@
   import ChannelsSection from "./lib/settings/ChannelsSection.svelte";
   import MemorySection from "./lib/settings/MemorySection.svelte";
   import ComputerUseSection from "./lib/settings/ComputerUseSection.svelte";
+  import ComputerUseHud from "./lib/computerUse/ComputerUseHud.svelte";
   import ProvidersSection from "./lib/settings/ProvidersSection.svelte";
   import ModelsHubSection from "./lib/settings/ModelsHubSection.svelte";
   import MediaToolsSection from "./lib/settings/MediaToolsSection.svelte";
@@ -1557,6 +1558,8 @@
   </main>
   </div>
 {/if}
+
+<ComputerUseHud endpoint={status?.service.state === "ready" ? (status.service.endpoint ?? null) : null} {locale} />
 
 <UpdateDialog {locale} />
 

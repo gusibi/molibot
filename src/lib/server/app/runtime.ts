@@ -8,6 +8,7 @@ import { HomeNotificationStore } from "$lib/server/app/homeNotifications.js";
 import { recordReflectionHomeNotification, recordMaterialsHomeNotification, recordTaskHomeNotification, recordFollowUpHomeNotification } from "$lib/server/app/homeNotificationWriters.js";
 import { desktopHomeMemoryNamespaces } from "$lib/server/app/desktopMemory.js";
 import { recordDesktopBackgroundJobNotification } from "$lib/server/app/desktopBackgroundJobs.js";
+import { decodeExternalSessionId } from "$lib/server/app/externalSessionsFromContexts.js";
 import {
   DEFAULT_AGENT_ID,
   DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES
@@ -381,14 +382,21 @@ function initializeRuntime(): RuntimeState {
     // cleanup service is built first so "delete" from the trash view can
     // purge immediately through the same cross-store ports as the scheduled
     // 30-day sweep.
-    const sessionTrashCleanup = buildSessionTrashCleanup(sessions, undefined, undefined, {
-      deleteBackgroundJobs: (conversationId) => {
-        backgroundJobService?.removeJobsForSession(conversationId);
+    const removeSessionBackgroundJobs = (conversationId: string) => {
+      if (!backgroundJobService) return;
+      backgroundJobService.removeJobsForSession(conversationId);
+      const decoded = decodeExternalSessionId(conversationId);
+      if (decoded?.sessionId && decoded.sessionId !== conversationId) {
+        backgroundJobService.removeJobsForSession(decoded.sessionId);
       }
+    };
+    const sessionTrashCleanup = buildSessionTrashCleanup(sessions, undefined, undefined, {
+      deleteBackgroundJobs: removeSessionBackgroundJobs
     });
     const sessionLifecycle = buildProductionSessionLifecycle({
       sessions,
       extraction: sessionExtractionStore,
+      onTrashed: removeSessionBackgroundJobs,
       purgeTrashed: (conversationId) => sessionTrashCleanup.purgeTrashedNow(conversationId)
     });
     sessions.setSessionActivitySink(sessionLifecycle);

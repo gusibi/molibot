@@ -1,8 +1,4 @@
 use serde::Serialize;
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
-
-const HUD_WINDOW_LABEL: &str = "computer-use-hud";
-const HUD_SCREEN_MARGIN: f64 = 18.0;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,62 +24,6 @@ pub fn computer_use_frontmost() -> Result<FrontmostWindow, String> {
     {
         Err("Frontmost application lookup is only available on macOS.".into())
     }
-}
-
-/// Shows or hides the frameless Computer Use HUD without activating the app or
-/// stealing keyboard focus from the window being operated.
-#[tauri::command]
-pub fn set_computer_use_hud_visible(window: WebviewWindow, visible: bool) -> Result<(), String> {
-    if window.label() != HUD_WINDOW_LABEL {
-        return Err("Only the Computer Use HUD window can be toggled.".into());
-    }
-    if visible {
-        window
-            .set_always_on_top(true)
-            .map_err(|error| error.to_string())?;
-        let _ = window.set_focusable(false);
-        #[cfg(target_os = "macos")]
-        {
-            use objc2_app_kit::NSWindow;
-            let raw_window = window.ns_window().map_err(|error| error.to_string())? as *mut NSWindow;
-            match unsafe { raw_window.as_ref() } {
-                // `orderFront` brings the HUD above normal windows without
-                // making it the key window, so the operated app keeps focus.
-                Some(ns_window) => ns_window.orderFront(None),
-                None => window.show().map_err(|error| error.to_string())?,
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            window.show().map_err(|error| error.to_string())?;
-        }
-    } else {
-        window.hide().map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
-/// Places the HUD at the top-right corner of the primary display on launch.
-pub fn position_hud(app: &AppHandle) {
-    let Some(hud) = app.get_webview_window(HUD_WINDOW_LABEL) else {
-        return;
-    };
-    let Ok(Some(monitor)) = hud.primary_monitor() else {
-        return;
-    };
-    let Ok(size) = hud.outer_size() else {
-        return;
-    };
-    let scale = monitor.scale_factor();
-    let margin = (HUD_SCREEN_MARGIN * scale).round() as i32;
-    let monitor_position = monitor.position();
-    let monitor_size = monitor.size();
-    let x = monitor_position.x + monitor_size.width as i32 - size.width as i32 - margin;
-    let y = monitor_position.y + margin;
-    let _ = hud.set_position(PhysicalPosition::new(
-        x.max(monitor_position.x),
-        y.max(monitor_position.y),
-    ));
 }
 
 #[cfg(target_os = "macos")]

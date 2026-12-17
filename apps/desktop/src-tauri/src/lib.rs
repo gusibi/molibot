@@ -521,13 +521,11 @@ pub fn run() {
             audio::acknowledge_meeting_capture_chunk,
             audio::stop_meeting_capture,
             audio::close_meeting_capture,
-            computer_use::computer_use_frontmost,
-            computer_use::set_computer_use_hud_visible
+            computer_use::computer_use_frontmost
         ])
         .setup(|app| {
             app_menu::install(app)?;
             configure_window_close_behavior(app);
-            computer_use::position_hud(app.handle());
             let app_handle = app.handle().clone();
             if let Ok(state) = app.state::<Mutex<DesktopState>>().lock() {
                 let status = state.service.clone();

@@ -85,7 +85,7 @@
     {:else if pane === "automations"}
       <TasksSection presentation="workspace" onUnreadChange={onAutomationUnreadChange} />
     {:else if pane === "backgroundJobs"}
-      <BackgroundJobsWorkspace {copy} endpoint={serviceEndpoint ?? ""} {formatTime} onOpenSession={onOpenBackgroundJobSession} />
+      <BackgroundJobsWorkspace {copy} endpoint={serviceEndpoint ?? ""} agentId={focusedAgentId} {formatTime} onOpenSession={onOpenBackgroundJobSession} />
     {:else if pane === "skills"}
       <InstalledSkillsPane {copy} {serviceEndpoint} {serviceReady} {onTrySkill} />
     {:else if pane === "memory"}

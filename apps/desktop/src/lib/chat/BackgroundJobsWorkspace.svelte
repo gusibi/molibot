@@ -20,11 +20,13 @@
   let {
     copy,
     endpoint,
+    agentId = "",
     formatTime = (iso: string) => iso,
     onOpenSession
   }: {
     copy: Translation;
     endpoint: string;
+    agentId?: string;
     formatTime?: (iso: string) => string;
     onOpenSession?: (job: DesktopBackgroundJobItem) => void;
   } = $props();
@@ -57,12 +59,14 @@
 
   async function fetchJobs(
     targetEndpoint: string,
+    targetAgentId: string,
     seq: number,
     silent: boolean
   ): Promise<void> {
     if (!silent) loading = true;
     try {
       const items = await loadDesktopBackgroundJobs(targetEndpoint, {
+        agentId: targetAgentId || undefined,
         limit: 100
       });
       if (seq !== requestSeq) return;
@@ -83,11 +87,12 @@
     if (!endpoint) return;
     refreshing = true;
     const seq = ++requestSeq;
-    void fetchJobs(endpoint, seq, true);
+    void fetchJobs(endpoint, agentId, seq, true);
   }
 
   $effect(() => {
     const targetEndpoint = endpoint;
+    const targetAgentId = agentId;
     const seq = ++requestSeq;
     jobs = [];
     error = "";
@@ -97,16 +102,16 @@
       loading = false;
       return;
     }
-    void fetchJobs(targetEndpoint, seq, false);
+    void fetchJobs(targetEndpoint, targetAgentId, seq, false);
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       const nextSeq = ++requestSeq;
-      void fetchJobs(targetEndpoint, nextSeq, true);
+      void fetchJobs(targetEndpoint, targetAgentId, nextSeq, true);
     }, 2500);
     const onVisibility = () => {
       if (document.visibilityState !== "visible") return;
       const nextSeq = ++requestSeq;
-      void fetchJobs(targetEndpoint, nextSeq, true);
+      void fetchJobs(targetEndpoint, targetAgentId, nextSeq, true);
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {

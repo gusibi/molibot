@@ -96,6 +96,37 @@ test("activity tracker exposes the latest active call and stores result screensh
   });
 
   tracker.toolEnded("call-1");
+  const lingering = tracker.snapshot();
+  assert.equal(lingering.active, true);
+  assert.equal(lingering.activeCount, 0);
+  assert.equal(lingering.screenshotKey, "call-2");
+
+  now += 4_000;
+  assert.deepEqual(tracker.snapshot(), { active: false });
+});
+
+test("activity tracker keeps brief calls visible across poll intervals and updates progress text", () => {
+  let now = Date.parse("2026-12-15T10:00:00.000Z");
+  const tracker = new ComputerUseActivityTracker(() => now);
+  const dsh = resolveComputerUseCall("mcp__computer-use-dsh__cua_run_code", {
+    description: "Inspect front window",
+    code: "await cua.snapshot()"
+  })!;
+  tracker.toolStarted({ ...dsh, toolCallId: "brief-1", toolName: "mcp__computer-use-dsh__cua_run_code", runId: "run-brief" });
+  tracker.toolUpdated("brief-1", { task: "  Clicking submit button\nsecond line  " });
+  now += 15;
+  tracker.toolEnded("brief-1", { mimeType: "image/png", data: "c2hvdA==" });
+  // Normal run completion calls clearRun; already-ended brief call must still linger for the HUD.
+  tracker.clearRun("run-brief");
+
+  now += 500;
+  const visible = tracker.snapshot();
+  assert.equal(visible.active, true);
+  assert.equal(visible.activeCount, 0);
+  assert.equal(visible.task, "Clicking submit button");
+  assert.equal(visible.screenshotKey, "brief-1");
+
+  now += 3_600;
   assert.deepEqual(tracker.snapshot(), { active: false });
 });
 

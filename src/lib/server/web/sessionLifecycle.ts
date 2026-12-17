@@ -14,6 +14,8 @@ interface WebSessionLifecycleDependencies {
   lifecycle?: SessionLifecycleStore;
   /** Running work, queued work, pending approvals or nonterminal linked tasks refuse deletion. */
   isBusy?: (conversationId: string) => boolean;
+  /** Optional best-effort hook invoked when the session transitions to `trashed`. */
+  onTrashed?: (conversationId: string) => void;
   getContext?: (profileId: string, conversationId?: string) => {
     pool: {
       get(chatId: string, sessionId: string): { isRunning(): boolean };
@@ -55,7 +57,8 @@ export function deleteWebSessionWith(
   const service = new SessionLifecycleService({
     sessions: dependencies.sessions,
     lifecycle: dependencies.lifecycle ?? getSessionLifecycleStore(),
-    isBusy
+    isBusy,
+    onTrashed: dependencies.onTrashed
   });
   const outcome = service.trash({
     conversationId,
@@ -71,10 +74,18 @@ export function deleteWebSession(input: {
   conversationId: string;
   expectedExternalUserId?: string;
 }): WebSessionDeletionResult {
+  const runtime = getRuntime();
   return deleteWebSessionWith(
     {
-      sessions: getRuntime().sessions,
-      getContext: getRuntimeContextForConversation
+      sessions: runtime.sessions,
+      getContext: getRuntimeContextForConversation,
+      onTrashed: (conversationId) => {
+        try {
+          runtime.backgroundJobs.removeJobsForSession(conversationId);
+        } catch {
+          // Best-effort cleanup after trashing.
+        }
+      }
     },
     input
   );

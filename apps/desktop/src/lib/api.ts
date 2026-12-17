@@ -1500,13 +1500,31 @@ export async function loadDesktopTasks(endpoint: string): Promise<DesktopTaskSum
 
 export async function loadDesktopBackgroundJobs(
   endpoint: string,
-  options?: { sessionId?: string; limit?: number }
+  options?: { sessionId?: string; agentId?: string; projectId?: string; roomId?: string; limit?: number }
 ): Promise<DesktopBackgroundJobItem[]> {
   const query = new URLSearchParams();
   if (options?.sessionId) query.set("sessionId", options.sessionId);
+  if (options?.agentId) query.set("agentId", options.agentId);
+  if (options?.projectId) query.set("projectId", options.projectId);
+  if (options?.roomId) query.set("roomId", options.roomId);
   if (options?.limit) query.set("limit", String(options.limit));
   const suffix = query.size > 0 ? `?${query.toString()}` : "";
   const payload = await requestJson<DesktopBackgroundJobsResponse>(endpoint, `/api/desktop/background-jobs${suffix}`);
+  return payload.items;
+}
+
+export async function loadDesktopSubagentTasks(
+  endpoint: string,
+  options?: { sessionId?: string; agentId?: string; projectId?: string; roomId?: string; limit?: number }
+): Promise<import("@molibot/desktop-contract").DesktopSubagentTaskItem[]> {
+  const query = new URLSearchParams();
+  if (options?.sessionId) query.set("sessionId", options.sessionId);
+  if (options?.agentId) query.set("agentId", options.agentId);
+  if (options?.projectId) query.set("projectId", options.projectId);
+  if (options?.roomId) query.set("roomId", options.roomId);
+  if (options?.limit) query.set("limit", String(options.limit));
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  const payload = await requestJson<import("@molibot/desktop-contract").DesktopSubagentTasksResponse>(endpoint, `/api/desktop/subagent-tasks${suffix}`);
   return payload.items;
 }
 

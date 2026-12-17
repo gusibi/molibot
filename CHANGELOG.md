@@ -1,3 +1,20 @@
+## 2026-12-17 — 执行摘要检查器：子智能体任务与作用域后台任务统一视图
+
+- **执行摘要入口**：会话身份栏右上角的入口升级为「执行摘要」（`ListCheck3`），当前作用域存在子智能体调用或后台任务、或检查器已打开时显示，存在运行中项时带活动点与数量。点击弹出摘要气泡，分「子智能体」与「后台任务」展示运行中/完成/失败数量及最多 3 个子智能体名称徽标，点击可打开右侧执行摘要检查器。
+- **执行摘要检查器**：右侧新增「子智能体」「后台任务」双标签页检查器，按当前会话、项目、房间或 Agent 作用域加载数据；支持刷新、展开子智能体查看状态、耗时、模型、任务提示、输出摘要与错误、跳转到所属会话，以及进入全部后台任务工作区。移除输入框上方的会话内后台任务停靠面板（`SessionBackgroundJobsPanel`）。
+- **子智能体任务接口**：新增 `GET /api/desktop/subagent-tasks`，基于 `subagent_task` trace 记录去重并投影任务/结果/错误/模型预览，按会话、项目、房间、Agent 过滤并排除回收站会话；Subagent 工具写入对应 trace 字段。
+- **后台任务作用域与清理**：`GET /api/desktop/background-jobs` 新增 `agentId` / `projectId` / `roomId` 过滤并默认排除回收站会话；会话进入回收站时立即移除其关联后台任务（含外部渠道会话原始 id），清理房间时同步清理房间内会话与房间关联后台任务。
+- **Computer Use 活动上报**：主 Runner 与 Subagent 的工具进度文案转发到 Computer Use 活动跟踪器，Subagent 运行过程补齐 Computer Use 生命周期上报。
+
+验证：服务端 `desktopSubagentTasks.test.ts`、`desktopBackgroundJobs.test.ts`、`computerUse.test.ts`、`sessionLifecycle.test.ts` 共 18 项，`backgroundJobs.test.ts`、`backgroundJobsAdmin.test.ts`、`backgroundConversation.test.ts` 共 18 项通过；桌面 `svelte-check` 0 错误 0 警告，`chat-ui.test.mjs` 334 项、`hudCorner.test.ts` 4 项通过；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 的 node_modules 基线错误。未验证：桌面原生窗口内的实际视觉与交互走查、真实子智能体与后台任务数据手测、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-17 — Computer Use HUD 改为应用内悬浮卡并支持四角吸附
+
+- **应用内悬浮与四角吸附**：移除 `computer-use-hud` 独立 Tauri 窗口及对应 Rust 显隐/定位命令与 capability，HUD 直接挂载在主窗口内并继承主窗口主题；默认停靠右上角，拖动卡片头部时显示四角虚线落点提示，松手后平滑吸附到最近一角并持久化角位，空闲时不渲染 DOM。保留 `computer_use_frontmost` 查询最前应用与窗口标题。
+- **活动跟踪可靠性**：`ComputerUseActivityTracker` 在工具调用结束后保留 4 秒短驻留（`activeCount: 0`），避免短调用被轮询跳过或最后一步截图无法显示；任务文案更新裁剪为首行并限制长度，详情截断上限 600 字符。补齐主 Runner 与 Subagent 的 Computer Use 进度及生命周期上报。
+
+验证：`hudCorner.test.ts` 4 项、`computerUse.test.ts` 8 项、`numeric-typography.test.mjs` 2 项通过；`apps/desktop` `svelte-check` 0 错误 0 警告；`tauri dev` 已重编并启动新版 `molibot-desktop`，实测仅存在主窗口 `Molibot`。未验证：真实 `dsh-cua` / `lcu` 任务下的肉眼显示与拖拽手感走查、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
 ## 2026-12-16 — 后台任务管理面板：会话内可见、条件式全局入口与完成通知
 
 - **会话内后台任务**：对话窗口输入框上方新增后台任务停靠面板，仅展示当前会话关联的后台进程（外部渠道会话同样按规范身份归属），显示状态、命令、执行目标、PID、开始时间、耗时、退出码/信号与错误；运行中默认展开并自动轮询，可手动折叠、展开日志尾部与二次确认停止进程。项目会话与 Agent 房间输入区同步接入；不再提供「查看全部」按钮。

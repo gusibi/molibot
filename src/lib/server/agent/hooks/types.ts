@@ -121,6 +121,10 @@ export interface SubagentTaskPayload extends OpenPayload {
   agent?: string;
   taskIndex?: number;
   stopReason?: string;
+  taskPreview?: string;
+  resultPreview?: string;
+  errorMessage?: string;
+  model?: string;
 }
 
 export interface RuntimeNoticePayload extends OpenPayload {

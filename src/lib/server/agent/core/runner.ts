@@ -2145,11 +2145,11 @@ export class MomRunner implements RunnerLike {
       }
 
       if (event.type === "tool_execution_update") {
-        computerUseActivityTracker.toolUpdated(event.toolCallId);
-        if (ctx.onRunnerEvent) {
-          const partial = event.partialResult as { content?: Array<{ type: string; text?: string }> };
-          const summary = partial?.content?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n") ?? "";
-          if (summary) enqueue(() => ctx.onRunnerEvent!({
+        const partial = event.partialResult as { content?: Array<{ type: string; text?: string }> };
+        const summary = partial?.content?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n") ?? "";
+        computerUseActivityTracker.toolUpdated(event.toolCallId, summary ? { task: summary } : undefined);
+        if (ctx.onRunnerEvent && summary) {
+          enqueue(() => ctx.onRunnerEvent!({
             type: "tool_execution_update", toolCallId: event.toolCallId, toolName: event.toolName, summary
           }));
         }

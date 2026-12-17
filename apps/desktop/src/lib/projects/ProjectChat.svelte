@@ -23,7 +23,6 @@
   import AudioPlayer from "../components/AudioPlayer.svelte";
   import ApprovalCard from "../chat/ApprovalCard.svelte";
   import ChatInputArea from "../chat/ChatInputArea.svelte";
-  import SessionBackgroundJobsPanel from "../chat/SessionBackgroundJobsPanel.svelte";
   import { inferAttachmentKind } from "../chat/composerAttachments";
   import ChatMessagesPane from "../chat/ChatMessagesPane.svelte";
   import { emptyQuickStarts } from "../chat/emptyQuickStarts";
@@ -1195,17 +1194,6 @@
       onOpenLink={requestMiniAppDeepLinkOpen}
       onDismiss={dismissMiniAppFeedback}
     />
-  {/if}
-  {#if projectsStore.selectedSessionId}
-    <div class="session-jobs-dock">
-      <SessionBackgroundJobsPanel
-        endpoint={projectsStore.endpoint}
-        serviceReady={Boolean(projectsStore.endpoint)}
-        sessionId={projectsStore.selectedSessionId}
-        {copy}
-        {formatTime}
-      />
-    </div>
   {/if}
   <ChatInputArea
     bind:this={chatInputArea}

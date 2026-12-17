@@ -99,3 +99,44 @@ test("Web Session lifecycle refuses running, wrong-owner and protected deletions
     storage.restore();
   }
 });
+
+test("Web Session deletion invokes onTrashed only when trash succeeds", () => {
+  const storage = setupTempStorage();
+  const lifecycle = new SessionLifecycleStore(path.join(storage.root, "sessions.db"));
+  const trashed: string[] = [];
+  let isBusy = true;
+  try {
+    const sessions = new SessionStore();
+    const owner = "web:personal:web-anonymous";
+    const conversation = sessions.createWebConversation(owner);
+
+    assert.equal(deleteWebSessionWith({
+      sessions,
+      lifecycle,
+      isBusy: () => isBusy,
+      onTrashed: (id) => { trashed.push(id); }
+    }, { conversationId: conversation.id, expectedExternalUserId: owner }), "running");
+    assert.equal(trashed.length, 0);
+
+    isBusy = false;
+    assert.equal(deleteWebSessionWith({
+      sessions,
+      lifecycle,
+      isBusy: () => isBusy,
+      onTrashed: (id) => { trashed.push(id); }
+    }, { conversationId: conversation.id, expectedExternalUserId: owner }), "deleted");
+    assert.deepEqual(trashed, [conversation.id]);
+
+    // Second delete is already trashed and does not re-fire onTrashed.
+    assert.equal(deleteWebSessionWith({
+      sessions,
+      lifecycle,
+      isBusy: () => isBusy,
+      onTrashed: (id) => { trashed.push(id); }
+    }, { conversationId: conversation.id, expectedExternalUserId: owner }), "deleted");
+    assert.deepEqual(trashed, [conversation.id]);
+  } finally {
+    lifecycle.close();
+    storage.restore();
+  }
+});

@@ -109,6 +109,8 @@ export function buildProductionSessionLifecycle(input: {
   extraction?: SessionExtractionStatusSource;
   clock?: () => Date;
   dataRoot?: string;
+  /** Optional best-effort hook invoked when a session transitions to `trashed`. */
+  onTrashed?: (conversationId: string) => void;
   /** Owner-initiated purge executor ("delete" from the trash view). */
   purgeTrashed?: (conversationId: string) => void;
 }): SessionLifecycleService {
@@ -121,6 +123,7 @@ export function buildProductionSessionLifecycle(input: {
     listExternal: () => listManagedExternalCandidates(input.dataRoot ?? resolve(config.dataDir)),
     isExternalSession: isExternalSessionId,
     busyReaders: realSessionBusyReaders(),
+    onTrashed: input.onTrashed,
     purgeTrashed: input.purgeTrashed
   });
 }

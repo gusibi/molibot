@@ -67,6 +67,12 @@ export interface SessionLifecycleServiceDeps {
   /** Phase-two extraction receipts for managed-list status display and filtering. */
   extraction?: SessionExtractionStatusSource;
   /**
+   * Optional side-effect hook invoked once when a session transitions to
+   * `trashed` (e.g., removing session-owned background jobs immediately).
+   * Runs best-effort after the lifecycle row is committed.
+   */
+  onTrashed?: (conversationId: string) => void;
+  /**
    * Owner-initiated purge executor ("delete" from the trash view). Cross-store
    * deletion (UI file, Agent Context, search tombstone) is owned by the trash
    * cleanup service; it throws on partial failure, which this service records
@@ -99,6 +105,7 @@ export class SessionLifecycleService {
   private readonly listExternal?: () => ExternalManagedCandidate[];
   private readonly isExternalSession: (conversationId: string) => boolean;
   private readonly extraction?: SessionExtractionStatusSource;
+  private readonly onTrashedPort?: (conversationId: string) => void;
   private readonly purgePort?: (conversationId: string) => void;
 
   constructor(deps: SessionLifecycleServiceDeps) {
@@ -111,6 +118,7 @@ export class SessionLifecycleService {
     this.listExternal = deps.listExternal;
     this.isExternalSession = deps.isExternalSession ?? (() => false);
     this.extraction = deps.extraction;
+    this.onTrashedPort = deps.onTrashed;
     this.purgePort = deps.purgeTrashed;
   }
 
@@ -431,6 +439,13 @@ export class SessionLifecycleService {
       // External projections hold no search index entry — nothing to remove.
       if (!this.isExternalSession(row.conversationId)) {
         this.sessions.removeConversationSearchProjection(located.conversation);
+      }
+      if (this.onTrashedPort) {
+        try {
+          this.onTrashedPort(row.conversationId);
+        } catch {
+          // Best-effort: the session is already trashed.
+        }
       }
       return { status: "succeeded", conversationId: next.conversationId, state: next.state, version: next.version };
     } catch (error) {

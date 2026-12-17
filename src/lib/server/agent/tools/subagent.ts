@@ -43,6 +43,11 @@ import type { BashToolHostApprovalOptions } from "$lib/server/agent/tools/bash.j
 import { resolveEffectiveExecutionPolicy, type EffectiveExecutionPolicy } from "$lib/server/agent/permissions/resolvePermissionMode.js";
 import { settleWithCooperativeTimeout } from "$lib/server/agent/core/cooperativeTimeout.js";
 import {
+  computerUseActivityTracker,
+  extractComputerUseScreenshot,
+  resolveComputerUseCall
+} from "$lib/server/agent/computerUse/index.js";
+import {
   isBuiltinProviderId,
   resolveExternalProviderAlias
 } from "#external-subagent";
@@ -996,6 +1001,10 @@ async function runSubagentOnce(
   let hostBashApproval: HostBashApprovalPrompt | undefined;
   let subagentToolCallCount = 0;
   let subagentLlmCallCount = 0;
+  const subagentComputerUseRunId = `subagent:${randomUUID()}`;
+  const subagentComputerUseCalls = new Map<string, string>();
+  const resolveSubagentToolKey = (event: { toolCallId?: unknown }, fallbackId: string): string =>
+    typeof event.toolCallId === "string" && event.toolCallId.trim() ? event.toolCallId : fallbackId;
   const unsubscribe = session.subscribe((event: any) => {
     const deadline = guard.checkDeadline();
     const evaluation = { abort: !deadline.ok, reason: deadline.reason };
@@ -1039,6 +1048,19 @@ async function runSubagentOnce(
 
     if (event.type === "tool_execution_start") {
       subagentToolCallCount += 1;
+      const syntheticId = `${options.subagentTaskId ?? options.subagentSessionId ?? agent.name}:tool:${subagentToolCallCount}`;
+      const computerUse = resolveComputerUseCall(String(event.toolName ?? ""), event.args);
+      if (computerUse) {
+        const key = resolveSubagentToolKey(event, syntheticId);
+        const trackedId = `${subagentComputerUseRunId}:${key}`;
+        subagentComputerUseCalls.set(key, trackedId);
+        computerUseActivityTracker.toolStarted({
+          ...computerUse,
+          toolCallId: trackedId,
+          toolName: String(event.toolName ?? ""),
+          runId: subagentComputerUseRunId
+        });
+      }
       momLog("runner", "subagent_tool_start", {
         ...logContext,
         chatId: options.chatId,
@@ -1046,14 +1068,32 @@ async function runSubagentOnce(
         tool: event.toolName,
         toolIndex: subagentToolCallCount,
         llmCallIndex: subagentLlmCallCount,
-        toolCallId: `${options.subagentTaskId ?? options.subagentSessionId ?? agent.name}:tool:${subagentToolCallCount}`
+        toolCallId: syntheticId
       });
+      return;
+    }
+
+    if (event.type === "tool_execution_update") {
+      const syntheticId = `${options.subagentTaskId ?? options.subagentSessionId ?? agent.name}:tool:${subagentToolCallCount}`;
+      const trackedId = subagentComputerUseCalls.get(resolveSubagentToolKey(event, syntheticId));
+      if (trackedId) {
+        const partial = event.partialResult as { content?: Array<{ type: string; text?: string }> };
+        const summary = partial?.content?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n") ?? "";
+        computerUseActivityTracker.toolUpdated(trackedId, summary ? { task: summary } : undefined);
+      }
       return;
     }
 
     if (event.type !== "tool_execution_end") return;
 
     const toolName = String((event as { toolName?: unknown }).toolName ?? "unknown");
+    const syntheticId = `${options.subagentTaskId ?? options.subagentSessionId ?? agent.name}:tool:${subagentToolCallCount}`;
+    const computerUseKey = resolveSubagentToolKey(event, syntheticId);
+    const trackedComputerUseId = subagentComputerUseCalls.get(computerUseKey);
+    if (trackedComputerUseId) {
+      subagentComputerUseCalls.delete(computerUseKey);
+      computerUseActivityTracker.toolEnded(trackedComputerUseId, extractComputerUseScreenshot(event.result));
+    }
     const isError = Boolean((event as { isError?: unknown }).isError);
     momLog("runner", "subagent_tool_end", {
       ...logContext,
@@ -1200,6 +1240,7 @@ async function runSubagentOnce(
     const cleanup = async () => {
       options.signal?.removeEventListener("abort", onAbort);
       unsubscribe();
+      try { computerUseActivityTracker.clearRun(subagentComputerUseRunId); } catch { /* ignore cleanup error */ }
       await session.dispose();
       if (options.settings.subagentRuntime.persistSessions) {
         const directory = join(options.workspaceDir, "subagent-sessions");
@@ -1628,8 +1669,18 @@ export function createSubagentTool(options: {
         const subagentTaskId = `${delegationId}:${index + 1}:${agent.name}`;
         const subagentSessionId = `${options.runId ?? options.chatId}-${subagentTaskId}`;
         let started = false;
-        const traceTask = (stage: HookStage, stopReason?: string) => options.onTrace?.(stage, {
-          agent: agent.name, subagentTaskId, parentFactId: `tool_call:${delegationId}`, taskIndex: index + 1, stopReason
+        const traceTask = (
+          stage: HookStage,
+          stopReason?: string,
+          extra?: { resultPreview?: string; errorMessage?: string; model?: string }
+        ) => options.onTrace?.(stage, {
+          agent: agent.name,
+          subagentTaskId,
+          parentFactId: `tool_call:${delegationId}`,
+          taskIndex: index + 1,
+          stopReason,
+          taskPreview: previewTask(task, 200),
+          ...extra
         });
         try {
           momLog("runner", "subagent_task_start", {
@@ -1719,11 +1770,17 @@ export function createSubagentTool(options: {
             model: result.model,
             sessionId: result.sessionId
           });
-          traceTask("subagent.task.after", result.stopReason);
+          traceTask("subagent.task.after", result.stopReason, {
+            resultPreview: previewTask(result.output, 300),
+            ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
+            ...(result.model ? { model: result.model } : {})
+          });
           return result;
         } catch (error) {
           if (started) {
-            traceTask("subagent.task.after", signal?.aborted ? "aborted" : "error");
+            traceTask("subagent.task.after", signal?.aborted ? "aborted" : "error", {
+              errorMessage: error instanceof Error ? error.message : String(error)
+            });
             await options.emitRunnerEvent?.({
               type: "subagent_execution",
               phase: "task_end",

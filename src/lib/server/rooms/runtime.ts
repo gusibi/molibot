@@ -36,10 +36,12 @@ export function purgeRoomArtifacts(id: string): boolean {
     const runtime = getRuntime();
     for (const session of roomStore.sessions(roomId)) {
       if (session.id === id) continue;
+      try { runtime.backgroundJobs.removeJobsForSession(session.id); } catch { /* best-effort */ }
       const projectId = runtime.sessions.getConversationProjectId(session.id);
       if (projectId) runtime.sessions.deleteProjectConversation(projectId, session.id);
       else runtime.sessions.deleteConversation(session.id, "web", "web:default:owner");
     }
+    try { runtime.backgroundJobs.removeJobsForSession(roomId); } catch { /* best-effort */ }
     rmSync(path.join(storagePaths.webWorkspaceDir, "rooms", roomId), { recursive: true, force: true });
     roomStore.purge(roomId);
   } else {

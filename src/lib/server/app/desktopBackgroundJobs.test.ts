@@ -217,3 +217,42 @@ test("resolver rebuilds the canonical external id when no metadata sidecar exist
     sessionId: "s-bg-fallback"
   }));
 });
+
+test("projectDesktopBackgroundJobs isolates by agent/project/room and excludes trashed sessions", () => {
+  const resolver = (source: BackgroundJobSessionSource) => ({
+    sessionId: source.sessionId,
+    title: source.sessionId,
+    projectId: source.sessionId === "s-proj" ? "proj-1" : null,
+    roomId: source.sessionId === "s-room" ? "room-1" : null,
+    agentId: source.sessionId === "s-momo" || source.sessionId === "s-trashed"
+      ? "momo"
+      : source.sessionId === "s-momo1"
+        ? "momo1"
+        : null
+  });
+  const jobs = [
+    job({ id: "j-momo", sessionId: "s-momo" }),
+    job({ id: "j-momo1", sessionId: "s-momo1" }),
+    job({ id: "j-trashed", sessionId: "s-trashed" }),
+    job({ id: "j-proj", sessionId: "s-proj" }),
+    job({ id: "j-room", sessionId: "s-room" })
+  ];
+  const isTrashed = (id: string) => id === "s-trashed";
+
+  assert.deepEqual(
+    projectDesktopBackgroundJobs(jobs, { agentId: "momo" }, resolver, isTrashed).map((item) => item.id),
+    ["j-momo"]
+  );
+  assert.deepEqual(
+    projectDesktopBackgroundJobs(jobs, { agentId: "momo1" }, resolver, isTrashed).map((item) => item.id),
+    ["j-momo1"]
+  );
+  assert.deepEqual(
+    projectDesktopBackgroundJobs(jobs, { projectId: "proj-1" }, resolver, isTrashed).map((item) => item.id),
+    ["j-proj"]
+  );
+  assert.deepEqual(
+    projectDesktopBackgroundJobs(jobs, { roomId: "room-1" }, resolver, isTrashed).map((item) => item.id),
+    ["j-room"]
+  );
+});

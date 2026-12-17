@@ -4,8 +4,7 @@
   "description": "Capabilities for Molibot desktop windows",
   "windows": [
     "chat",
-    "settings",
-    "computer-use-hud"
+    "settings"
   ],
   "permissions": [
     "core:default",

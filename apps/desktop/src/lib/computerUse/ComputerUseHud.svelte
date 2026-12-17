@@ -2,35 +2,59 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import Desktop from "reicon-svelte/icons/Desktop";
-  import { desktopComputerUseScreenshotUrl, loadDesktopComputerUseActivity, normalizeAppearance, normalizeThemeFamily } from "../api";
-  import { initialLocale, normalizeLocale, translator, type Locale } from "../i18n";
-  import { THEME_RECIPE_BY_FAMILY } from "../theme/recipes";
-  import type { ComputerUseAction, ComputerUseLiveActivity } from "@molibot/shared/computerUse";
-  import type { ComputerUseFrontmostWindow } from "@molibot/shared/computerUse";
+  import { desktopComputerUseScreenshotUrl, isTauriRuntime, loadDesktopComputerUseActivity } from "../api";
+  import { translator, type Locale } from "../i18n";
+  import {
+    HUD_CORNERS,
+    clampHudPosition,
+    cornerPosition,
+    nearestHudCorner,
+    normalizeHudCorner,
+    type HudCorner,
+    type HudPoint
+  } from "./hudCorner";
+  import type {
+    ComputerUseAction,
+    ComputerUseFrontmostWindow,
+    ComputerUseLiveActivity
+  } from "@molibot/shared/computerUse";
 
-  const APPEARANCE_STORAGE_KEY = "molibot-desktop-appearance";
-  const THEME_FAMILY_STORAGE_KEY = "molibot-desktop-theme-family";
-  const LOCALE_STORAGE_KEY = "molibot-desktop-locale";
+  const CORNER_STORAGE_KEY = "molibot-computer-use-hud-corner";
   const ACTIVE_POLL_MS = 450;
-  const IDLE_POLL_MS = 1000;
+  const IDLE_POLL_MS = 600;
+  const SNAP_DURATION_MS = 240;
 
-  type DesktopStatusPayload = {
-    service: { endpoint: string | null; state: string };
-  };
+  interface Props {
+    endpoint: string | null;
+    locale: Locale;
+  }
 
-  const storedLocale = localStorage.getItem(LOCALE_STORAGE_KEY);
-  let locale = $state<Locale>(storedLocale ? normalizeLocale(storedLocale) : initialLocale());
+  let { endpoint, locale }: Props = $props();
+
   let activity = $state<ComputerUseLiveActivity>({ active: false });
   let frontmost = $state<ComputerUseFrontmostWindow | null>(null);
-  let endpoint = $state<string | null>(null);
   let now = $state(Date.now());
   let failedScreenshotUrl = $state("");
 
+  let corner = $state<HudCorner>(normalizeHudCorner(
+    typeof localStorage !== "undefined" ? localStorage.getItem(CORNER_STORAGE_KEY) : null
+  ));
+  let layerEl = $state<HTMLDivElement | null>(null);
+  let cardEl = $state<HTMLElement | null>(null);
+  let dragPos = $state<HudPoint | null>(null);
+  let dragCard = $state({ width: 0, height: 0 });
+  let dragging = $state(false);
+  let snapping = $state(false);
+  let previewCorner = $state<HudCorner | null>(null);
+
   const copy = $derived(translator(locale));
+  const isLingering = $derived(activity.active && activity.activeCount === 0);
   const elapsedMs = $derived.by(() => {
     if (!activity.active || !activity.startedAt) return 0;
     const started = Date.parse(activity.startedAt);
-    return Number.isFinite(started) ? Math.max(0, now - started) : 0;
+    if (!Number.isFinite(started)) return 0;
+    const end = isLingering && activity.updatedAt ? Date.parse(activity.updatedAt) : now;
+    return Number.isFinite(end) ? Math.max(0, end - started) : Math.max(0, now - started);
   });
   const elapsedLabel = $derived(formatElapsed(elapsedMs));
   const taskText = $derived(activity.task?.trim() || actionLabel(activity.action));
@@ -40,26 +64,32 @@
       : ""
   );
   const showScreenshot = $derived(Boolean(screenshotUrl) && failedScreenshotUrl !== screenshotUrl);
+  const cardStyle = $derived(
+    dragPos ? `left: ${dragPos.left}px; top: ${dragPos.top}px;` : undefined
+  );
+  const dropHintStyle = $derived(
+    dragging && dragCard.width > 0 && dragCard.height > 0
+      ? `width: ${dragCard.width}px; height: ${dragCard.height}px;`
+      : undefined
+  );
+  const captionTitle = $derived.by(() => {
+    const parts = [taskText];
+    if (frontmost?.appName) parts.push(frontmost.appName);
+    if (frontmost?.windowTitle) parts.push(frontmost.windowTitle);
+    return parts.join(" · ");
+  });
 
   let disposed = false;
   let pollTimer: number | undefined;
+  let snapTimer: number | undefined;
   let pollInFlight = false;
   let frontmostInFlight = false;
-  let hudVisible = false;
   let pollFailures = 0;
 
-  function applyHudTheme(): void {
-    const root = document.documentElement;
-    const appearance = normalizeAppearance(localStorage.getItem(APPEARANCE_STORAGE_KEY));
-    const family = normalizeThemeFamily(localStorage.getItem(THEME_FAMILY_STORAGE_KEY));
-    const resolved = appearance === "system"
-      ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
-      : appearance;
-    root.dataset.appearance = appearance;
-    root.dataset.themeFamily = family;
-    root.dataset.themeRecipe = THEME_RECIPE_BY_FAMILY[family];
-    root.dataset.resolvedAppearance = resolved;
-  }
+  let dragPointerId: number | null = null;
+  let dragStartPointer = { x: 0, y: 0 };
+  let dragStartOrigin = { left: 0, top: 0 };
+  let dragBounds = { width: 0, height: 0 };
 
   function actionLabel(action: ComputerUseAction | undefined): string {
     if (action === "reset") return copy.computerUseActionReset;
@@ -78,32 +108,79 @@
       : `${minutes}:${String(seconds).padStart(2, "0")}`;
   }
 
-  async function resolveEndpoint(): Promise<string | null> {
-    if (endpoint) return endpoint;
-    try {
-      const status = await invoke<DesktopStatusPayload>("desktop_status");
-      if (status.service.state === "ready" && status.service.endpoint) {
-        endpoint = status.service.endpoint;
-        return endpoint;
-      }
-    } catch {
-      // Service not ready yet; keep polling on the idle cadence.
+  function clearSnapTimer(): void {
+    if (snapTimer !== undefined) {
+      window.clearTimeout(snapTimer);
+      snapTimer = undefined;
     }
-    return null;
   }
 
-  async function setHudVisible(visible: boolean): Promise<void> {
-    if (hudVisible === visible) return;
+  function persistCorner(next: HudCorner): void {
+    corner = next;
     try {
-      await invoke("set_computer_use_hud_visible", { visible });
-      hudVisible = visible;
+      localStorage.setItem(CORNER_STORAGE_KEY, next);
     } catch {
-      // Native host unavailable (for example in a browser preview); retry next tick.
+      // Ignore storage quota / privacy mode errors.
     }
+  }
+
+  function onHeadPointerDown(event: PointerEvent): void {
+    if (event.button !== 0 || !layerEl || !cardEl) return;
+    event.preventDefault();
+    clearSnapTimer();
+    const layerRect = layerEl.getBoundingClientRect();
+    const cardRect = cardEl.getBoundingClientRect();
+    dragBounds = { width: layerRect.width, height: layerRect.height };
+    dragCard = { width: cardRect.width, height: cardRect.height };
+    dragStartPointer = { x: event.clientX, y: event.clientY };
+    dragStartOrigin = clampHudPosition(
+      cardRect.left - layerRect.left,
+      cardRect.top - layerRect.top,
+      dragBounds,
+      dragCard
+    );
+    dragPos = { ...dragStartOrigin };
+    dragging = true;
+    snapping = false;
+    previewCorner = nearestHudCorner(dragStartOrigin.left, dragStartOrigin.top, dragBounds, dragCard);
+    dragPointerId = event.pointerId;
+    (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
+  }
+
+  function onHeadPointerMove(event: PointerEvent): void {
+    if (!dragging || event.pointerId !== dragPointerId) return;
+    const next = clampHudPosition(
+      dragStartOrigin.left + (event.clientX - dragStartPointer.x),
+      dragStartOrigin.top + (event.clientY - dragStartPointer.y),
+      dragBounds,
+      dragCard
+    );
+    dragPos = next;
+    previewCorner = nearestHudCorner(next.left, next.top, dragBounds, dragCard);
+  }
+
+  function finishDrag(event: PointerEvent): void {
+    if (!dragging || event.pointerId !== dragPointerId) return;
+    (event.currentTarget as HTMLElement | null)?.releasePointerCapture?.(event.pointerId);
+    dragPointerId = null;
+    dragging = false;
+    const current = dragPos ?? dragStartOrigin;
+    const targetCorner = nearestHudCorner(current.left, current.top, dragBounds, dragCard);
+    const targetPos = cornerPosition(targetCorner, dragBounds, dragCard);
+    previewCorner = null;
+    persistCorner(targetCorner);
+    snapping = true;
+    dragPos = targetPos;
+    clearSnapTimer();
+    snapTimer = window.setTimeout(() => {
+      snapping = false;
+      dragPos = null;
+      snapTimer = undefined;
+    }, SNAP_DURATION_MS);
   }
 
   async function refreshFrontmost(): Promise<void> {
-    if (frontmostInFlight) return;
+    if (!isTauriRuntime() || frontmostInFlight) return;
     frontmostInFlight = true;
     try {
       frontmost = await invoke<ComputerUseFrontmostWindow>("computer_use_frontmost");
@@ -114,121 +191,151 @@
     }
   }
 
+  function clearActivity(): void {
+    activity = { active: false };
+    frontmost = null;
+    failedScreenshotUrl = "";
+    dragging = false;
+    snapping = false;
+    dragPos = null;
+    previewCorner = null;
+    dragPointerId = null;
+    clearSnapTimer();
+  }
+
+  function scheduleNextPoll(): void {
+    if (disposed) return;
+    if (pollTimer !== undefined) {
+      window.clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+    if (!endpoint) return;
+    pollTimer = window.setTimeout(() => void poll(), activity.active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+  }
+
   async function poll(): Promise<void> {
-    if (disposed || pollInFlight) return;
+    const currentEndpoint = endpoint;
+    if (disposed || pollInFlight || !currentEndpoint) return;
     pollInFlight = true;
     try {
-      const currentEndpoint = await resolveEndpoint();
-      if (!currentEndpoint) {
-        pollFailures += 1;
-        if (pollFailures >= 3) await deactivate();
+      const next = await loadDesktopComputerUseActivity(currentEndpoint, AbortSignal.timeout(1500));
+      if (endpoint !== currentEndpoint) return;
+      pollFailures = 0;
+      activity = next;
+      if (next.active) {
+        if (!isLingering) void refreshFrontmost();
       } else {
-        const next = await loadDesktopComputerUseActivity(currentEndpoint, AbortSignal.timeout(1500));
-        pollFailures = 0;
-        activity = next;
-        await setHudVisible(next.active);
-        if (next.active) {
-          void refreshFrontmost();
-        } else {
-          frontmost = null;
-          failedScreenshotUrl = "";
-        }
+        frontmost = null;
+        failedScreenshotUrl = "";
       }
-    } catch {
+    } catch (error) {
       pollFailures += 1;
-      if (pollFailures >= 3) await deactivate();
+      if (pollFailures === 3) {
+        console.warn("[computer-use-hud] Activity poll failed repeatedly:", error);
+      }
+      if (pollFailures >= 3) clearActivity();
     } finally {
       pollInFlight = false;
-      if (!disposed) {
-        pollTimer = window.setTimeout(() => void poll(), activity.active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
-      }
+      scheduleNextPoll();
     }
   }
 
-  async function deactivate(): Promise<void> {
-    activity = { active: false };
-    frontmost = null;
-    await setHudVisible(false);
-  }
-
-  onMount(() => {
-    applyHudTheme();
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onMediaChange = () => applyHudTheme();
-    media.addEventListener("change", onMediaChange);
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === LOCALE_STORAGE_KEY) {
-        locale = event.newValue ? normalizeLocale(event.newValue) : initialLocale();
-      }
-      if (event.key === APPEARANCE_STORAGE_KEY || event.key === THEME_FAMILY_STORAGE_KEY) {
-        applyHudTheme();
-      }
-    };
-    window.addEventListener("storage", onStorage);
+  $effect(() => {
+    const currentEndpoint = endpoint;
+    if (pollTimer !== undefined) {
+      window.clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+    pollFailures = 0;
+    if (!currentEndpoint) {
+      clearActivity();
+      return;
+    }
     void poll();
-    return () => {
-      disposed = true;
-      media.removeEventListener("change", onMediaChange);
-      window.removeEventListener("storage", onStorage);
-      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-      void setHudVisible(false);
-    };
   });
 
   $effect(() => {
-    if (!activity.active) return;
+    if (!activity.active || isLingering) return;
     now = Date.now();
     const timer = window.setInterval(() => {
       now = Date.now();
     }, 500);
     return () => window.clearInterval(timer);
   });
+
+  onMount(() => {
+    const onVisibilityChange = () => {
+      if (!document.hidden && endpoint) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
+      clearSnapTimer();
+    };
+  });
 </script>
 
-<svelte:head>
-  <title>{copy.computerUseHudTitle}</title>
-</svelte:head>
-
-<div class="cu-hud" data-active={activity.active ? "true" : "false"} data-engine={activity.engineId ?? ""}>
-  <header class="cu-hud-head" data-tauri-drag-region>
-    <span class="cu-hud-live" aria-hidden="true"><span class="cu-hud-dot"></span></span>
-    <span class="cu-hud-title">{copy.computerUseHudTitle}</span>
-    {#if activity.engineShortName}
-      <span class="cu-hud-engine" title={activity.engineName}>{activity.engineShortName}</span>
+{#if activity.active}
+  <div class="cu-hud-layer" bind:this={layerEl} aria-live="polite">
+    {#if dragging}
+      {#each HUD_CORNERS as candidate (candidate)}
+        <div
+          class="cu-hud-drop-hint"
+          data-corner={candidate}
+          data-active={previewCorner === candidate ? "true" : "false"}
+          style={dropHintStyle}
+          aria-hidden="true"
+        ></div>
+      {/each}
     {/if}
-    {#if activity.active}
-      <span class="cu-hud-elapsed" aria-label={copy.computerUseHudEngine}>{elapsedLabel}</span>
-    {/if}
-  </header>
 
-  <div class="cu-hud-body">
-    <div class="cu-hud-info">
-      <p class="cu-hud-task" title={taskText}>{taskText}</p>
-      {#if frontmost?.appName}
-        <div class="cu-hud-app">
-          <Desktop size={13} aria-hidden="true" />
-          <span class="cu-hud-app-name" title={frontmost.bundleId || frontmost.appName}>{frontmost.appName}</span>
-        </div>
+    <div
+      class="cu-hud"
+      bind:this={cardEl}
+      role="presentation"
+      data-active={activity.active ? "true" : "false"}
+      data-lingering={isLingering ? "true" : "false"}
+      data-has-shot={showScreenshot ? "true" : "false"}
+      data-corner={corner}
+      data-dragging={dragging ? "true" : "false"}
+      data-snapping={snapping ? "true" : "false"}
+      data-engine={activity.engineId ?? ""}
+      style={cardStyle}
+      aria-label={copy.computerUseHudTitle}
+      onpointerdown={onHeadPointerDown}
+      onpointermove={onHeadPointerMove}
+      onpointerup={finishDrag}
+      onpointercancel={finishDrag}
+    >
+      {#if showScreenshot}
+        <figure class="cu-hud-stage">
+          <img
+            src={screenshotUrl}
+            alt={copy.computerUseScreenshotAlt}
+            draggable="false"
+            onerror={() => (failedScreenshotUrl = screenshotUrl)}
+          />
+          {#if activity.engineShortName}
+            <span class="cu-hud-badge" title={activity.engineName}>{activity.engineShortName}</span>
+          {/if}
+        </figure>
       {/if}
-      {#if frontmost?.windowTitle}
-        <p class="cu-hud-window" title={frontmost.windowTitle}>
-          <span class="cu-hud-window-key">{copy.computerUseHudWindow}</span>
-          <span>{frontmost.windowTitle}</span>
-        </p>
-      {:else if frontmost?.appName}
-        <p class="cu-hud-window cu-hud-window-muted">{copy.computerUseHudNoWindow}</p>
-      {:else}
-        <p class="cu-hud-window cu-hud-window-muted">{copy.computerUseHudWorking}</p>
-      {/if}
+
+      <footer class="cu-hud-bar" title={captionTitle}>
+        <span class="cu-hud-live" aria-hidden="true"><span class="cu-hud-dot"></span></span>
+        <span class="cu-hud-caption">{taskText}</span>
+        {#if frontmost?.appName}
+          <span class="cu-hud-meta">
+            <Desktop size={12} aria-hidden="true" />
+            <span>{frontmost.appName}</span>
+          </span>
+        {:else if !showScreenshot && activity.engineShortName}
+          <span class="cu-hud-meta">{activity.engineShortName}</span>
+        {/if}
+        <span class="cu-hud-elapsed" aria-label={copy.computerUseHudEngine}>{elapsedLabel}</span>
+      </footer>
     </div>
-    {#if showScreenshot}
-      <figure class="cu-hud-shot">
-        <img
-          src={screenshotUrl}
-          alt={copy.computerUseScreenshotAlt}
-          onerror={() => (failedScreenshotUrl = screenshotUrl)}
-        />
-      </figure>
-    {/if}
   </div>
-</div>
+{/if}

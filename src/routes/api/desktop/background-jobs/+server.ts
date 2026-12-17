@@ -17,9 +17,12 @@ function noStore(payload: unknown, status = 200) {
 
 export const GET: RequestHandler = async ({ url }) => {
   const sessionId = url.searchParams.get("sessionId")?.trim() || undefined;
+  const agentId = url.searchParams.get("agentId")?.trim() || undefined;
+  const projectId = url.searchParams.get("projectId")?.trim() || undefined;
+  const roomId = url.searchParams.get("roomId")?.trim() || undefined;
   const rawLimit = Number(url.searchParams.get("limit") ?? 100);
   const limit = Number.isFinite(rawLimit) ? rawLimit : 100;
-  return noStore(listDesktopBackgroundJobs({ sessionId, limit }));
+  return noStore(listDesktopBackgroundJobs({ sessionId, agentId, projectId, roomId, limit }));
 };
 
 export const POST: RequestHandler = async ({ request }) => {

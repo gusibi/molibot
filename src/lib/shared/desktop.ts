@@ -1064,6 +1064,36 @@ export interface DesktopBackgroundJobActionResponse {
   message?: string;
 }
 
+export type DesktopSubagentTaskStatus = "working" | "completed" | "error" | "aborted";
+
+export interface DesktopSubagentTaskItem {
+  id: string;
+  runId: string;
+  factId: string;
+  name: string;
+  status: DesktopSubagentTaskStatus;
+  /** Desktop navigation id for the owning session (opaque external ids included). */
+  sessionId: string;
+  sessionTitle: string;
+  projectId: string | null;
+  roomId: string | null;
+  agentId: string | null;
+  channel: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number;
+  model: string | null;
+  taskPreview: string | null;
+  resultPreview: string | null;
+  errorPreview: string | null;
+}
+
+export interface DesktopSubagentTasksResponse {
+  ok: true;
+  generatedAt: string;
+  items: DesktopSubagentTaskItem[];
+}
+
 export type DesktopDurableExecutionStatus = "planned" | "queued" | "running" | "verifying" | "waiting_for_user" | "waiting_for_approval" | "paused" | "recovery_required" | "partial" | "completed" | "failed" | "cancelled";
 export type DesktopDurableExecutionStepStatus = "pending" | "running" | "completed" | "uncertain" | "blocked" | "skipped" | "failed";
 

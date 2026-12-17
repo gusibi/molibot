@@ -1,3 +1,25 @@
+## 2026-12-17 — 执行摘要检查器：子智能体任务与作用域后台任务统一视图
+
+用统一的「执行摘要」替代原先只覆盖后台任务的会话内停靠面板，补齐子智能体任务可见性：
+
+- **摘要入口与气泡**：会话身份栏右上角由 `TerminalSquare` 改为 `ListCheck3`「执行摘要」入口，当前作用域存在子智能体调用或后台任务、或检查器已打开时显示；有运行中项时显示活动点与数量。点击弹出摘要气泡，分「子智能体」「后台任务」两块显示运行中/完成/失败统计与前 3 个子智能体名称徽标，点击任一块打开右侧执行摘要检查器，或跳转全部后台任务工作区。
+- **执行摘要检查器**：`SessionActivityInspector` 作为共享右侧检查器的新模式（`session-activity`），含「子智能体」「后台任务」两个标签页；支持刷新、按当前作用域（会话 / 项目 / 房间 / Agent）请求数据、展开子智能体详情（状态、耗时、模型、任务、输出摘要、错误）、跳转所属会话，以及从「后台任务」标签页进入全部后台任务工作区。移除输入框上方的 `SessionBackgroundJobsPanel` 停靠面板及普通对话、外部渠道、项目会话、房间中的重复接入。
+- **作用域解析**：`ChatView` 按当前面板计算活动作用域：项目面板取选中会话或项目，房间面板取选中会话或房间，普通对话/外部渠道取当前会话，否则取当前 Agent；`BackgroundJobsWorkspace` 打开时也按当前 Agent 过滤。
+- **子智能体任务 API 与 trace 摘要**：新增 `GET /api/desktop/subagent-tasks`（支持 `sessionId` / `agentId` / `projectId` / `roomId` / `limit`），从 `subagent_task` trace fact 去重（运行中优先）、过滤回收站会话，并投影任务/结果/错误/模型预览；Subagent 工具写入 `taskPreview`、`resultPreview`、`errorMessage`、`model` trace 字段。
+- **后台任务作用域过滤与清理**：`GET /api/desktop/background-jobs` 新增 `agentId` / `projectId` / `roomId` 过滤并默认排除回收站会话；会话进入回收站时立即移除其关联后台任务（含外部会话原始 id 与规范化 id），清理房间时同步移除房间内会话及房间关联后台任务。
+- **Computer Use 活动上报**：主 Runner 的 `tool_execution_update` 进度文案转发给 `ComputerUseActivityTracker`（截断首行作为任务文案），Subagent 运行过程补齐 Computer Use 的启动/进度/结束/清理生命周期上报。
+
+验证：服务端 `desktopSubagentTasks.test.ts`、`desktopBackgroundJobs.test.ts`、`computerUse.test.ts`、`sessionLifecycle.test.ts` 共 18 项，`backgroundJobs.test.ts`、`backgroundJobsAdmin.test.ts`、`backgroundConversation.test.ts` 共 18 项通过；桌面 `svelte-check` 0 错误 0 警告，`chat-ui.test.mjs` 334 项、`hudCorner.test.ts` 4 项通过；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：桌面原生窗口内执行摘要气泡/检查器的视觉与交互走查、真实子智能体与后台任务数据手测、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-17 — Computer Use HUD 改为应用内悬浮卡并支持四角吸附
+
+将 Computer Use HUD 从独立隐藏 Tauri 窗口改为直接挂载在主窗口内的悬浮状态卡，解决 macOS WebKit 挂起隐藏 WebView、Stage Manager/全屏不可见及单窗口截图缺失问题：
+
+- **应用内悬浮与四角吸附**：移除 `tauri.conf.json` 中的 `computer-use-hud` 独立窗口及对应 Rust 显隐/定位/轮询逻辑（保留 `computer_use_frontmost` 查询最前应用与窗口标题）；`App.svelte` 直接向 `ComputerUseHud` 传入 `endpoint` 与 `locale` 并继承主窗口主题。默认停靠主窗口右上角（避开顶部身份栏），拖动卡片头部时显示四角虚线落点提示，松手后平滑吸附到最近一角并持久化至 `localStorage`（`molibot-computer-use-hud-corner`），空闲时不渲染 DOM。
+- **活动跟踪可靠性**：`ComputerUseActivityTracker` 在工具调用结束后保留 4 秒短驻留（`activeCount: 0`），避免短调用被轮询跳过或最后一步截图无法显示；补齐主 Runner `tool_execution_update` 进度文案转发及 Subagent 的 Computer Use 生命周期上报。
+
+验证：`hudCorner.test.ts` + `computerUse.test.ts` 12/12 通过，`numeric-typography.test.mjs` 2/2 通过，`corepack pnpm --dir apps/desktop run check` 0 错误 0 警告；`tauri dev` 已自动重编并启动新版 `molibot-desktop`，实测仅存在主窗口 `Molibot`。未验证：真实 `dsh-cua` / `lcu` 任务下的肉眼显示与拖拽手感走查。
+
 ## 2026-12-16 — 后台任务管理面板
 
 为服务端后台进程补齐用户可见、可查、可控的管理界面：

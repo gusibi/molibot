@@ -1,6 +1,5 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
-import ComputerUseHud from "./lib/computerUse/ComputerUseHud.svelte";
 import "@fontsource/geist-sans/400.css";
 import "@fontsource/geist-sans/500.css";
 import "@fontsource/geist-sans/600.css";
@@ -13,9 +12,6 @@ import "./themes/index.css";
 import "./settings-controls.css";
 import "katex/dist/katex.min.css";
 
-const windowRole = new URLSearchParams(window.location.search).get("window");
-const Root = windowRole === "computer-use-hud" ? ComputerUseHud : App;
-
-mount(Root, {
+mount(App, {
   target: document.getElementById("app")!
 });

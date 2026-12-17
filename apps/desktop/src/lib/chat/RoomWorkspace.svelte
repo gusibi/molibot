@@ -19,7 +19,6 @@
   import BotMention from "./BotMention.svelte";
   import BotAvatar from "./BotAvatar.svelte";
   import ChatInputArea from "./ChatInputArea.svelte";
-  import SessionBackgroundJobsPanel from "./SessionBackgroundJobsPanel.svelte";
   import { shouldSubmitComposer, resolveComposerThinking, thinkingSelectionLabel } from "./composerInput";
   import { formatMessageTime } from "./messageTime";
   import { formatTurnCopyText } from "../a2ui/turnSurfaces";
@@ -50,6 +49,7 @@
   export let onFinishRecording: (send: boolean) => void;
   export let onDismissRecordingError: () => void;
   export let onOpenSettings: () => void;
+  export let onSelectSession: ((sessionId: string) => void) | undefined = undefined;
   let modelKey = "";
   let thinking: DesktopThinkingSelection | undefined;
   export function addFiles(picked: File[]) { files = [...files, ...picked.filter(file => file.size > 0)]; }
@@ -71,6 +71,7 @@
   let view: RoomView | null = null;
   let selected = "";
   let selectedSession = "";
+  $: onSelectSession?.(showHome ? "" : selectedSession);
   let showHome = true;
   let historyExpanded = false;
   let applied = "";
@@ -420,17 +421,6 @@
 
 {#snippet roomComposer()}
   {#if view}
-    {#if selectedSession && !showHome}
-      <div class="session-jobs-dock">
-        <SessionBackgroundJobsPanel
-          {endpoint}
-          serviceReady={Boolean(endpoint)}
-          sessionId={selectedSession}
-          {copy}
-          formatTime={(value) => formatMessageTime(value, copy.groupYesterday)}
-        />
-      </div>
-    {/if}
     <ChatInputArea {mentionSuggestions} {copy} {locale} {endpoint} projectId={view.room.projectId ?? ""} bind:value={input}
       pendingFiles={files} {pendingAudioUrls} {inferAttachmentKind} {recording} {recordingSeconds} {recordingError}
       {onToggleRecording} {onFinishRecording} {onDismissRecordingError} {onOpenSettings}

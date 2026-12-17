@@ -36,6 +36,8 @@ export interface AssembleSessionLifecycleDeps {
   /** Explicit probe wins; otherwise one is built from `busyReaders`. */
   isBusy?: (conversationId: string) => boolean;
   busyReaders?: SessionBusyReaders;
+  /** Optional best-effort hook invoked when a session transitions to `trashed`. */
+  onTrashed?: (conversationId: string) => void;
   /** Owner-initiated purge executor for "delete" from the trash view. */
   purgeTrashed?: (conversationId: string) => void;
 }
@@ -91,6 +93,7 @@ export function assembleSessionLifecycle(deps: AssembleSessionLifecycleDeps): Se
     listExternal: deps.listExternal,
     isExternalSession: deps.isExternalSession,
     isBusy: deps.isBusy ?? createSessionBusyProbe(deps.busyReaders ?? {}),
+    onTrashed: deps.onTrashed,
     purgeTrashed: deps.purgeTrashed
   });
 }

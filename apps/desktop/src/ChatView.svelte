@@ -79,6 +79,7 @@
     loadDesktopAgents,
     loadDesktopAgentActivity,
     loadDesktopBackgroundJobs,
+    loadDesktopSubagentTasks,
     loadDesktopBootstrap,
     loadDesktopChannels,
     loadDesktopExternalTranscript,
@@ -143,7 +144,8 @@
   const sessionPermissionModes = new Map<string, PermissionMode>();
   let permissionHydrationSession = "";
   import ChatWorkspacePane from "./lib/chat/ChatWorkspacePane.svelte";
-  import SessionBackgroundJobsPanel from "./lib/chat/SessionBackgroundJobsPanel.svelte";
+  import SessionActivityInspector from "./lib/chat/SessionActivityInspector.svelte";
+  import { isBackgroundJobActive } from "./lib/chat/backgroundJobsView";
   import Refresh from "reicon-svelte/icons/Refresh";
   import ChatHeader from "./lib/chat/ChatHeader.svelte";
   import ChatSessionHead from "./lib/chat/ChatSessionHead.svelte";
@@ -161,7 +163,11 @@
   import ConversationStatsPage from "./lib/chat/ConversationStatsPage.svelte";
   import AgentHome from "./lib/chat/AgentHome.svelte";
   import { windowHeader } from "./lib/chat/windowHeader";
-  import { backgroundJobsHeader } from "./lib/chat/backgroundJobsHeader";
+  import {
+    backgroundJobsHeader,
+    EMPTY_BACKGROUND_JOBS_HEADER,
+    type ActivityInspectorTab
+  } from "./lib/chat/backgroundJobsHeader";
   import { handoverApprovalAction } from "./lib/chat/handoverApproval";
   import { saveBlobAsFile } from "./lib/saveFile";
   import { formatMessageTime } from "./lib/chat/messageTime";
@@ -565,31 +571,115 @@
   let observedNotificationSignatures = new Set<string>();
   const UNREAD_NOTIFICATIONS_MIN_MS = 1_500;
   $: unreadNotificationCount = unreadNotifications.length;
-  let backgroundJobsPresent = false;
+  let scopedBackgroundJobs: DesktopBackgroundJobItem[] = [];
+  let scopedSubagentTasks: import("@molibot/desktop-contract").DesktopSubagentTaskItem[] = [];
+  let scopedActivityLoading = false;
+  let scopedActivityError = "";
+  let scopedActivityScopeKey = "";
   let backgroundJobsPresenceRequest = 0;
   let backgroundJobsPresenceTimer: ReturnType<typeof setInterval> | null = null;
   const BACKGROUND_JOBS_HEADER_POLL_MS = 3_000;
 
-  async function refreshBackgroundJobsPresence(): Promise<void> {
+  let activeRoomSessionId = "";
+  $: if (!roomPaneActive) activeRoomSessionId = "";
+
+  $: effectiveActivityAgentId =
+    viewMode === "external" ? activeExternalAgentId : selectedAgentId;
+  $: activeChatSessionForActivity =
+    workspacePane === "chat" &&
+    !agentFilesActive &&
+    !agentHistoryActive &&
+    !agentNotificationsActive &&
+    !agentSettingsActive
+      ? viewMode === "external"
+        ? activeExternalSessionId
+        : !draftMode
+          ? activeSessionId
+          : ""
+      : "";
+  $: activityScope = projectPaneActive
+    ? projectsViewSnapshot.selectedSessionId
+      ? { sessionId: projectsViewSnapshot.selectedSessionId }
+      : projectsViewSnapshot.selectedProjectId
+        ? { projectId: projectsViewSnapshot.selectedProjectId }
+        : null
+    : roomPaneActive
+      ? activeRoomSessionId
+        ? { sessionId: activeRoomSessionId }
+        : requestedRoomId
+          ? { roomId: requestedRoomId }
+          : null
+      : activeChatSessionForActivity
+        ? { sessionId: activeChatSessionForActivity }
+        : effectiveActivityAgentId
+          ? { agentId: effectiveActivityAgentId }
+          : null;
+  $: activityScopeIsSession = Boolean(activityScope && "sessionId" in activityScope);
+  $: activityScopeKey = activityScope
+    ? JSON.stringify(activityScope)
+    : "";
+
+  $: if (activityScopeKey !== scopedActivityScopeKey) {
+    scopedActivityScopeKey = activityScopeKey;
+    scopedBackgroundJobs = [];
+    scopedSubagentTasks = [];
+    scopedActivityError = "";
+    scopedActivityLoading = Boolean(connectionReady && connectedEndpoint && activityScope);
+    if (connectionReady && connectedEndpoint) {
+      void refreshBackgroundJobsPresence();
+    }
+  }
+
+  async function refreshBackgroundJobsPresence(silent = false): Promise<void> {
     const endpoint = connectedEndpoint;
     const generation = connectionGeneration;
-    if (!connectionReady || !endpoint) {
-      backgroundJobsPresent = false;
+    const scope = activityScope;
+    const scopeKey = activityScopeKey;
+    if (!connectionReady || !endpoint || !scope) {
+      scopedBackgroundJobs = [];
+      scopedSubagentTasks = [];
+      scopedActivityLoading = false;
+      scopedActivityError = "";
       return;
     }
     const request = ++backgroundJobsPresenceRequest;
+    if (!silent && scopedBackgroundJobs.length === 0 && scopedSubagentTasks.length === 0) {
+      scopedActivityLoading = true;
+    }
     try {
-      const items = await loadDesktopBackgroundJobs(endpoint, { limit: 1 });
+      const [jobs, subagents] = await Promise.all([
+        loadDesktopBackgroundJobs(endpoint, { ...scope, limit: 50 }),
+        loadDesktopSubagentTasks(endpoint, { ...scope, limit: 50 }),
+      ]);
       if (
         request !== backgroundJobsPresenceRequest ||
         generation !== connectionGeneration ||
         endpoint !== connectedEndpoint ||
+        scopeKey !== activityScopeKey ||
         !connectionReady
       )
         return;
-      backgroundJobsPresent = items.length > 0;
-    } catch {
-      // Keep the last known header state on transient network failures.
+      scopedBackgroundJobs = jobs;
+      scopedSubagentTasks = subagents;
+      scopedActivityError = "";
+    } catch (cause) {
+      if (
+        request !== backgroundJobsPresenceRequest ||
+        generation !== connectionGeneration ||
+        scopeKey !== activityScopeKey
+      )
+        return;
+      if (!silent && scopedBackgroundJobs.length === 0 && scopedSubagentTasks.length === 0) {
+        scopedActivityError = cause instanceof Error ? cause.message : copy.backgroundJobsLoadFailed;
+      }
+    } finally {
+      if (
+        request === backgroundJobsPresenceRequest &&
+        generation === connectionGeneration &&
+        scopeKey === activityScopeKey
+      ) {
+        scopedActivityLoading = false;
+      }
     }
   }
 
@@ -598,7 +688,7 @@
     void refreshBackgroundJobsPresence();
     backgroundJobsPresenceTimer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      void refreshBackgroundJobsPresence();
+      void refreshBackgroundJobsPresence(true);
     }, BACKGROUND_JOBS_HEADER_POLL_MS);
   }
 
@@ -606,16 +696,67 @@
     if (backgroundJobsPresenceTimer) clearInterval(backgroundJobsPresenceTimer);
     backgroundJobsPresenceTimer = null;
     backgroundJobsPresenceRequest += 1;
-    backgroundJobsPresent = false;
+    scopedBackgroundJobs = [];
+    scopedSubagentTasks = [];
+    scopedActivityLoading = false;
+    scopedActivityError = "";
   }
+
+  function openActivityInspector(tab: ActivityInspectorTab): void {
+    inspectorClosing = false;
+    inspector = { kind: "session-activity", tab };
+    void refreshBackgroundJobsPresence(true);
+  }
+
+  $: activitySubagentSummary = (() => {
+    let working = 0;
+    let completed = 0;
+    let failed = 0;
+    const names: string[] = [];
+    for (const item of scopedSubagentTasks) {
+      if (item.status === "working") working += 1;
+      else if (item.status === "completed") completed += 1;
+      else failed += 1;
+      if (names.length < 3 && !names.includes(item.name)) {
+        names.push(item.name);
+      }
+    }
+    return { total: scopedSubagentTasks.length, working, completed, failed, names };
+  })();
+
+  $: activityJobsSummary = (() => {
+    let active = 0;
+    let completed = 0;
+    let failed = 0;
+    for (const job of scopedBackgroundJobs) {
+      if (isBackgroundJobActive(job.status)) active += 1;
+      else if (job.status === "completed") completed += 1;
+      else failed += 1;
+    }
+    return { total: scopedBackgroundJobs.length, active, completed, failed };
+  })();
+
+  $: activityActiveCount = activitySubagentSummary.working + activityJobsSummary.active;
+  $: activityInspectorOpen = inspector?.kind === "session-activity";
 
   $: backgroundJobsHeader.set({
     visible:
       connectionReady &&
-      backgroundJobsPresent &&
-      workspacePane !== "backgroundJobs",
-    label: copy.backgroundJobsAllTitle,
-    onOpen: () => openWorkspacePane("backgroundJobs"),
+      Boolean(activityScope) &&
+      workspacePane !== "backgroundJobs" &&
+      (activitySubagentSummary.total > 0 ||
+        activityJobsSummary.total > 0 ||
+        activityInspectorOpen),
+    label: copy.activitySummaryLabel,
+    activeCount: activityActiveCount,
+    subagents: activitySubagentSummary,
+    jobs: activityJobsSummary,
+    inspectorOpen: activityInspectorOpen,
+    onOpenTab: openActivityInspector,
+    onOpenAllJobs: () => {
+      closeInspector(true);
+      openWorkspacePane("backgroundJobs");
+    },
   });
 
 
@@ -1538,7 +1679,8 @@
   $: inspectorVisible =
     artifactPanelVisible ||
     durablePanelVisible ||
-    inspector?.kind === "session-plan";
+    inspector?.kind === "session-plan" ||
+    inspector?.kind === "session-activity";
   // Taper the chat floor below the narrow breakpoint so crossing it does not
   // move the divider by the full difference between the two floors.
   function chatTrackMinWidth(windowWidth: number): number {
@@ -1640,6 +1782,7 @@
         executionId: string;
       }
     | { kind: "session-plan" }
+    | { kind: "session-activity"; tab: ActivityInspectorTab }
     | null;
   let inspector: ChatInspector = null;
   let inspectorClosing = false;
@@ -3122,7 +3265,14 @@
     return `${count} · ${project}`;
   }
 
-  function openBackgroundJobSession(job: DesktopBackgroundJobItem): void {
+  function openBackgroundJobSession(job: {
+    sessionId: string;
+    channel: string;
+    sessionTitle: string;
+    projectId: string | null;
+    roomId: string | null;
+    agentId: string | null;
+  }): void {
     if (job.roomId) {
       openRoom(job.roomId);
       return;
@@ -3718,6 +3868,7 @@
     try {
       await deleteDesktopConversation(connectedEndpoint, item.sessionId);
       chatStore.disposeSession(item.botId, item.sessionId);
+      void refreshBackgroundJobsPresence(true);
       const remaining = ordinarySessions.filter(
         (it) =>
           it.sessionId !== item.sessionId &&
@@ -5580,7 +5731,7 @@
     stopAutomationUnreadPolling();
     stopDurableExecutionPolling();
     stopBackgroundJobsPresencePolling();
-    backgroundJobsHeader.set({ visible: false, label: "", onOpen: null });
+    backgroundJobsHeader.set(EMPTY_BACKGROUND_JOBS_HEADER);
     chatStore.disposeAll();
     projectChatStore.disposeAll();
     stopRecordingTimer();
@@ -6043,9 +6194,13 @@
           );
           if (item) persistSelected(item.botId, item.sessionId);
         }}
+        onSelectSession={(sessionId) => {
+          activeRoomSessionId = sessionId;
+        }}
         onExit={() => {
           roomPaneActive = false;
           requestedRoomId = "";
+          activeRoomSessionId = "";
           roomStartEditing = false;
         }}
         {modelOptions}
@@ -6093,7 +6248,7 @@
             activities={agentActivities}
             activityReady={agentActivityReady}
             activityError={agentActivityError}
-            focusedAgentId={overviewAgentId}
+            focusedAgentId={workspacePane === "backgroundJobs" ? effectiveActivityAgentId : overviewAgentId}
             onOpenAgentChat={openAgentChat}
             onAutomationUnreadChange={(count) =>
               (automationUnreadCount = count)}
@@ -6546,15 +6701,6 @@
               {/if}
             </div>
             {#if externalTranscript}
-              <div class="session-jobs-dock">
-                <SessionBackgroundJobsPanel
-                  endpoint={connectedEndpoint || ""}
-                  serviceReady={connectionReady}
-                  sessionId={activeExternalSessionId}
-                  {copy}
-                  formatTime={formatListTime}
-                />
-              </div>
               <footer class="composer-wrap" data-theme-region="composer">
                 <p class="external-readonly-notice">
                   <span
@@ -6736,17 +6882,6 @@
                 {/if}
               </ChatMessagesPane>
             {/if}
-            {#if !draftMode && contextSessionId && !memberSessionReadOnly}
-              <div class="session-jobs-dock">
-                <SessionBackgroundJobsPanel
-                  endpoint={connectedEndpoint || ""}
-                  serviceReady={connectionReady}
-                  sessionId={contextSessionId}
-                  {copy}
-                  formatTime={formatListTime}
-                />
-              </div>
-            {/if}
             {#if (!draftMode || !selectedAgent) && !memberSessionReadOnly}{@render conversationComposer()}{/if}
           {/if}
         {/if}
@@ -6881,6 +7016,37 @@
           onMotionEnd={finishInspectorClose}
         />
       {/if}
+
+      {#if inspector?.kind === "session-activity"}
+        <SessionActivityInspector
+          endpoint={connectedEndpoint || ""}
+          tab={inspector.tab}
+          jobs={scopedBackgroundJobs}
+          subagents={scopedSubagentTasks}
+          loading={scopedActivityLoading}
+          error={scopedActivityError}
+          currentSessionId={projectPaneActive
+            ? (projectsStore.selectedSessionId ?? "")
+            : roomPaneActive
+              ? activeRoomSessionId
+              : contextSessionId}
+          showSession={!activityScopeIsSession}
+          {copy}
+          formatTime={formatListTime}
+          onSelectTab={(nextTab) => {
+            inspector = { kind: "session-activity", tab: nextTab };
+          }}
+          onRefresh={() => void refreshBackgroundJobsPresence(true)}
+          onOpenSession={openBackgroundJobSession}
+          onOpenAllJobs={() => {
+            closeInspector(true);
+            openWorkspacePane("backgroundJobs");
+          }}
+          onClose={closeInspector}
+          motionClosing={inspectorClosing}
+          onMotionEnd={finishInspectorClose}
+        />
+      {/if}
     </div>
   {/if}
 
@@ -6894,6 +7060,7 @@
     includeArchived={true}
     onDeleted={() => {
       void refreshAgentSessions().catch((cause) => (error = String(cause)));
+      void refreshBackgroundJobsPresence(true);
     }}
     onCopyPath={copySessionPath}
     onRevealInFinder={revealSessionInFinder}
