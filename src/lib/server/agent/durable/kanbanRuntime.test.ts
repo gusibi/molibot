@@ -1425,3 +1425,45 @@ test("kanban attempt delivery propagates uiSessionId, last-call usage, model, an
     cleanup();
   }
 });
+
+test("kanban running round forwards per-call message_end usage via onAttemptUsage before settlement", async () => {
+  const { store, cleanup } = runtimeFixture();
+  try {
+    const task = createSingleTask(store, { sourceUiSessionId: "conv-live-usage" });
+    const executionId = task.executionId;
+    store.kanban.startTask({ executionId, ownerId: "owner-1", expectedVersion: 1, actionId: "start-1" });
+
+    const observedUsage: Array<{ usage: unknown; model?: string; round?: number; sessionId?: string }> = [];
+    const runtime = new DurableExecutionRuntime({
+      store,
+      processOwnerId: "process-a",
+      dataDir: join("__unused__"),
+      onAttemptUsage: (_execution, usage, model, round, sessionId) => {
+        observedUsage.push({ usage, model, round, sessionId });
+      },
+      channelManagers: new Map([["web", new Map([["bot-1", {
+        runDurableAttempt: async (_message: ChannelInboundMessage, hooks: DurableAttemptHooks) => {
+          await hooks.onRunnerEvent?.({
+            type: "assistant_usage",
+            model: "deepseek-v4.1-flash",
+            usage: { inputTokens: 1_200, outputTokens: 300, cacheReadTokens: 38_000, cacheWriteTokens: 0, totalTokens: 39_500 }
+          });
+          // Usage must already be emitted mid-round, before submitKanbanReceipt / return.
+          assert.equal(observedUsage.length, 1);
+          await hooks.submitKanbanReceipt!({ conclusion: "完成", evidence: ["done"], requestCompletion: true });
+          return { result: { stopReason: "stop" as const, usage: { inputTokens: 1_200, outputTokens: 300, cacheReadTokens: 38_000, cacheWriteTokens: 0, totalTokens: 39_500 } }, text: "ok" };
+        }
+      }]])]]) as any
+    });
+
+    await runWakeupDirect(runtime, store, executionId, 2);
+    assert.deepEqual(observedUsage, [{
+      usage: { inputTokens: 1_200, outputTokens: 300, cacheReadTokens: 38_000, cacheWriteTokens: 0, totalTokens: 39_500 },
+      model: "deepseek-v4.1-flash",
+      round: 1,
+      sessionId: undefined
+    }]);
+  } finally {
+    cleanup();
+  }
+});

@@ -1,0 +1,94 @@
+{
+  "name": "@molibot/plugin-twitter-likes",
+  "version": "0.2.0",
+  "description": "Poll Twitter/X liked items via an MCP server (such as Grabby) and batch new articles into a single Kanban task.",
+  "type": "module",
+  "private": true,
+  "molibot": {
+    "plugin": {
+      "manifestVersion": 1,
+      "id": "twitter-likes",
+      "name": "Twitter Likes Trigger",
+      "version": "0.2.0",
+      "category": "trigger",
+      "description": "定时通过 MCP（如 Grabby）拉取 Twitter/X 点赞内容，默认仅筛选 X Article，并将单次新增文章合并为 1 张计划看板任务。",
+      "engines": {
+        "molibot": ">=2.0.0"
+      },
+      "config": {
+        "schemaVersion": 1
+      },
+      "runtime": {
+        "entry": "runtime.mjs",
+        "actions": [
+          "getOptions",
+          "listMcpTools",
+          "testFetch",
+          "poll"
+        ]
+      },
+      "capabilities": [
+        "catalog:read",
+        "mcp:invoke",
+        "kanban:submit"
+      ],
+      "trigger": {
+        "mode": "poll",
+        "action": "poll",
+        "intervalConfigKey": "pollIntervalMinutes",
+        "defaultIntervalMinutes": 30,
+        "minIntervalMinutes": 1,
+        "maxIntervalMinutes": 1440,
+        "timeoutMs": 120000,
+        "timeoutConfigKey": "timeoutSeconds"
+      },
+      "settings": {
+        "mode": "custom",
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "serverId": { "type": "string" },
+            "toolName": { "type": "string" },
+            "toolArgumentsJson": { "type": "string" },
+            "pollIntervalMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440,
+              "default": 30
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 300,
+              "default": 120
+            },
+            "articleFilterMode": {
+              "type": "string",
+              "enum": ["x_article", "auto", "url_only", "all"],
+              "default": "x_article"
+            },
+            "minContentLength": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50000,
+              "default": 500
+            },
+            "projectId": { "type": "string" },
+            "agentId": { "type": "string" },
+            "autoStart": { "type": "boolean", "default": false },
+            "humanAcceptance": { "type": "boolean", "default": true },
+            "promptTemplate": { "type": "string" },
+            "completionConditions": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "ui": {
+          "entry": "ui/index.html"
+        }
+      }
+    }
+  }
+}

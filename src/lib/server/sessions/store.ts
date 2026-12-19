@@ -693,7 +693,7 @@ export class SessionStore {
   updateConversationMessage(
     conversationId: string,
     messageId: string,
-    patch: Partial<Pick<UiMessageMetadata, "content" | "sourceEntryId" | "contextBacked" | "activities" | "stopReason" | "resultKind" | "liveResponse" | "thinking" | "steps">>
+    patch: Partial<Pick<UiMessageMetadata, "content" | "sourceEntryId" | "contextBacked" | "activities" | "stopReason" | "resultKind" | "liveResponse" | "thinking" | "steps" | "usage" | "model">>
   ): void {
     const located = this.resolveSessionStorage(conversationId);
     const message = located?.file.messageMetadata.find(item => item.id === messageId);

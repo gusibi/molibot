@@ -164,6 +164,29 @@ export function updateDurableConversationProgress(sessions: SessionStore, execut
   if (state) { state.row = { ...state.row, activities: [...merged.values()] }; publishLiveConversation(liveResponseMessage(state.row, state.snapshot)); }
 }
 
+/** Updates the latest LLM call's usage on the in-flight response row so context window stats stay live during long rounds. */
+export function updateDurableConversationUsage(
+  sessions: SessionStore,
+  execution: DurableExecution,
+  usage: NonNullable<ConversationMessage["usage"]>,
+  model?: string,
+  round?: number,
+  sessionIdOverride?: string
+): void {
+  const sessionId = sessionIdOverride ?? execution.sourceUiSessionId;
+  if (!sessionId) return;
+  const response = sessions.listMessageMetadata(sessionId).find(message => message.activities?.some(activity => activity.key === responseActivityKey(execution.id, round)));
+  if (!response) return;
+  sessions.updateConversationMessage(sessionId, response.id, {
+    usage,
+    ...(model ? { model } : {})
+  });
+  const state = liveResponses.get(liveKey(execution.id, round));
+  if (state) {
+    state.row = { ...state.row, usage, ...(model ? { model } : {}) };
+  }
+}
+
 /** Transfer ownership of the input only after its Agent entry is committed. */
 export function persistDurableConversationInput(store: MomRuntimeStore, sessions: SessionStore, chatId: string, message: ConversationMessage): void {
   const sourceEntryId = store.appendContextMessage(chatId, createPersistedUserMessage(message.content, message.createdAt), message.conversationId, {

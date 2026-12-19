@@ -2088,6 +2088,22 @@ export class MomRunner implements RunnerLike {
         streamedAssistantStopReason = event.message.stopReason;
         const text = event.message.content.filter(block => block.type === "text").map(block => block.text).join("\n");
         if (text.trim()) lastAssistantProgressText = text;
+        if (ctx.onRunnerEvent && event.message.usage) {
+          const raw = event.message.usage;
+          const inputTokens = Math.max(0, Number(raw.input ?? 0) || 0);
+          const outputTokens = Math.max(0, Number(raw.output ?? 0) || 0);
+          const cacheReadTokens = Math.max(0, Number(raw.cacheRead ?? 0) || 0);
+          const cacheWriteTokens = Math.max(0, Number(raw.cacheWrite ?? 0) || 0);
+          const totalTokens = Math.max(0, Number(raw.totalTokens ?? (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens)) || 0);
+          if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens > 0 || totalTokens > 0) {
+            const model = event.message.model?.trim() || activeSelection.model.id;
+            enqueue(() => ctx.onRunnerEvent!({
+              type: "assistant_usage",
+              usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, totalTokens },
+              ...(model ? { model } : {})
+            }));
+          }
+        }
       }
 
       if (event.type === "tool_execution_start") {

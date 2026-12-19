@@ -5,7 +5,18 @@ import { isValidPluginId, pluginPackageDir } from "$lib/server/plugins/contract/
 import { readMolibotPluginManifest } from "$lib/server/plugins/contract/manifest.js";
 import { getPluginConfigStore } from "$lib/server/plugins/contract/configStore.js";
 import { isBuiltinPackageId } from "$lib/server/plugins/contract/builtinBootstrap.js";
-import type { ValidatedPluginManifest, MolibotPluginManifest } from "$lib/server/plugins/contract/types.js";
+import {
+  readPluginTriggerRuns,
+  readPluginTriggerScheduleInfo,
+  type PluginTriggerRunRecord,
+  type PluginTriggerScheduleInfo
+} from "$lib/server/plugins/contract/triggerRuns.js";
+import {
+  DEFAULT_PLUGIN_CATEGORY,
+  type MolibotPluginManifest,
+  type PluginCategory,
+  type PluginTriggerManifest
+} from "$lib/server/plugins/contract/types.js";
 import type { RuntimeSettings } from "$lib/server/settings/schema.js";
 
 /**
@@ -31,6 +42,8 @@ export interface PluginCatalogItem {
   settingsMode?: "schema" | "custom";
   iconUri?: string;
   capabilities: string[];
+  category: PluginCategory;
+  trigger?: Pick<PluginTriggerManifest, "mode" | "action" | "defaultIntervalMinutes">;
 }
 
 export interface PluginDetailResponse {
@@ -49,6 +62,8 @@ export interface PluginDetailResponse {
     hasData: boolean;
     hasCache: boolean;
   };
+  triggerRuns?: PluginTriggerRunRecord[];
+  triggerSchedule?: PluginTriggerScheduleInfo | null;
 }
 
 export class PluginContractCatalog {
@@ -96,7 +111,8 @@ export class PluginContractCatalog {
           enabled,
           error: validated.error,
           hasSettings: false,
-          capabilities: []
+          capabilities: [],
+          category: DEFAULT_PLUGIN_CATEGORY
         });
         continue;
       }
@@ -119,7 +135,17 @@ export class PluginContractCatalog {
         hasSettings,
         settingsMode,
         iconUri,
-        capabilities: manifest.capabilities ?? []
+        capabilities: manifest.capabilities ?? [],
+        category: manifest.category ?? DEFAULT_PLUGIN_CATEGORY,
+        ...(manifest.trigger
+          ? {
+              trigger: {
+                mode: manifest.trigger.mode,
+                action: manifest.trigger.action,
+                defaultIntervalMinutes: manifest.trigger.defaultIntervalMinutes
+              }
+            }
+          : {})
       });
     }
 
@@ -164,7 +190,8 @@ export class PluginContractCatalog {
           enabled,
           error: validated.error,
           hasSettings: false,
-          capabilities: []
+          capabilities: [],
+          category: DEFAULT_PLUGIN_CATEGORY
         },
         retainedState
       };
@@ -206,14 +233,30 @@ export class PluginContractCatalog {
         hasSettings,
         settingsMode,
         iconUri,
-        capabilities: manifest.capabilities ?? []
+        capabilities: manifest.capabilities ?? [],
+        category: manifest.category ?? DEFAULT_PLUGIN_CATEGORY,
+        ...(manifest.trigger
+          ? {
+              trigger: {
+                mode: manifest.trigger.mode,
+                action: manifest.trigger.action,
+                defaultIntervalMinutes: manifest.trigger.defaultIntervalMinutes
+              }
+            }
+          : {})
       },
       manifest,
       schema,
       presentation,
       settingsValues,
       secretsPresence,
-      retainedState
+      retainedState,
+      ...(manifest.trigger
+        ? {
+            triggerRuns: readPluginTriggerRuns(pluginId, 20),
+            triggerSchedule: readPluginTriggerScheduleInfo(pluginId)
+          }
+        : {})
     };
   }
 }

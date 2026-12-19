@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 import { getPluginConfigStore } from "$lib/server/plugins/contract/configStore.js";
 import { pluginCacheDir, pluginDataDir, pluginPackageDir } from "$lib/server/plugins/contract/paths.js";
 import { readMolibotPluginManifest } from "$lib/server/plugins/contract/manifest.js";
+import type { PluginHostBridge } from "$lib/server/plugins/contract/hostBridge.js";
+import type { PluginCapability } from "$lib/server/plugins/contract/types.js";
 import type { RuntimeSettings } from "$lib/server/settings/schema.js";
 
 const DEFAULT_ACTION_TIMEOUT_MS = 60_000;
@@ -34,6 +36,8 @@ export interface PluginActionInvocationOptions {
   settings?: RuntimeSettings;
   timeoutMs?: number;
   onProgress?: (progress: unknown) => void;
+  /** Optional capability-gated RPC bridge exposed to the isolated worker as `context.host`. */
+  hostBridge?: PluginHostBridge | ((context: { pluginId: string; capabilities: ReadonlySet<PluginCapability>; signal: AbortSignal }) => PluginHostBridge);
 }
 
 export interface PluginActionResult {
@@ -48,7 +52,7 @@ export interface PluginActionResult {
 export async function invokePluginSettingsAction(
   options: PluginActionInvocationOptions
 ): Promise<PluginActionResult> {
-  const { pluginId, action, input, settings, timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, onProgress } = options;
+  const { pluginId, action, input, settings, timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, onProgress, hostBridge } = options;
 
   // 1. Invocation-time disable guard
   const entrySettings = settings?.plugins?.entries?.[pluginId];
@@ -84,6 +88,12 @@ export async function invokePluginSettingsAction(
   const dataDir = pluginDataDir(pluginId) ?? "";
   const cacheDir = pluginCacheDir(pluginId) ?? "";
 
+  const abortController = new AbortController();
+  const declaredCapabilities = new Set<PluginCapability>(manifest.capabilities ?? []);
+  const resolvedHostBridge = typeof hostBridge === "function"
+    ? hostBridge({ pluginId, capabilities: declaredCapabilities, signal: abortController.signal })
+    : hostBridge;
+
   // 4. Fork child process in isolated group
   const child = fork(workerPath(), [], {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -98,6 +108,7 @@ export async function invokePluginSettingsAction(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (!abortController.signal.aborted) abortController.abort();
       killProcessTree(child);
     };
 
@@ -110,6 +121,24 @@ export async function invokePluginSettingsAction(
       if (!message || typeof message !== "object") return;
       if (message.type === "progress" && onProgress) {
         onProgress(message.progress);
+        return;
+      }
+      if (message.type === "hostCall") {
+        const rpcId = message.rpcId;
+        const sendReply = (payload: { ok: true; result: unknown } | { ok: false; error: string }) => {
+          if (settled || !child.connected) return;
+          child.send({ type: "hostCallResult", rpcId, ...payload });
+        };
+        if (!resolvedHostBridge) {
+          sendReply({ ok: false, error: "Host bridge is not available for this action." });
+          return;
+        }
+        void Promise.resolve()
+          .then(() => resolvedHostBridge.handleCall(String(message.method ?? ""), message.params))
+          .then(
+            (result) => sendReply({ ok: true, result }),
+            (error) => sendReply({ ok: false, error: error instanceof Error ? error.message : String(error) })
+          );
         return;
       }
 

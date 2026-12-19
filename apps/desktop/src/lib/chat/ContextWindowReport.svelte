@@ -81,6 +81,8 @@
   const currentUsage = $derived(polledSourceKey === sourceKey ? polledUsage ?? usage : usage);
   const currentSessionUsage = $derived(polledSourceKey === sourceKey ? polledSessionUsage ?? sessionUsage : sessionUsage);
   const currentMessages = $derived(polledSourceKey === sourceKey && polledMessages.length > 0 ? polledMessages : messages);
+  const hasRunningMessage = $derived(currentMessages.some((message) => (message as { stopReason?: string }).stopReason === "running"));
+  const isLive = $derived(sending || hasRunningMessage);
   const sessionView = $derived(deriveSessionUsageView(currentSessionUsage));
   const liveTokens = $derived(
     estimateContextTextTokens(streamingText) + estimateContextTextTokens(streamingThinking)
@@ -91,6 +93,9 @@
       : currentMessages.flatMap((message) => message.activities ?? [])
   );
   const toolRows = $derived(buildToolUsageRows(toolActivities));
+  const hasSessionProgress = $derived(
+    Boolean(currentUsage || (sessionView && (sessionView.requests > 0 || sessionView.totalTokens > 0)) || toolRows.length > 0)
+  );
   const roundUsage = $derived(buildContextRoundUsage(currentMessages, sending ? activities : []));
   const contextBlocks = $derived(buildContextWindowBlocks(currentUsage, liveTokens, roundUsage));
   const mapRects = $derived(layoutContextWindowBlocks(contextBlocks));
@@ -211,7 +216,7 @@
   $effect(() => {
     if (!endpoint || !profileId || !sessionId) return;
     const generation = ++pollGeneration;
-    const interval = sending ? 1_000 : 3_000;
+    const interval = isLive ? 1_000 : 3_000;
     let timer: number | undefined;
     let stopped = false;
     // Keep the last snapshot while refreshing this source; sourceKey gates
@@ -264,11 +269,11 @@
     </div>
     <div class="context-window-identity">
       {#if modelLabel}<span title={modelLabel}>{modelLabel}</span>{/if}
-      <em class="context-window-live" data-state={sending ? "live" : counted ? "counted" : "estimate"}>{sending ? copy.contextLiveBadge : counted ? copy.contextCountedBadge : copy.contextEstimatedBadge}</em>
+      <em class="context-window-live" data-state={isLive ? "live" : counted ? "counted" : "estimate"}>{isLive ? copy.contextLiveBadge : counted ? copy.contextCountedBadge : copy.contextEstimatedBadge}</em>
     </div>
   </header>
 
-  {#if currentUsage}
+  {#if hasSessionProgress}
     <div class="context-window-summary">
       <section aria-label={copy.contextUsedLabel}>
         <header>
@@ -277,16 +282,27 @@
             {health === "unknown" ? copy.contextHealthUnknown : health === "healthy" ? copy.contextHealthHealthy : health === "near" ? copy.contextHealthNear : copy.contextHealthHigh}
           </strong>
         </header>
-        <p>
-          <strong title={exactTokens(usedTokens)}>{formatContextTokens(usedTokens, locale)}</strong>
-          {#if hasWindow}<span> / {formatContextTokens(currentUsage.contextWindow, locale)} token</span>{/if}
-        </p>
-        {#if hasWindow}
-          <small>{copy.contextUsedShare.replace("{share}", formatShare(Math.min(100, usedPercent)))}{#if remainingBlock} · {copy.contextRemainingLabel} {formatContextTokens(remainingBlock.tokens, locale)} · {formatShare(remainingBlock.percent)}{/if}</small>
+        {#if currentUsage}
+          <p>
+            <strong title={exactTokens(usedTokens)}>{formatContextTokens(usedTokens, locale)}</strong>
+            {#if hasWindow}<span> / {formatContextTokens(currentUsage.contextWindow, locale)} token</span>{/if}
+          </p>
+          {#if hasWindow}
+            <small>{copy.contextUsedShare.replace("{share}", formatShare(Math.min(100, usedPercent)))}{#if remainingBlock} · {copy.contextRemainingLabel} {formatContextTokens(remainingBlock.tokens, locale)} · {formatShare(remainingBlock.percent)}{/if}</small>
+          {:else}
+            <small>{copy.contextWindowUnknown}</small>
+          {/if}
+          <small>{copy.contextCurrentWindowHint}</small>
+        {:else if sessionView}
+          <p>
+            <strong title={exactTokens(sessionView.totalTokens)}>{formatContextTokens(sessionView.totalTokens, locale)}</strong>
+            <span> token</span>
+          </p>
+          <small>{copy.contextCurrentWindowHint}</small>
         {:else}
-          <small>{copy.contextWindowUnknown}</small>
+          <p><strong>—</strong></p>
+          <small>{copy.contextPanelEmpty}</small>
         {/if}
-        <small>{copy.contextCurrentWindowHint}</small>
       </section>
       <section aria-label={copy.contextCacheTitle}>
         <header>
@@ -310,34 +326,36 @@
       </section>
     </div>
 
-    <section class="context-window-map-section" aria-label={copy.contextMapLabel}>
-      <div class="context-window-map">
-        {#each mapRects as rect (rect.key)}
-          <div
-            class="context-window-block"
-            data-key={rect.key === "olderRounds" ? "olderRounds" : rect.key.startsWith("round:") ? "round" : rect.key}
-            style={`left:${rect.x}%; top:${rect.y}%; width:${rect.width}%; height:${rect.height}%;`}
-            title={`${contextBlockLabel(rect.key)} · ${counted ? "" : "≈"}${formatContextTokens(rect.tokens, locale)} · ${formatShare(rect.percent)}`}
-          >
-            {#if rect.width >= 10 && rect.height >= 15}
-              <strong>{contextBlockLabel(rect.key)}</strong>
-              <span>{counted ? "" : "≈"}{formatContextTokens(rect.tokens, locale)} · {formatShare(rect.percent)}</span>
-            {:else if rect.width >= 5 && rect.height >= 8}
-              <strong>{contextBlockLabel(rect.key)}</strong>
-            {/if}
-          </div>
-        {/each}
-      </div>
-      <ul class="context-window-legend">
-        {#each contextBlocks as block (block.key)}
-          <li data-key={block.key === "olderRounds" ? "olderRounds" : block.key.startsWith("round:") ? "round" : block.key}>
-            <i aria-hidden="true"></i>
-            {contextBlockLabel(block.key)}
-            <span>{counted ? "" : "≈"}{formatContextTokens(block.tokens, locale)}</span>
-          </li>
-        {/each}
-      </ul>
-    </section>
+    {#if currentUsage}
+      <section class="context-window-map-section" aria-label={copy.contextMapLabel}>
+        <div class="context-window-map">
+          {#each mapRects as rect (rect.key)}
+            <div
+              class="context-window-block"
+              data-key={rect.key === "olderRounds" ? "olderRounds" : rect.key.startsWith("round:") ? "round" : rect.key}
+              style={`left:${rect.x}%; top:${rect.y}%; width:${rect.width}%; height:${rect.height}%;`}
+              title={`${contextBlockLabel(rect.key)} · ${counted ? "" : "≈"}${formatContextTokens(rect.tokens, locale)} · ${formatShare(rect.percent)}`}
+            >
+              {#if rect.width >= 10 && rect.height >= 15}
+                <strong>{contextBlockLabel(rect.key)}</strong>
+                <span>{counted ? "" : "≈"}{formatContextTokens(rect.tokens, locale)} · {formatShare(rect.percent)}</span>
+              {:else if rect.width >= 5 && rect.height >= 8}
+                <strong>{contextBlockLabel(rect.key)}</strong>
+              {/if}
+            </div>
+          {/each}
+        </div>
+        <ul class="context-window-legend">
+          {#each contextBlocks as block (block.key)}
+            <li data-key={block.key === "olderRounds" ? "olderRounds" : block.key.startsWith("round:") ? "round" : block.key}>
+              <i aria-hidden="true"></i>
+              {contextBlockLabel(block.key)}
+              <span>{counted ? "" : "≈"}{formatContextTokens(block.tokens, locale)}</span>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
 
     <section class="context-window-content" aria-label={copy.contextContentLabel}>
       <header>

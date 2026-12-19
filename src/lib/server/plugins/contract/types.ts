@@ -56,11 +56,51 @@ export type PluginSettingsManifest =
 
 /**
  * Capabilities a plugin's settings actions may rely on. Declared, validated
- * metadata in V1 - process isolation is a reliability boundary, not a
- * permission sandbox, so these inform the catalog and host logging rather than
- * gating syscalls.
+ * metadata - process isolation is a reliability boundary, and host RPC bridge
+ * calls enforce the declared `catalog:read`, `mcp:invoke`, and `kanban:submit`
+ * capabilities on the host side.
  */
-export type PluginCapability = "spawn" | "network";
+export type PluginCapability =
+  | "spawn"
+  | "network"
+  | "catalog:read"
+  | "mcp:invoke"
+  | "kanban:submit";
+
+/** Controlled category enum declared in `molibot.plugin.category` for UI grouping. */
+export const PLUGIN_CATEGORIES = [
+  "trigger",
+  "agent",
+  "publishing",
+  "observability",
+  "integration",
+  "general"
+] as const;
+
+export type PluginCategory = (typeof PLUGIN_CATEGORIES)[number];
+
+export const DEFAULT_PLUGIN_CATEGORY: PluginCategory = "general";
+
+/** Declarative polling trigger contract for plugins that ingest external items into Kanban tasks. */
+export interface PluginPollTriggerManifest {
+  mode: "poll";
+  /** Action name declared in `runtime.actions` invoked on each poll cycle. */
+  action: string;
+  /** Optional plugin config property name holding the poll interval in minutes. */
+  intervalConfigKey?: string;
+  /** Default poll interval in minutes when config is unset or missing. */
+  defaultIntervalMinutes: number;
+  /** Lower bound for the poll interval in minutes (default 1). */
+  minIntervalMinutes?: number;
+  /** Upper bound for the poll interval in minutes (default 1440). */
+  maxIntervalMinutes?: number;
+  /** Optional per-poll execution timeout in milliseconds (default 60000, max 300000). */
+  timeoutMs?: number;
+  /** Optional plugin config property name holding the execution timeout in seconds (1-300). */
+  timeoutConfigKey?: string;
+}
+
+export type PluginTriggerManifest = PluginPollTriggerManifest;
 
 export interface MolibotPluginManifest {
   manifestVersion: 1;
@@ -68,12 +108,14 @@ export interface MolibotPluginManifest {
   name: string;
   version: string;
   description?: string;
+  /** Functional category used to group plugins in the catalog UI. */
+  category?: PluginCategory;
   /** Host engine range, checked against the running Molibot version. */
   engines: { molibot: string };
   /**
    * Settings-action runtime entry (.mjs ES module inside the package), loaded
-   * in the plugin fault domain. Required for custom settings mode, unused
-   * otherwise.
+   * in the plugin fault domain. Required for custom settings mode and trigger
+   * plugins, unused otherwise.
    */
   runtime?: {
     entry: string;
@@ -84,6 +126,8 @@ export interface MolibotPluginManifest {
   /** Version of the plugin's configuration document. */
   config: { schemaVersion: number };
   capabilities?: PluginCapability[];
+  /** Optional trigger declaration allowing the host scheduler to invoke the plugin generically. */
+  trigger?: PluginTriggerManifest;
 }
 
 export interface ValidatedPluginManifest {

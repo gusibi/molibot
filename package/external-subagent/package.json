@@ -1,6 +1,6 @@
 {
   "name": "@molibot/external-subagent",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "External Subagent runtime and adapters for Antigravity, Codex, and Claude Code",
   "type": "module",
   "main": "./src/index.ts",
@@ -11,7 +11,8 @@
       "manifestVersion": 1,
       "id": "external-subagent",
       "name": "External Subagent",
-      "version": "0.4.1",
+      "version": "0.4.2",
+      "category": "agent",
       "description": "Run Antigravity, OpenAI Codex, and Claude Code as standalone external subagents",
       "engines": {
         "molibot": ">=2.0.0"

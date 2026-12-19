@@ -752,6 +752,14 @@ export async function saveDesktopSessionThinking(
   return payload.thinkingLevel;
 }
 
+export type DesktopPluginCategory =
+  | "trigger"
+  | "agent"
+  | "publishing"
+  | "observability"
+  | "integration"
+  | "general";
+
 export interface DesktopContractPluginItem {
   id: string;
   name: string;
@@ -765,6 +773,8 @@ export interface DesktopContractPluginItem {
   settingsMode?: "schema" | "custom";
   iconUri?: string;
   capabilities: string[];
+  category?: DesktopPluginCategory;
+  trigger?: { mode: "poll"; action: string; defaultIntervalMinutes: number };
 }
 
 export interface DesktopPiExtension {
@@ -946,6 +956,33 @@ export async function saveDesktopCorePluginSettings(
   return payload.values;
 }
 
+export interface DesktopPluginTriggerRunRecord {
+  id: string;
+  pluginId: string;
+  action: string;
+  source: "schedule" | "manual" | "test";
+  status: "ok" | "skipped" | "error";
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  scanned?: number;
+  matched?: number;
+  created?: number;
+  skippedExisting?: number;
+  newCount?: number;
+  reason?: string;
+  error?: string;
+}
+
+export interface DesktopPluginTriggerScheduleInfo {
+  enabled: boolean;
+  schedule?: string;
+  timezone?: string;
+  lastTriggeredAt?: string;
+  runCount?: number;
+  lastError?: string;
+}
+
 export interface DesktopContractPluginDetail {
   item: DesktopContractPluginItem;
   manifest?: any;
@@ -964,6 +1001,8 @@ export interface DesktopContractPluginDetail {
     hasData: boolean;
     hasCache: boolean;
   };
+  triggerRuns?: DesktopPluginTriggerRunRecord[];
+  triggerSchedule?: DesktopPluginTriggerScheduleInfo | null;
 }
 
 export async function loadDesktopContractPlugins(endpoint: string): Promise<DesktopContractPluginItem[]> {
@@ -983,6 +1022,50 @@ export async function loadDesktopContractPluginDetail(
     `/api/settings/plugins/contract/${encodeURIComponent(pluginId)}`
   );
   return payload.detail ?? null;
+}
+
+export interface DesktopContractPluginInstallResult {
+  pluginId: string;
+  name: string;
+  version: string;
+  replaced: boolean;
+  alreadyInstalled: boolean;
+  item: DesktopContractPluginItem | null;
+}
+
+export async function installDesktopContractPluginFromDirectory(
+  endpoint: string,
+  directoryPath: string
+): Promise<DesktopContractPluginInstallResult> {
+  const payload = await requestJson<{
+    ok: boolean;
+    error?: string;
+    pluginId?: string;
+    name?: string;
+    version?: string;
+    replaced?: boolean;
+    alreadyInstalled?: boolean;
+    item?: DesktopContractPluginItem | null;
+  }>(
+    endpoint,
+    "/api/settings/plugins/contract/install",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: directoryPath })
+    }
+  );
+  if (!payload.ok || !payload.pluginId) {
+    throw new Error(payload.error || "Failed to install plugin");
+  }
+  return {
+    pluginId: payload.pluginId,
+    name: payload.name || payload.pluginId,
+    version: payload.version || "",
+    replaced: Boolean(payload.replaced),
+    alreadyInstalled: Boolean(payload.alreadyInstalled),
+    item: payload.item ?? null
+  };
 }
 
 export async function setDesktopContractPluginEnabled(

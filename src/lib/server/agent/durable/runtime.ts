@@ -59,6 +59,16 @@ export interface DurableExecutionRuntimeOptions {
   resolvePlanPolicy?: (execution: DurableExecution, binding: import("./types.js").PlanBinding) => import("$lib/server/agent/permissions/resolvePermissionMode.js").EffectiveExecutionPolicy;
   onAttemptProgress?: (execution: DurableExecution, activities: ConversationActivity[], round?: number, sessionId?: string) => void;
   onAttemptOutput?: (execution: DurableExecution, runId: string, field: "text" | "thinking", delta: string, round?: number, sessionId?: string) => void;
+  /** Invoked after each model call inside a running round so live context usage updates before round settlement. */
+  onAttemptUsage?: (
+    execution: DurableExecution,
+    usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; totalTokens: number },
+    model?: string,
+    round?: number,
+    sessionId?: string
+  ) => void;
+  /** Invoked once a kanban task claims its slot and starts running, to lazily provision its visible conversation(s). */
+  onKanbanSessionEnsure?: (executionId: string) => void;
   /** Invoked once per kanban round before dispatch so the visible conversation has a response row to stream into. */
   onAttemptStart?: (execution: DurableExecution, round?: number, sessionId?: string) => void;
   /**
@@ -837,6 +847,13 @@ export class DurableExecutionRuntime {
               );
             } catch (error) {
               momWarn("durableExecution", "live_output_failed", { executionId: input.executionId, error: String(error) });
+            }
+          }
+          if (runnerEvent.type === "assistant_usage") {
+            try {
+              this.options.onAttemptUsage?.(detail.execution, runnerEvent.usage, runnerEvent.model);
+            } catch (error) {
+              momWarn("durableExecution", "live_usage_failed", { executionId: input.executionId, error: String(error) });
             }
           }
           const activity = activityCollector.record(runnerEvent);
@@ -1963,6 +1980,12 @@ export class DurableExecutionRuntime {
       throw cause;
     }
 
+    // Only provision visible session(s) after the task actually acquires its
+    // project slot and transitions into a live round, so queued/planned tasks
+    // do not flood the sidebar before they start running.
+    try { this.options.onKanbanSessionEnsure?.(executionId); }
+    catch (error) { momWarn("durableExecution", "kanban_session_ensure_failed", { executionId, error: String(error) }); }
+
     const currentTask = this.store.kanban.getTask(executionId)!;
     const detail = this.store.getDetail(executionId)!;
     // Member rounds live in the member's own child session (spec 切片③): live
@@ -2106,6 +2129,13 @@ export class DurableExecutionRuntime {
               );
             } catch (error) {
               momWarn("durableExecution", "kanban_live_output_failed", { executionId, error: String(error) });
+            }
+          }
+          if (runnerEvent.type === "assistant_usage") {
+            try {
+              this.options.onAttemptUsage?.(detail.execution, runnerEvent.usage, runnerEvent.model, round, memberSessionId);
+            } catch (error) {
+              momWarn("durableExecution", "kanban_live_usage_failed", { executionId, error: String(error) });
             }
           }
           const activity = activityCollector.record(runnerEvent);

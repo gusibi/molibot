@@ -25230,10 +25230,105 @@ select.provider-input {
   margin: 0 auto 12px;
 }
 
-.plugin-detail-toolbar .tertiary-button {
+.plugin-detail-toolbar .tertiary-button,
+.plugin-import-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.plugin-manual-import {
+  display: flex;
+  width: var(--settings-col);
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 12px;
+}
+
+.plugin-manual-import input {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-trigger-schedule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--separator);
+  color: var(--label-secondary);
+  font-size: 12.5px;
+}
+
+.plugin-trigger-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--label-tertiary, var(--label-secondary));
+  opacity: 0.45;
+}
+
+.plugin-trigger-dot.active {
+  background: var(--success, var(--online));
+  opacity: 1;
+}
+
+.plugin-trigger-run-row {
+  padding: 10px 16px;
+}
+
+.plugin-trigger-run-row + .plugin-trigger-run-row {
+  border-top: 1px solid var(--separator);
+}
+
+.plugin-trigger-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.plugin-trigger-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--separator);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--label-secondary);
+}
+
+.plugin-trigger-badge.status-ok {
+  color: var(--success, var(--online));
+  border-color: color-mix(in srgb, var(--success, var(--online)) 35%, transparent);
+}
+
+.plugin-trigger-badge.status-error {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.plugin-trigger-run-time {
+  color: var(--label-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-trigger-run-duration {
+  margin-left: auto;
+  color: var(--label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-trigger-run-summary,
+.plugin-trigger-run-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--label-secondary);
+  word-break: break-word;
+}
+
+.plugin-trigger-run-error {
+  color: var(--danger);
 }
 
 .plugin-detail-message {

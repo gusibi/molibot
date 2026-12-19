@@ -317,8 +317,8 @@ export class PlanService {
    */
   boardPage(filter: KanbanBoardFilter & { limit?: number; offset?: number }): KanbanBoardPage {
     const stageStatuses: Record<KanbanBoardStage, DurableExecutionStatus[]> = {
-      todo: ["planned"],
-      doing: ["queued", "running", "verifying", "waiting_for_user", "waiting_for_approval", "paused", "recovery_required", "partial", "failed"],
+      todo: ["planned", "queued"],
+      doing: ["running", "verifying", "waiting_for_user", "waiting_for_approval", "paused", "recovery_required", "partial", "failed"],
       done: ["completed"],
       cancelled: ["cancelled"]
     };

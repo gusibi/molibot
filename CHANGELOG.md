@@ -1,3 +1,19 @@
+## 2026-12-19 — 插件分类、本地导入与通用轮询触发器（内置 Twitter Likes 插件）
+
+- **插件契约扩展**：manifest 新增受控 `category`（`trigger` / `agent` / `publishing` / `observability` / `integration` / `general`，缺省归为 `general`）与 `trigger` 轮询声明（`mode: poll`、`action`、`intervalConfigKey`、`defaultIntervalMinutes`、`minIntervalMinutes` / `maxIntervalMinutes`、`timeoutMs` / `timeoutConfigKey`）；新增 `catalog:read`、`mcp:invoke`、`kanban:submit` 能力声明。
+- **宿主桥接**：插件 worker 通过 `context.host` 获取按能力校验的宿主调用：项目与 Agent 列表、MCP server/tool 列表与工具调用、看板任务按 `externalId` 查重与提交（`externalId` 自动加 `<pluginId>:` 前缀）；每次调用带超时与中止信号，未声明的能力会被拒绝。
+- **通用轮询调度与执行记录**：启用、保存设置、导入插件或卸载时同步 owner 的 `plugin-trigger-<pluginId>.json` 托管事件（周期读配置并限制在 manifest 范围内）；定时触发执行插件 `trigger.action`，与手动同步/测试一样记录到 `trigger-runs.json`（保留最近 50 条），详情页展示最近 20 条执行历史与当前调度状态。
+- **本地目录导入插件**：设置 → 扩展 → 插件支持「从本地目录导入」（Tauri 目录选择器，非 Tauri 环境可手输路径），服务端校验 manifest、阻止安装根目录及父目录、限制 64 MB、跳过 `.git` / `node_modules` / 符号链接，替换旧版本前先备份，禁止覆盖内置插件；插件列表按分类分组展示。
+- **内置 Twitter Likes Trigger 插件**：新增内置插件 `twitter-likes` 0.2.0，通过 MCP 工具（如 Grabby）轮询 Twitter/X 点赞，默认只筛选 X Article（可选 `auto` / `url_only` / `all`），识别链接堆与截断推文，将一次新增文章合并为一张计划看板任务，以 `seen-ids` 去重并按 `externalId` 幂等提交；自带配置页面。其余内置插件（`cloudflare-html` 0.1.1、`external-subagent` 0.4.2、`github-issues` 0.2.2、`trace-viewer` 0.1.1）补充分类声明并更新版本；Dockerfile 与发布脚本纳入 `twitter-likes`。
+
+## 2026-12-19 — 看板排队任务留在 Todo、会话按需创建与实时上下文用量
+
+- **排队任务投影**：排队中的任务（`queued`）显示在 Todo 列并带「排队中」标签，不能拖入 Doing；任务实际领取执行位开始运行后才进入 Doing；看板计数与 `boardPage` 查询同步调整。
+- **会话按需创建**：创建看板任务不再立即在侧栏分配可见会话；任务开始执行时才幂等创建可见会话与 Team 成员只读子会话，并补写任务说明与排队期间的待处理输入，未开始的计划任务不会占满会话列表。
+- **实时上下文用量**：Runner 在每轮模型调用结束时上报 `assistant_usage`，运行时在轮次结算前把 usage/model 写入进行中的响应消息；上下文面板在运行中实时更新（有运行中的回复时按 1 秒轮询），无当前窗口快照时展示会话累计用量，未产生用量时显示空态提示。
+
+验证：服务端 `install.test.ts`、`triggerProtocol.test.ts`、`builtinBootstrap.test.ts`、`kanbanRuntime.test.ts`、`plans/server.test.ts` 共 57 项通过；`release-bundle.test.mjs` 5 项通过；桌面 `svelte-check` 0 错误 0 警告，`contextWindowView.test.ts` 8 项通过；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：桌面原生窗口内插件导入、触发执行历史与上下文面板的视觉/交互走查，真实 MCP Grabby 与 Twitter 账号拉取，完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
 ## 2026-12-17 — 执行摘要检查器：子智能体任务与作用域后台任务统一视图
 
 - **执行摘要入口**：会话身份栏右上角的入口升级为「执行摘要」（`ListCheck3`），当前作用域存在子智能体调用或后台任务、或检查器已打开时显示，存在运行中项时带活动点与数量。点击弹出摘要气泡，分「子智能体」与「后台任务」展示运行中/完成/失败数量及最多 3 个子智能体名称徽标，点击可打开右侧执行摘要检查器。

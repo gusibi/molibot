@@ -883,6 +883,28 @@ export class KanbanStore {
   }
 
   /**
+   * Lazily binds the main visible conversation (and any team member child
+   * sessions) without bumping execution version so queued/claimed wakeups
+   * stay valid. Idempotent: keeps the first bound session if already set.
+   */
+  bindConversation(executionId: string, sessionId: string, memberSessions: Array<{ agentId: string; sessionId: string }> = []): string | undefined {
+    const id = text(executionId);
+    const main = text(sessionId);
+    if (!id || !main) return undefined;
+    this.db.prepare("UPDATE durable_executions SET source_ui_session_id = ? WHERE id = ? AND (source_ui_session_id IS NULL OR source_ui_session_id = '')")
+      .run(main, id);
+    const row = this.db.prepare("SELECT source_ui_session_id FROM durable_executions WHERE id = ?").get(id) as { source_ui_session_id: string | null } | undefined;
+    const bound = row?.source_ui_session_id?.trim() || undefined;
+    if (bound === main) {
+      for (const session of memberSessions) {
+        if (!text(session.agentId) || !text(session.sessionId)) continue;
+        this.setMemberSession(id, text(session.agentId), text(session.sessionId));
+      }
+    }
+    return bound;
+  }
+
+  /**
    * Kanban rounds have no plan steps, so their tool side effects land in this
    * task-scoped ledger (the legacy table hard-references durable_steps). Used
    * by the retry guard: a non-idempotent intent without a receipt means the

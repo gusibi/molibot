@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Twitter Likes Trigger</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #ffffff;
+      --fg: #171717;
+      --muted: #737373;
+      --surface: #fafafa;
+      --border: #e5e5e5;
+      --accent: #2563eb;
+      --on-accent: #ffffff;
+      --danger: #dc2626;
+      --success: #059669;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0a0a0a;
+      --fg: #f5f5f5;
+      --muted: #a3a3a3;
+      --surface: #171717;
+      --border: #333333;
+      --accent: #60a5fa;
+      --on-accent: #0a0a0a;
+      --danger: #f87171;
+      --success: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 4px 4px 12px;
+      background: transparent;
+      color: var(--fg);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .card {
+      padding: 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      margin-bottom: 12px;
+    }
+    h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+    .hint { margin: 0; color: var(--muted); font-size: 12px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .field { margin-top: 12px; }
+    .grid .field { margin-top: 0; }
+    .field.full { grid-column: 1 / -1; }
+    label.field-label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    input[type="text"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 7px 9px;
+      color: var(--fg);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font: inherit;
+    }
+    textarea { min-height: 76px; resize: vertical; }
+    input:focus, select:focus, textarea:focus {
+      outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+      border-color: var(--accent);
+    }
+    .checkbox-row {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      padding: 7px 14px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      color: var(--on-accent);
+      border-color: var(--accent);
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .notice {
+      display: none;
+      margin-bottom: 12px;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+    .notice.visible { display: block; }
+    .notice.success { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
+    .notice.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+    .preview-list {
+      margin: 10px 0 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--border);
+    }
+    .preview-item {
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+      height: fit-content;
+    }
+    .badge.new { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
+    .status-line { font-size: 12px; color: var(--muted); }
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="notice" class="notice" aria-live="polite"></div>
+
+  <div class="card">
+    <h2>数据源（MCP）</h2>
+    <p class="hint">选择已启用的 MCP Server（如 Grabby）及其拉取 Twitter/X 点赞内容的工具。</p>
+    <div class="grid">
+      <div class="field">
+        <label class="field-label" for="serverId">MCP Server</label>
+        <select id="serverId"><option value="">加载中…</option></select>
+      </div>
+      <div class="field">
+        <label class="field-label" for="toolName">拉取工具</label>
+        <select id="toolName"><option value="">请先选择 MCP Server</option></select>
+      </div>
+      <div class="field full">
+        <label class="field-label" for="toolArgumentsJson">工具参数（JSON，可选）</label>
+        <input type="text" id="toolArgumentsJson" placeholder='例如：{"limit": 20}' />
+      </div>
+      <div class="field">
+        <label class="field-label" for="articleFilterMode">文章过滤策略</label>
+        <select id="articleFilterMode">
+          <option value="x_article">仅 X Article（推荐，最干净）</option>
+          <option value="auto">X Article + 完整长推文（过滤纯链接与截断）</option>
+          <option value="url_only">仅保留包含文章标记或外部链接的条目</option>
+          <option value="all">全部导入（不过滤）</option>
+        </select>
+      </div>
+      <div class="field" id="minContentLengthField">
+        <label class="field-label" for="minContentLength">长文判定最小字符数（仅“完整长推文”模式）</label>
+        <input type="number" id="minContentLength" min="0" max="50000" value="500" />
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>看板投递目标</h2>
+    <p class="hint">每次同步将所有新命中的文章合并为 1 张计划看板任务，方便一次性整理、提交并发布，避免每篇重复构建。</p>
+    <div class="grid">
+      <div class="field">
+        <label class="field-label" for="projectId">目标项目</label>
+        <select id="projectId"><option value="">加载中…</option></select>
+      </div>
+      <div class="field">
+        <label class="field-label" for="agentId">执行 Agent</label>
+        <select id="agentId"><option value="">使用默认启用 Agent</option></select>
+      </div>
+      <div class="field">
+        <label class="field-label" for="pollIntervalMinutes">轮询间隔（分钟）</label>
+        <input type="number" id="pollIntervalMinutes" min="1" max="1440" value="30" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="timeoutSeconds">请求超时（秒）</label>
+        <input type="number" id="timeoutSeconds" min="5" max="300" value="120" />
+        <p class="hint">Molibot 单次等待上限（5–300 秒）；同时受 MCP 服务端自身超时限制（如 Grabby 的 WEBSOCKET_TIMEOUT）。</p>
+      </div>
+    </div>
+    <div class="checkbox-row">
+      <label class="checkbox-label">
+        <input type="checkbox" id="autoStart" />
+        <span>创建后自动开始执行（关闭则留在 Todo）</span>
+      </label>
+      <label class="checkbox-label">
+        <input type="checkbox" id="humanAcceptance" checked />
+        <span>完成后需要人工验收</span>
+      </label>
+    </div>
+    <div class="field">
+      <label class="field-label" for="promptTemplate">批次任务说明（可选，系统会自动附加去重/跳过非文章规则与候选清单）</label>
+      <textarea id="promptTemplate" placeholder="留空使用默认博客批量整理与发布提示词"></textarea>
+    </div>
+    <div class="field">
+      <label class="field-label" for="completionConditions">完成条件（每行一条，可选）</label>
+      <textarea id="completionConditions" placeholder="留空使用默认完成条件"></textarea>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="actions">
+      <span id="statusLine" class="status-line">尚未同步</span>
+      <div class="btn-group">
+        <button type="button" id="testBtn">测试拉取</button>
+        <button type="button" id="syncBtn">立即同步</button>
+        <button type="button" id="saveBtn" class="primary">保存设置</button>
+      </div>
+    </div>
+    <ul id="previewList" class="preview-list" style="display:none;"></ul>
+  </div>
+
+  <script>
+    const pending = new Map();
+    let seq = 1;
+    let currentValues = {};
+    let loadedTools = [];
+
+    const els = {
+      notice: document.getElementById("notice"),
+      serverId: document.getElementById("serverId"),
+      toolName: document.getElementById("toolName"),
+      toolArgumentsJson: document.getElementById("toolArgumentsJson"),
+      articleFilterMode: document.getElementById("articleFilterMode"),
+      minContentLength: document.getElementById("minContentLength"),
+      projectId: document.getElementById("projectId"),
+      agentId: document.getElementById("agentId"),
+      pollIntervalMinutes: document.getElementById("pollIntervalMinutes"),
+      timeoutSeconds: document.getElementById("timeoutSeconds"),
+      autoStart: document.getElementById("autoStart"),
+      humanAcceptance: document.getElementById("humanAcceptance"),
+      promptTemplate: document.getElementById("promptTemplate"),
+      completionConditions: document.getElementById("completionConditions"),
+      statusLine: document.getElementById("statusLine"),
+      previewList: document.getElementById("previewList"),
+      testBtn: document.getElementById("testBtn"),
+      syncBtn: document.getElementById("syncBtn"),
+      saveBtn: document.getElementById("saveBtn")
+    };
+
+    function resize() {
+      const height = Math.max(260, document.documentElement.scrollHeight + 8);
+      window.parent.postMessage({ type: "molibot:plugin:resize", correlationId: `r_${seq++}`, height }, "*");
+    }
+
+    function sendRequest(type, payload = {}) {
+      const correlationId = `req_${seq++}`;
+      return new Promise((resolve, reject) => {
+        pending.set(correlationId, { resolve, reject });
+        window.parent.postMessage({ type, correlationId, ...payload }, "*");
+      });
+    }
+
+    function showNotice(kind, text) {
+      els.notice.className = `notice visible ${kind}`;
+      els.notice.textContent = text;
+      resize();
+    }
+
+    function clearNotice() {
+      els.notice.className = "notice";
+      els.notice.textContent = "";
+    }
+
+    function applyTheme(theme, tokens) {
+      document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+      if (!tokens) return;
+      const map = {
+        background: "--bg",
+        surface: "--surface",
+        foreground: "--fg",
+        muted: "--muted",
+        border: "--border",
+        accent: "--accent",
+        onAccent: "--on-accent",
+        danger: "--danger",
+        success: "--success"
+      };
+      for (const [k, cssVar] of Object.entries(map)) {
+        if (tokens[k]) document.documentElement.style.setProperty(cssVar, tokens[k]);
+      }
+    }
+
+    function renderSelect(selectEl, items, placeholder, selectedValue) {
+      selectEl.innerHTML = "";
+      const emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = placeholder;
+      selectEl.appendChild(emptyOpt);
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = item.value;
+        opt.textContent = item.label;
+        if (item.value === selectedValue) opt.selected = true;
+        selectEl.appendChild(opt);
+      }
+      if (selectedValue && !items.some((i) => i.value === selectedValue)) {
+        const fallback = document.createElement("option");
+        fallback.value = selectedValue;
+        fallback.textContent = `${selectedValue}（当前不可用）`;
+        fallback.selected = true;
+        selectEl.appendChild(fallback);
+      }
+    }
+
+    function renderStatus(state) {
+      if (!state) {
+        els.statusLine.textContent = "尚未同步";
+        return;
+      }
+      const when = state.lastRunAt ? new Date(state.lastRunAt).toLocaleString() : "";
+      if (state.status === "ok") {
+        const newCount = typeof state.newItems === "number" ? state.newItems : state.created;
+        els.statusLine.textContent = `上次同步 ${when}：扫描 ${state.scanned} 条，命中 ${state.matched} 篇，新增 ${newCount} 篇（新建 ${state.created} 张批次任务），跳过 ${state.skippedExisting} 篇`;
+      } else if (state.status === "skipped") {
+        els.statusLine.textContent = `上次同步 ${when} 已跳过：${state.reason || ""}`;
+      } else {
+        els.statusLine.textContent = `上次同步 ${when} 失败：${state.error || "未知错误"}`;
+      }
+    }
+
+    function collectValues() {
+      const conditions = els.completionConditions.value
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const interval = Math.min(1440, Math.max(1, Math.round(Number(els.pollIntervalMinutes.value) || 30)));
+      const timeoutSeconds = Math.min(300, Math.max(5, Math.round(Number(els.timeoutSeconds.value) || 120)));
+      const minLen = Math.min(50000, Math.max(0, Math.round(Number(els.minContentLength.value) || 0)));
+      return {
+        serverId: els.serverId.value.trim(),
+        toolName: els.toolName.value.trim(),
+        toolArgumentsJson: els.toolArgumentsJson.value.trim(),
+        articleFilterMode: els.articleFilterMode.value,
+        minContentLength: minLen,
+        projectId: els.projectId.value.trim(),
+        agentId: els.agentId.value.trim(),
+        pollIntervalMinutes: interval,
+        timeoutSeconds,
+        autoStart: els.autoStart.checked,
+        humanAcceptance: els.humanAcceptance.checked,
+        promptTemplate: els.promptTemplate.value,
+        completionConditions: conditions
+      };
+    }
+
+    async function loadToolsForServer(serverId, selectedTool) {
+      if (!serverId) {
+        loadedTools = [];
+        renderSelect(els.toolName, [], "请先选择 MCP Server", "");
+        return;
+      }
+      els.toolName.innerHTML = '<option value="">加载工具列表中…</option>';
+      try {
+        loadedTools = await sendRequest("molibot:plugin:invoke_action", {
+          action: "listMcpTools",
+          input: { serverId }
+        });
+        const opts = (Array.isArray(loadedTools) ? loadedTools : []).map((t) => ({
+          value: t.remoteName || t.name,
+          label: t.description ? `${t.remoteName || t.name} — ${String(t.description).slice(0, 60)}` : (t.remoteName || t.name)
+        }));
+        renderSelect(els.toolName, opts, opts.length ? "选择 MCP 工具" : "该 Server 暂无可用工具", selectedTool || "");
+      } catch (err) {
+        renderSelect(els.toolName, [], "加载工具失败", selectedTool || "");
+        showNotice("error", `加载 MCP 工具失败：${err.message || err}`);
+      }
+      resize();
+    }
+
+    function syncFilterFields() {
+      const mode = els.articleFilterMode.value;
+      els.minContentLength.disabled = mode !== "auto";
+    }
+
+    function applyValues(values) {
+      currentValues = values || {};
+      els.toolArgumentsJson.value = currentValues.toolArgumentsJson || "";
+      els.articleFilterMode.value = currentValues.articleFilterMode || "x_article";
+      els.minContentLength.value = currentValues.minContentLength ?? 500;
+      els.pollIntervalMinutes.value = currentValues.pollIntervalMinutes ?? 30;
+      els.timeoutSeconds.value = currentValues.timeoutSeconds ?? 120;
+      els.autoStart.checked = currentValues.autoStart === true;
+      els.humanAcceptance.checked = currentValues.humanAcceptance !== false;
+      els.promptTemplate.value = currentValues.promptTemplate || "";
+      els.completionConditions.value = Array.isArray(currentValues.completionConditions)
+        ? currentValues.completionConditions.join("\n")
+        : "";
+      syncFilterFields();
+    }
+
+    let initialized = false;
+    let initializing = false;
+    async function init() {
+      if (initialized || initializing) return;
+      initializing = true;
+      clearNotice();
+      try {
+        const [values, options] = await Promise.all([
+          sendRequest("molibot:plugin:get_settings"),
+          sendRequest("molibot:plugin:invoke_action", { action: "getOptions" })
+        ]);
+        applyValues(values);
+        const servers = (options?.mcpServers || []).map((s) => ({ value: s.id, label: `${s.name} (${s.id})` }));
+        const projects = (options?.projects || []).map((p) => ({ value: p.id, label: p.name }));
+        const agents = (options?.agents || []).map((a) => ({ value: a.id, label: a.name }));
+        renderSelect(els.serverId, servers, servers.length ? "选择 MCP Server" : "暂无已启用的 MCP Server", currentValues.serverId || "");
+        renderSelect(els.projectId, projects, projects.length ? "选择目标项目" : "暂无项目", currentValues.projectId || "");
+        renderSelect(els.agentId, agents, "使用默认启用 Agent", currentValues.agentId || "");
+        renderStatus(options?.lastSync);
+        if (currentValues.serverId) {
+          await loadToolsForServer(currentValues.serverId, currentValues.toolName || "");
+        }
+        initialized = true;
+      } catch (err) {
+        showNotice("error", `初始化失败（请先启用本插件）：${err.message || err}`);
+      } finally {
+        initializing = false;
+      }
+      resize();
+    }
+
+    els.serverId.addEventListener("change", () => {
+      clearNotice();
+      void loadToolsForServer(els.serverId.value, "");
+    });
+    els.articleFilterMode.addEventListener("change", syncFilterFields);
+
+    function setBusy(mode) {
+      const busy = mode !== null;
+      els.saveBtn.disabled = busy;
+      els.testBtn.disabled = busy;
+      els.syncBtn.disabled = busy;
+      els.saveBtn.textContent = mode === "save" ? "保存中…" : "保存设置";
+      els.testBtn.textContent = mode === "test" ? "测试中…" : "测试拉取";
+      els.syncBtn.textContent = mode === "sync" ? "同步中…" : "立即同步";
+    }
+
+    els.saveBtn.addEventListener("click", async () => {
+      clearNotice();
+      setBusy("save");
+      try {
+        const values = collectValues();
+        if (values.toolArgumentsJson) JSON.parse(values.toolArgumentsJson);
+        await sendRequest("molibot:plugin:save_settings", { values });
+        showNotice("success", "设置已保存，轮询调度已同步更新。");
+      } catch (err) {
+        showNotice("error", `保存失败：${err.message || err}`);
+      } finally {
+        setBusy(null);
+      }
+    });
+
+    els.testBtn.addEventListener("click", async () => {
+      clearNotice();
+      setBusy("test");
+      els.statusLine.textContent = "正在测试拉取…";
+      els.previewList.style.display = "none";
+      els.previewList.innerHTML = "";
+      try {
+        const values = collectValues();
+        const res = await sendRequest("molibot:plugin:invoke_action", { action: "testFetch", input: values });
+        const taskHint = res.newCount > 0 ? "，将合并新建 1 张任务" : "，无需新建任务";
+        showNotice("success", `测试拉取完成：扫描 ${res.scanned} 条，命中 ${res.matched} 篇（新增 ${res.newCount}，已处理 ${res.existingCount}${taskHint}）。`);
+        if (Array.isArray(res.preview) && res.preview.length > 0) {
+          for (const item of res.preview) {
+            const li = document.createElement("li");
+            li.className = "preview-item";
+            const left = document.createElement("span");
+            left.textContent = item.title || item.id;
+            const badge = document.createElement("span");
+            badge.className = `badge ${item.alreadyExists ? "" : "new"}`;
+            badge.textContent = item.alreadyExists ? "已存在" : "待新建";
+            li.append(left, badge);
+            els.previewList.appendChild(li);
+          }
+          els.previewList.style.display = "block";
+        }
+      } catch (err) {
+        const msg = err.message || String(err);
+        showNotice("error", `测试拉取失败：${msg}`);
+        els.statusLine.textContent = `刚刚测试失败：${msg.slice(0, 120)}`;
+      } finally {
+        setBusy(null);
+        resize();
+      }
+    });
+
+    els.syncBtn.addEventListener("click", async () => {
+      clearNotice();
+      setBusy("sync");
+      els.statusLine.textContent = "正在保存并同步…";
+      try {
+        const values = collectValues();
+        if (values.toolArgumentsJson) JSON.parse(values.toolArgumentsJson);
+        await sendRequest("molibot:plugin:save_settings", { values });
+        const state = await sendRequest("molibot:plugin:invoke_action", { action: "poll", input: { source: "manual" } });
+        renderStatus(state);
+        if (state.status === "ok") {
+          const newCount = typeof state.newItems === "number" ? state.newItems : state.created;
+          showNotice("success", state.created > 0
+            ? `同步完成：将 ${newCount} 篇新文章合并为 1 张看板任务，跳过 ${state.skippedExisting} 篇已处理条目。`
+            : `同步完成：无新增文章，跳过 ${state.skippedExisting} 篇已处理条目。`);
+        } else {
+          showNotice("error", state.reason || state.error || "同步未完成。");
+        }
+      } catch (err) {
+        const msg = err.message || String(err);
+        showNotice("error", `同步失败：${msg}`);
+        els.statusLine.textContent = `刚刚同步失败：${msg.slice(0, 120)}`;
+      } finally {
+        setBusy(null);
+        resize();
+      }
+    });
+
+    window.addEventListener("message", (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "molibot:host:bootstrap") {
+        applyTheme(msg.theme, msg.themeTokens);
+        void init();
+        return;
+      }
+      const entry = pending.get(msg.correlationId);
+      if (!entry) return;
+      pending.delete(msg.correlationId);
+      if (msg.type === "molibot:host:error") {
+        entry.reject(new Error(msg.error || "Host error"));
+      } else if (msg.type === "molibot:host:settings_data") {
+        entry.resolve(msg.values);
+      } else if (msg.type === "molibot:host:action_result") {
+        entry.resolve(msg.result);
+      } else if (msg.type === "molibot:host:saved") {
+        entry.resolve(true);
+      }
+    });
+
+    window.parent.postMessage({ type: "molibot:plugin:ready", correlationId: `ready_${seq++}` }, "*");
+  </script>
+</body>
+</html>

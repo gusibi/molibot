@@ -15,6 +15,49 @@ let currentConfig = {};
 let currentSecrets = {};
 let scopedDataDir = "";
 let scopedCacheDir = "";
+let nextRpcId = 1;
+const pendingHostCalls = new Map();
+
+function callHost(method, params) {
+  if (!process.send) {
+    return Promise.reject(new Error("Host IPC channel is unavailable."));
+  }
+  const rpcId = nextRpcId++;
+  return new Promise((resolve, reject) => {
+    pendingHostCalls.set(rpcId, { resolve, reject });
+    process.send({ type: "hostCall", rpcId, method, params });
+  });
+}
+
+function createHostClient() {
+  return {
+    listProjects() {
+      return callHost("catalog.listProjects");
+    },
+    listAgents() {
+      return callHost("catalog.listAgents");
+    },
+    mcp: {
+      listServers() {
+        return callHost("mcp.listServers");
+      },
+      listTools(serverId) {
+        return callHost("mcp.listTools", { serverId });
+      },
+      call(serverId, toolName, args = {}) {
+        return callHost("mcp.call", { serverId, toolName, arguments: args });
+      }
+    },
+    kanban: {
+      hasExternalId(externalId) {
+        return callHost("kanban.hasExternalId", { externalId });
+      },
+      submit(task) {
+        return callHost("kanban.submit", task);
+      }
+    }
+  };
+}
 
 async function handleLoad(payload) {
   const { moduleUrl, config, secrets, dataDir, cacheDir } = payload;
@@ -55,6 +98,7 @@ async function handleInvokeAction(payload) {
     secrets: { ...currentSecrets },
     dataDir: scopedDataDir,
     cacheDir: scopedCacheDir,
+    host: createHostClient(),
     emitProgress(progress) {
       if (process.send) {
         process.send({ type: "progress", progress });
@@ -79,6 +123,17 @@ async function handleInvokeAction(payload) {
 
 process.on("message", async (message) => {
   if (!message || typeof message !== "object") return;
+  if (message.type === "hostCallResult") {
+    const pending = pendingHostCalls.get(message.rpcId);
+    if (!pending) return;
+    pendingHostCalls.delete(message.rpcId);
+    if (message.ok) {
+      pending.resolve(message.result);
+    } else {
+      pending.reject(new Error(message.error || "Host call failed."));
+    }
+    return;
+  }
   const { id, type, payload } = message;
 
   let response;
@@ -93,4 +148,11 @@ process.on("message", async (message) => {
   if (process.send) {
     process.send({ id, ...response });
   }
+});
+
+process.on("disconnect", () => {
+  for (const pending of pendingHostCalls.values()) {
+    pending.reject(new Error("Host IPC channel disconnected."));
+  }
+  pendingHostCalls.clear();
 });

@@ -7,6 +7,7 @@ const root = mkdtempSync(join(tmpdir(), "molibot-plan-api-"));
 Object.assign(process.env, { DATA_DIR: root, DB_DIR: join(root, "db"), SETTINGS_DB_FILE: join(root, "settings.sqlite"), SETTINGS_FILE: join(root, "settings.json"), SESSIONS_DIR: join(root, "sessions"), SESSIONS_INDEX_FILE: join(root, "sessions", "index.json"), WEB_WORKSPACE_DIR: join(root, "web"), PI_CODING_AGENT_DIR: join(root, "pi"), MOLIBOT_DISABLE_EXTERNAL_CHANNELS: "1" });
 const { GET, POST } = await import("./+server.js");
 const { getRuntime } = await import("$lib/server/app/runtime.js");
+const { ensureKanbanTaskConversation } = await import("$lib/server/app/kanbanTrigger.js");
 const { getDurableExecutionStore } = await import("$lib/server/agent/durable/store.js");
 const { getProjectStore } = await import("$lib/server/projects/store.js");
 const projectRoots: string[] = [];
@@ -83,8 +84,8 @@ test("kanban API: create auto-starts, board projects stages, bundle answers requ
   const boardUrl = new URL("http://localhost/api/desktop/plans?view=board");
   const board = await (await GET({ url: boardUrl, request: new Request(boardUrl) } as Parameters<typeof GET>[0])).json();
   assert.equal(board.ok, true);
-  assert.ok(board.counts.doing >= 1, "auto-started task sits in Doing");
-  assert.ok(board.items.some((item: any) => item.executionId === executionId && item.kind === "kanban"));
+  assert.ok(board.counts.todo >= 1, "queued (not-yet-running) task stays in Todo until it claims a slot");
+  assert.ok(board.items.some((item: any) => item.executionId === executionId && item.kind === "kanban" && item.stage === "todo" && item.doingSubState === "queued"));
 
   const bundleUrl = new URL(`http://localhost/api/desktop/plans?kanban=true&id=${executionId}`);
   const bundle = await (await GET({ url: bundleUrl, request: new Request(bundleUrl) } as Parameters<typeof GET>[0])).json();
@@ -101,14 +102,18 @@ test("kanban API: create auto-starts, board projects stages, bundle answers requ
   assert.deepEqual(bundleAfter.inputs.map((input: any) => input.text), ["先做第一部分"]);
 });
 
-test("kanban API binds the task to a visible conversation seeded with the brief", async () => {
+test("kanban API defers visible conversation creation until execution starts, then seeds the brief", async () => {
   const created = await post({
     action: "kanban_create", form: "single", title: "可见会话任务", goal: "产出本周数据周报",
     agentId: "default", autoStart: false, completionConditions: [{ description: "周报定稿并附数据来源" }]
   });
   assert.equal(created.status, 200);
-  const sessionId = created.body.item.execution.sourceUiSessionId;
-  assert.ok(sessionId, "the task binds a visible session");
+  const executionId = created.body.item.execution.id;
+  assert.equal(created.body.item.execution.sourceUiSessionId, undefined, "planned task does not eagerly allocate a sidebar session");
+
+  const sessionId = ensureKanbanTaskConversation(executionId, { sessions: runtime.sessions });
+  assert.ok(sessionId, "ensureKanbanTaskConversation provisions a visible session when execution begins");
+  assert.equal(ensureKanbanTaskConversation(executionId, { sessions: runtime.sessions }), sessionId, "repeated calls are idempotent");
   const conversation = runtime.sessions.getConversationById(sessionId, "web", "web:desktop:kanban");
   assert.ok(conversation, "the bound conversation exists under the task owner");
   assert.equal(conversation.origin, "kanban", "the session carries the task tag marker");
@@ -120,7 +125,7 @@ test("kanban API binds the task to a visible conversation seeded with the brief"
   assert.match(messages[0].content, /产出本周数据周报/);
   assert.match(messages[0].content, /周报定稿并附数据来源/);
 
-  // With a Project the conversation lives in the Project's session list.
+  // With a Project the conversation lives in the Project's session list once provisioned.
   const projectRoot = mkdtempSync(join(tmpdir(), "molibot-plan-api-project-"));
   projectRoots.push(projectRoot);
   const project = getProjectStore().create({ name: "kanban-visible", rootPath: projectRoot });
@@ -129,10 +134,12 @@ test("kanban API binds the task to a visible conversation seeded with the brief"
     agentId: "default", projectId: project.id, autoStart: false
   });
   assert.equal(withProject.status, 200);
-  const projectSessionId = withProject.body.item.execution.sourceUiSessionId;
+  assert.equal(withProject.body.item.execution.sourceUiSessionId, undefined);
+  assert.equal(runtime.sessions.listProjectConversations(project.id).length, 0);
+  const projectSessionId = ensureKanbanTaskConversation(withProject.body.item.execution.id, { sessions: runtime.sessions });
   assert.ok(projectSessionId);
   const projectConversation = runtime.sessions.listProjectConversations(project.id).find(item => item.id === projectSessionId);
-  assert.ok(projectConversation, "the task session appears in the Project's session list");
+  assert.ok(projectConversation, "the task session appears in the Project's session list once started");
   assert.equal(projectConversation.origin, "kanban");
   // Task creation failure must not leave an orphan session behind.
   const failed = await post({ action: "kanban_create", form: "team", title: "坏任务", goal: "g", coordinatorAgentId: "someone-else", members: [{ agentId: "someone", name: "S" }], autoStart: false });
@@ -140,15 +147,14 @@ test("kanban API binds the task to a visible conversation seeded with the brief"
   assert.equal(runtime.sessions.listConversations("web", "web:desktop:kanban").some(item => item.title === "坏任务"), false, "failed creation cleans up its conversation");
 });
 
-test("kanban steer falls back to a pending input when no round is running", async () => {
+test("kanban steer falls back to a pending input when no round is running and replays into the lazy session", async () => {
   const created = await post({
     action: "kanban_create", form: "single", title: "插话任务", goal: "产出周报",
     agentId: "default", autoStart: false
   });
   assert.equal(created.status, 200);
   const executionId = created.body.item.execution.id;
-  const sessionId = created.body.item.execution.sourceUiSessionId;
-  assert.ok(sessionId);
+  assert.equal(created.body.item.execution.sourceUiSessionId, undefined);
 
   const steered = await post({ action: "kanban_steer", planId: executionId, text: "优先用现有数据，不要重新爬取" });
   assert.equal(steered.status, 200);
@@ -156,12 +162,14 @@ test("kanban steer falls back to a pending input when no round is running", asyn
   const bundleUrl = new URL(`http://localhost/api/desktop/plans?kanban=true&id=${executionId}`);
   const bundle = await (await GET({ url: bundleUrl, request: new Request(bundleUrl) } as Parameters<typeof GET>[0])).json();
   assert.deepEqual(bundle.inputs.map((input: any) => input.text), ["优先用现有数据，不要重新爬取"]);
+
+  const sessionId = ensureKanbanTaskConversation(executionId, { sessions: runtime.sessions })!;
   const messages = runtime.sessions.listMessages(sessionId);
-  assert.ok(messages.length >= 2, "brief and steer both appear in the visible conversation");
+  assert.ok(messages.length >= 2, "brief and steer both appear in the visible conversation once provisioned");
   assert.match(messages[messages.length - 1].content, /优先用现有数据/);
 });
 
-test("team tasks create read-only member child sessions nested under the main conversation", async () => {
+test("team tasks lazily create read-only member child sessions nested under the main conversation", async () => {
   const created = await post({
     action: "kanban_create", form: "team", title: "团队任务", goal: "多人协作",
     coordinatorAgentId: "default",
@@ -170,7 +178,8 @@ test("team tasks create read-only member child sessions nested under the main co
   });
   assert.equal(created.status, 200);
   const executionId = created.body.item.execution.id;
-  const mainSessionId = created.body.item.execution.sourceUiSessionId;
+  assert.equal(created.body.item.execution.sourceUiSessionId, undefined);
+  const mainSessionId = ensureKanbanTaskConversation(executionId, { sessions: runtime.sessions })!;
   assert.ok(mainSessionId);
 
   const bundleUrl = new URL(`http://localhost/api/desktop/plans?kanban=true&id=${executionId}`);
@@ -206,7 +215,7 @@ test("task conversations route sends to the task: child read-only, main steers",
   });
   assert.equal(created.status, 200);
   const executionId = created.body.item.execution.id;
-  const mainSessionId = created.body.item.execution.sourceUiSessionId;
+  const mainSessionId = ensureKanbanTaskConversation(executionId, { sessions: runtime.sessions })!;
   const bundleUrl = new URL(`http://localhost/api/desktop/plans?kanban=true&id=${executionId}`);
   const bundle = await (await GET({ url: bundleUrl, request: new Request(bundleUrl) } as Parameters<typeof GET>[0])).json();
   const childSessionId = (bundle.memberSessions as Array<{ sessionId: string }>)[0].sessionId;

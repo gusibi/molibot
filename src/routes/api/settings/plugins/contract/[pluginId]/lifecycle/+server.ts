@@ -4,6 +4,7 @@ import type { RequestHandler } from "@sveltejs/kit";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { getPluginConfigStore } from "$lib/server/plugins/contract/configStore.js";
 import { isValidPluginId, pluginCacheDir, pluginConfigDir, pluginDataDir, pluginPackageDir } from "$lib/server/plugins/contract/paths.js";
+import { syncOwnerPluginTriggerEvent } from "$lib/server/agent/taskScheduler.js";
 
 /**
  * Handles explicit lifecycle actions for a plugin:
@@ -56,11 +57,13 @@ export const POST: RequestHandler = async ({ params, request }) => {
         }
       }
 
+      syncOwnerPluginTriggerEvent(pluginId, runtime.getSettings());
       return json({ ok: true, action: "uninstalled" });
     }
 
     case "delete-config": {
       const ok = configStore.deleteConfigDir(pluginId);
+      syncOwnerPluginTriggerEvent(pluginId, runtime.getSettings());
       return json({ ok, action: "config-deleted" });
     }
 

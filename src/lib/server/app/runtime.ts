@@ -33,6 +33,11 @@ import { join } from "node:path";
 import { type ChannelManager } from "$lib/server/channels/registry.js";
 import { collectDailyMaterialsBackfillInternals, collectMemoryReflectionInternals, deliverMemoryReviewBatch, deliverMemoryTaskNotification, formatDailyMaterialsNotification, resolveMemoryReflectionNotificationTarget, TaskScheduler, type InternalTaskExecutionResult } from "$lib/server/agent/taskScheduler.js";
 import { isGithubIssuesPluginEnabled, syncGithubIssues } from "$lib/server/plugins/githubIssues/service.js";
+import { invokePluginSettingsAction } from "$lib/server/plugins/contract/actionHost.js";
+import { createPluginHostBridge } from "$lib/server/plugins/contract/hostBridge.js";
+import { readMolibotPluginManifest } from "$lib/server/plugins/contract/manifest.js";
+import { isValidPluginId, pluginPackageDir } from "$lib/server/plugins/contract/paths.js";
+import { appendPluginTriggerRun, resolvePluginTriggerTimeoutMs, summarizeTriggerActionResult } from "$lib/server/plugins/contract/triggerRuns.js";
 import { formatOwnerMemoryReflectionNotification, type OwnerMemoryReflectionResult } from "$lib/server/agent/ownerMemoryReflection.js";
 import { MessageRouter } from "$lib/server/channels/shared/messageRouter.js";
 import { initDb, storagePaths } from "$lib/server/infra/db/storage.js";
@@ -82,7 +87,8 @@ import { MemoryMaintenanceService, MemoryMaintenanceStore, type MemoryMaintenanc
 import { MemoryDreamingService, createLlmMemoryDreamer } from "$lib/server/memory/dreaming.js";
 import type { MomEvent } from "$lib/server/agent/events.js";
 import { planExecutionPolicy } from "$lib/server/agent/plans/sessionDelivery.js";
-import { deliverDurableAttempt, ensureDurableConversationResponse, updateDurableConversationOutput, updateDurableConversationProgress } from "$lib/server/agent/durable/conversation.js";
+import { deliverDurableAttempt, ensureDurableConversationResponse, updateDurableConversationOutput, updateDurableConversationProgress, updateDurableConversationUsage } from "$lib/server/agent/durable/conversation.js";
+import { ensureKanbanTaskConversation } from "./kanbanTrigger.js";
 import { isChineseLocale } from "$lib/server/agent/commands/i18n.js";
 import { DurableExecutionRuntime } from "$lib/server/agent/durable/runtime.js";
 import { BackgroundJobService } from "$lib/server/agent/backgroundJobs/service.js";
@@ -1024,6 +1030,67 @@ function initializeRuntime(): RuntimeState {
         );
         return { kind: "github-issues-poll" };
       }
+      if (event.internal?.kind === "plugin-trigger") {
+        const spec = event.internal.pluginTrigger;
+        const pluginId = String(spec?.pluginId ?? "").trim();
+        const action = String(spec?.action ?? "").trim();
+        if (!isValidPluginId(pluginId) || !action) {
+          return { kind: "plugin-trigger" };
+        }
+        const liveSettings = currentSettings.value;
+        if (liveSettings.plugins?.entries?.[pluginId]?.enabled !== true) {
+          return { kind: "plugin-trigger" };
+        }
+        const pkgDir = pluginPackageDir(pluginId);
+        const validated = pkgDir ? readMolibotPluginManifest(pkgDir, pluginId) : null;
+        const timeoutMs = validated?.ok ? resolvePluginTriggerTimeoutMs(validated.value.manifest) : undefined;
+        const startedAtMs = Date.now();
+        const startedAt = new Date(startedAtMs).toISOString();
+        const result = await invokePluginSettingsAction({
+          pluginId,
+          action,
+          input: { source: "schedule", file: filename },
+          settings: liveSettings,
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          hostBridge: ({ capabilities, signal }) => createPluginHostBridge({
+            pluginId,
+            capabilities,
+            signal,
+            settings: liveSettings,
+            sessions
+          })
+        });
+        const finishedAtMs = Date.now();
+        const finishedAt = new Date(finishedAtMs).toISOString();
+        const durationMs = Math.max(0, finishedAtMs - startedAtMs);
+        if (!result.ok) {
+          const errorMessage = result.error || `Trigger plugin "${pluginId}" failed.`;
+          appendPluginTriggerRun({
+            pluginId,
+            action,
+            source: "schedule",
+            status: "error",
+            startedAt,
+            finishedAt,
+            durationMs,
+            error: errorMessage
+          });
+          console.warn(`[plugin-trigger] failed plugin=${pluginId} action=${action} file=${filename} durationMs=${durationMs} error=${errorMessage}`);
+          throw new Error(errorMessage);
+        }
+        const summary = summarizeTriggerActionResult(result.result);
+        appendPluginTriggerRun({
+          pluginId,
+          action,
+          source: "schedule",
+          startedAt,
+          finishedAt,
+          durationMs,
+          ...summary
+        });
+        console.log(`[plugin-trigger] completed plugin=${pluginId} action=${action} file=${filename} status=${summary.status} durationMs=${durationMs} created=${summary.created ?? 0}`);
+        return { kind: "plugin-trigger" };
+      }
       throw new Error("Unsupported internal event.");
     };
     const dailyMaterialsBackfill = new DailyMaterialsBackfillJob(dailyMaterialsService);
@@ -1139,6 +1206,7 @@ function initializeRuntime(): RuntimeState {
         console.error(`${runtimeLabel("runtime")} durable_execution_store_fatal ${error.message}`);
       },
       resolvePlanPolicy: (_execution, binding) => planExecutionPolicy(state.settings, binding),
+      onKanbanSessionEnsure: (executionId) => ensureKanbanTaskConversation(executionId, { sessions: state.sessions }),
       onAttemptStart: (execution, round, sessionId) => ensureDurableConversationResponse(state.sessions, execution, isChineseLocale(state.settings.locale), round, sessionId),
       onMemberReflow: ({ execution, kind, text, sessionId }) => {
         const target = sessionId ?? execution.sourceUiSessionId?.trim();
@@ -1150,6 +1218,7 @@ function initializeRuntime(): RuntimeState {
       },
       onAttemptProgress: (execution, activities, round, sessionId) => updateDurableConversationProgress(state.sessions, execution, activities, round, sessionId),
       onAttemptOutput: (execution, runId, field, delta, round, sessionId) => updateDurableConversationOutput(state.sessions, execution, runId, field, delta, round, sessionId),
+      onAttemptUsage: (execution, usage, model, round, sessionId) => updateDurableConversationUsage(state.sessions, execution, usage, model, round, sessionId),
       onAttemptDelivery: input => deliverDurableAttempt(state.sessions, input, state.homeNotifications),
       onFollowUpNotify: input => recordFollowUpHomeNotification(state.homeNotifications, input)
     });

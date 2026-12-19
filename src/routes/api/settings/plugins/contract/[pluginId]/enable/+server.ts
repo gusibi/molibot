@@ -2,7 +2,7 @@ import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "@sveltejs/kit";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { isValidPluginId } from "$lib/server/plugins/contract/paths.js";
-import { syncOwnerGithubIssuesPollEvent } from "$lib/server/agent/taskScheduler.js";
+import { syncOwnerGithubIssuesPollEvent, syncOwnerPluginTriggerEvent } from "$lib/server/agent/taskScheduler.js";
 import { GITHUB_ISSUES_PLUGIN_ID } from "$lib/server/plugins/githubIssues/types.js";
 
 /**
@@ -39,9 +39,11 @@ export const PUT: RequestHandler = async ({ params, request }) => {
     }
   });
 
+  const updatedSettings = runtime.getSettings();
   if (pluginId === GITHUB_ISSUES_PLUGIN_ID) {
-    syncOwnerGithubIssuesPollEvent(runtime.getSettings());
+    syncOwnerGithubIssuesPollEvent(updatedSettings);
   }
+  syncOwnerPluginTriggerEvent(pluginId, updatedSettings);
 
   return json({
     ok: true,

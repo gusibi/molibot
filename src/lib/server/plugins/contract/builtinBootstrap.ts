@@ -12,7 +12,8 @@ const BUILTIN_PACKAGES: Array<{ id: string; sourceRelative: string }> = [
   { id: "external-subagent", sourceRelative: "package/external-subagent" },
   { id: "trace-viewer", sourceRelative: "package/trace-viewer" },
   { id: "cloudflare-html", sourceRelative: "package/cloudflare-html" },
-  { id: "github-issues", sourceRelative: "package/github-issues" }
+  { id: "github-issues", sourceRelative: "package/github-issues" },
+  { id: "twitter-likes", sourceRelative: "package/twitter-likes" }
 ];
 
 export function isBuiltinPackageId(pluginId: string): boolean {

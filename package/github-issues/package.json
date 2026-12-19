@@ -1,6 +1,6 @@
 {
   "name": "@molibot/plugin-github-issues",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Poll labeled GitHub Issues and turn them into autonomous Kanban tasks.",
   "type": "module",
   "private": true,
@@ -9,7 +9,8 @@
       "manifestVersion": 1,
       "id": "github-issues",
       "name": "GitHub Issues Trigger",
-      "version": "0.2.1",
+      "version": "0.2.2",
+      "category": "trigger",
       "description": "Watch GitHub repositories for labeled issues and automatically create Kanban tasks for Agents or Teams.",
       "engines": {
         "molibot": ">=2.0.0"

@@ -29,7 +29,7 @@ export type KanbanDoingSubState =
 
 const STAGE_BY_STATUS: Record<DurableExecutionStatus, KanbanBoardStage> = {
   planned: "todo",
-  queued: "doing",
+  queued: "todo",
   running: "doing",
   verifying: "doing",
   waiting_for_user: "doing",

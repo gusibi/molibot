@@ -28,7 +28,7 @@ export interface EventStatus {
 
 export type EventDeliveryMode = "text" | "agent";
 export type EventExecutionMode = "channel" | "internal";
-export type InternalEventKind = "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry" | "github-issues-poll";
+export type InternalEventKind = "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry" | "github-issues-poll" | "plugin-trigger";
 
 export interface ManagedEventMetadata {
   by: "molibot";
@@ -87,6 +87,7 @@ interface EventBase {
     // daily-materials: token budget for the assembled transcript before batching.
     scanTokenBudget?: number;
     durable?: { executionId: string; expectedVersion: number };
+    pluginTrigger?: { pluginId: string; action: string };
   };
   sessionMode?: EventSessionMode;
   /**

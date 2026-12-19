@@ -1,6 +1,6 @@
 {
   "name": "@molibot/plugin-cloudflare-html",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Upload complete HTML pages to Cloudflare R2 and return a shareable public link.",
   "type": "module",
   "private": true,
@@ -9,7 +9,8 @@
       "manifestVersion": 1,
       "id": "cloudflare-html",
       "name": "Cloudflare HTML Publish",
-      "version": "0.1.0",
+      "version": "0.1.1",
+      "category": "publishing",
       "description": "Upload complete HTML pages to Cloudflare R2 and return a shareable public link.",
       "engines": {
         "molibot": ">=2.0.0"

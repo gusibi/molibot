@@ -254,6 +254,17 @@ export type RunnerUiEvent =
       strategy?: "app";
       key?: string;
       model?: string;
+    }
+  | {
+      type: "assistant_usage";
+      usage: {
+        inputTokens: number;
+        outputTokens: number;
+        cacheReadTokens: number;
+        cacheWriteTokens: number;
+        totalTokens: number;
+      };
+      model?: string;
     };
 
 export interface MomContext {

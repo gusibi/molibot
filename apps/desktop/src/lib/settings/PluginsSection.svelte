@@ -1,6 +1,8 @@
 <script lang="ts">
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
+  import FolderPlus from "reicon-svelte/icons/FolderPlus";
   import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { parsePluginToHostMessage, type HostToPluginMessage } from "@molibot/shared/pluginBridge";
   import SettingsSwitch from "./SettingsSwitch.svelte";
   import NativeTimeInput from "../components/ui/NativeTimeInput.svelte";
@@ -11,6 +13,7 @@
   import { session, navigateSettings, notifySettingsChanged, NAVIGATE_SETTINGS_EVENT } from "../stores/session.svelte";
   import {
     desktopPluginSettingsFrameUrl,
+    installDesktopContractPluginFromDirectory,
     invokeDesktopContractPluginAction,
     loadDesktopContractPluginDetail,
     loadDesktopContractPlugins,
@@ -25,9 +28,23 @@
     type DesktopContractPluginItem,
     type DesktopCorePluginDetail,
     type DesktopCorePluginId,
-    type DesktopCorePluginItem
+    type DesktopCorePluginItem,
+    type DesktopPluginCategory,
+    type DesktopPluginTriggerRunRecord
   } from "../api";
   import SettingsField from "../components/ui/SettingsField.svelte";
+
+  type PluginGroupKey = "core" | DesktopPluginCategory;
+
+  const PLUGIN_GROUP_ORDER: readonly PluginGroupKey[] = [
+    "core",
+    "trigger",
+    "agent",
+    "publishing",
+    "observability",
+    "integration",
+    "general"
+  ];
 
   type ManagedPlugin = {
     id: string;
@@ -40,6 +57,7 @@
     hasSettings: boolean;
     iconUri?: string;
     management: "core" | "contract";
+    category: PluginGroupKey;
   };
 
   type CoreDraft = DesktopCorePluginDetail["values"];
@@ -53,11 +71,16 @@
   let loadingList = $state(false);
   let loadingDetail = $state(false);
   let listMessage = $state("");
+  let listMessageTone = $state<"error" | "success">("error");
+  let importingPlugin = $state(false);
+  let showManualImport = $state(false);
+  let manualImportPath = $state("");
   let detailMessage = $state("");
   let formValues = $state<Record<string, unknown>>({});
   let secretReplacements = $state<Record<string, string>>({});
   let secretClears = $state<Set<string>>(new Set());
   let savingDetail = $state(false);
+  let refreshingRuns = $state(false);
   let customFrame = $state<HTMLIFrameElement | null>(null);
   let customFrameReady = $state(false);
   let customFrameHeight = $state(320);
@@ -70,6 +93,16 @@
   let copy = $derived(isChinese ? {
     installed: "已安装插件",
     installedDescription: "内置功能随 Molibot 提供；外置插件从独立插件目录加载。",
+    importFromDirectory: "从本地目录导入",
+    importing: "导入中…",
+    importPathPlaceholder: "输入包含 package.json 的本地插件目录路径",
+    importConfirmAction: "导入",
+    importCancel: "取消",
+    importTrustWarning: "确认从该本地目录导入插件？插件将在独立子进程中运行，并按其 manifest 声明申请宿主能力（如 MCP 调用、提交看板任务）。请仅导入可信代码。",
+    imported: (name: string) => `已导入插件「${name}」，可在下方启用并配置。`,
+    importedUpdated: (name: string) => `已更新插件「${name}」（旧版本已自动备份）。`,
+    importedVerified: (name: string) => `已校验并登记插件「${name}」。`,
+    importFailed: "导入插件失败",
     empty: "暂无可用插件",
     loadFailed: "部分插件加载失败",
     back: "返回插件列表",
@@ -126,10 +159,48 @@
     uninstallDescription: "移除插件代码，默认保留配置与数据。",
     uninstallAction: "卸载",
     clearSecret: "清除",
-    configuredSecret: "已配置密钥（输入新值替换）"
+    configuredSecret: "已配置密钥（输入新值替换）",
+    executionHistory: "执行记录",
+    executionHistoryDescription: "记录该触发器的每次定时轮询、手动同步与测试拉取（保留最近 20 条）。",
+    refreshRuns: "刷新",
+    refreshingRuns: "刷新中…",
+    noRuns: "暂无执行记录。启用插件后将按计划自动轮询，也可在上方手动测试或同步。",
+    scheduleActive: (cron: string) => `定时轮询已启用（${cron}）`,
+    scheduleInactive: "定时轮询未启用（启用插件后自动注册）",
+    runSources: { schedule: "定时", manual: "手动", test: "测试" } as Record<"schedule" | "manual" | "test", string>,
+    runStatuses: { ok: "成功", skipped: "跳过", error: "失败" } as Record<"ok" | "skipped" | "error", string>,
+    runSummary: (run: DesktopPluginTriggerRunRecord) => {
+      const parts: string[] = [];
+      if (run.scanned !== undefined) parts.push(`扫描 ${run.scanned}`);
+      if (run.matched !== undefined) parts.push(`命中 ${run.matched}`);
+      if (run.created !== undefined) parts.push(`新建 ${run.created}`);
+      if (run.newCount !== undefined && run.created === undefined) parts.push(`新增 ${run.newCount}`);
+      if (run.skippedExisting !== undefined) parts.push(`跳过 ${run.skippedExisting}`);
+      if (run.reason) parts.push(run.reason);
+      return parts.join(" · ") || "执行完成";
+    },
+    categories: {
+      core: { title: "核心能力", description: "随 Molibot 运行时内置的基础能力。" },
+      trigger: { title: "任务触发器", description: "定时或按事件拉取外部内容，自动创建计划看板任务。" },
+      agent: { title: "Agent 与执行", description: "扩展外部子代理或执行环境。" },
+      publishing: { title: "发布与分发", description: "将生成的内容导出或发布到外部平台。" },
+      observability: { title: "调试与观测", description: "查看调用链、耗时、Token 与诊断报告。" },
+      integration: { title: "集成与工具", description: "连接第三方服务或补充通用工具能力。" },
+      general: { title: "其他插件", description: "未指定分类或通用类型的已安装插件。" }
+    } as Record<PluginGroupKey, { title: string; description: string }>
   } : {
     installed: "Installed Plugins",
     installedDescription: "Built-ins ship with Molibot; external plugins load from isolated plugin directories.",
+    importFromDirectory: "Import from folder",
+    importing: "Importing…",
+    importPathPlaceholder: "Path to a local plugin directory containing package.json",
+    importConfirmAction: "Import",
+    importCancel: "Cancel",
+    importTrustWarning: "Import this plugin from the local directory? Plugin code runs in a worker process with the capabilities declared in its manifest. Only import code you trust.",
+    imported: (name: string) => `Imported "${name}". Enable and configure it below.`,
+    importedUpdated: (name: string) => `Updated "${name}" (previous copy backed up).`,
+    importedVerified: (name: string) => `Verified and registered "${name}".`,
+    importFailed: "Failed to import plugin",
     empty: "No plugins available",
     loadFailed: "Some plugins failed to load",
     back: "Back to plugins",
@@ -186,7 +257,35 @@
     uninstallDescription: "Remove plugin code while retaining configuration and data.",
     uninstallAction: "Uninstall",
     clearSecret: "Clear",
-    configuredSecret: "Secret configured (type to replace)"
+    configuredSecret: "Secret configured (type to replace)",
+    executionHistory: "Execution History",
+    executionHistoryDescription: "Records recent scheduled polls, manual syncs, and test runs (latest 20).",
+    refreshRuns: "Refresh",
+    refreshingRuns: "Refreshing…",
+    noRuns: "No execution records yet. Enable the plugin for scheduled polling, or run a test/sync above.",
+    scheduleActive: (cron: string) => `Scheduled polling active (${cron})`,
+    scheduleInactive: "Scheduled polling inactive (enable the plugin to register)",
+    runSources: { schedule: "Scheduled", manual: "Manual", test: "Test" } as Record<"schedule" | "manual" | "test", string>,
+    runStatuses: { ok: "OK", skipped: "Skipped", error: "Failed" } as Record<"ok" | "skipped" | "error", string>,
+    runSummary: (run: DesktopPluginTriggerRunRecord) => {
+      const parts: string[] = [];
+      if (run.scanned !== undefined) parts.push(`scanned ${run.scanned}`);
+      if (run.matched !== undefined) parts.push(`matched ${run.matched}`);
+      if (run.created !== undefined) parts.push(`created ${run.created}`);
+      if (run.newCount !== undefined && run.created === undefined) parts.push(`new ${run.newCount}`);
+      if (run.skippedExisting !== undefined) parts.push(`skipped ${run.skippedExisting}`);
+      if (run.reason) parts.push(run.reason);
+      return parts.join(" · ") || "Completed";
+    },
+    categories: {
+      core: { title: "Core", description: "Built-in capabilities shipped directly with Molibot." },
+      trigger: { title: "Task Triggers", description: "Poll or receive external items and turn them into Kanban tasks." },
+      agent: { title: "Agents & Execution", description: "External subagents and execution runtimes." },
+      publishing: { title: "Publishing", description: "Export or publish generated outputs to external destinations." },
+      observability: { title: "Observability", description: "Inspect call traces, timing, tokens, and diagnostic reports." },
+      integration: { title: "Integrations", description: "Connect third-party services and utility capabilities." },
+      general: { title: "General", description: "General-purpose or uncategorized installed plugins." }
+    } as Record<PluginGroupKey, { title: string; description: string }>
   });
 
   let managedPlugins = $derived<ManagedPlugin[]>([
@@ -199,21 +298,32 @@
       enabled: plugin.enabled,
       status: plugin.enabled ? "active" as const : "disabled" as const,
       hasSettings: true,
-      management: "core" as const
+      management: "core" as const,
+      category: "core" as const
     })),
     ...contractPlugins.map((plugin) => ({
       id: plugin.id,
       name: plugin.name,
       version: plugin.version,
       description: plugin.description,
-      sourceKind: plugin.source.kind === "directory" ? copy.external : plugin.source.kind,
+      sourceKind: plugin.source.kind === "directory" ? copy.external : plugin.source.kind === "builtin" ? copy.builtIn : plugin.source.kind,
       enabled: plugin.enabled,
       status: plugin.status,
       hasSettings: plugin.hasSettings,
       iconUri: plugin.iconUri,
-      management: "contract" as const
+      management: "contract" as const,
+      category: (plugin.category ?? "general") as PluginGroupKey
     }))
   ]);
+  let groupedPlugins = $derived(
+    PLUGIN_GROUP_ORDER
+      .map((key) => ({
+        key,
+        meta: copy.categories[key],
+        items: managedPlugins.filter((plugin) => plugin.category === key)
+      }))
+      .filter((group) => group.items.length > 0)
+  );
   let selectedPlugin = $derived(managedPlugins.find((plugin) => plugin.id === selectedPluginId) ?? null);
 
   function isCorePluginId(value: string): value is DesktopCorePluginId {
@@ -225,10 +335,49 @@
     return iconUri.startsWith("/") ? `${session.endpoint}${iconUri}` : iconUri;
   }
 
+  async function submitDirectoryImport(directoryPath: string): Promise<void> {
+    const trimmed = directoryPath.trim();
+    if (!session.endpoint || !trimmed || importingPlugin) return;
+    if (!window.confirm(`${copy.importTrustWarning}\n\n${trimmed}`)) return;
+    importingPlugin = true;
+    listMessage = "";
+    try {
+      const result = await installDesktopContractPluginFromDirectory(session.endpoint, trimmed);
+      showManualImport = false;
+      manualImportPath = "";
+      await refreshPluginList();
+      listMessageTone = "success";
+      listMessage = result.alreadyInstalled
+        ? copy.importedVerified(result.name)
+        : result.replaced
+          ? copy.importedUpdated(result.name)
+          : copy.imported(result.name);
+      notifySettingsChanged();
+    } catch (error) {
+      listMessageTone = "error";
+      listMessage = `${copy.importFailed}: ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      importingPlugin = false;
+    }
+  }
+
+  async function importPluginFromDirectory(): Promise<void> {
+    if (!session.endpoint || importingPlugin) return;
+    try {
+      const picked = await invoke<string | null>("pick_project_directory");
+      if (!picked) return;
+      await submitDirectoryImport(picked);
+    } catch {
+      // Outside the Tauri runtime (e.g. browser dev preview), fall back to manual path input.
+      showManualImport = true;
+    }
+  }
+
   async function refreshPluginList(): Promise<void> {
     if (!session.endpoint || loadingList) return;
     loadingList = true;
     listMessage = "";
+    listMessageTone = "error";
     const [coreResult, contractResult] = await Promise.allSettled([
       loadDesktopCorePlugins(session.endpoint),
       loadDesktopContractPlugins(session.endpoint)
@@ -269,6 +418,44 @@
     }
   }
 
+  function formatRunDuration(ms: number): string {
+    if (!Number.isFinite(ms) || ms < 0) return "0ms";
+    if (ms < 1000) return `${Math.round(ms)}ms`;
+    return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
+  }
+
+  function formatRunTime(iso: string): string {
+    try {
+      return new Date(iso).toLocaleString();
+    } catch {
+      return iso;
+    }
+  }
+
+  async function refreshContractDetailSilently(pluginId: string): Promise<void> {
+    if (!session.endpoint) return;
+    try {
+      const latest = await loadDesktopContractPluginDetail(session.endpoint, pluginId);
+      if (latest && contractDetail?.item.id === pluginId) {
+        contractDetail = latest;
+        formValues = { ...(latest.settingsValues ?? {}) };
+      }
+    } catch {
+      // Keep current detail on transient refresh failure.
+    }
+  }
+
+  async function refreshTriggerRuns(): Promise<void> {
+    if (!session.endpoint || !contractDetail?.item.trigger || refreshingRuns) return;
+    const pluginId = contractDetail.item.id;
+    refreshingRuns = true;
+    try {
+      await refreshContractDetailSilently(pluginId);
+    } finally {
+      refreshingRuns = false;
+    }
+  }
+
   function backToList(): void {
     selectedPluginId = null;
     coreDetail = null;
@@ -289,11 +476,17 @@
       } else {
         await setDesktopContractPluginEnabled(session.endpoint, plugin.id, enabled);
         contractPlugins = contractPlugins.map((item) => item.id === plugin.id ? { ...item, enabled, status: enabled ? "active" : "disabled" } : item);
-        if (contractDetail?.item.id === plugin.id) contractDetail = { ...contractDetail, item: { ...contractDetail.item, enabled, status: enabled ? "active" : "disabled" } };
+        if (contractDetail?.item.id === plugin.id) {
+          contractDetail = { ...contractDetail, item: { ...contractDetail.item, enabled, status: enabled ? "active" : "disabled" } };
+          if (contractDetail.item.trigger) void refreshTriggerRuns();
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (selectedPluginId === null) listMessage = message;
+      if (selectedPluginId === null) {
+        listMessageTone = "error";
+        listMessage = message;
+      }
       else detailMessage = message;
     }
   }
@@ -390,16 +583,23 @@
       else if (message.type === "molibot:plugin:get_settings") postToCustomPlugin({ type: "molibot:host:settings_data", correlationId: message.correlationId, values: $state.snapshot(contractDetail.settingsValues ?? {}) });
       else if (message.type === "molibot:plugin:get_secrets_presence") postToCustomPlugin({ type: "molibot:host:secrets_presence", correlationId: message.correlationId, presence: $state.snapshot(contractDetail.secretsPresence ?? {}) });
       else if (message.type === "molibot:plugin:save_settings") {
-        await saveDesktopContractPluginSettings(session.endpoint, contractDetail.item.id, { values: message.values });
+        const pluginId = contractDetail.item.id;
+        await saveDesktopContractPluginSettings(session.endpoint, pluginId, { values: message.values });
+        await refreshContractDetailSilently(pluginId);
         postToCustomPlugin({ type: "molibot:host:saved", correlationId: message.correlationId });
-        await openPluginDetail(contractDetail.item.id);
       } else if (message.type === "molibot:plugin:save_secrets") {
-        await saveDesktopContractPluginSettings(session.endpoint, contractDetail.item.id, { secrets: { replace: message.replace, clear: message.clear } });
+        const pluginId = contractDetail.item.id;
+        await saveDesktopContractPluginSettings(session.endpoint, pluginId, { secrets: { replace: message.replace, clear: message.clear } });
+        await refreshContractDetailSilently(pluginId);
         postToCustomPlugin({ type: "molibot:host:saved", correlationId: message.correlationId });
-        await openPluginDetail(contractDetail.item.id);
       } else if (message.type === "molibot:plugin:invoke_action") {
-        const result = await invokeDesktopContractPluginAction(session.endpoint, contractDetail.item.id, message.action, message.input);
-        postToCustomPlugin({ type: "molibot:host:action_result", correlationId: message.correlationId, result });
+        const shouldRefreshRuns = Boolean(contractDetail.item.trigger);
+        try {
+          const result = await invokeDesktopContractPluginAction(session.endpoint, contractDetail.item.id, message.action, message.input);
+          postToCustomPlugin({ type: "molibot:host:action_result", correlationId: message.correlationId, result });
+        } finally {
+          if (shouldRefreshRuns) void refreshTriggerRuns();
+        }
       }
     } catch (error) {
       replyError(error);
@@ -471,24 +671,51 @@
 
 <div class="plugin-settings-page">
   {#if selectedPluginId === null}
-    <SettingGroup title={copy.installed} description={copy.installedDescription} contentClass="plugin-catalog-card">
-      {#if listMessage}<p class="plugin-page-message error" aria-live="polite">{listMessage}</p>{/if}
-      {#if loadingList && managedPlugins.length === 0}
+    <div class="plugin-detail-toolbar">
+      <span class="plugin-detail-message" aria-live="polite">{#if listMessage && listMessageTone === "success"}{listMessage}{/if}</span>
+      <button class="secondary-button plugin-import-button" type="button" disabled={importingPlugin || !session.endpoint} onclick={importPluginFromDirectory}>
+        <FolderPlus size={14} aria-hidden="true" />{importingPlugin ? copy.importing : copy.importFromDirectory}
+      </button>
+    </div>
+    {#if showManualImport}
+      <div class="plugin-manual-import">
+        <input
+          type="text"
+          bind:value={manualImportPath}
+          placeholder={copy.importPathPlaceholder}
+          autocomplete="off"
+          spellcheck="false"
+          disabled={importingPlugin}
+          onkeydown={(event) => { if (event.key === "Enter") void submitDirectoryImport(manualImportPath); }}
+        />
+        <button class="primary-button" type="button" disabled={importingPlugin || !manualImportPath.trim()} onclick={() => submitDirectoryImport(manualImportPath)}>{importingPlugin ? copy.importing : copy.importConfirmAction}</button>
+        <button class="secondary-button" type="button" disabled={importingPlugin} onclick={() => { showManualImport = false; manualImportPath = ""; }}>{copy.importCancel}</button>
+      </div>
+    {/if}
+    {#if listMessage && listMessageTone === "error"}<p class="plugin-page-message error" aria-live="polite">{listMessage}</p>{/if}
+    {#if loadingList && managedPlugins.length === 0}
+      <SettingGroup title={copy.installed} description={copy.installedDescription} contentClass="plugin-catalog-card">
         <p class="plugin-empty-state">{copy.loading}</p>
-      {:else if managedPlugins.length === 0}
+      </SettingGroup>
+    {:else if managedPlugins.length === 0}
+      <SettingGroup title={copy.installed} description={copy.installedDescription} contentClass="plugin-catalog-card">
         <p class="plugin-empty-state">{copy.empty}</p>
-      {:else}
-        {#each managedPlugins as plugin (plugin.id)}
-          <div class="plugin-catalog-row">
-            <button class="plugin-identity-button" type="button" onclick={() => openPluginDetail(plugin.id)}>
-              <span class="plugin-icon" aria-hidden="true">{#if plugin.iconUri}<img src={pluginIconSource(plugin.iconUri)} alt="" width="24" height="24" />{:else}{plugin.name.charAt(0).toUpperCase()}{/if}</span>
-              <span class="plugin-copy"><span class="plugin-title-line"><strong>{plugin.name}</strong><small>{plugin.version === "built-in" ? plugin.sourceKind : `v${plugin.version} · ${plugin.sourceKind}`}</small></span><span class="plugin-description" title={plugin.description}>{plugin.description}</span></span>
-            </button>
-            <span class="plugin-row-actions"><SettingsSwitch checked={plugin.enabled} ariaLabel={plugin.name} onCheckedChange={(enabled) => togglePlugin(plugin, enabled)} /><button class="secondary-button" type="button" onclick={() => openPluginDetail(plugin.id)}>{plugin.hasSettings ? copy.settings : copy.details}</button></span>
-          </div>
-        {/each}
-      {/if}
-    </SettingGroup>
+      </SettingGroup>
+    {:else}
+      {#each groupedPlugins as group (group.key)}
+        <SettingGroup title={group.meta.title} description={group.meta.description} contentClass="plugin-catalog-card">
+          {#each group.items as plugin (plugin.id)}
+            <div class="plugin-catalog-row">
+              <button class="plugin-identity-button" type="button" onclick={() => openPluginDetail(plugin.id)}>
+                <span class="plugin-icon" aria-hidden="true">{#if plugin.iconUri}<img src={pluginIconSource(plugin.iconUri)} alt="" width="24" height="24" />{:else}{plugin.name.charAt(0).toUpperCase()}{/if}</span>
+                <span class="plugin-copy"><span class="plugin-title-line"><strong>{plugin.name}</strong><small>{plugin.version === "built-in" ? plugin.sourceKind : `v${plugin.version} · ${plugin.sourceKind}`}</small></span><span class="plugin-description" title={plugin.description}>{plugin.description}</span></span>
+              </button>
+              <span class="plugin-row-actions"><SettingsSwitch checked={plugin.enabled} ariaLabel={plugin.name} onCheckedChange={(enabled) => togglePlugin(plugin, enabled)} /><button class="secondary-button" type="button" onclick={() => openPluginDetail(plugin.id)}>{plugin.hasSettings ? copy.settings : copy.details}</button></span>
+            </div>
+          {/each}
+        </SettingGroup>
+      {/each}
+    {/if}
     <PiExtensionsSection endpoint={session.serviceReady ? session.endpoint ?? "" : ""} locale={session.locale} />
   {:else}
     <div class="plugin-detail-toolbar"><button class="tertiary-button" type="button" onclick={backToList}><ArrowLeft size={14} aria-hidden="true" />{copy.back}</button>{#if detailMessage}<span class="plugin-detail-message" aria-live="polite">{detailMessage}</span>{/if}</div>
@@ -607,6 +834,41 @@
         <SettingGroup contentClass="plugin-custom-card"><iframe bind:this={customFrame} src={desktopPluginSettingsFrameUrl(contractDetail.item.id, contractDetail.manifest.settings.ui.entry)} title={`${contractDetail.item.name} ${copy.settings}`} sandbox="allow-scripts" class="plugin-custom-frame" style:height={`${customFrameHeight}px`}></iframe></SettingGroup>
       {:else if contractDetail}
         <SettingGroup><p class="plugin-empty-state">{copy.noConfiguration}</p></SettingGroup>
+      {/if}
+
+      {#if contractDetail?.item.trigger}
+        {@const runs = contractDetail.triggerRuns ?? []}
+        {@const schedule = contractDetail.triggerSchedule}
+        <SettingGroup title={copy.executionHistory} description={copy.executionHistoryDescription} contentClass="plugin-trigger-history-card">
+          <button slot="action" class="tertiary-button" type="button" disabled={refreshingRuns} onclick={refreshTriggerRuns}>
+            {refreshingRuns ? copy.refreshingRuns : copy.refreshRuns}
+          </button>
+          <div class="plugin-trigger-schedule">
+            <span class={`plugin-trigger-dot ${schedule?.enabled ? "active" : ""}`} aria-hidden="true"></span>
+            <span>{schedule?.enabled && schedule.schedule ? copy.scheduleActive(schedule.schedule) : copy.scheduleInactive}</span>
+          </div>
+          {#if runs.length === 0}
+            <p class="plugin-empty-state">{copy.noRuns}</p>
+          {:else}
+            <div class="plugin-trigger-run-list">
+              {#each runs as run (run.id)}
+                <div class="plugin-trigger-run-row">
+                  <div class="plugin-trigger-run-head">
+                    <span class={`plugin-trigger-badge status-${run.status}`}>{copy.runStatuses[run.status]}</span>
+                    <span class="plugin-trigger-badge source">{copy.runSources[run.source]}</span>
+                    <span class="plugin-trigger-run-time">{formatRunTime(run.startedAt)}</span>
+                    <span class="plugin-trigger-run-duration">{formatRunDuration(run.durationMs)}</span>
+                  </div>
+                  {#if run.error}
+                    <p class="plugin-trigger-run-error">{run.error}</p>
+                  {:else}
+                    <p class="plugin-trigger-run-summary">{copy.runSummary(run)}</p>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </SettingGroup>
       {/if}
 
       {#if contractDetail}

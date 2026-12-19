@@ -16,10 +16,14 @@ import { readSessionOriginMetadata } from "$lib/server/agent/session/metadata.js
 import { projectWorkspaceDir } from "$lib/server/projects/runtimeCache.js";
 import { isGithubIssuesPluginEnabled, readGithubIssuesConfig } from "$lib/server/plugins/githubIssues/service.js";
 import { buildCronFromPollMinutes } from "$lib/server/plugins/githubIssues/types.js";
+import { storagePaths } from "$lib/server/infra/db/storage.js";
+import { getPluginConfigStore } from "$lib/server/plugins/contract/configStore.js";
+import { readMolibotPluginManifest } from "$lib/server/plugins/contract/manifest.js";
+import { isValidPluginId, pluginPackageDir } from "$lib/server/plugins/contract/paths.js";
 
 export interface InternalTaskExecutionResult {
   notificationText?: string;
-  kind?: "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry" | "github-issues-poll";
+  kind?: "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry" | "github-issues-poll" | "plugin-trigger";
   completedTargets?: number;
   totalConversations?: number;
   scannedConversations?: number;
@@ -440,6 +444,102 @@ export function syncOwnerGithubIssuesPollEvent(settings?: RuntimeSettings): stri
   return ensureOwnerGithubIssuesPollEvent(ownerEventsDir, settings);
 }
 
+const PLUGIN_TRIGGER_EVENT_PREFIX = "plugin-trigger-";
+const PLUGIN_TRIGGER_EVENT_SUFFIX = ".json";
+
+function pluginTriggerEventPath(eventsDir: string, pluginId: string): string {
+  return join(eventsDir, `${PLUGIN_TRIGGER_EVENT_PREFIX}${pluginId}${PLUGIN_TRIGGER_EVENT_SUFFIX}`);
+}
+
+export function ensureOwnerPluginTriggerEvent(
+  eventsDir: string,
+  pluginId: string,
+  settings?: RuntimeSettings
+): string | null {
+  if (!isValidPluginId(pluginId)) return null;
+  const filePath = pluginTriggerEventPath(eventsDir, pluginId);
+  if (settings?.plugins?.entries?.[pluginId]?.enabled !== true) {
+    return disableManagedEvent(filePath);
+  }
+
+  const pkgDir = pluginPackageDir(pluginId);
+  if (!pkgDir) return disableManagedEvent(filePath);
+  const validated = readMolibotPluginManifest(pkgDir, pluginId);
+  if (!validated.ok) return disableManagedEvent(filePath);
+  const trigger = validated.value.manifest.trigger;
+  if (!trigger || trigger.mode !== "poll") return disableManagedEvent(filePath);
+
+  const minInterval = trigger.minIntervalMinutes ?? 1;
+  const maxInterval = trigger.maxIntervalMinutes ?? 1440;
+  let intervalMinutes = trigger.defaultIntervalMinutes;
+  if (trigger.intervalConfigKey) {
+    const configRes = getPluginConfigStore().readConfig(pluginId, validated.value.manifest.config.schemaVersion);
+    if (configRes.status === "ok") {
+      const raw = configRes.values[trigger.intervalConfigKey];
+      if (typeof raw === "number" && Number.isFinite(raw)) {
+        intervalMinutes = Math.min(maxInterval, Math.max(minInterval, Math.round(raw)));
+      }
+    }
+  }
+
+  const event: MomEvent = {
+    type: "periodic",
+    enabled: true,
+    taskId: `${PLUGIN_TRIGGER_EVENT_PREFIX}${pluginId}-owner`,
+    managed: { by: "molibot", scope: "owner", kind: "plugin-trigger", ownerId: SYSTEM_TASK_OWNER_ID },
+    chatId: `internal-plugin-trigger-${pluginId}`,
+    text: `Poll trigger plugin "${validated.value.manifest.name}"`,
+    schedule: buildCronFromPollMinutes(intervalMinutes),
+    timezone: settings?.timezone ?? "UTC",
+    execution: "internal",
+    internal: {
+      kind: "plugin-trigger",
+      pluginTrigger: { pluginId, action: trigger.action }
+    }
+  };
+  if (existsSync(filePath)) {
+    try {
+      const current = JSON.parse(readFileSync(filePath, "utf8")) as MomEvent;
+      if (managedEventMatches(current, event)) return filePath;
+      event.status = current.status;
+    } catch { /* replace malformed managed event */ }
+  }
+  writeFileSync(filePath, `${JSON.stringify(event, null, 2)}\n`, "utf8");
+  return filePath;
+}
+
+export function ensureAllOwnerPluginTriggerEvents(eventsDir: string, settings?: RuntimeSettings): void {
+  const candidateIds = new Set<string>();
+  const packagesDir = storagePaths.pluginsPackagesDir;
+  if (existsSync(packagesDir)) {
+    try {
+      for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
+        if (entry.isDirectory() && isValidPluginId(entry.name)) {
+          candidateIds.add(entry.name);
+        }
+      }
+    } catch { /* ignore unreadable packages root */ }
+  }
+  if (existsSync(eventsDir)) {
+    try {
+      for (const entry of readdirSync(eventsDir)) {
+        if (!entry.startsWith(PLUGIN_TRIGGER_EVENT_PREFIX) || !entry.endsWith(PLUGIN_TRIGGER_EVENT_SUFFIX)) continue;
+        const pluginId = entry.slice(PLUGIN_TRIGGER_EVENT_PREFIX.length, -PLUGIN_TRIGGER_EVENT_SUFFIX.length);
+        if (isValidPluginId(pluginId)) candidateIds.add(pluginId);
+      }
+    } catch { /* ignore unreadable events dir */ }
+  }
+  for (const pluginId of candidateIds) {
+    ensureOwnerPluginTriggerEvent(eventsDir, pluginId, settings);
+  }
+}
+
+export function syncOwnerPluginTriggerEvent(pluginId: string, settings?: RuntimeSettings): string | null {
+  const ownerEventsDir = join(resolve(config.dataDir), SYSTEM_TASK_BOTS_DIR, SYSTEM_TASK_OWNER_ID, "events");
+  mkdirSync(ownerEventsDir, { recursive: true });
+  return ensureOwnerPluginTriggerEvent(ownerEventsDir, pluginId, settings);
+}
+
 export class TaskScheduler {
   private watchers: EventsWatcher[] = [];
 
@@ -467,6 +567,7 @@ export class TaskScheduler {
     ensureOwnerSessionAutoArchiveEvent(ownerEventsDir, settings);
     ensureOwnerSessionTrashExpiryEvent(ownerEventsDir, settings);
     ensureOwnerGithubIssuesPollEvent(ownerEventsDir, settings);
+    ensureAllOwnerPluginTriggerEvents(ownerEventsDir, settings);
     const ownerWatcher = new EventsWatcher(
       ownerEventsDir,
       async (event, filename) => {

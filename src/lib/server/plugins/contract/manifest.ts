@@ -5,16 +5,20 @@ import semver from "semver";
 import { getMolibotVersion } from "$lib/server/miniapps/hostVersion.js";
 import { resolveContainedPath } from "$lib/server/infra/pathSafety.js";
 import { isValidPluginId } from "$lib/server/plugins/contract/paths.js";
-import type {
-  MolibotPluginManifest,
-  PluginCapability,
-  PluginCustomSettingsManifest,
-  PluginLocalizedText,
-  PluginManifestResult,
-  PluginSchemaFieldPresentation,
-  PluginSchemaSettingsManifest,
-  PluginSettingsManifest,
-  ValidatedPluginManifest
+import {
+  PLUGIN_CATEGORIES,
+  type MolibotPluginManifest,
+  type PluginCapability,
+  type PluginCategory,
+  type PluginCustomSettingsManifest,
+  type PluginLocalizedText,
+  type PluginManifestResult,
+  type PluginPollTriggerManifest,
+  type PluginSchemaFieldPresentation,
+  type PluginSchemaSettingsManifest,
+  type PluginSettingsManifest,
+  type PluginTriggerManifest,
+  type ValidatedPluginManifest
 } from "$lib/server/plugins/contract/types.js";
 
 /**
@@ -35,11 +39,24 @@ const ALLOWED_MANIFEST_KEYS = new Set([
   "name",
   "version",
   "description",
+  "category",
   "engines",
   "runtime",
   "settings",
   "config",
-  "capabilities"
+  "capabilities",
+  "trigger"
+]);
+
+const ALLOWED_TRIGGER_KEYS = new Set([
+  "mode",
+  "action",
+  "intervalConfigKey",
+  "defaultIntervalMinutes",
+  "minIntervalMinutes",
+  "maxIntervalMinutes",
+  "timeoutMs",
+  "timeoutConfigKey"
 ]);
 
 const ALLOWED_SETTINGS_KEYS = new Set(["mode", "schema", "presentation", "ui"]);
@@ -47,8 +64,17 @@ const ALLOWED_SCHEMA_FIELD_KEYS = new Set(["key", "label", "description", "secre
 const ALLOWED_UI_KEYS = new Set(["entry", "icon"]);
 const ALLOWED_RUNTIME_KEYS = new Set(["entry", "actions"]);
 const ACTION_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const CONFIG_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
-const PLUGIN_CAPABILITIES = new Set<PluginCapability>(["spawn", "network"]);
+const PLUGIN_CAPABILITIES = new Set<PluginCapability>([
+  "spawn",
+  "network",
+  "catalog:read",
+  "mcp:invoke",
+  "kanban:submit"
+]);
+
+const PLUGIN_CATEGORY_SET = new Set<string>(PLUGIN_CATEGORIES);
 
 /** Icon formats the desktop can inline as a data URI. */
 const ICON_EXTENSIONS = [".svg", ".png"] as const;
@@ -184,6 +210,14 @@ export function readMolibotPluginManifest(packageDir: string, expectedId: string
 
   if (raw.description !== undefined && typeof raw.description !== "string") {
     return fail("molibot.plugin.description must be a string.");
+  }
+
+  let category: PluginCategory | undefined;
+  if (raw.category !== undefined) {
+    if (typeof raw.category !== "string" || !PLUGIN_CATEGORY_SET.has(raw.category)) {
+      return fail(`molibot.plugin.category must be one of: ${PLUGIN_CATEGORIES.join(", ")}.`);
+    }
+    category = raw.category as PluginCategory;
   }
 
   if (!isPlainObject(raw.engines) || typeof raw.engines.molibot !== "string") {
@@ -354,17 +388,79 @@ export function readMolibotPluginManifest(packageDir: string, expectedId: string
     }
   }
 
+  let trigger: PluginTriggerManifest | undefined;
+  if (raw.trigger !== undefined) {
+    if (!isPlainObject(raw.trigger)) {
+      return fail("molibot.plugin.trigger must be an object.");
+    }
+    for (const key of Object.keys(raw.trigger)) {
+      if (!ALLOWED_TRIGGER_KEYS.has(key)) {
+        return fail(`molibot.plugin.trigger has unknown field "${key}".`);
+      }
+    }
+    if (raw.trigger.mode !== "poll") {
+      return fail('molibot.plugin.trigger.mode must be "poll".');
+    }
+    if (typeof raw.trigger.action !== "string" || !ACTION_NAME_PATTERN.test(raw.trigger.action)) {
+      return fail("molibot.plugin.trigger.action must be a valid action name.");
+    }
+    if (!runtimeEntryPath || !runtimeActions || !runtimeActions.includes(raw.trigger.action)) {
+      return fail(`molibot.plugin.trigger.action "${raw.trigger.action}" must be declared in runtime.actions with a valid runtime.entry.`);
+    }
+    if (raw.trigger.intervalConfigKey !== undefined) {
+      if (typeof raw.trigger.intervalConfigKey !== "string" || !CONFIG_KEY_PATTERN.test(raw.trigger.intervalConfigKey)) {
+        return fail("molibot.plugin.trigger.intervalConfigKey must match ^[A-Za-z][A-Za-z0-9_]{0,63}$.");
+      }
+    }
+    const minInterval = raw.trigger.minIntervalMinutes === undefined ? 1 : raw.trigger.minIntervalMinutes;
+    const maxInterval = raw.trigger.maxIntervalMinutes === undefined ? 1440 : raw.trigger.maxIntervalMinutes;
+    if (typeof minInterval !== "number" || !Number.isInteger(minInterval) || minInterval < 1 || minInterval > 1440) {
+      return fail("molibot.plugin.trigger.minIntervalMinutes must be an integer between 1 and 1440.");
+    }
+    if (typeof maxInterval !== "number" || !Number.isInteger(maxInterval) || maxInterval < minInterval || maxInterval > 1440) {
+      return fail("molibot.plugin.trigger.maxIntervalMinutes must be an integer between minIntervalMinutes and 1440.");
+    }
+    const defaultInterval = raw.trigger.defaultIntervalMinutes;
+    if (typeof defaultInterval !== "number" || !Number.isInteger(defaultInterval) || defaultInterval < minInterval || defaultInterval > maxInterval) {
+      return fail("molibot.plugin.trigger.defaultIntervalMinutes must be an integer within [minIntervalMinutes, maxIntervalMinutes].");
+    }
+    let timeoutMs: number | undefined;
+    if (raw.trigger.timeoutMs !== undefined) {
+      if (typeof raw.trigger.timeoutMs !== "number" || !Number.isInteger(raw.trigger.timeoutMs) || raw.trigger.timeoutMs < 1000 || raw.trigger.timeoutMs > 300_000) {
+        return fail("molibot.plugin.trigger.timeoutMs must be an integer between 1000 and 300000.");
+      }
+      timeoutMs = raw.trigger.timeoutMs;
+    }
+    if (raw.trigger.timeoutConfigKey !== undefined) {
+      if (typeof raw.trigger.timeoutConfigKey !== "string" || !CONFIG_KEY_PATTERN.test(raw.trigger.timeoutConfigKey)) {
+        return fail("molibot.plugin.trigger.timeoutConfigKey must match ^[A-Za-z][A-Za-z0-9_]{0,63}$.");
+      }
+    }
+    trigger = {
+      mode: "poll",
+      action: raw.trigger.action,
+      ...(typeof raw.trigger.intervalConfigKey === "string" ? { intervalConfigKey: raw.trigger.intervalConfigKey } : {}),
+      defaultIntervalMinutes: defaultInterval,
+      ...(raw.trigger.minIntervalMinutes !== undefined ? { minIntervalMinutes: minInterval } : {}),
+      ...(raw.trigger.maxIntervalMinutes !== undefined ? { maxIntervalMinutes: maxInterval } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(typeof raw.trigger.timeoutConfigKey === "string" ? { timeoutConfigKey: raw.trigger.timeoutConfigKey } : {})
+    } satisfies PluginPollTriggerManifest;
+  }
+
   const manifest: MolibotPluginManifest = {
     manifestVersion: 1,
     id: raw.id,
     name,
     version,
     ...(typeof raw.description === "string" ? { description: raw.description } : {}),
+    ...(category ? { category } : {}),
     engines: { molibot: range },
     ...(runtimeEntry && runtimeActions ? { runtime: { entry: runtimeEntry, actions: runtimeActions } } : {}),
     ...(settings ? { settings } : {}),
     config: { schemaVersion: configSchemaVersion },
-    ...(capabilities ? { capabilities } : {})
+    ...(capabilities ? { capabilities } : {}),
+    ...(trigger ? { trigger } : {})
   };
 
   const value: ValidatedPluginManifest = {

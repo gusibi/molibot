@@ -54,6 +54,8 @@
   }
   function allowMove(item: DesktopKanbanBoardItem, target: DesktopKanbanStage): boolean {
     if (item.stage === target || !dragId) return false;
+    // Queued tasks are already waiting for a project slot to enter Doing.
+    if (item.doingSubState === "queued" && target === "doing") return false;
     // Done is only reached through explicit completion acceptance in the
     // detail view (spec: 人工验收); dragging never completes a task.
     if (target === "done") return false;
@@ -105,6 +107,7 @@
               >
                 <span class="kanban-card-top">
                   <strong title={item.title}>{item.title}</strong>
+                  {#if item.stage === "todo" && item.doingSubState === "queued"}<span class="kanban-card-tag" data-substate="queued">{copy.kanbanSubStateQueued}</span>{/if}
                   {#if item.mode === "follow_up"}<span class="kanban-card-tag" data-mode="follow_up">{copy.kanbanModeFollowUp}</span>{/if}
                   {#if item.form === "team"}<span class="kanban-card-tag" data-form="team">{copy.kanbanFormTeam}</span>{/if}
                 </span>

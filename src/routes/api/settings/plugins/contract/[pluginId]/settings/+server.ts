@@ -5,7 +5,7 @@ import { getPluginContractCatalog } from "$lib/server/plugins/contract/catalog.j
 import { getPluginConfigStore } from "$lib/server/plugins/contract/configStore.js";
 import { readMolibotPluginManifest } from "$lib/server/plugins/contract/manifest.js";
 import { isValidPluginId, pluginPackageDir } from "$lib/server/plugins/contract/paths.js";
-import { syncOwnerGithubIssuesPollEvent } from "$lib/server/agent/taskScheduler.js";
+import { syncOwnerGithubIssuesPollEvent, syncOwnerPluginTriggerEvent } from "$lib/server/agent/taskScheduler.js";
 import { GITHUB_ISSUES_PLUGIN_ID } from "$lib/server/plugins/githubIssues/types.js";
 
 /**
@@ -74,9 +74,11 @@ export const PUT: RequestHandler = async ({ params, request }) => {
   const secretsPresence = configStore.listSecrets(pluginId);
   const readRes = configStore.readConfig(pluginId, schemaVersion);
 
+  const updatedSettings = runtime.getSettings();
   if (pluginId === GITHUB_ISSUES_PLUGIN_ID) {
-    syncOwnerGithubIssuesPollEvent(runtime.getSettings());
+    syncOwnerGithubIssuesPollEvent(updatedSettings);
   }
+  syncOwnerPluginTriggerEvent(pluginId, updatedSettings);
 
   return json({
     ok: true,

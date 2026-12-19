@@ -6,7 +6,7 @@ import test from "node:test";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { ensureBuiltinPlugins, isBuiltinPackageId } from "./builtinBootstrap.js";
 
-const BUILTIN_IDS = ["external-subagent", "trace-viewer", "cloudflare-html", "github-issues"];
+const BUILTIN_IDS = ["external-subagent", "trace-viewer", "cloudflare-html", "github-issues", "twitter-likes"];
 
 function writePluginPackage(appRoot: string, id: string, version: string): void {
   const dir = path.join(appRoot, "package", id);

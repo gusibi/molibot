@@ -1,3 +1,24 @@
+## 2026-12-19 — 插件分类、本地导入、宿主桥接与通用轮询触发器
+
+把插件契约从“设置动作”扩展为可声明触发器和宿主能力，并补上本地安装与执行历史：
+
+- **插件分类与触发器契约**：`MolibotPluginManifest` 新增 `category`（`PLUGIN_CATEGORIES`：`trigger` / `agent` / `publishing` / `observability` / `integration` / `general`，缺省 `general`）与 `trigger`（`mode: "poll"`、`action`、`intervalConfigKey`、`defaultIntervalMinutes`、`minIntervalMinutes` / `maxIntervalMinutes`、`timeoutMs`、`timeoutConfigKey`）；`manifest.ts` 严格校验字段、取值范围和 `action` 必须出现在 `runtime.actions`。能力声明新增 `catalog:read`、`mcp:invoke`、`kanban:submit`。
+- **能力门控的宿主桥接**：`createPluginHostBridge`（`src/lib/server/plugins/contract/hostBridge.ts`）通过 worker IPC（`scripts/runtime/plugin-settings-worker.mjs` 的 `context.host`）向插件暴露 `listProjects`、`listAgents`、`mcp.listServers/listTools/call`、`kanban.hasExternalId/submit`；每次调用检查 manifest 声明能力，`kanban.submit` 自动加 `<pluginId>:` 前缀并在缺少 `projectId` / `workDir`、项目或 Agent 无效时拒绝；`actionHost.ts` 把超时与中止信号接到桥接。
+- **通用轮询调度与执行记录**：`taskScheduler.ts` 新增 `plugin-trigger-<pluginId>.json` 托管 owner 事件（启用插件时写入/禁用时移除，周期从 `intervalConfigKey` 配置读取并夹在 `minIntervalMinutes` / `maxIntervalMinutes` 内）；运行时内部事件 `plugin-trigger` 调用插件的 trigger `action`，按 `timeoutConfigKey`（秒）或 `trigger.timeoutMs` 设置超时；`triggerRuns.ts` 以原子写维护 `trigger-runs.json`（保留最近 50 条，错误截断 1000 字符），定时、手动同步与测试执行都会记录，供详情页展示最近 20 条。启用/保存设置/导入/卸载/删除配置路由同步注册或关闭事件。
+- **本地目录导入**：新增 `POST /api/settings/plugins/contract/install` 与 `installContractPluginFromDirectory`（`install.ts`）：校验 manifest、拒绝安装根目录及其父目录和符号链接、限制 64 MB、跳过 `.git` / `node_modules` / `.DS_Store`，先写入同级 staging 再替换，替换已有插件前保留时间戳备份，内置插件由仓库提供不可覆盖，重复选择已安装目录时原位校验不复制；桌面设置页新增「从本地目录导入」（Tauri 目录选择器，非 Tauri 环境退化到手输路径）与成功/失败消息。
+- **桌面插件页**：插件列表按 `core → trigger → agent → publishing → observability → integration → general` 分组展示并带分组说明；触发器插件详情页新增「执行记录」区域，显示当前调度状态与最近运行的状态、来源、时间、耗时、扫描/命中/新建/跳过统计及错误，可手动刷新；保存设置/密钥后原地刷新详情，不再重新打开页面。
+- **内置 Twitter Likes Trigger 插件**：`package/twitter-likes` 0.2.0（`category: trigger`，能力 `catalog:read` / `mcp:invoke` / `kanban:submit`）通过 MCP server 的工具拉取 Twitter/X 点赞，支持 `x_article`（默认，仅 X Article）/ `auto` / `url_only` / `all` 筛选、最小正文长度、链接堆与截断推文识别、`seen-ids` 去重（保留 2000 条）与批次哈希 `externalId`，把一次新增文章合并成一张计划看板任务；带自定义 `promptTemplate`、完成条件、`autoStart`、`humanAcceptance` 配置页。内置插件清单（`builtinBootstrap.ts`、`release-bundle`、Dockerfile、`bin/molibot-release.sh`）与 `cloudflare-html` 0.1.1 / `external-subagent` 0.4.2 / `github-issues` 0.2.2 / `trace-viewer` 0.1.1 一并更新。
+
+验证：`install.test.ts`、`triggerProtocol.test.ts`、`builtinBootstrap.test.ts`、`kanbanRuntime.test.ts`、`plans/server.test.ts` 共 57 项通过；`release-bundle.test.mjs` 5 项通过；桌面 `svelte-check` 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：桌面原生窗口的插件导入/执行记录视觉与交互走查、真实 MCP Grabby 与 Twitter 拉取、完整 `pnpm verify:feature` 与 Playwright/原生套件。
+
+## 2026-12-19 — 看板排队任务留在 Todo、会话按需创建与实时上下文用量
+
+- **排队任务投影**：`STAGE_BY_STATUS` 将 `queued` 映射到 `todo`，`boardPage` 的 Todo 状态集合改为 `planned + queued`、Doing 移除 `queued`；看板 Todo 卡片显示「排队中」标签，`allowMove` 禁止将排队任务拖入 Doing（等待执行位领取）。
+- **会话按需创建**：`createKanbanTaskWithConversation` 只创建任务，不再预分配可见会话；`ensureKanbanTaskConversation` 在任务实际领取项目执行位开始运行时由 `DurableExecutionRuntime.onKanbanSessionEnsure` 调用，幂等创建主会话与 Team 成员只读子会话并补写任务 brief 与待处理输入；`KanbanStore.bindConversation` 绑定会话但不提升执行版本。
+- **实时上下文用量**：Runner 在 `message_end` 携带 usage 时发出 `assistant_usage` 事件；`DurableExecutionRuntime.onAttemptUsage` → `updateDurableConversationUsage` 在轮次结算前更新进行中响应消息的 `usage` / `model`。桌面 `ContextWindowReport` 在发送中或存在 `running` 消息时视为实时并按 1 秒轮询；无当前窗口快照但有会话累计用量时展示累计总量，无数据时显示 `contextPanelEmpty` 空态，无当前快照时不渲染窗口块图。
+
+验证：`kanbanRuntime.test.ts` 新增「运行中轮次在结算前转发 `onAttemptUsage`」用例，`plans/server.test.ts` 覆盖延迟会话创建、幂等性与排队输入回放，连同插件/内置包用例共 57 项通过；桌面 `svelte-check` 0 错误 0 警告，`contextWindowView.test.ts` 8 项通过；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：桌面原生窗口内排队标签与上下文面板的视觉走查、真实长任务运行中的用量刷新、完整 `pnpm verify:feature`、Playwright UI 与原生套件。
+
 ## 2026-12-17 — 执行摘要检查器：子智能体任务与作用域后台任务统一视图
 
 用统一的「执行摘要」替代原先只覆盖后台任务的会话内停靠面板，补齐子智能体任务可见性：

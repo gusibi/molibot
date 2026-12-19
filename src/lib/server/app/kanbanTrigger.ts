@@ -60,9 +60,10 @@ function cleanupTaskConversation(
 
 /**
  * Shared Kanban task creation entrypoint used by both the Desktop Plans API
- * and Phase-2 trigger plugins: allocates the visible task conversation (plus
- * read-only child sessions for Team members), writes the initial task brief,
- * persists the task, and cleans up created conversations if persistence fails.
+ * and trigger plugins. Persists the task without eagerly allocating sidebar
+ * conversations; call `ensureKanbanTaskConversation` once the task actually
+ * claims a slot and begins executing so queued/planned tasks never flood the
+ * session list.
  */
 export function createKanbanTaskWithConversation(
   input: CreateKanbanTaskWithConversationInput,
@@ -72,89 +73,121 @@ export function createKanbanTaskWithConversation(
   const hasProject = deps.hasProject ?? ((id: string) => Boolean(getProjectStore().get(id)));
   const form = input.form === "team" ? "team" : "single";
   const projectId = (input.projectId ?? "").trim();
-  const executorAgentId = String((form === "single" ? input.agentId : input.coordinatorAgentId) ?? "").trim();
   const title = input.title.trim();
   const goal = input.goal.trim();
 
+  if (projectId && !hasProject(projectId)) throw new Error("Unknown project.");
+
+  const createPayload: CreateKanbanTaskInput = {
+    ownerId: input.ownerId,
+    botId: (input.botId ?? "default").trim() || "default",
+    form,
+    title,
+    goal,
+    ...(input.kanbanTaskId ? { kanbanTaskId: input.kanbanTaskId } : {}),
+    ...(input.agentId?.trim() ? { agentId: input.agentId.trim() } : {}),
+    ...(input.coordinatorAgentId?.trim() ? { coordinatorAgentId: input.coordinatorAgentId.trim() } : {}),
+    ...(input.members && input.members.length > 0 ? { members: input.members } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(input.workDir?.trim() ? { workDir: input.workDir.trim() } : {}),
+    ...(input.completionConditions && input.completionConditions.length > 0 ? { completionConditions: input.completionConditions } : {}),
+    ...(input.completionSource ? { completionSource: input.completionSource } : {}),
+    ...(typeof input.budgetTokenLimit === "number" && Number.isFinite(input.budgetTokenLimit) ? { budgetTokenLimit: input.budgetTokenLimit } : {}),
+    ...(typeof input.handoffLimit === "number" && Number.isFinite(input.handoffLimit) && input.handoffLimit > 0 ? { handoffLimit: input.handoffLimit } : {}),
+    ...(input.approvalPolicy ? { approvalPolicy: input.approvalPolicy } : {}),
+    ...(input.humanAcceptance === true ? { humanAcceptance: true } : {}),
+    ...(input.sourceType?.trim() ? { sourceType: input.sourceType.trim() } : {}),
+    ...(input.externalId?.trim() ? { externalId: input.externalId.trim() } : {}),
+    ...(input.sourceUrl?.trim() ? { sourceUrl: input.sourceUrl.trim() } : {}),
+    autoStart: input.autoStart !== false
+  };
+  return plans.createKanbanTask(createPayload);
+}
+
+/**
+ * Idempotently provisions the visible task conversation (plus read-only child
+ * sessions for Team members) and seeds it with the task brief and any pending
+ * inputs queued before the first round. Intended to run when the task acquires
+ * its slot and starts executing.
+ */
+export function ensureKanbanTaskConversation(
+  executionId: string,
+  deps: Pick<KanbanCreationDeps, "sessions" | "hasProject">
+): string | undefined {
+  const store = getDurableExecutionStore();
+  const detail = store.getDetail(executionId);
+  const task = store.kanban.getTask(executionId);
+  if (!detail || !task) return undefined;
+  const existing = detail.execution.sourceUiSessionId?.trim();
+  if (existing) return existing;
+
+  const hasProject = deps.hasProject ?? ((id: string) => Boolean(getProjectStore().get(id)));
+  const projectId = (task.projectId ?? "").trim();
+  const executorAgentId = String((task.form === "team" ? task.coordinatorAgentId : task.currentAgentId) ?? "").trim();
+  if (!projectId && !executorAgentId) return undefined;
+  if (projectId && !hasProject(projectId)) return undefined;
+
   const sessionOwner = toWebExternalUserId("kanban", "desktop");
-  let conversation: { id: string; externalUserId: string } | null = null;
+  const title = task.title.trim();
+  const goal = task.goal.trim();
+  const conversation = projectId
+    ? deps.sessions.createProjectConversation(projectId, sessionOwner, "web", "kanban")
+    : deps.sessions.createWebConversation(sessionOwner, "kanban", executorAgentId || undefined);
   const memberSessions: Array<{ agentId: string; sessionId: string }> = [];
 
-  if (projectId || executorAgentId) {
-    if (projectId && !hasProject(projectId)) throw new Error("Unknown project.");
-    conversation = projectId
-      ? deps.sessions.createProjectConversation(projectId, sessionOwner, "web", "kanban")
-      : deps.sessions.createWebConversation(sessionOwner, "kanban", executorAgentId || undefined);
-    try {
-      if (projectId) deps.sessions.renameProjectConversation(projectId, conversation.id, title);
-      else deps.sessions.renameConversation(conversation.id, "web", sessionOwner, title);
-      if (form === "team") {
-        const coordinatorAgentId = String(input.coordinatorAgentId ?? "").trim();
-        for (const member of input.members ?? []) {
-          const memberAgentId = String(member.agentId ?? "").trim();
-          if (!memberAgentId || memberAgentId === coordinatorAgentId) continue;
-          const memberName = String(member.name ?? "").trim() || memberAgentId;
-          const child = deps.sessions.createWebConversation(sessionOwner, "kanban", memberAgentId, conversation.id);
-          deps.sessions.renameConversation(child.id, "web", sessionOwner, `${title} · ${memberName}`);
-          memberSessions.push({ agentId: memberAgentId, sessionId: child.id });
-        }
-      }
-      appendTaskConversationMessage(
-        deps.sessions,
-        { ...conversation, ...(projectId ? {} : { agentId: executorAgentId }) },
-        projectId,
-        buildKanbanTaskBrief({
-          title,
-          goal: goal || title,
-          ...(input.workDir?.trim() ? { workDir: input.workDir.trim() } : {}),
-          conditions: (input.completionConditions ?? [])
-            .map((item) => String(item.description ?? "").trim())
-            .filter(Boolean)
-        })
-      );
-    } catch (cause) {
-      for (const memberSession of memberSessions) {
-        try { deps.sessions.deleteConversation(memberSession.sessionId, "web", sessionOwner); } catch { /* best-effort cleanup */ }
-      }
-      cleanupTaskConversation(deps.sessions, conversation, projectId, sessionOwner);
-      throw cause;
-    }
-  }
-
   try {
-    const createPayload: CreateKanbanTaskInput = {
-      ownerId: input.ownerId,
-      botId: (input.botId ?? "default").trim() || "default",
-      form,
-      title,
-      goal,
-      ...(input.kanbanTaskId ? { kanbanTaskId: input.kanbanTaskId } : {}),
-      ...(input.agentId?.trim() ? { agentId: input.agentId.trim() } : {}),
-      ...(input.coordinatorAgentId?.trim() ? { coordinatorAgentId: input.coordinatorAgentId.trim() } : {}),
-      ...(input.members && input.members.length > 0 ? { members: input.members } : {}),
-      ...(form === "team" && memberSessions.length > 0 ? { memberSessions } : {}),
-      ...(projectId ? { projectId } : {}),
-      ...(input.workDir?.trim() ? { workDir: input.workDir.trim() } : {}),
-      ...(input.completionConditions && input.completionConditions.length > 0 ? { completionConditions: input.completionConditions } : {}),
-      ...(input.completionSource ? { completionSource: input.completionSource } : {}),
-      ...(typeof input.budgetTokenLimit === "number" && Number.isFinite(input.budgetTokenLimit) ? { budgetTokenLimit: input.budgetTokenLimit } : {}),
-      ...(typeof input.handoffLimit === "number" && Number.isFinite(input.handoffLimit) && input.handoffLimit > 0 ? { handoffLimit: input.handoffLimit } : {}),
-      ...(input.approvalPolicy ? { approvalPolicy: input.approvalPolicy } : {}),
-      ...(input.humanAcceptance === true ? { humanAcceptance: true } : {}),
-      ...(conversation ? { sourceUiSessionId: conversation.id } : {}),
-      ...(input.sourceType?.trim() ? { sourceType: input.sourceType.trim() } : {}),
-      ...(input.externalId?.trim() ? { externalId: input.externalId.trim() } : {}),
-      ...(input.sourceUrl?.trim() ? { sourceUrl: input.sourceUrl.trim() } : {}),
-      autoStart: input.autoStart !== false
-    };
-    return plans.createKanbanTask(createPayload);
-  } catch (cause) {
-    if (conversation) {
+    if (projectId) deps.sessions.renameProjectConversation(projectId, conversation.id, title);
+    else deps.sessions.renameConversation(conversation.id, "web", sessionOwner, title);
+
+    if (task.form === "team") {
+      const coordinatorAgentId = String(task.coordinatorAgentId ?? "").trim();
+      for (const member of task.members ?? []) {
+        const memberAgentId = String(member.agentId ?? "").trim();
+        if (!memberAgentId || memberAgentId === coordinatorAgentId) continue;
+        const memberName = String(member.name ?? "").trim() || memberAgentId;
+        const child = deps.sessions.createWebConversation(sessionOwner, "kanban", memberAgentId, conversation.id);
+        deps.sessions.renameConversation(child.id, "web", sessionOwner, `${title} · ${memberName}`);
+        memberSessions.push({ agentId: memberAgentId, sessionId: child.id });
+      }
+    }
+
+    const criteria = detail.acceptanceCriteria
+      .filter((criterion) => criterion.planVersion === detail.execution.currentPlanVersion)
+      .map((criterion) => String(criterion.description ?? "").trim())
+      .filter(Boolean);
+    const targetConv = { ...conversation, ...(projectId ? {} : { agentId: executorAgentId }) };
+    appendTaskConversationMessage(
+      deps.sessions,
+      targetConv,
+      projectId,
+      buildKanbanTaskBrief({
+        title,
+        goal: goal || title,
+        ...(task.workDir?.trim() ? { workDir: task.workDir.trim() } : {}),
+        conditions: criteria
+      })
+    );
+
+    const pendingInputs = store.kanban.listInputs(executionId, true);
+    for (const pending of pendingInputs) {
+      const text = String(pending.text ?? "").trim();
+      if (text) appendTaskConversationMessage(deps.sessions, targetConv, projectId, text);
+    }
+
+    const bound = store.kanban.bindConversation(executionId, conversation.id, memberSessions);
+    if (bound && bound !== conversation.id) {
       for (const memberSession of memberSessions) {
         try { deps.sessions.deleteConversation(memberSession.sessionId, "web", sessionOwner); } catch { /* best-effort cleanup */ }
       }
       cleanupTaskConversation(deps.sessions, conversation, projectId, sessionOwner);
+      return bound;
     }
+    return conversation.id;
+  } catch (cause) {
+    for (const memberSession of memberSessions) {
+      try { deps.sessions.deleteConversation(memberSession.sessionId, "web", sessionOwner); } catch { /* best-effort cleanup */ }
+    }
+    cleanupTaskConversation(deps.sessions, conversation, projectId, sessionOwner);
     throw cause;
   }
 }
