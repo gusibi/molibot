@@ -84,30 +84,21 @@ type SubagentModelLevel = (typeof SUBAGENT_MODEL_LEVELS)[number];
 const taskItemSchema = Type.Object({
   agent: Type.String(),
   task: Type.String(),
-  goal: Type.Optional(Type.String({ description: "One-line objective for this delegated task." })),
-  knownSources: Type.Optional(Type.Array(Type.String(), {
-    maxItems: 32,
-    description: "Sources or paths the parent already gathered. The child must reuse these instead of re-fetching them."
-  })),
-  missingInfo: Type.Optional(Type.Array(Type.String(), {
-    maxItems: 32,
-    description: "Information the parent has not gathered. The child reads only this, not material already supplied."
-  })),
-  constraints: Type.Optional(Type.Array(Type.String(), {
-    maxItems: 32,
-    description: "Verified constraints (required format, allowed paths/tools, confirmed decisions) so the child does not rediscover them."
-  })),
-  deliverables: Type.Optional(Type.Array(Type.String(), { maxItems: 32, description: "Concrete outputs the child must produce." })),
-  acceptance: Type.Optional(Type.Array(Type.String(), { maxItems: 32, description: "Completion criteria; the child stops when these are met." })),
-  scope: Type.Optional(Type.String({ description: "What is in and out of scope for this task." }))
+  goal: Type.Optional(Type.String()),
+  knownSources: Type.Optional(Type.Array(Type.String(), { maxItems: 32 })),
+  missingInfo: Type.Optional(Type.Array(Type.String(), { maxItems: 32 })),
+  constraints: Type.Optional(Type.Array(Type.String(), { maxItems: 32 })),
+  deliverables: Type.Optional(Type.Array(Type.String(), { maxItems: 32 })),
+  acceptance: Type.Optional(Type.Array(Type.String(), { maxItems: 32 })),
+  scope: Type.Optional(Type.String())
 });
 
 const subagentSchema = Type.Object({
   ...taskItemSchema.properties,
   agent: Type.Optional(Type.String()),
   task: Type.Optional(Type.String()),
-  tasks: Type.Optional(Type.Array(taskItemSchema, { maxItems: 16 })),
-  chain: Type.Optional(Type.Array(taskItemSchema, { maxItems: 16 })),
+  tasks: Type.Optional(Type.Array(taskItemSchema, { maxItems: 16, description: "Parallel independent tasks." })),
+  chain: Type.Optional(Type.Array(taskItemSchema, { maxItems: 16, description: "Sequential tasks; use {previous} in later tasks." })),
   maxConcurrency: Type.Optional(Type.Number({ minimum: 1, maximum: 4 }))
 });
 

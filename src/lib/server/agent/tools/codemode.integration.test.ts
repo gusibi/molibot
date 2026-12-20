@@ -229,9 +229,10 @@ test("model operations are absent when the caller cannot authorize them", async 
 
 test("interrupted safe reads are marked replay-safe while writes and bash are not", async () => {
   const { tools } = await fixture();
+  tools.loadDeferredTools(["conversation_search"]);
   const replay = (name: string) => (tools.find((tool) => tool.name === name) as { replay?: string } | undefined)?.replay;
   assert.equal(replay("read"), "safe");
-  assert.equal(replay("docExtract"), "safe");
+  assert.equal(replay("memory_read"), "safe");
   assert.equal(replay("conversation_search"), "safe");
   assert.equal(replay("write"), undefined);
   assert.equal(replay("bash"), undefined);

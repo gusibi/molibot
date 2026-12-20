@@ -25,13 +25,13 @@
     DesktopPlanListItem,
   } from "@molibot/desktop-contract";
   import {
-    actionOpens,
     executionId,
     failureText,
     notificationTitle,
     payloadText,
     resolveActionOpenTarget,
   } from "./homeNotificationView";
+  import { deriveHomeDeskCards } from "./homeDeskCards";
 
   let {
     endpoint,
@@ -102,26 +102,24 @@
 
   const zh = $derived(locale === "zh-CN");
   const livePending = $derived(new Map(pending.map((item) => [item.id, item])));
-  const activeNotifications = $derived(
-    $inbox.notifications.filter((item) => item.type !== "memory-review"),
+  const cards = $derived(
+    deriveHomeDeskCards({
+      notifications: $inbox.notifications,
+      pending,
+      memoryReview,
+      plans,
+    }),
   );
+  const activeNotifications = $derived(cards.activeNotifications);
   const notificationsById = $derived(
     new Map(activeNotifications.map((item) => [item.id, item])),
   );
 
   // Group 1: Things genuinely waiting for user action.
-  const actionItems = $derived(
-    activeNotifications.filter((item) => {
-      if (item.type !== "action-required") return false;
-      const live = liveItem(item);
-      return Boolean(live || actionOpens(item));
-    }),
-  );
+  const actionItems = $derived(cards.actionItems);
 
   // Group 2: Fresh deliverables & updates ready to read or continue.
-  const readyItems = $derived(
-    activeNotifications.filter((item) => item.type !== "action-required"),
-  );
+  const readyItems = $derived(cards.readyItems);
 
   // Only finished work and produced material count as "done"; replies from
   // other channels and follow-ups are updates, not deliveries.
@@ -130,35 +128,13 @@
   );
   const failedCount = $derived(readyItems.filter((item) => item.type === "task-failed").length);
 
-  const memoryPendingCount = $derived(memoryReview?.pendingReviewCount ?? memoryReview?.items.length ?? 0);
-  const skillDraftCount = $derived(memoryReview?.skillDraftCount ?? 0);
-  const showMemoryEntry = $derived(
-    memoryPendingCount > 0 || skillDraftCount > 0,
-  );
-
-  const visiblePlans = $derived.by(() => {
-    const pendingPlanIds = new Set<string>();
-    for (const item of pending) {
-      if (item.planId) pendingPlanIds.add(item.planId);
-      if (item.executionId) pendingPlanIds.add(item.executionId);
-    }
-    for (const item of actionItems) {
-      if (item.refId) pendingPlanIds.add(item.refId);
-      const pid = payloadText(item, "planId");
-      if (pid) pendingPlanIds.add(pid);
-      const eid = payloadText(item, "executionId");
-      if (eid) pendingPlanIds.add(eid);
-    }
-    return plans.filter(
-      (plan) => !pendingPlanIds.has(plan.planId) && plan.status !== "completed",
-    );
-  });
-
-  const hasReadySection = $derived(
-    readyItems.length > 0 || showMemoryEntry || visiblePlans.length > 0,
-  );
+  const memoryPendingCount = $derived(cards.memoryPendingCount);
+  const skillDraftCount = $derived(cards.skillDraftCount);
+  const showMemoryEntry = $derived(cards.showMemoryEntry);
+  const visiblePlans = $derived(cards.visiblePlans);
+  const hasReadySection = $derived(cards.hasReadySection);
   const hasAnyContent = $derived(
-    actionItems.length > 0 || hasReadySection || $inbox.undoItems.length > 0 || $inbox.loadError || $inbox.writeError || plansError,
+    cards.hasCards || $inbox.undoItems.length > 0 || $inbox.loadError || $inbox.writeError || plansError,
   );
 
   // Untracked: the callback belongs to the parent, and reporting must not depend on its identity.

@@ -8,6 +8,7 @@ const dataDir = mkdtempSync(join(tmpdir(), "molibot-sessions-route-"));
 process.env.DATA_DIR = dataDir;
 const { defaultRuntimeSettings } = await import("$lib/server/settings/defaults.js");
 const { POST } = await import("./+server.js");
+const { GET } = await import("./[id]/+server.js");
 const globals = globalThis as any;
 
 let settings: any;
@@ -82,4 +83,34 @@ test("an asserted Agent wins over the binding, and disabled or deleting Agents a
   assert.equal(deleting.status, 409);
   assert.match(deleting.payload.error, /being deleted/);
   assert.equal(created.length, 1);
+});
+
+test("GET usageOnly returns the session usage summary without loading messages", async () => {
+  const usage = {
+    requests: 2,
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheReadTokens: 300,
+    cacheWriteTokens: 5,
+    totalTokens: 425,
+    coverageStart: "2026-12-19T00:00:00.000Z"
+  };
+  globals.__molibotRuntime.sessions.getWebConversationOwner = (id: string) =>
+    id === "s-usage" ? "web:default:web-anonymous" : null;
+  globals.__molibotRuntime.sessions.getConversationById = (id: string, channel: string, owner: string) =>
+    id === "s-usage" && channel === "web" && owner === "web:default:web-anonymous" ? { id } : null;
+  globals.__molibotRuntime.usageTracker = {
+    getSessionUsage: (id: string) => {
+      assert.equal(id, "s-usage");
+      return usage;
+    }
+  };
+
+  const response = await GET({
+    params: { id: "s-usage" },
+    url: new URL("http://isolated.invalid/api/sessions/s-usage?profileId=default&usageOnly=1")
+  } as any);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { ok: true, usage: { available: true, ...usage } });
 });

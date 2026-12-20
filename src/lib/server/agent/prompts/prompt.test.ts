@@ -530,8 +530,29 @@ test("bot operator identity prevents default Momo identity from overriding profi
 });
 
 test("prompt source prioritizes webSearch for current web information", () => {
-  assert.match(promptSource, /"webSearch"/);
-  assert.match(promptSource, /function buildAvailableDeferredToolsSection\([^)]*\): string \{[\s\S]*"webSearch"[\s\S]*\}/);
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-websearch-"));
+  try {
+    const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", { timezone: "UTC" });
+    const deferredBlock = prompt.split("<available-deferred-tools>")[1]?.split("</available-deferred-tools>")[0] ?? "";
+    assert.match(deferredBlock, /\bwebSearch\b/);
+    assert.match(deferredBlock, /\bwebFetch\b/);
+    assert.match(deferredBlock, /\bconversation_search\b/);
+    assert.doesNotMatch(deferredBlock, /\bfollowUp\b/);
+    assert.match(deferredBlock, /\bextensionManage\b/);
+    assert.match(deferredBlock, /\bminiAppManage\b/);
+    assert.doesNotMatch(deferredBlock, /\brender_ui\b/);
+    const webPrompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", { timezone: "UTC", channel: "web" });
+    const webDeferredBlock = webPrompt.split("<available-deferred-tools>")[1]?.split("</available-deferred-tools>")[0] ?? "";
+    assert.match(webDeferredBlock, /\brender_ui\b/);
+    const projectPrompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", {
+      timezone: "UTC",
+      project: { id: "proj-1", name: "Demo", rootPath: workspaceDir, scratchDir: workspaceDir }
+    });
+    const projectDeferredBlock = projectPrompt.split("<available-deferred-tools>")[1]?.split("</available-deferred-tools>")[0] ?? "";
+    assert.match(projectDeferredBlock, /\bfollowUp\b/);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
   // The outcome table in <tools> owns the routing; the pipeline points at it.
   assert.match(promptSource, /- current web information → `webSearch`/);
   assert.match(promptSource, /an explicitly selected skill or app may use its own live source/);
@@ -613,8 +634,14 @@ test("MCP controls exist exactly when the prompt advertises them (s-20260817-ztf
  * substitution ban that covers all of them.
  */
 test("prompt source prioritizes imageGenerate before skillSearch and bash image scripts", () => {
-  assert.match(promptSource, /"imageGenerate"/);
-  assert.match(promptSource, /function buildAvailableDeferredToolsSection\([^)]*\): string \{[\s\S]*"imageGenerate"[\s\S]*\}/);
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-img-"));
+  try {
+    const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", { timezone: "UTC" });
+    const deferredBlock = prompt.split("<available-deferred-tools>")[1]?.split("</available-deferred-tools>")[0] ?? "";
+    assert.match(deferredBlock, /\bimageGenerate\b/);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
   assert.match(promptSource, /- image generation or editing → `imageGenerate`, not scripts or discovered skills/);
   assert.match(promptSource, /Automatic outcome routing after explicit skill and app selection/);
   assert.match(promptSource, /Infer intent semantically in any language/);
@@ -622,16 +649,28 @@ test("prompt source prioritizes imageGenerate before skillSearch and bash image 
 });
 
 test("prompt source prioritizes videoGenerate before skillSearch and bash video scripts", () => {
-  assert.match(promptSource, /"videoGenerate"/);
-  assert.match(promptSource, /function buildAvailableDeferredToolsSection\([^)]*\): string \{[\s\S]*"videoGenerate"[\s\S]*\}/);
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-vid-"));
+  try {
+    const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", { timezone: "UTC" });
+    const deferredBlock = prompt.split("<available-deferred-tools>")[1]?.split("</available-deferred-tools>")[0] ?? "";
+    assert.match(deferredBlock, /\bvideoGenerate\b/);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
   assert.match(promptSource, /- video generation or progress checks → `videoGenerate`/);
   assert.match(promptSource, /follow its submission\/status contract/);
   assert.doesNotMatch(promptSource, /Base64|second submission this turn/);
 });
 
 test("prompt source prioritizes ttsGenerate before skillSearch and bash audio scripts", () => {
-  assert.match(promptSource, /"ttsGenerate"/);
-  assert.match(promptSource, /function buildAvailableDeferredToolsSection\([^)]*\): string \{[\s\S]*"ttsGenerate"[\s\S]*\}/);
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-prompt-tts-"));
+  try {
+    const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", { timezone: "UTC" });
+    const deferredBlock = prompt.split("<available-deferred-tools>")[1]?.split("</available-deferred-tools>")[0] ?? "";
+    assert.match(deferredBlock, /\bttsGenerate\b/);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
   assert.match(promptSource, /- speech, narration, voiceover, spoken audio → `ttsGenerate`, not OS speech commands/);
   assert.match(promptSource, /macOS `say`/);
 });
@@ -841,7 +880,7 @@ test("memory tools and <paths> keep their contract and volatile placement", () =
     const prompt = buildSystemPromptPreview(workspaceDir, "chat-1", "session-1", "(none)", {
       timezone: "UTC"
     });
-    for (const tool of ["save_memory", "recall_memory", "read_memory", "list_memory_index", "forget_memory"]) {
+    for (const tool of ["memory_read", "memory_write"]) {
       assert.match(prompt, new RegExp(`\\b${tool}\\b`), `${tool} must be named in the memory contract`);
     }
     assert.doesNotMatch(prompt, /gateway API/);

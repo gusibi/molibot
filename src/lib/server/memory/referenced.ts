@@ -39,7 +39,11 @@ export function memoryToolHitsFromToolCall(
   if (!args || typeof args !== "object" || !result || typeof result !== "object") return [];
   const tool = String(toolName ?? "").trim();
   const action = String((args as { action?: unknown }).action ?? "");
-  if (tool !== "recall_memory" && action !== "search") return [];
+  const isRecall =
+    tool === "recall_memory" ||
+    (tool === "memory_read" && (action === "" || action === "recall") && Boolean((args as { query?: unknown }).query)) ||
+    action === "search";
+  if (!isRecall) return [];
   const query = String((args as { query?: unknown }).query ?? "").trim();
   const details = (result as { details?: unknown }).details;
   if (!details || typeof details !== "object") return [];

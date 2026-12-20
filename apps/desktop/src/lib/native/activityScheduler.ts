@@ -66,6 +66,13 @@ export const agentActivityPolicy: ActivityPolicy = {
   backoffFactor: 2
 };
 
+export const projectSessionListActivityPolicy: ActivityPolicy = {
+  initialIntervalMs: 5_000,
+  fastPollDurationMs: 20_000,
+  maximumIntervalMs: 30_000,
+  backoffFactor: 2
+};
+
 export const documentActivityVisibility: ActivityVisibility = {
   hidden: () => document.hidden,
   subscribe(listener) {

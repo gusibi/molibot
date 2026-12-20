@@ -155,6 +155,25 @@ function writeProjectSession(projectId: string, data: SessionFile): void {
   writeJsonFile(projectSessionFilePath(projectId, data.conversation.id), data);
 }
 
+function latestAssistantTimestamp(messages: ReadonlyArray<{ role?: string; createdAt?: string }>): string {
+  let latest = "";
+  let latestTime = 0;
+  for (const message of messages) {
+    if (message.role !== "assistant" || typeof message.createdAt !== "string") continue;
+    const timestamp = Date.parse(message.createdAt);
+    if (!Number.isFinite(timestamp) || timestamp <= latestTime) continue;
+    latest = message.createdAt;
+    latestTime = timestamp;
+  }
+  return latest;
+}
+
+function applyLastAssistantAt(conversation: Conversation, messages: ReadonlyArray<{ role?: string; createdAt?: string }>): void {
+  const latest = latestAssistantTimestamp(messages);
+  if (latest) conversation.lastAssistantAt = latest;
+  else delete conversation.lastAssistantAt;
+}
+
 function parseSessionRecord(
   raw: (Partial<SessionFile> & { conversation?: Conversation; messages?: ConversationMessage[]; ui?: SessionFile; agentId?: unknown }) | null | undefined
 ): SessionFile | null {
@@ -169,6 +188,12 @@ function parseSessionRecord(
   const messageMetadata = Array.isArray(data.messageMetadata)
     ? data.messageMetadata.map((item) => ({ ...item, contextBacked: item.contextBacked === true }))
     : legacyMessages.map((message) => ({ ...message, contextBacked: false }));
+  // Older session files predate the explicit assistant timestamp: derive it
+  // from the stored rows so navigation never mistakes a metadata edit for a reply.
+  if (typeof data.conversation.lastAssistantAt !== "string" || !data.conversation.lastAssistantAt) {
+    const latestAssistantAt = latestAssistantTimestamp(messageMetadata);
+    if (latestAssistantAt) data.conversation.lastAssistantAt = latestAssistantAt;
+  }
   return {
     conversation: data.conversation,
     messageMetadata,
@@ -504,7 +529,6 @@ export class SessionStore {
     conversationId?: string,
     opts?: { projectId?: string; origin?: string; agentId?: string }
   ): Conversation {
-    const now = new Date().toISOString();
     if (!opts?.projectId && opts?.agentId !== undefined && !opts.agentId.trim()) throw new Error("Agent ID is required");
 
     if (opts?.projectId) {
@@ -516,8 +540,6 @@ export class SessionStore {
         // new-conversation path; archived resumes on the same identity.
         const file = readProjectSession(opts.projectId, conversationId);
         if (file && this.inboundReuseAllowed(conversationId)) {
-          file.conversation.updatedAt = now;
-          writeProjectSession(opts.projectId, file);
           return file.conversation;
         }
       }
@@ -526,8 +548,6 @@ export class SessionStore {
       if (latest && this.inboundReuseAllowed(latest.id)) {
         const file = readProjectSession(opts.projectId, latest.id);
         if (file) {
-          file.conversation.updatedAt = now;
-          writeProjectSession(opts.projectId, file);
           return file.conversation;
         }
       }
@@ -542,14 +562,13 @@ export class SessionStore {
       if (found && this.inboundReuseAllowed(found.id, externalUserId)) {
         const located = this.resolveSessionStorage(found.id);
         if (located) {
-          located.file.conversation.updatedAt = now;
           if (opts?.origin && !located.file.conversation.origin) {
             located.file.conversation.origin = opts.origin;
-          }
-          if (located.type === "web") {
-            writeWebSession(located.externalUserId, located.file);
-          } else if (located.type === "project") {
-            writeProjectSession(located.projectId, located.file);
+            if (located.type === "web") {
+              writeWebSession(located.externalUserId, located.file);
+            } else if (located.type === "project") {
+              writeProjectSession(located.projectId, located.file);
+            }
           }
           return located.file.conversation;
         }
@@ -565,14 +584,13 @@ export class SessionStore {
       }
       const located = this.resolveSessionStorage(latest.id);
       if (located) {
-        located.file.conversation.updatedAt = now;
         if (opts?.origin && !located.file.conversation.origin) {
           located.file.conversation.origin = opts.origin;
-        }
-        if (located.type === "web") {
-          writeWebSession(located.externalUserId, located.file);
-        } else if (located.type === "project") {
-          writeProjectSession(located.projectId, located.file);
+          if (located.type === "web") {
+            writeWebSession(located.externalUserId, located.file);
+          } else if (located.type === "project") {
+            writeProjectSession(located.projectId, located.file);
+          }
         }
         return located.file.conversation;
       }
@@ -592,6 +610,9 @@ export class SessionStore {
       if (known.has(message.id)) continue;
       file.messageMetadata.push({ ...message, content: undefined, contextBacked: true, sourceEntryId: message.id });
       file.conversation.updatedAt = message.createdAt;
+      if (message.role === "assistant" && (!file.conversation.lastAssistantAt || Date.parse(message.createdAt) > Date.parse(file.conversation.lastAssistantAt))) {
+        file.conversation.lastAssistantAt = message.createdAt;
+      }
       this.indexConversationMessage(file.conversation, message);
       this.activitySink?.recordConversationActivity(conversationId, message);
       changed = true;
@@ -663,6 +684,7 @@ export class SessionStore {
       file.conversation.title = summarizeTitle(content);
     }
     file.conversation.updatedAt = createdAt;
+    if (role === "assistant") file.conversation.lastAssistantAt = createdAt;
 
     if (located?.type === "web") {
       writeWebSession(located.externalUserId, file);
@@ -700,7 +722,9 @@ export class SessionStore {
     if (!located || !message) throw new Error("Conversation message is unavailable.");
     Object.assign(message, patch);
     if (message.contextBacked) delete message.content;
-    located.file.conversation.updatedAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    located.file.conversation.updatedAt = now;
+    if (message.role === "assistant") located.file.conversation.lastAssistantAt = now;
     if (located.type === "web") writeWebSession(located.externalUserId, located.file);
     else if (located.type === "project") writeProjectSession(located.projectId, located.file);
   }
@@ -837,6 +861,7 @@ export class SessionStore {
     messages.length = index;
     located.file.messageCount = messages.length;
     located.file.conversation.updatedAt = new Date().toISOString();
+    applyLastAssistantAt(located.file.conversation, messages);
     if (located.type === "web") writeWebSession(located.externalUserId, located.file);
     else if (located.type === "project") writeProjectSession(located.projectId, located.file);
     const source = this.searchSource(located.file.conversation);
@@ -905,14 +930,16 @@ export class SessionStore {
       parentSessionId: located.file.conversation.id,
       forkedFromMessageId: fromMessageId
     };
+    const childMessages = located.file.messageMetadata.slice(0, index + 1).map((message) => ({
+      ...message,
+      conversationId: childId
+    }));
+    applyLastAssistantAt(conversation, childMessages);
     const childFile: SessionFile = {
       conversation,
       // Inclusive of the fork point, so forking at the last message produces a
       // child whose transcript equals the parent's.
-      messageMetadata: located.file.messageMetadata.slice(0, index + 1).map((message) => ({
-        ...message,
-        conversationId: childId
-      })),
+      messageMetadata: childMessages,
       messageCount: index + 1
     };
 

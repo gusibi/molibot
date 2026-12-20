@@ -6,8 +6,9 @@
   import Pen from "reicon-svelte/icons/Pen";
   import Plus from "reicon-svelte/icons/Plus";
   import Package from "reicon-svelte/icons/Package";
+  import Refresh from "reicon-svelte/icons/Refresh";
   import Trash from "reicon-svelte/icons/Trash";
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { Translation } from "../i18n";
   import ConversationRow from "../chat/ConversationRow.svelte";
   import { projectChatStore } from "./projectChatStore.svelte";
@@ -17,6 +18,11 @@
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import { listFlip, listIn, listOut } from "../motion/listMotion";
   import {
+    ActivityScheduler,
+    documentActivityVisibility,
+    projectSessionListActivityPolicy
+  } from "../native/activityScheduler";
+  import {
     addProject,
     newProjectSession,
     pickProjectDirectory,
@@ -25,6 +31,7 @@
     renameProject,
     selectProjectSession,
     refreshProjectSessionList,
+    refreshProjectSessionLists,
     renameProjectSession,
     removeProjectSession
   } from "../stores/projects.svelte";
@@ -66,6 +73,50 @@
   let renameProjectId = $state("");
   let renameProjectName = $state("");
   let nameInput = $state<HTMLInputElement>();
+  let sessionsRefreshing = $state(false);
+  let sessionRefreshScheduler: ActivityScheduler | null = null;
+
+  async function refreshProjectSessions(options: { force?: boolean; all?: boolean } = {}): Promise<void> {
+    if (!endpoint) return;
+    const ids = options.all
+      ? projectsStore.projects.map((project) => project.id)
+      : projectsStore.projects.filter((project) => expandedProjects[project.id]).map((project) => project.id);
+    if (ids.length === 0) return;
+    if (options.force) sessionsRefreshing = true;
+    try {
+      await refreshProjectSessionLists(ids, options.force === true);
+    } finally {
+      if (options.force) sessionsRefreshing = false;
+    }
+  }
+
+  onMount(() => {
+    // Background tasks create and update project sessions without any chat
+    // open in this window, so the sidebar needs a window-aware fallback poll
+    // (plus an immediate refresh whenever the user returns to the app).
+    sessionRefreshScheduler = new ActivityScheduler(
+      projectSessionListActivityPolicy,
+      async () => {
+        if (!expanded) return;
+        await refreshProjectSessions();
+      },
+      documentActivityVisibility
+    );
+    sessionRefreshScheduler.start();
+    const onWindowFocus = () => {
+      if (expanded && endpoint) sessionRefreshScheduler?.wake("manual");
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => {
+      window.removeEventListener("focus", onWindowFocus);
+      sessionRefreshScheduler?.dispose();
+      sessionRefreshScheduler = null;
+    };
+  });
+
+  $effect(() => {
+    if (expanded && endpoint) sessionRefreshScheduler?.wake("manual");
+  });
 
   const rowLabels = $derived({
     running: copy.running,
@@ -255,6 +306,7 @@
     <button type="button" class="sidebar-section-caret-btn" aria-expanded={expanded} aria-label={copy.projects} onclick={onToggle}>
       <i class={expanded ? "sidebar-section-caret open project-tree-caret" : "sidebar-section-caret project-tree-caret"} aria-hidden="true"><CaretRight size={12} /></i>
     </button>
+    <button type="button" class="sidebar-section-caret-btn sidebar-section-action project-refresh-btn" aria-label={copy.projectRefreshSessions} title={copy.projectRefreshSessions} disabled={sessionsRefreshing} onclick={() => void refreshProjectSessions({ force: true, all: true })}><Refresh class={sessionsRefreshing ? "spin" : ""} size={14} aria-hidden="true" /></button>
     <button type="button" class="sidebar-section-caret-btn sidebar-section-action" aria-label={copy.addProject} title={copy.addProject} onclick={() => void beginAdding()}><Plus size={16} aria-hidden="true" /></button>
   </div>
   {#if expanded}
@@ -358,5 +410,6 @@
   .project-more { width: 100%; height: 30px; padding: 0 8px 0 32px; border: 0; border-radius: var(--rounded-sm); background: transparent; color: var(--accent); font: inherit; font-size: var(--fs-label); text-align: left; cursor: pointer; }
   .project-more:hover { background: var(--fill); }
   .project-more:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .project-refresh-btn:disabled { cursor: default; }
   .project-session-motion { min-width: 0; }
 </style>

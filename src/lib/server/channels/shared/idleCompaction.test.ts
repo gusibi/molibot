@@ -14,8 +14,11 @@ import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import type { MemoryGateway } from "$lib/server/memory/gateway";
 import { agentWorkspaceDir } from "$lib/server/sessions/agentStorage.js";
+import { SessionStore } from "$lib/server/sessions/store.js";
+import { getProjectStore } from "$lib/server/projects/store.js";
+import { projectRuntimeWorkspaceDir } from "$lib/server/projects/runtimeCache.js";
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
-import type { RuntimeSettings } from "$lib/server/settings/schema.js";
+import { resolveChannelIdleCompaction, type RuntimeSettings } from "$lib/server/settings/schema.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker";
 
@@ -330,6 +333,131 @@ test("BaseChannelRuntime.runIdleCompactionSweep honors channel defaults, thresho
     ]);
   } finally {
     env.restore();
+  }
+});
+
+test("runIdleCompactionSweep enforces a minimum 5-minute idle cooldown", async () => {
+  const env = createTempPaths();
+  try {
+    assert.equal(resolveChannelIdleCompaction("feishu", { idleMinutes: 1 }).idleMinutes, 5);
+    const settings: RuntimeSettings = {
+      ...structuredClone(defaultRuntimeSettings),
+      channels: {
+        ...defaultRuntimeSettings.channels,
+        feishu: {
+          instances: [
+            {
+              id: "fs-1",
+              name: "FS Bot",
+              enabled: true,
+              agentId: "default",
+              credentials: { appId: "cli_fs" },
+              allowedChatIds: [],
+              idleCompaction: { enabled: true, idleMinutes: 1, minContextTokens: 500 }
+            }
+          ]
+        }
+      }
+    };
+    const workspaceDir = agentWorkspaceDir(env.root, "default");
+    const runtime = new TestChannelRuntime({
+      channel: "feishu",
+      instanceId: "fs-1",
+      workspaceDir,
+      getSettings: () => settings
+    });
+    const store = runtime.getRuntimeStore();
+    const calls: string[] = [];
+    runtime.stubCompact(async (chatId) => {
+      calls.push(chatId);
+      return { changed: true, summary: "", beforeTokens: 5000, afterTokens: 1400, summarizedMessages: 2, keptMessages: 2 };
+    });
+
+    const nowMs = Date.now();
+    const tIdle = nowMs - 3 * 60_000;
+    store.appendContextMessage("oc_floor", makeUserMessage("三分钟前消息", tIdle), "s-floor");
+    store.appendContextMessage("oc_floor", makeAssistantMessage("三分钟前回复", tIdle + 1000, 6000), "s-floor");
+    store.setActiveSession("oc_floor", "s-floor");
+
+    const tooSoon = await runtime.runIdleCompactionSweep(nowMs);
+    assert.equal(tooSoon.compacted, 0);
+    assert.deepEqual(calls, []);
+
+    const afterFiveMinutes = await runtime.runIdleCompactionSweep(nowMs + 3 * 60_000);
+    assert.equal(afterFiveMinutes.compacted, 1);
+    assert.deepEqual(calls, ["oc_floor"]);
+  } finally {
+    env.restore();
+  }
+});
+
+test("runIdleCompactionSweep never auto-compacts project-bound sessions", async () => {
+  const env = createTempPaths();
+  const projectRoot = mkdtempSync(path.join(tmpdir(), "molibot-idle-project-"));
+  try {
+    const settings: RuntimeSettings = {
+      ...structuredClone(defaultRuntimeSettings),
+      channels: {
+        ...defaultRuntimeSettings.channels,
+        feishu: {
+          instances: [
+            {
+              id: "fs-1",
+              name: "FS Bot",
+              enabled: true,
+              agentId: "default",
+              credentials: { appId: "cli_fs" },
+              allowedChatIds: []
+            }
+          ]
+        }
+      }
+    };
+    const project = getProjectStore().create({ name: "Idle Project", rootPath: projectRoot });
+    getProjectStore().setChannelBinding("feishu", "fs-1", "oc_project", project.id);
+
+    const sessions = new SessionStore();
+    const conversationKey = "bot:fs-1:chat:oc_project:default";
+    const conversation = sessions.getOrCreateConversation("feishu", conversationKey, undefined, {
+      projectId: project.id
+    });
+    getProjectStore().setChannelConversation("feishu", "fs-1", "oc_project", conversation.id);
+
+    const nowMs = Date.now();
+    const tIdle = nowMs - 90 * 60_000;
+    const projectStore = new MomRuntimeStore(projectRuntimeWorkspaceDir(project.id));
+    projectStore.appendContextMessage(conversationKey, makeUserMessage("项目长会话", tIdle), conversation.id);
+    projectStore.appendContextMessage(conversationKey, makeAssistantMessage("项目回复", tIdle + 1000, 6000), conversation.id);
+
+    const workspaceDir = agentWorkspaceDir(env.root, "default");
+    const runtime = new TestChannelRuntime({
+      channel: "feishu",
+      instanceId: "fs-1",
+      workspaceDir,
+      getSettings: () => settings
+    });
+    const botStore = runtime.getRuntimeStore();
+    botStore.appendContextMessage("oc_project", makeUserMessage("渠道消息", tIdle), "s-bot");
+    botStore.appendContextMessage("oc_project", makeAssistantMessage("渠道回复", tIdle + 1000, 6000), "s-bot");
+    botStore.setActiveSession("oc_project", "s-bot");
+
+    const calls: string[] = [];
+    runtime.stubCompact(async (chatId, sessionId) => {
+      calls.push(`${chatId}:${sessionId}`);
+      return { changed: true, summary: "", beforeTokens: 6000, afterTokens: 1500, summarizedMessages: 2, keptMessages: 2 };
+    });
+
+    const beforeUpdatedAt = sessions.getProjectConversation(project.id, conversation.id)?.updatedAt;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const result = await runtime.runIdleCompactionSweep(nowMs);
+
+    assert.equal(result.compacted, 0);
+    assert.deepEqual(calls, []);
+    assert.equal(sessions.getProjectConversation(project.id, conversation.id)?.updatedAt, beforeUpdatedAt);
+    assert.equal(projectStore.inspectIdleCompactionCandidate(conversationKey, conversation.id).messagesSinceCompaction, 2);
+  } finally {
+    env.restore();
+    rmSync(projectRoot, { recursive: true, force: true });
   }
 });
 

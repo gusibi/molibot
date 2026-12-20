@@ -221,6 +221,8 @@ test("buildDesktopAgentActivity maps Bot run facts to Agents and expires termina
   assert.deepEqual(items.map((item) => [item.agentId, item.status, item.channel]), [["agent-smart", "working", "feishu"]]);
   assert.equal(items[0]?.botName, "Smart Momo");
   assert.equal(items[0]?.taskPreview, "分析这个项目");
+  assert.equal(items[0]?.sessionId, "session-1");
+  assert.equal(items[0]?.runs[0]?.sessionId, "session-1");
   assert.deepEqual(items[0]?.subagents, []);
 
   const completed = buildDesktopAgentActivity(settings, [

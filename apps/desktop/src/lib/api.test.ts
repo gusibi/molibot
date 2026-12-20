@@ -10,6 +10,8 @@ import { SessionDraftStore } from "./chat/sessionDraftStore";
 import {
   loadDesktopSharedAgentRules,
   saveDesktopSharedAgentRules,
+  loadDesktopProjectSessionUsage,
+  loadDesktopSessionUsage,
   loadDesktopSystem,
   saveDesktopSystem,
   addToFollowUpQueue,
@@ -786,6 +788,111 @@ test("session runtime rejects overlapping transcript hydration but commits its o
   try {
     await entry.controller.send({ message: "finish the turn" });
     assert.deepEqual(entry.messages.map((message) => message.id), ["assistant-final"]);
+  } finally {
+    globalThis.fetch = original;
+    registry.disposeAll();
+  }
+});
+
+test("usage refresh helpers request only the session ledger summary", async () => {
+  const original = globalThis.fetch;
+  const requested: string[] = [];
+  const summary = {
+    available: true,
+    requests: 2,
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheReadTokens: 300,
+    cacheWriteTokens: 5,
+    totalTokens: 425,
+    coverageStart: "2026-12-19T00:00:00.000Z"
+  };
+  globalThis.fetch = (async (input: unknown) => {
+    requested.push(String(input));
+    return new Response(JSON.stringify({ ok: true, usage: summary }));
+  }) as typeof globalThis.fetch;
+  try {
+    const main = await loadDesktopSessionUsage("http://127.0.0.1:3210", "personal", "s 1");
+    const project = await loadDesktopProjectSessionUsage("http://127.0.0.1:3210", "proj 1", "s 1");
+    assert.deepEqual(main, summary);
+    assert.deepEqual(project, summary);
+    assert.deepEqual(requested, [
+      "http://127.0.0.1:3210/api/sessions/s%201?profileId=personal&usageOnly=1",
+      "http://127.0.0.1:3210/api/settings/projects/proj%201/sessions/s%201?usageOnly=1"
+    ]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("session runtime polls live usage while a turn runs and stops when it settles", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  (globalThis as any).$state = <T>(value: T): T => value;
+  const derivedMock = <T>(value: T): T => value;
+  (derivedMock as any).by = <T>(fn: () => T): T => fn();
+  (globalThis as any).$derived = derivedMock;
+  const summary = (totalTokens: number) => ({
+    available: true,
+    requests: 1,
+    inputTokens: 10,
+    outputTokens: 5,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    totalTokens,
+    coverageStart: "2026-12-19T00:00:00.000Z"
+  });
+  let usageCalls = 0;
+  let finalUsage = summary(0);
+  const finalMessages = [{
+    id: "assistant-final",
+    conversationId: "session-1",
+    role: "assistant" as const,
+    content: "done",
+    createdAt: "2026-12-19T08:57:58.642Z"
+  }];
+  const registry = new SessionRuntimeRegistry(new SessionDraftStore());
+  registry.init({
+    endpoint: () => "http://127.0.0.1:3210",
+    modelReady: () => true,
+    labels: () => ({ working: "Working", uploading: "Uploading", recognizingImage: "Recognizing", stopped: "Stopped", idle: "Idle", resuming: "Resuming" }),
+    loadTranscript: async () => ({ messages: finalMessages, usage: finalUsage }),
+    loadUsage: async () => {
+      usageCalls += 1;
+      return summary(usageCalls * 100);
+    }
+  });
+  const entry = registry.getOrCreate("personal", "session-1");
+  let releaseStream!: () => void;
+  const streamGate = new Promise<void>((resolve) => { releaseStream = resolve; });
+  const encoder = new TextEncoder();
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    const body = new ReadableStream({
+      async start(controller) {
+        await streamGate;
+        controller.enqueue(encoder.encode('event: done\ndata: {"response":"done","thinkingText":""}\n\n'));
+        controller.close();
+      }
+    });
+    return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  }) as typeof globalThis.fetch;
+  try {
+    const turn = entry.controller.send({ message: "go" });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(entry.usage?.totalTokens, 100, "the first poll runs as soon as the turn starts");
+    context.mock.timers.tick(1_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(entry.usage?.totalTokens, 200, "the next tick refreshes the total");
+    finalUsage = summary(999);
+    releaseStream();
+    await turn;
+    assert.equal(entry.usage?.totalTokens, 999, "the post-turn reload stays authoritative");
+    const callsAtSettle = usageCalls;
+    context.mock.timers.tick(3_000);
+    await Promise.resolve();
+    assert.equal(usageCalls, callsAtSettle, "polling stops once the turn settles");
   } finally {
     globalThis.fetch = original;
     registry.disposeAll();

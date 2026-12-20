@@ -106,7 +106,7 @@ export function createCodemodeTool(options: CodemodeOptions): AgentTool<any> {
               return typeof value === "function" ? value.bind(target) : value;
             } });
             const value = await modelTool.execute!(args, { ...bridge, models }, ownedContext);
-            return { taskId: api.taskId, structuredOutput: value.structuredOutput, isError: Boolean(value.isError), diagnostics: value.diagnostics ?? [] };
+            return { taskId: api.taskId, structured: true, structuredOutput: value.structuredOutput, isError: Boolean(value.isError), diagnostics: value.diagnostics ?? [] };
           }
           if (!tool) throw new Error("Tool is not available to this script.");
           const outcome = await options.invoke(tool, id, args, ownedSignal);
@@ -118,7 +118,7 @@ export function createCodemodeTool(options: CodemodeOptions): AgentTool<any> {
           }
           const isError = outcome.isError || Boolean(result.error);
           const error = result.error || result.content.filter(block => block.type === "text").map(block => block.text).join("\n");
-          return { taskId: api.taskId, ...(!isError ? { structuredOutput: JSON.parse(JSON.stringify(result)) as JsonValue } : {}),
+          return { taskId: api.taskId, structured: true, ...(!isError ? { structuredOutput: JSON.parse(JSON.stringify(result)) as JsonValue } : {}),
             isError, diagnostics: isError ? [{ severity: "error", message: error || "Tool call failed." }] : [] };
         })().catch(error => {
           const suspended = (error as { suspendedResult?: typeof suspension }).suspendedResult;

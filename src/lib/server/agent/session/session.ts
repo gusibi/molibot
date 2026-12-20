@@ -44,6 +44,15 @@ export interface SessionMessageEntry extends SessionEntryBase {
   retention?: TurnRetentionPolicy;
   message: AgentMessage;
   /**
+   * Model-visible text of a user turn (prompt envelope + user message), kept
+   * beside the display/plain `message`. Replayed instead of `message` when a
+   * later run rebuilds model context, so an unchanged history keeps its
+   * original prefix instead of breaking cache at every earlier user turn.
+   * Display bookkeeping only in the other direction: `loadContext()` returns
+   * the plain `message`.
+   */
+  modelContent?: string;
+  /**
    * Assistant entries start as "process". At turn end, the shared runtime
    * commits "final" for the complete deliverable or "partial" for a valid
    * answer formed before an unfinished end (stop, budget, failure). Display
@@ -150,14 +159,28 @@ export function serializeSessionEntries(entries: SessionFileEntry[]): string {
   return entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
 }
 
-export function buildMessagesFromSessionEntries(entries: SessionFileEntry[]): SessionBuildResult {
+export interface BuildMessagesOptions {
+  /** Replay each user turn's stored model-visible text (the prompt envelope) instead of the plain display text. */
+  modelContent?: boolean;
+}
+
+/** The AgentMessage a session entry contributes to model context or display. */
+export function sessionEntryMessage(entry: SessionMessageEntry, options?: BuildMessagesOptions): AgentMessage {
+  if (options?.modelContent && typeof entry.modelContent === "string" && entry.modelContent.length > 0
+    && entry.message.role === "user") {
+    return { ...entry.message, content: entry.modelContent } as AgentMessage;
+  }
+  return entry.message;
+}
+
+export function buildMessagesFromSessionEntries(entries: SessionFileEntry[], options?: BuildMessagesOptions): SessionBuildResult {
   const body = entries.filter((entry): entry is SessionEntry => entry.type !== "session");
   const latestCompactionIndex = [...body].map((entry) => entry.type).lastIndexOf("compaction");
   if (latestCompactionIndex < 0) {
     return {
       messages: body
         .filter((entry): entry is SessionMessageEntry => entry.type === "message" && retentionCapabilities(entry.retention).futureContext)
-        .map((entry) => entry.message),
+        .map((entry) => sessionEntryMessage(entry, options)),
       entries: body
     };
   }
@@ -166,7 +189,7 @@ export function buildMessagesFromSessionEntries(entries: SessionFileEntry[]): Se
   const trailingMessages = body
     .slice(latestCompactionIndex + 1)
     .filter((entry): entry is SessionMessageEntry => entry.type === "message" && retentionCapabilities(entry.retention).futureContext)
-    .map((entry) => entry.message);
+    .map((entry) => sessionEntryMessage(entry, options));
 
   return {
     messages: [

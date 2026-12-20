@@ -44,6 +44,13 @@ export const GET: RequestHandler = async ({ params, url }) => {
     return json({ ok: false, error: "Session not found" }, { status: 404 });
   }
 
+  const headers = { "Cache-Control": "no-store" };
+  // Live usage polling reads only the ledger summary while a turn runs, so it
+  // must not pull the entire transcript on every tick.
+  if (url.searchParams.get("usageOnly") === "1") {
+    return json({ ok: true, usage: sessionUsageSummary(id) }, { headers });
+  }
+
   const messages = loadConversationMessages({
     profileId: identity.profileId,
     userId: identity.userId,
@@ -61,7 +68,7 @@ export const GET: RequestHandler = async ({ params, url }) => {
       messages,
       usage: sessionUsageSummary(id)
     }
-  });
+  }, { headers });
 };
 
 export const PUT: RequestHandler = async ({ params, request }) => {

@@ -29,45 +29,53 @@ import {
   type BackgroundJobPublicInfo
 } from "$lib/server/agent/backgroundJobs/index.js";
 
-const bashSchema = Type.Object({
+const bashBaseProperties = {
   label: Type.String(),
   command: Type.Optional(Type.String({
-    description: "Shell command to execute in the scratch workspace. Required for normal and background commands; omit for jobAction."
+    description: "Shell command to run. Required unless jobAction is set."
   })),
-  timeout: Type.Optional(Type.Number({ description: "Maximum command duration in seconds, not milliseconds. Ignored for background jobs." })),
+  timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (not ms). Ignored for background jobs." })),
   background: Type.Optional(Type.Boolean({
-    description: "Run the command as a detached server-side background process and return immediately with a job id and log path. Use for slow downloads, installs, builds, or other long-running commands. The runtime keeps the process alive on the server and automatically continues this same session when it finishes, so tell the user it is running in the background and the result will be reported later; do not poll it. Do not combine with hostApproval."
+    description: "Run detached on the server for slow commands (downloads/builds/installs); returns jobId/logPath and auto-continues when done—do not poll. Incompatible with hostApproval."
   })),
   jobAction: Type.Optional(Type.Union([
     Type.Literal("status"),
     Type.Literal("list"),
     Type.Literal("kill")
-  ], { description: "Inspect or stop background commands for this session. Use status/kill with jobId; list needs no command." })),
-  jobId: Type.Optional(Type.String({ description: "Background job id returned by a background bash call; required for jobAction status and kill." })),
-  hostApproval: Type.Optional(Type.Union([Type.Null(), Type.Object({
-    reason: Type.String({
-      minLength: 1,
-      pattern: "\\S",
-      description: "Why this command needs controlled host access instead of sandboxed execution. Use only for host-only capabilities such as native app control, browser process access, IPC, OAuth callbacks, or external tool integration."
-    }),
-    displayName: Type.Optional(Type.String()),
-    permissions: Type.Optional(Type.Object({
-      envAllowlist: Type.Optional(Type.Array(Type.String())),
-      filesystem: Type.Optional(Type.Union([
-        Type.Literal("none"),
-        Type.Literal("scratch-only"),
-        Type.Literal("workspace-read"),
-        Type.Literal("workspace-write")
-      ])),
-      network: Type.Optional(Type.Union([
-        Type.Literal("none"),
-        Type.Literal("loopback"),
-        Type.Literal("internet")
-      ]))
-    }, { additionalProperties: false }))
-  }, { additionalProperties: false })], {
-    description: "Omit or use null for normal sandbox commands. Only provide an object when requesting host-only access; its reason must be non-empty. Never fill this field with an empty approval object."
-  }))
+  ], { description: "Inspect or stop background jobs (status/kill require jobId)." })),
+  jobId: Type.Optional(Type.String({ description: "Background job id for jobAction status/kill." }))
+};
+
+const bashHostApprovalProperty = Type.Optional(Type.Union([Type.Null(), Type.Object({
+  reason: Type.String({
+    minLength: 1,
+    pattern: "\\S",
+    description: "Non-empty reason why host-only access outside the sandbox is required (native app, browser IPC, OAuth callback, etc.)."
+  }),
+  displayName: Type.Optional(Type.String()),
+  permissions: Type.Optional(Type.Object({
+    envAllowlist: Type.Optional(Type.Array(Type.String())),
+    filesystem: Type.Optional(Type.Union([
+      Type.Literal("none"),
+      Type.Literal("scratch-only"),
+      Type.Literal("workspace-read"),
+      Type.Literal("workspace-write")
+    ])),
+    network: Type.Optional(Type.Union([
+      Type.Literal("none"),
+      Type.Literal("loopback"),
+      Type.Literal("internet")
+    ]))
+  }, { additionalProperties: false }))
+}, { additionalProperties: false })], {
+  description: "Omit or null for normal sandbox commands; provide non-empty reason only for host-only access."
+}));
+
+const bashDirectSchema = Type.Object(bashBaseProperties);
+
+const bashSchema = Type.Object({
+  ...bashBaseProperties,
+  hostApproval: bashHostApprovalProperty
 });
 
 interface BashToolDetails {
@@ -1103,12 +1111,13 @@ export function getBashToolDefinition(
       details
     };
   };
+  const exposeHostApproval = !hostFullAccess && options.executionTarget !== "none";
   return {
     id: "bash",
     name: "bash",
     description:
-      `Execute shell commands in the scratch workspace. In restricted permission modes commands run under a runtime-managed sandbox; with Full Access they run directly on the host. Use for shell-native work such as scripts, builds, tests, package installs, and data processing. For long-running downloads, installs, builds, or other slow commands that should not block the conversation, set background: true to start a detached server-side background process and return immediately with a job id and log path; tell the user it is running in the background and the result will be reported later. Use jobAction status/kill with jobId or jobAction list to inspect or stop background jobs in this session. Do not set background for short commands. IMPORTANT: Do NOT use bash for reading, writing, or editing files — the dedicated read, write, and edit tools MUST be used instead. Avoid commands like \`cat\`, \`head\`, \`tail\`, \`less\` for reading files (use the read tool), \`cat > file\`, \`echo > file\`, heredocs, or \`tee\` for creating files (use the write tool), and \`sed -i\`, \`awk\`, or \`perl -i\` for modifying files (use the edit tool). Only fall back to shell file manipulation when those tools genuinely cannot express the operation (e.g. bulk renames, chmod, binary processing). Use hostApproval only for host-only capabilities in modes where approval applies. For normal commands omit hostApproval or pass null, never an empty approval object. Long output is compressed to preserve both the beginning and the end within ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
-    inputSchema: bashSchema,
+      `Execute shell commands for scripts, builds, tests, installs, and data processing. Do NOT use bash for ordinary file reading, writing, or editing — use read, write, edit, grep, or find instead. For slow commands, set background: true (returns jobId/logPath; do not poll; use jobAction status/list/kill to manage).${exposeHostApproval ? " Commands run sandboxed; pass hostApproval (with non-empty reason) only for host-only capabilities, omit or null otherwise." : ""} Output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
+    inputSchema: exposeHostApproval ? bashSchema : bashDirectSchema,
     risk: "high",
     source: "host",
     sideEffectClass: "non_idempotent",

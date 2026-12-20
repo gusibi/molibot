@@ -55,6 +55,24 @@ interface McpToolDetails {
 const MCP_CONNECT_TIMEOUT_MS = 8_000;
 export const MCP_EXECUTION_TIMEOUT_MS = 120_000;
 
+/** Backoff for automatically reconnecting an enabled server that is offline. */
+export interface McpRetryPolicy {
+  initialDelayMs: number;
+  maxDelayMs: number;
+  factor: number;
+}
+
+export const DEFAULT_MCP_RETRY_POLICY: McpRetryPolicy = {
+  initialDelayMs: 2_000,
+  maxDelayMs: 60_000,
+  factor: 2
+};
+
+interface ServerRetryState {
+  attempts: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 /**
  * Bound a remote tool call with an absolute deadline.
  *
@@ -219,10 +237,61 @@ export function capMcpToolContent(
 
 export class McpToolRegistry {
   private readonly servers = new Map<string, ConnectedServer>();
+  private readonly retries = new Map<string, ServerRetryState>();
+  private readonly retryPolicy: McpRetryPolicy;
   private syncQueue: Promise<void> = Promise.resolve();
 
   /** Production uses the process-wide manager; an isolated test injects its own. */
-  constructor(private readonly oauthManager: McpRegistryOAuth = getMcpOAuthManager()) {}
+  constructor(
+    private readonly oauthManager: McpRegistryOAuth = getMcpOAuthManager(),
+    retryPolicy: Partial<McpRetryPolicy> = {}
+  ) {
+    this.retryPolicy = { ...DEFAULT_MCP_RETRY_POLICY, ...retryPolicy };
+  }
+
+  private retryDelayMs(attempts: number): number {
+    const factor = Math.max(1, this.retryPolicy.factor);
+    const delay = this.retryPolicy.initialDelayMs * factor ** Math.max(0, attempts - 1);
+    return Math.min(this.retryPolicy.maxDelayMs, Math.round(delay));
+  }
+
+  private clearRetry(key: string): void {
+    const state = this.retries.get(key);
+    if (!state) return;
+    if (state.timer) clearTimeout(state.timer);
+    this.retries.delete(key);
+  }
+
+  /**
+   * Arm (or re-arm) the background retry for a server that is enabled but not
+   * connected. Lives outside the sync queue because a live transport can drop
+   * at any time; the timer callback joins the queue before connecting.
+   */
+  private scheduleRetry(key: string, continueAttempts = false): void {
+    const current = this.retries.get(key);
+    if (current?.timer) clearTimeout(current.timer);
+    const attempts = continueAttempts ? (current?.attempts ?? 0) + 1 : 1;
+    const timer = setTimeout(() => {
+      const state = this.retries.get(key);
+      if (state) state.timer = undefined;
+      void this.enqueueSync(() => this.retryServer(key));
+    }, this.retryDelayMs(attempts));
+    timer.unref?.();
+    this.retries.set(key, { attempts, timer });
+  }
+
+  private async retryServer(key: string): Promise<void> {
+    const entry = this.servers.get(key);
+    if (!entry || entry.config.enabled === false || entry.closing || entry.state === "connected") {
+      this.clearRetry(key);
+      return;
+    }
+    if (entry.state === "connecting") {
+      this.scheduleRetry(key, true);
+      return;
+    }
+    await this.ensureServer(entry.config, { workspaceDir: entry.workspaceDir }, false, true);
+  }
 
   private enqueueSync<T>(task: () => Promise<T>): Promise<T> {
     const next = this.syncQueue.then(task, task);
@@ -395,7 +464,7 @@ export class McpToolRegistry {
       // reporting the connect failure itself; the catch below owns that
       // transition (and the single warning). React only to a live connection
       // dropping.
-      if (this.servers.get(key) !== entry || entry.closing || entry.state === "connecting") return;
+      if (this.servers.get(key) !== entry || entry.closing || entry.state === "connecting" || entry.state === "disabled") return;
       const detail = error
         ? appendStdioStderr(redactMcpError(error.message, server))
         : appendStdioStderr("");
@@ -405,6 +474,9 @@ export class McpToolRegistry {
       entry.transport = undefined;
       entry.tools = [];
       entry.connectedAt = undefined;
+      // A live connection dropped (process exit, network loss, machine wake):
+      // retry promptly instead of waiting for the next manual reconnect or turn.
+      this.scheduleRetry(key);
       options.onWarn?.(error ? "mcp_server_transport_error" : "mcp_server_disconnected", {
         serverId: server.id,
         serverName: server.name,
@@ -445,15 +517,28 @@ export class McpToolRegistry {
     }
   }
 
-  private async ensureServer(server: McpServerConfig, options: McpRegistryOptions, force = false): Promise<void> {
+  private async ensureServer(
+    server: McpServerConfig,
+    options: McpRegistryOptions,
+    force = false,
+    continueRetryAttempts = false
+  ): Promise<void> {
     const key = this.serverKey(options.workspaceDir, server.id);
     const existing = this.servers.get(key);
     const hash = this.buildServerHash(server);
-    if (!force && existing?.hash === hash && existing.state === "connected") return;
+    if (!force && existing?.hash === hash && existing.state === "connected") {
+      this.clearRetry(key);
+      return;
+    }
     if (existing) await this.closeServer(existing);
     try {
       await this.connectServer(server, options);
+      this.clearRetry(key);
     } catch (error) {
+      // Keep retrying in the background with exponential backoff. An explicit
+      // reconnect/reconcile/config trigger starts a fresh backoff window; a
+      // background retry continues the existing attempt count.
+      this.scheduleRetry(key, continueRetryAttempts);
       options.onWarn?.("mcp_server_connect_failed", {
         serverId: server.id,
         serverName: server.name,
@@ -494,7 +579,16 @@ export class McpToolRegistry {
         if (next && authScope(next) !== authScope(existing.config) && existing.config.auth?.mode === "oauth") {
           this.oauthManager.forgetServer(existing.config.id);
         }
-        if (next?.enabled) continue;
+        if (next?.enabled) {
+          // A config edit while disconnected must reach the background retry;
+          // connected entries adopt new configs through ensureServer/getTools.
+          if (existing.state !== "connected" && existing.state !== "connecting" && existing.hash !== this.buildServerHash(next)) {
+            existing.config = next;
+            existing.hash = this.buildServerHash(next);
+          }
+          continue;
+        }
+        this.clearRetry(key);
         await this.closeServer(existing, next ? "disabled" : "disconnected");
         if (!next) {
           // Deleting a server clears only its own authorization records.
@@ -544,6 +638,7 @@ export class McpToolRegistry {
   }
 
   async closeAll(): Promise<void> {
+    for (const key of [...this.retries.keys()]) this.clearRetry(key);
     await this.enqueueSync(async () => {
       for (const server of this.servers.values()) await this.closeServer(server);
       this.servers.clear();

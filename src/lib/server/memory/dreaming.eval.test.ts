@@ -261,13 +261,12 @@ test("Memory Eval Suite (M1+M2+M3): correction, dedupe merge, topic page + index
     );
 
     const tools = createMemoryTools({ memory: gateway, scope });
-    const listIndexTool = tools.find((t) => t.name === "list_memory_index")!;
-    const readMemoryTool = tools.find((t) => t.name === "read_memory")!;
+    const memoryReadTool = tools.find((t) => t.name === "memory_read")!;
 
-    const indexOut = await listIndexTool.execute("eval-idx", {} as any, undefined as any);
+    const indexOut = await memoryReadTool.execute("eval-idx", { action: "list_index" } as any, undefined as any);
     assert.match(String((indexOut.content[0] as any).text), /mory:\/\/topic\/project\.molibot/);
 
-    const readOut = await readMemoryTool.execute("eval-read", { path: "mory://topic/project.molibot" } as any, undefined as any);
+    const readOut = await memoryReadTool.execute("eval-read", { action: "read", path: "mory://topic/project.molibot" } as any, undefined as any);
     assert.match(String((readOut.content[0] as any).text), /## 核心组成/);
     assert.match(String((readOut.content[0] as any).text), /verification: confirmed/);
   });

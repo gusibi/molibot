@@ -328,3 +328,26 @@ test("a created session remains visible when its follow-up list request fails", 
     assert.equal(projectsStore.sessions[0]?.conversationId, "created-session");
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("background session-list polls update changed projects and keep unchanged lists stable", async () => {
+  const { projectsStore, refreshProjectSessionList, refreshProjectSessionLists } = await import("./projects.svelte.js");
+  projectsStore.endpoint = "http://desktop.test";
+  const session = { conversationId: "poll-session", title: "Session", updatedAt: "2026-12-20T00:00:00.000Z", origin: "web" };
+  let sessions = [session];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => jsonResponse({ ok: true, sessions })) as typeof fetch;
+  try {
+    await refreshProjectSessionLists(["poll-project", "second-project"], true);
+    const firstList = projectsStore.sessionsByProject["poll-project"];
+    assert.deepEqual(firstList, [session]);
+    assert.deepEqual(projectsStore.sessionsByProject["second-project"], [session]);
+
+    await refreshProjectSessionList("poll-project");
+    assert.equal(projectsStore.sessionsByProject["poll-project"], firstList, "an unchanged poll must not replace the rendered list");
+
+    sessions = [{ ...session, updatedAt: "2026-12-20T00:01:00.000Z" }];
+    await refreshProjectSessionList("poll-project");
+    assert.notEqual(projectsStore.sessionsByProject["poll-project"], firstList);
+    assert.equal(projectsStore.sessionsByProject["poll-project"][0]?.updatedAt, "2026-12-20T00:01:00.000Z");
+  } finally { globalThis.fetch = originalFetch; }
+});

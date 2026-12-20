@@ -3,6 +3,7 @@ import {
   type AgentSettings,
   DEFAULT_AGENT_ID,
   DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES,
+  MIN_CHANNEL_IDLE_COMPACTION_MINUTES,
   normalizeChannelAgentId,
   defaultAgentSettings,
   normalizeDefaultAgentSettings,
@@ -1383,7 +1384,7 @@ export function sanitizeChannelInstanceIdleCompactionSettings(
   }
   const rawMinutes = Number(raw.idleMinutes);
   if (raw.idleMinutes !== undefined && raw.idleMinutes !== null && Number.isFinite(rawMinutes)) {
-    out.idleMinutes = Math.min(1440, Math.max(5, Math.round(rawMinutes)));
+    out.idleMinutes = Math.min(1440, Math.max(MIN_CHANNEL_IDLE_COMPACTION_MINUTES, Math.round(rawMinutes)));
   }
   const rawTokens = Number(raw.minContextTokens);
   if (raw.minContextTokens !== undefined && raw.minContextTokens !== null && Number.isFinite(rawTokens)) {

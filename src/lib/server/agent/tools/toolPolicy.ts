@@ -19,6 +19,7 @@ const SERIALIZED_TOOL_NAMES = new Set([
   "publishHtml",
   "codexSubagent",
   "claudeCodeSubagent",
+  "memory_write",
   "save_memory",
   "forget_memory"
 ]);
@@ -125,10 +126,10 @@ export function validateToolCallPreflight(
     return protectedPathReason(resolvedPath, options.workspaceDir);
   }
 
-  if (toolName === "memory" || toolName === "save_memory") {
+  if (toolName === "memory" || toolName === "save_memory" || toolName === "memory_write") {
     const action = String(args.action ?? "").trim().toLowerCase();
-    const content = toolName === "save_memory" ? args.fact : args.content;
-    const isWrite = toolName === "save_memory" || action === "add" || action === "update";
+    const content = toolName === "save_memory" || toolName === "memory_write" ? args.fact : args.content;
+    const isWrite = toolName === "save_memory" || (toolName === "memory_write" && action !== "forget") || action === "add" || action === "update";
     if (isWrite && typeof content === "string" && matchesReminderIntent(content)) {
       return "Scheduling or reminder-like content should use toolSearch to load runtimeTask, not memory.";
     }

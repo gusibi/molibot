@@ -1,3 +1,48 @@
+## 2026-12-21 — Codemode 嵌套工具结构化结果修正
+
+- **脚本取回真实工具返回值**：按 pi-durable 当前工具结果契约，在 `codemode.ts` 为携带结构化结果的嵌套调用补充 `structured: true` 标记，Codemode 脚本现在会拿到工具的结构化返回值而不是空文本；修复 `models.classify()` / `models.generateImages()` 返回值缺少 `output` 导致生图展示失败，以及普通嵌套工具调用结果丢失的问题。
+
+验证：`codemode.integration.test.ts` 15 项全部通过（含模型分类与生图展示、超大图片持久化引用、只读工具重放安全标记）；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：真实模型 Provider 的生图调用、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-20 — 工具发现、记忆工具与会话上下文重放优化
+
+- **延迟工具无桩加载与缓存稳定排序**：移除延迟工具的宽松占位桩，未加载工具不出现在本轮工具表中，模型需先经 `toolSearch` 加载后再调用；已加载的延迟工具始终追加在内置、功能与扩展工具之后，工具加载不再重排已有前缀，有利于 Provider Prompt Cache 命中。`<available-deferred-tools>` 与注册表共用 `getBuiltInDeferredToolNames` 单一来源：`conversation_search` 改为延迟工具，`followUp` 仅在项目会话或看板回执场景声明，Web 端 `render_ui` 改为延迟工具并在渠道提示词中要求先 `toolSearch({ query: "select:render_ui" })`，Mini App 工具不再暴露占位桩；移除独立 `docExtract` 工具，`read` 直接读取 PDF / DOCX / XLSX（新增 `ocr: auto | force | never`）。
+- **文件搜索与工具 schema 收敛**：`createFileSearchTools` 只保留 `grep` / `find`（移除 `ls`），且仅在非宿主执行目标、只读或 Plan 模式下暴露；宿主完整访问时搜索交由 `bash`。`bash` 描述与参数说明压缩，并仅在可能触发宿主审批的模式下把 `hostApproval` 放入 schema；`subagent` 任务字段移除冗长逐项说明。
+- **记忆工具合并为读写两个**：`save_memory` / `recall_memory` / `read_memory` / `list_memory_index` / `forget_memory` 合并为 `memory_read`（`action: recall | read | list_index`）与 `memory_write`（`action: save | forget`）；旧 Agent 禁用工具名自动映射到新工具，写回执、引用命中、风险与只读分类、串行执行与提醒拦截同步适配，`memory_read` 标记为可重放安全读取。
+- **用户消息模型上下文原样重放**：会话消息条目在展示文本旁保存 `modelContent`（含时间/环境信封的模型可见文本）；Runner 重建模型上下文时使用 `modelContent`，展示与导出仍读取纯用户文本，避免时间等易变信封内容改写历史消息导致每轮缓存前缀失效；旧消息无该字段时回退原内容。
+- **技能草稿元数据本地生成**：技能草稿的 frontmatter 元数据改由既有的本地 `buildSkillDraftMetadata` 确定性生成，不再为命名草稿启动完整子智能体会话，删除 `skillDraftSubagent.ts`。
+
+验证：服务端定向 303 项（302 通过、1 跳过、0 失败）：`deferredToolsStability` / `index` / `memory` / `read` / `bash-output` / `fileSearch` / `codemode.integration` / `mcp` / `prompt` / `storeModelContent` / `session` / `dreaming.eval` / `settings` / `sessions` / `channels` / `app` / 会话路由测试；桌面定向 188 项与 `project-sidebar.test.mjs` / `chat-ui.test.mjs` 337 项通过；桌面 `svelte-check` 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：真实 Provider 的 Prompt Cache 命中率差异、隔离实例端到端走查、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-20 — 项目会话排序失真与空闲自动压缩边界修正
+
+- **会话解析只读化**：`SessionStore.getOrCreateConversation` 复用既有会话（含项目会话与 Web/渠道会话）时不再改写 `updatedAt`；会话排序时间只由真实消息写入等显式活动推进，空闲压缩扫描、目标解析等查询不会再让没有新内容的项目会话跳到列表首位。
+- **项目会话不参与空闲自动压缩**：渠道空闲压缩扫描在解析目标前跳过所有绑定项目的会话（并额外防御性跳过解析到项目的目标）；飞书、微信等渠道新实例仍默认开启的自动压缩只作用于普通 Agent/渠道会话，设置页文案同步说明。
+- **压缩前提与冷却下限**：仅当上次压缩后产生了新消息且上下文达到阈值才会再次压缩；空闲冷却统一强制至少 5 分钟（新增 `MIN_CHANNEL_IDLE_COMPACTION_MINUTES` 常量，设置解析、清洗与运行时扫描共用），避免过短时间触发。
+
+验证：服务端 `idleCompaction.test.ts` / `projectRunnerRouter.test.ts` / `sessionInbound.test.ts` 14 项、`settings/store.test.ts` / `sanitize.test.ts` 49 项通过（含项目会话跳过、无新内容不重复压缩、5 分钟下限、解析目标不改写 `updatedAt` 回归）；桌面 `svelte-check` 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：隔离实例中设置页文案与实际空闲扫描的界面走查、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-20 — 项目会话列表定时兜底刷新与 MCP 断线自动重连
+
+- **项目会话列表定时刷新**：左侧「项目」下的会话列表在应用可见时每 5～30 秒自动刷新已展开项目，窗口重新可见或切回应用时立即刷新一次；项目标题栏新增「刷新项目会话」按钮可手动刷新全部项目。列表内容不变时不触发布局重排。
+- **MCP 断开后自动重连**：已启用的 MCP 服务在连接断开或连接失败后由服务端按 2 秒 → 4 秒 → … → 60 秒上限的指数退避持续重试，直到连上；禁用或删除服务会停止重试，修改配置后按新配置重试，手动「重新连接」仍即时反馈结果。MCP 设置页在可见期间自动轮询连接状态，后台重连成功后直接更新为「已连接」，无需手动刷新或重新打开页面。
+
+验证：服务端 `mcp.test.ts` 25 项通过（含 3 项新增自动重连用例）；桌面 `mcp.test.ts` / `projectsStore.test.ts` 11 项、`project-sidebar.test.mjs` / `chat-ui.test.mjs` 337 项通过；桌面 `svelte-check` 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 的基线错误。未验证：桌面原生窗口内项目侧栏与 MCP 设置页的实际视觉/交互走查、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-19 — 左侧 Agent 列表按运行中 / 未读 / 最近会话智能直达
+
+- **Agent 条目点击直达有效会话**：左侧 Agent 分组点击不再一律回首页；若当前已在该 Agent 的会话中则回到其首页，否则依次优先打开最新运行中的会话、Momo 有首页卡片时的首页、最新完成的未读会话、最近 60 分钟内有过 AI 回复的会话，最后才进入 Agent 首页。多个运行中或未读会话按最新执行/完成时间选择，最近会话以 AI 最新回复时间为准，不受用户消息或改名等元数据修改影响；仅影响左侧 Agent 分组条目，总览、Agent Team 与项目入口不变。
+- **导航依据持久化与索引补齐**：会话记录新增 `lastAssistantAt`（随 AI 回复更新，截断与 fork 时重算，旧记录从消息行回填）；外部会话元数据同步记录最新 assistant 时间；桌面会话项补充原始运行时会话 id（`agentSessionId`）与最新 AI 回复时间，Agent 活动运行项补充 `sessionId`，使外部渠道会话也能匹配运行中状态与未读完成通知。Momo 首页卡片判断提取为共享投影 `deriveHomeDeskCards`，与首页渲染同源。
+
+验证：桌面新增 `agentSidebarClick.test.ts` / `homeDeskCards.test.ts` 15 项、`chat-ui.test.mjs` 334 项通过；服务端 `desktopTrace.test.ts` / `desktopConversations.test.ts` / `externalSessionMetadata.test.ts` / `sessions/store.test.ts` 共 77 项通过；桌面 `svelte-check` 0 错误 0 警告。未验证：隔离实例中左侧 Agent 点击与断连恢复的真实界面走查、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
+## 2026-12-19 — 会话累计用量在回合中实时刷新
+
+- **输入框底部用量实时更新**：回合运行期间，共享会话运行时每秒轻量轮询会话用量汇总（会话详情接口新增 `usageOnly=1`，只读账本汇总不返回消息），主 Chat 与 Project Chat 的「N 轮对话 · token / 缓存命中」统计行随模型调用实时更新；回合结束后仍由 transcript reload 写入最终值，后台会话按自身条目独立刷新且不会串会话。
+- **统计页与底部统计行共用一份用量**：`ContextWindowReport` 不再自行轮询并覆盖 sessionUsage，直接读取运行时条目更新的累计用量，避免两处口径与刷新时机不一致。
+
+验证：服务端 `sessions/server.test.ts` 与项目会话路由 `server.test.ts` 共 4 项通过；桌面 `api.test.ts` 116 项、`conversationController.test.ts` / `chatSessionStore.test.ts` / `contextWindowView.test.ts` 共 32 项、`chat-ui.test.mjs` 334 项通过；桌面 `svelte-check` 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：桌面原生窗口内运行中回合的实际视觉走查、完整 `pnpm verify:feature`、完整 Playwright UI 与原生套件。
+
 ## 2026-12-19 — 插件分类、本地导入与通用轮询触发器（内置 Twitter Likes 插件）
 
 - **插件契约扩展**：manifest 新增受控 `category`（`trigger` / `agent` / `publishing` / `observability` / `integration` / `general`，缺省归为 `general`）与 `trigger` 轮询声明（`mode: poll`、`action`、`intervalConfigKey`、`defaultIntervalMinutes`、`minIntervalMinutes` / `maxIntervalMinutes`、`timeoutMs` / `timeoutConfigKey`）；新增 `catalog:read`、`mcp:invoke`、`kanban:submit` 能力声明。

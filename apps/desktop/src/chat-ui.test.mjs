@@ -2542,12 +2542,14 @@ test("the header gauge switches the conversation to its statistics page", () => 
   assert.match(view, /external=\{viewMode === "external"\}/);
   assert.match(contextWindowReport, /loadDesktopExternalTranscript\(endpoint, sessionId\)/);
   assert.match(view, /from "reicon-svelte\/icons\/History"/);
-  assert.match(contextWindowReport, /const interval = sending \? 1_000 : 3_000/);
+  assert.match(contextWindowReport, /const interval = isLive \? 1_000 : 3_000/);
+  assert.match(contextWindowReport, /deriveSessionUsageView\(sessionUsage\)/);
+  assert.doesNotMatch(contextWindowReport, /polledSessionUsage/);
   assert.match(contextWindowReport, /loadDesktopProjectSession\(endpoint, projectId, sessionId\)/);
   assert.match(contextWindowReport, /loadDesktopSession\(endpoint, profileId, sessionId\)/);
   assert.match(contextWindowReport, /estimateContextTextTokens\(streamingText\)/);
   assert.doesNotMatch(contextWindowReport, /\bfetch\(/);
-  assert.match(contextWindowReport, /context-window-live" data-state=\{sending \? "live" : counted \? "counted" : "estimate"\}/);
+  assert.match(contextWindowReport, /context-window-live" data-state=\{isLive \? "live" : counted \? "counted" : "estimate"\}/);
   assert.match(contextWindowReport, /contextRoundUsageSummary/);
   assert.match(contextWindowReport, /contextRoundUsageHint/);
   assert.match(contextWindowReport, /reportedTokens/);
@@ -6701,13 +6703,20 @@ test("Momo's face is the Agent's real state, backed by exported artwork and them
   assert.match(home, /<div class="agent-home-light" aria-hidden="true"><\/div>/);
 });
 
-test("Agent sidebar opens home without loading or rendering conversations", () => {
+test("Agent sidebar routes row clicks without loading or rendering conversations", () => {
   const navigation = read("./lib/chat/AgentNavigation.svelte");
   assert.match(navigation, /<GroupHeader label=\{agent.name \|\| agent.id\}/);
-  // A row click opens the enabled Agent's home (routed through any pending
-  // attention run first); a disabled Agent falls back to its history.
-  assert.match(navigation, /agent\.enabled \? onAgent\(agent\.id\) : onHistory\(agent\.id\)/);
+  // A row click resolves the enabled Agent's next destination in ChatView
+  // (routed through any pending attention run first); the hover "+" still
+  // opens a new chat, and a disabled Agent falls back to its history.
+  assert.match(navigation, /onAction=\{agent\.enabled \? \(\) => onAgent\(agent\.id\) : null\}/);
+  assert.match(navigation, /agent\.enabled \? onSelectAgent\(agent\.id\) : onHistory\(agent\.id\)/);
   assert.doesNotMatch(navigation, /ConversationRow|listDesktopConversations|expanded|loadMore/);
+  assert.match(view, /import \{ resolveAgentSidebarClick \} from "\.\/lib\/chat\/agentSidebarClick"/);
+  assert.match(view, /function openAgentFromSidebar\(agentId: string\)/);
+  assert.match(view, /onSelectAgent=\{\(id\) => void openAgentFromSidebar\(id\)\}/);
+  assert.match(view, /resolveAgentSidebarClick\(\{[\s\S]*?sessions,[\s\S]*?notifications: freshUnread,[\s\S]*?momoHasCards/);
+  assert.match(view, /deriveHomeDeskCards\(\{[\s\S]*?handoverForCards\?\.pending[\s\S]*?handoverForCards\?\.memoryReview/);
 });
 
 test("Room entry shares the Agent homepage and creates sessions only on send", () => {
@@ -6954,14 +6963,16 @@ test("agent home exposes notification history secondary page with filters and ev
   const home = read("./lib/chat/AgentHome.svelte");
   const page = read("./lib/chat/AgentNotificationsPage.svelte");
   const styles = read("./styles.css");
+  const cards = read("./lib/chat/homeDeskCards.ts");
   assert.match(inbox, /from ['"]\.\/homeNotificationView['"]/);
+  assert.match(inbox, /deriveHomeDeskCards\(/);
   // KNOWN SKIP (reported): the inbox no longer excludes session-completed
   // events — chat-completion notifications are now first-class inbox rows and
   // get their own "session" category on the notification history page
   // (matchesNotificationCategory in homeNotificationView.ts).
   assert.match(inbox, /<Bell size=\{15\}/);
   assert.match(inbox, /onclick=\{onNotifications\}/);
-  assert.match(inbox, /live \|\| actionOpens\(item\)/);
+  assert.match(cards, /live \|\| actionOpens\(item\)/);
   assert.doesNotMatch(inbox, /通知记录/);
   assert.match(home, /onNotifications = undefined/);
   assert.match(home, /\{onNotifications\}/);
@@ -7039,4 +7050,33 @@ test("Computer Use settings section is wired under capabilities with LCU, DSH CU
   assert.match(store, /busyByProvider/);
   assert.match(store, /notifySettingsChanged\(\)/);
   assert.match(styles, /\.cu-page\s*\{[^}]*width:\s*var\(--settings-col\)/s);
+});
+
+test("project session lists refresh from a visible-window poll, window focus, and the sidebar action", () => {
+  const projectTree = read("./lib/projects/ProjectTree.svelte");
+  const scheduler = read("./lib/native/activityScheduler.ts");
+  const projectsStore = read("./lib/stores/projects.svelte.ts");
+  const i18n = read("./lib/i18n.ts");
+  assert.match(scheduler, /projectSessionListActivityPolicy/);
+  assert.match(projectTree, /new ActivityScheduler\(\s*projectSessionListActivityPolicy,\s*[\s\S]*?documentActivityVisibility\s*\)/);
+  assert.match(projectTree, /sessionRefreshScheduler\.start\(\)/);
+  assert.match(projectTree, /addEventListener\("focus", onWindowFocus\)/);
+  assert.match(projectTree, /removeEventListener\("focus", onWindowFocus\)/);
+  assert.match(projectTree, /sessionRefreshScheduler\?\.dispose\(\)/);
+  assert.match(projectTree, /refreshProjectSessions\(\{ force: true, all: true \}\)/);
+  assert.match(projectTree, /copy\.projectRefreshSessions/);
+  assert.match(projectsStore, /export function refreshProjectSessionLists/);
+  assert.match(projectsStore, /sameProjectSessionList/);
+  assert.match(i18n, /projectRefreshSessions: "刷新项目会话"/);
+  assert.match(i18n, /projectRefreshSessions: "Refresh project sessions"/);
+});
+
+test("MCP settings polls connection status while visible without forcing reconnects", () => {
+  const mcpSection = read("./lib/settings/McpSection.svelte");
+  const mcpStore = read("./lib/stores/mcp.svelte.ts");
+  assert.match(mcpSection, /new ActivityScheduler\(\s*interactiveActivityPolicy,\s*\(\) => refreshMcpSummary\(\),\s*documentActivityVisibility\s*\)/);
+  assert.match(mcpSection, /statusScheduler\?\.dispose\(\)/);
+  assert.match(mcpSection, /stopMcpOauthPoll\(\)/);
+  assert.match(mcpStore, /export async function refreshMcpSummary/);
+  assert.match(mcpStore, /loadDesktopMcp\(endpoint\)/);
 });

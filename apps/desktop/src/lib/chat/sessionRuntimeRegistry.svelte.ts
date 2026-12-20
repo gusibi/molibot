@@ -49,6 +49,11 @@ export interface SessionRuntimeDeps {
   labels(): ConversationLabels;
   /** Re-fetches a session's transcript as `UiMessage[]` (host owns the mapping). */
   loadTranscript(profileId: string, sessionId: string): Promise<UiMessage[] | TranscriptLoad>;
+  /**
+   * Lightweight ledger-only usage refresh used while a turn is sending, so the
+   * composer's session total keeps up without reloading the whole transcript.
+   */
+  loadUsage?(profileId: string, sessionId: string): Promise<DesktopSessionUsageSummary | null>;
   refreshSessions?(profileId: string, sessionId: string): Promise<void>;
   afterMutate?(profileId: string, sessionId: string): void;
   /**
@@ -105,6 +110,9 @@ class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
   isActive = $state(false);
 
   private prevSending = false;
+  private usagePollTimer: ReturnType<typeof setTimeout> | undefined;
+  private usagePollGeneration = 0;
+  private disposed = false;
   private readonly unsubscribe: () => void;
   private readonly deps: SessionRuntimeDeps;
   private readonly draftStore: SessionDraftStore;
@@ -140,6 +148,10 @@ class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
       refreshSessions: () => deps.refreshSessions?.(this.profileId, this.sessionId) ?? Promise.resolve(),
       clearComposer: () => draftStore.clear(sessionDraftKey(profileId, sessionId)),
       afterMutate: () => deps.afterMutate?.(profileId, sessionId),
+      onSendingChange: (sending) => {
+        if (sending) self.startUsagePolling();
+        else self.stopUsagePolling();
+      },
       setError: (message) => self.setError(message),
       clearError: () => self.clearError()
     };
@@ -163,6 +175,40 @@ class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
 
   get statusDot(): SessionStatusDot | null {
     return deriveStatusDot(this.status, this.isActive);
+  }
+
+  /**
+   * While a turn streams, the transcript reload that carries the server-summed
+   * usage only runs once the turn settles. Poll the lightweight ledger summary
+   * so the composer's session total stays current during long tool loops; the
+   * post-turn reload remains the authoritative final value.
+   */
+  private startUsagePolling(): void {
+    const loadUsage = this.deps.loadUsage;
+    if (!loadUsage || this.disposed || this.usagePollTimer !== undefined) return;
+    const generation = ++this.usagePollGeneration;
+    const poll = async (): Promise<void> => {
+      this.usagePollTimer = undefined;
+      if (this.disposed || generation !== this.usagePollGeneration) return;
+      try {
+        const usage = await loadUsage(this.profileId, this.sessionId);
+        if (this.disposed || generation !== this.usagePollGeneration) return;
+        if (usage) this.usage = usage;
+      } catch {
+        // Keep the last good snapshot; the post-turn reload is authoritative.
+      }
+      if (this.disposed || generation !== this.usagePollGeneration) return;
+      this.usagePollTimer = setTimeout(() => void poll(), 1_000);
+    };
+    void poll();
+  }
+
+  private stopUsagePolling(): void {
+    this.usagePollGeneration += 1;
+    if (this.usagePollTimer !== undefined) {
+      clearTimeout(this.usagePollTimer);
+      this.usagePollTimer = undefined;
+    }
   }
 
   private appendUser(content: string, files: File[]): () => void {
@@ -267,6 +313,8 @@ class SessionRuntimeEntryImpl implements SessionRuntimeEntry {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.stopUsagePolling();
     this.unsubscribe();
     this.controller.dispose();
   }

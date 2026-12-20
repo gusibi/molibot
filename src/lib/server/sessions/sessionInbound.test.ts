@@ -76,6 +76,19 @@ function setup(): Fixture {
   };
 }
 
+test("resolving an existing session does not bump updatedAt", async (t) => {
+  const fx = setup();
+  t.after(() => fx.cleanup());
+  const conversation = fx.sessions.createWebConversation(OWNER);
+  fx.sessions.appendMessage(conversation.id, "user", "hello");
+  const before = fx.sessions.getConversationById(conversation.id, "web", OWNER);
+  assert.ok(before);
+  await delay(5);
+  const reused = fx.sessions.getOrCreateConversation("web", OWNER, conversation.id);
+  assert.equal(reused.id, conversation.id);
+  assert.equal(fx.sessions.getConversationById(conversation.id, "web", OWNER)?.updatedAt, before.updatedAt);
+});
+
 test("browsing an archived session never restores it", (t) => {
   const fx = setup();
   t.after(() => fx.cleanup());

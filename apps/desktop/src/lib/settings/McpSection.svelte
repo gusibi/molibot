@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import X from "reicon-svelte/icons/X";
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
@@ -21,6 +21,7 @@
     oauthMcpLogin,
     oauthMcpLogout,
     reconnectMcp,
+    refreshMcpSummary,
     removeMcpServer,
     saveMcpEditor,
     saveMcpJsonBatch,
@@ -28,6 +29,7 @@
     toggleMcpServer,
     updateMcpEdit
   } from "../stores/mcp.svelte";
+  import { ActivityScheduler, documentActivityVisibility, interactiveActivityPolicy } from "../native/activityScheduler";
   import SettingsField from "../components/ui/SettingsField.svelte";
   import SettingsActionMessage from "../components/ui/SettingsActionMessage.svelte";
   import StatusBadge from "../components/ui/StatusBadge.svelte";
@@ -122,7 +124,24 @@
     }
   });
 
-  onDestroy(stopMcpOauthPoll);
+  let statusScheduler: ActivityScheduler | null = null;
+
+  onMount(() => {
+    // The runtime retries disconnected servers in the background; poll the
+    // summary while this section is visible so recovery appears in place.
+    statusScheduler = new ActivityScheduler(
+      interactiveActivityPolicy,
+      () => refreshMcpSummary(),
+      documentActivityVisibility
+    );
+    statusScheduler.start();
+  });
+
+  onDestroy(() => {
+    stopMcpOauthPoll();
+    statusScheduler?.dispose();
+    statusScheduler = null;
+  });
 
   async function handleConfirmDelete(): Promise<void> {
     if (!deletingMcpServer) return;

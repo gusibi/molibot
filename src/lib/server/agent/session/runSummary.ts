@@ -237,6 +237,7 @@ const INTERNAL_PLUMBING_TOOLS = new Set([
   "loadmcp",
   "modelsstream",
   "memory",
+  "memory_write",
   "save_memory",
   "runtimetask"
 ]);

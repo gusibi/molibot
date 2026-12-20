@@ -85,6 +85,7 @@ function startMcpOauthPoll(id: string): void {
 export async function oauthMcpLogin(id: string, reauthorize: boolean): Promise<string> {
   const endpoint = session.endpoint;
   if (!endpoint || mcpStore.busyIds[id]) return "";
+  bumpSummaryRevision();
   setRowBusy(id, true);
   session.error = "";
   clearActionFeedback();
@@ -108,6 +109,7 @@ export async function oauthMcpLogin(id: string, reauthorize: boolean): Promise<s
 export async function oauthMcpLogout(id: string): Promise<void> {
   const endpoint = session.endpoint;
   if (!endpoint || mcpStore.busyIds[id]) return;
+  bumpSummaryRevision();
   stopMcpOauthPoll();
   setRowBusy(id, true);
   session.error = "";
@@ -123,6 +125,7 @@ export async function oauthMcpLogout(id: string): Promise<void> {
 }
 
 export async function loadMcp(endpoint: string): Promise<void> {
+  bumpSummaryRevision();
   stopMcpOauthPoll();
   mcpStore.endpoint = endpoint;
   mcpStore.loading = true;
@@ -159,6 +162,34 @@ export async function loadMcp(endpoint: string): Promise<void> {
   }
 }
 
+let summaryRequest = 0;
+let summaryRevision = 0;
+
+/** Mutations bump this so an older background poll cannot overwrite their result. */
+function bumpSummaryRevision(): void {
+  summaryRevision += 1;
+}
+
+/**
+ * Poll connection states while the MCP section is visible so servers that the
+ * runtime reconnects in the background update in place, without a manual
+ * Reconnect or leaving the page. Never forces a connect and keeps the last
+ * known summary on transient failures.
+ */
+export async function refreshMcpSummary(): Promise<void> {
+  const endpoint = session.endpoint;
+  if (!endpoint || mcpStore.saving || oauthPoll) return;
+  const request = ++summaryRequest;
+  const revision = summaryRevision;
+  try {
+    const summary = await loadDesktopMcp(endpoint);
+    if (request !== summaryRequest || revision !== summaryRevision || endpoint !== session.endpoint || mcpStore.saving) return;
+    mcpStore.mcp = summary;
+  } catch {
+    // Keep the last known summary; the next poll retries.
+  }
+}
+
 export function beginNewMcp(): void {
   mcpStore.mcpEdit = { isNew: true, id: `mcp-${Math.random().toString(36).slice(2, 10)}`, name: "", enabled: true, transport: "stdio", toolNamePrefix: "", timeoutMs: 120_000, command: "", url: "", argsDraft: "", envDraft: "", headerDraft: "", authMode: "headers", authServerMetadataUrl: "", clientName: "", clearEnvKeys: [], clearHeaderKeys: [] };
   clearActionFeedback();
@@ -184,6 +215,7 @@ export async function saveMcpEditor(): Promise<void> {
   const endpoint = session.endpoint;
   const mcpEdit = mcpStore.mcpEdit;
   if (!endpoint || !mcpEdit || mcpStore.saving) return;
+  bumpSummaryRevision();
   mcpStore.saving = true;
   session.error = "";
   clearActionFeedback();
@@ -225,6 +257,7 @@ export async function saveMcpEditor(): Promise<void> {
 export async function saveMcpJsonBatch(servers: DesktopMcpSaveRequest[]): Promise<boolean> {
   const endpoint = session.endpoint;
   if (!endpoint || servers.length === 0 || mcpStore.saving) return false;
+  bumpSummaryRevision();
   mcpStore.saving = true;
   session.error = "";
   clearActionFeedback();
@@ -248,6 +281,7 @@ export async function saveMcpJsonBatch(servers: DesktopMcpSaveRequest[]): Promis
 export async function removeMcpServer(id: string): Promise<void> {
   const endpoint = session.endpoint;
   if (!endpoint || mcpStore.busyIds[id]) return;
+  bumpSummaryRevision();
   setRowBusy(id, true);
   clearActionFeedback();
   try {
@@ -264,6 +298,7 @@ export async function removeMcpServer(id: string): Promise<void> {
 export async function toggleMcpServer(id: string, enabled: boolean): Promise<void> {
   const endpoint = session.endpoint;
   if (!endpoint || mcpStore.busyIds[id]) return;
+  bumpSummaryRevision();
   setRowBusy(id, true);
   session.error = "";
   clearActionFeedback();
@@ -280,6 +315,7 @@ export async function toggleMcpServer(id: string, enabled: boolean): Promise<voi
 export async function reconnectMcp(id: string): Promise<void> {
   const endpoint = session.endpoint;
   if (!endpoint || mcpStore.busyIds[id]) return;
+  bumpSummaryRevision();
   setRowBusy(id, true);
   session.error = "";
   clearActionFeedback();

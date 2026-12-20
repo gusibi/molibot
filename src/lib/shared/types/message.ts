@@ -207,6 +207,8 @@ export interface Conversation {
   title: string;
   createdAt: string;
   updatedAt: string;
+  /** Latest assistant reply timestamp; metadata-only edits never advance it. */
+  lastAssistantAt?: string;
   projectId?: string;
   /** Stable owner of an ordinary Session. Missing means unassigned; Project Sessions do not use this field. */
   agentId?: string;

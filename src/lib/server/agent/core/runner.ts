@@ -24,7 +24,7 @@ import { resolveProjectFileReferences } from "$lib/server/projects/fileReference
 import { buildRunReflection, buildSubagentTaskRecord, formatStoppedSubagentReport, formatInterruptedRunReport, formatRunClosingNote, type RunSummary, type RunToolProgress } from "$lib/server/agent/session/runSummary.js";
 import type { RunDetailEntry } from "$lib/server/agent/session/runDetail.js";
 import { saveSkillDraft, shouldSuggestSkillDraft } from "$lib/server/agent/skills/skillDraft.js";
-import { buildSkillDraftMetadataViaSubagent } from "$lib/server/agent/skills/skillDraftSubagent.js";
+import { buildSkillDraftMetadata } from "$lib/server/agent/skills/skillDraftMetadata.js";
 import { buildBudgetStopUserMessage, DEFAULT_RUN_BUDGET, RunBudget } from "$lib/server/agent/core/runtimeBudget.js";
 import { RunBudgetStore } from "$lib/server/agent/core/runBudgetStore.js";
 import { resolveDataRootFromWorkspacePath } from "$lib/server/agent/session/workspace.js";
@@ -610,7 +610,7 @@ export class MomRunner implements RunnerLike {
         this.emitSkillSearchMatches(context);
         this.emitSkillExecutedForToolSignals(context);
         this.trackVideoSubmission(context);
-        if (!context.isError && ["memory", "save_memory", "recall_memory", "forget_memory"].includes(context.toolCall.name)) {
+        if (!context.isError && ["memory", "memory_read", "memory_write", "save_memory", "recall_memory", "forget_memory"].includes(context.toolCall.name)) {
           const receipts = memoryWriteReceiptsFromToolCall(context.args, context.result, context.toolCall.name);
           for (const receipt of receipts) {
             const index = this.activeMemoryWriteReceipts.findIndex((item) => item.memoryId === receipt.memoryId);
@@ -804,7 +804,7 @@ export class MomRunner implements RunnerLike {
     this.installApprovalSuspensionBarrier();
 
     if (this.store.readSessionOrigin?.(this.chatId, this.sessionId)?.archiveMode !== "shared") {
-      const saved = this.store.loadContext(this.chatId, this.sessionId);
+      const saved = this.store.loadContext(this.chatId, this.sessionId, { modelContent: true });
       if (saved.length > 0) {
         this.agent.state.messages = prepareMessagesForModelContext(saved);
       }
@@ -935,7 +935,7 @@ export class MomRunner implements RunnerLike {
     keptMessages: number;
   }> {
     if (!this.running) {
-      const saved = this.store.loadContext(this.chatId, this.sessionId);
+      const saved = this.store.loadContext(this.chatId, this.sessionId, { modelContent: true });
       if (saved.length > 0) {
         this.agent.state.messages = prepareMessagesForModelContext(saved);
       }
@@ -1130,7 +1130,7 @@ export class MomRunner implements RunnerLike {
       this.agent.state.messages = [];
     } else if (contextRunId) {
       this.agent.state.messages = prepareMessagesForModelContext(
-        this.store.loadContextForRun(this.chatId, this.sessionId, contextRunId)
+        this.store.loadContextForRun(this.chatId, this.sessionId, contextRunId, { modelContent: true })
       );
     } else if (!nativeRecovery && !recoveringSuspension) {
       // Background delivery may commit messages while this idle Runner is cached.
@@ -1139,7 +1139,7 @@ export class MomRunner implements RunnerLike {
       const currentStamp = this.store.getSessionContextStamp?.(this.chatId, this.sessionId) ?? null;
       if (currentStamp === null || currentStamp !== this.loadedContextStamp) {
         this.agent.state.messages = prepareMessagesForModelContext(
-          this.store.loadContext(this.chatId, this.sessionId)
+          this.store.loadContext(this.chatId, this.sessionId, { modelContent: true })
         );
         this.loadedContextStamp = currentStamp;
       }
@@ -1208,13 +1208,14 @@ export class MomRunner implements RunnerLike {
         ...task, errorMessage: task.errorMessage ? summarizeFailure(task.errorMessage) : undefined
       })), error ? summarizeFailure(error) : undefined);
     const sideEffectPreflight = ctx.onToolSideEffectPreflight;
-    const appendRunContextMessage = (message: AgentMessage, contextBreakdown?: SessionContextSnapshot): string =>
+    const appendRunContextMessage = (message: AgentMessage, contextBreakdown?: SessionContextSnapshot, modelContent?: string): string =>
       this.store.appendContextMessage(this.chatId, message, this.sessionId, {
         runId: this.agent.projectionRunId ?? runId,
         retention: message.role === "assistant" ? (ctx.assistantRetention ?? turnRetention) : turnRetention,
         contextBreakdown,
         delivery: message.role === "assistant" ? "process" : undefined,
-        sourceId: this.agent.sourceIdFor(message)
+        sourceId: this.agent.sourceIdFor(message),
+        modelContent
       });
     const respondInThread = async (text: string): Promise<void> => {
       const normalized = String(text ?? "").trim();
@@ -2863,7 +2864,7 @@ export class MomRunner implements RunnerLike {
           : await hasPiProviderAuth(selectedModel.provider, selectedCustom?.apiKey);
         if (!hasModelAuth) {
           if (ctx.persistUserPrompt !== false && !promptUserPersisted && !this.agent.isRecovering) {
-            appendRunContextMessage(createPersistedUserMessage(promptInput.persistedMessage, ctx.message.ts));
+            appendRunContextMessage(createPersistedUserMessage(promptInput.persistedMessage, ctx.message.ts), undefined, promptInput.modelMessage);
             promptUserPersisted = true;
           }
           const keyError =
@@ -2996,7 +2997,7 @@ export class MomRunner implements RunnerLike {
           }
         }
         if (ctx.persistUserPrompt !== false && !promptUserPersisted && !this.agent.isRecovering) {
-          appendRunContextMessage(createPersistedUserMessage(promptInput.persistedMessage, ctx.message.ts));
+          appendRunContextMessage(createPersistedUserMessage(promptInput.persistedMessage, ctx.message.ts), undefined, promptInput.modelMessage);
           promptUserPersisted = true;
         }
         momLog("runner", "model_selected", {
@@ -4076,22 +4077,15 @@ export class MomRunner implements RunnerLike {
         })
       ) {
         const templateSkillPath = String(settings.skillDrafts.template.skillPath ?? "").trim();
-        const draftMetadata = await buildSkillDraftMetadataViaSubagent({
+        // Frontmatter metadata is deterministic local text (the same builder
+        // saveSkillDraft already falls back to). Spawning a full child
+        // subagent conversation just to name a draft cost a cold child prompt
+        // on every qualifying run and returned a few hundred tokens of JSON.
+        const draftMetadata = buildSkillDraftMetadata({
           userMessage: persistedInputText,
           finalAnswer: finalText,
           toolNames: usedToolNames,
           templateSkillPath
-        }, {
-          cwd: this.currentWorkingDir(),
-          workspaceDir: this.store.getWorkspaceDir(),
-          chatId: this.chatId,
-          settings, executionPolicy, signal: this.agent.signal,
-          onChildUsage: receipt => this.recordUsageSafely({ requestId: receipt.id, channel: this.channel, botId,
-            agentId: this.usageAgentId, roomId: this.runtimeIdentity?.roomId, sessionId: accountingSessionId,
-            provider: receipt.provider, model: receipt.model, api: receipt.api, inputTokens: receipt.usage.input, outputTokens: receipt.usage.output,
-            cacheReadTokens: receipt.usage.cacheRead, cacheWriteTokens: receipt.usage.cacheWrite, totalTokens: receipt.usage.totalTokens }),
-          childTools: () => localTools.getChildTools(),
-          beforeGeneration: () => { if (budget.getExceededKind() === "modelFailures") throw new Error(budget.getExceededReason()); }
         });
         savedSkillDraft = saveSkillDraft({
           workspaceDir: this.store.getWorkspaceDir(),
@@ -4102,7 +4096,7 @@ export class MomRunner implements RunnerLike {
           failedToolNames,
           explicitSkillNames: explicitlyInvokedSkills.map((skill) => skill.name),
           modelFailures: modelFailures.map(formatModelAttemptFailure),
-          draftMetadata: draftMetadata ?? undefined,
+          draftMetadata,
           settings: settings.skillDrafts
         });
       }
@@ -4298,7 +4292,7 @@ export class MomRunner implements RunnerLike {
         this.agent.state.messages = [];
       } else {
         try {
-          const saved = this.store.loadContext(this.chatId, this.sessionId);
+          const saved = this.store.loadContext(this.chatId, this.sessionId, { modelContent: true });
           this.agent.state.messages = prepareMessagesForModelContext(saved);
         } catch {
           // keep in-memory state if session reload fails

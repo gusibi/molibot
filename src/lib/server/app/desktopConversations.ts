@@ -156,7 +156,7 @@ export function buildBotNameResolver(settings: RuntimeSettings): BotNameResolver
 }
 
 export function buildWebItems(
-  entries: ReadonlyArray<{ conversation: { id: string; title: string; updatedAt: string; projectId?: string; agentId?: string; origin?: string; parentSessionId?: string }; externalUserId: string; lastMessageText?: string }>,
+  entries: ReadonlyArray<{ conversation: { id: string; title: string; updatedAt: string; lastAssistantAt?: string; projectId?: string; agentId?: string; origin?: string; parentSessionId?: string }; externalUserId: string; lastMessageText?: string }>,
   resolver: BotNameResolver
 ): DesktopConversationItem[] {
   return entries.flatMap((entry) => {
@@ -168,9 +168,11 @@ export function buildWebItems(
     const purpose = classifyWebPurpose(entry.conversation);
     return [{
       sessionId: entry.conversation.id,
+      agentSessionId: entry.conversation.id,
       agentId: entry.conversation.agentId,
       title: entry.conversation.title || "New Session",
       updatedAt: entry.conversation.updatedAt,
+      ...(entry.conversation.lastAssistantAt ? { lastAssistantAt: entry.conversation.lastAssistantAt } : {}),
       botId: profileId,
       botName: name,
       botDeleted: deleted,
@@ -206,9 +208,11 @@ export function buildExternalItems(
     const { name, deleted } = resolver.externalName(channel, botId, botId);
     return {
       sessionId: entry.conversation.id,
+      agentSessionId: decodeExternalSessionId(entry.conversation.id)?.sessionId ?? entry.conversation.id,
       agentId: entry.conversation.agentId,
       title: entry.conversation.title || "New Session",
       updatedAt: entry.conversation.updatedAt,
+      ...(entry.conversation.lastAssistantAt ? { lastAssistantAt: entry.conversation.lastAssistantAt } : {}),
       botId,
       botName: name,
       botDeleted: deleted,
@@ -500,7 +504,7 @@ export function listDesktopAgentConversations(
   const effective = archiveQueryContext(ctx, input);
   const channels: DesktopConversationChannel[] = ["web", "telegram", "feishu", "qq", "weixin"];
   const items = channels.flatMap(channel => collectItems(effective, channel, Boolean(input.query?.trim())))
-    .filter(item => !item.roomId && matchesAgent(item, input.agentId) && (!input.sessionId || item.sessionId === input.sessionId));
+    .filter(item => !item.roomId && matchesAgent(item, input.agentId) && (!input.sessionId || item.sessionId === input.sessionId || item.agentSessionId === input.sessionId));
   return { ...queryConversations(items, input), latestConversationAtByAgent: latestAgentConversationTimes(items) };
 }
 

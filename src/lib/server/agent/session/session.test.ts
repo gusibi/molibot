@@ -90,3 +90,21 @@ test("transient subagent delegation runtime notice is stripped from prompt histo
   assert.equal(stripped.length, 1);
   assert.equal((stripped[0] as { role?: string }).role, "assistant");
 });
+
+test("user model content replays only in model context and legacy entries fall back to plain text", () => {
+  const plainMessage = { role: "user", content: [{ type: "text", text: "继续" }], timestamp: 1 } as any;
+  const legacyMessage = { role: "user", content: [{ type: "text", text: "历史消息" }], timestamp: 2 } as any;
+  const entries: SessionFileEntry[] = [
+    createSessionHeader("session-envelope"),
+    { type: "message", id: "u1", parentId: null, timestamp: "2026-08-09T00:00:00.000Z", modelContent: "<env>today</env>\n<user_message>继续</user_message>", message: plainMessage },
+    { type: "message", id: "u2", parentId: "u1", timestamp: "2026-08-09T00:00:01.000Z", message: legacyMessage }
+  ];
+
+  const contentOf = (message: AgentMessage) => (message as { content?: unknown }).content;
+  const display = buildMessagesFromSessionEntries(entries);
+  assert.deepEqual(display.messages.map(contentOf), [plainMessage.content, legacyMessage.content]);
+
+  const model = buildMessagesFromSessionEntries(entries, { modelContent: true });
+  assert.equal(contentOf(model.messages[0]!), "<env>today</env>\n<user_message>继续</user_message>");
+  assert.deepEqual(contentOf(model.messages[1]!), legacyMessage.content);
+});

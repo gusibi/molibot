@@ -31,6 +31,7 @@ function activity(agentId: string, status: DesktopAgentActivityItem["status"] = 
     runs: [{
       status: status === "idle" ? "completed" : status,
       runId: `run-${agentId}`,
+      sessionId: `session-${agentId}`,
       channel: "web",
       botId: `bot-${agentId}`,
       botName: `Bot ${agentId}`,

@@ -71,3 +71,30 @@ test('reconnect feedback replaces the previous result and never reports a failed
     session.endpoint = null;
   }
 });
+
+test('status polling reflects background reconnects without issuing a reconnect request', async () => {
+  const { mcpStore, refreshMcpSummary } = await import('./mcp.svelte');
+  const { session } = await import('./session.svelte');
+  const original = globalThis.fetch;
+  session.endpoint = "http://mcp.test";
+  mcpStore.mcp = summary("error", "connection refused") as NonNullable<typeof mcpStore.mcp>;
+  let offline = false;
+  const requests: string[] = [];
+  globalThis.fetch = (async (_input, init) => {
+    requests.push(init?.method ?? "GET");
+    if (offline) throw new Error("offline");
+    return new Response(JSON.stringify({ ok: true, summary: summary("connected") }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await refreshMcpSummary();
+    assert.equal(mcpStore.mcp?.items[0]?.connectionState, "connected");
+    assert.deepEqual(requests, ["GET"]);
+
+    offline = true;
+    await refreshMcpSummary();
+    assert.equal(mcpStore.mcp?.items[0]?.connectionState, "connected");
+  } finally {
+    globalThis.fetch = original;
+    session.endpoint = null;
+  }
+});

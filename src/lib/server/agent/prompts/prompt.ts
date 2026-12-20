@@ -17,7 +17,7 @@ import {
   type PromptChannel,
 } from "$lib/server/agent/prompts/prompt-channel.js";
 import { formatSkillsForPrompt, loadSkillsFromWorkspace, modelDiscoverableSkills, type LoadedSkill } from "$lib/server/agent/skills/skills.js";
-import { expandLegacyDisabledToolNames } from "$lib/shared/agentToolNames.js";
+import { expandLegacyDisabledToolNames, getBuiltInDeferredToolNames } from "$lib/shared/agentToolNames.js";
 import { buildFeaturePluginPromptSections } from "$lib/server/plugins/feature-registry.js";
 import { listBuiltinAdapters } from "#external-subagent";
 import {
@@ -272,18 +272,14 @@ function buildInstalledMiniAppsSection(apps: readonly PromptMiniApp[] | undefine
   ].join("\n"));
 }
 
-function buildAvailableDeferredToolsSection(disabled: ReadonlySet<string>): string {
-  return xmlBlock("available-deferred-tools", [
-    "runtimeTask",
-    "documentExport",
-    "switchModel",
-    "skillManage",
-    "profileFiles",
-    "webSearch",
-    "imageGenerate",
-    "videoGenerate",
-    "ttsGenerate"
-  ].filter(tool => !disabled.has(tool)).join("\n"));
+function buildAvailableDeferredToolsSection(
+  disabled: ReadonlySet<string>,
+  options?: { channel?: PromptChannel; includeFollowUp?: boolean }
+): string {
+  return xmlBlock(
+    "available-deferred-tools",
+    getBuiltInDeferredToolNames(options).filter(tool => !disabled.has(tool)).join("\n")
+  );
 }
 
 function buildToolSearchProtocolSection(hasMiniApps: boolean): string {
@@ -317,7 +313,7 @@ function buildMemoryContractSection(): string {
   return xmlBlock("memory-contract", [
     "## Memory",
     "Use memory only for durable cross-conversation context. Memory paths are in `paths`; never store memory elsewhere.",
-    "- Never read/write/edit MEMORY.md directly with file tools. Use the memory tools (`save_memory`, `recall_memory`, `read_memory`, `list_memory_index`, `forget_memory`) for all memory operations.",
+    "- Never read/write/edit MEMORY.md directly with file tools. Use the memory tools (`memory_read`, `memory_write`) for all memory operations.",
     "- Save explicit remember/forget requests, stable preferences, and durable facts; never temporary plans, debug output, or git-derivable facts.",
     "- When explicitly asked to remember, save and briefly confirm. Record learned preferences quietly or with a natural brief note; never interrogate or guess sensitive personal/health data.",
     "- Verify old memory before operational use; current reality wins, so update/remove stale entries.",
@@ -332,7 +328,7 @@ function buildCurrentMemorySection(): string {
   return xmlBlock("current-memory", [
     "## Current Memory",
     "The working-memory snapshot relevant to the current request is provided in the `<current-memory>` block inside the latest user message envelope.",
-    "Use `recall_memory` to search for anything beyond that snapshot."
+    "Use `memory_read` to search for anything beyond that snapshot."
   ].join("\n"));
 }
 
@@ -504,7 +500,10 @@ function buildBaseSystemPromptWithOptions(
     buildSkillsProtocolSection(vars),
     options?.settings ? buildFeaturePluginsSection(options.settings) : "",
     // --- Tools (automatic outcome routing precedes discovered skills) ---
-    buildAvailableDeferredToolsSection(disabledTools),
+    buildAvailableDeferredToolsSection(disabledTools, {
+      channel: options?.channel,
+      includeFollowUp: Boolean(options?.project)
+    }),
     buildToolSearchProtocolSection(Boolean(options?.miniApps?.length)),
     buildToolsSection(),
     disabledTools.size ? xmlBlock("agent-tool-availability", `Disabled direct tools for this Agent: ${[...disabledTools].sort().join(", ")}. Do not call or load these tools. General tool guidance applies only to the tools actually exposed in this run.`) : "",

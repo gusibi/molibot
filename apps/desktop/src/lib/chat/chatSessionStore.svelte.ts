@@ -52,6 +52,8 @@ export interface ChatSessionStoreDeps {
   labels(): ConversationLabels;
   /** Loads a session transcript; may ride the server usage summary. */
   loadTranscript(profileId: string, sessionId: string): Promise<UiMessage[] | TranscriptLoad>;
+  /** Lightweight ledger-only usage refresh while a turn runs. */
+  loadUsage?(profileId: string, sessionId: string): Promise<DesktopSessionUsageSummary | null>;
   /** Re-fetch the sidebar's expanded-channel list after a turn/session change. */
   refreshSidebar?(): Promise<void>;
   /** Post-mutation hook (e.g. scroll to bottom). */
@@ -120,6 +122,7 @@ export class ChatSessionStore {
       modelReady: () => deps.modelReady(),
       labels: () => deps.labels(),
       loadTranscript: (profileId, sessionId) => deps.loadTranscript(profileId, sessionId),
+      loadUsage: deps.loadUsage ? (profileId, sessionId) => deps.loadUsage!(profileId, sessionId) : undefined,
       refreshSessions: () => deps.refreshSidebar?.() ?? Promise.resolve(),
       afterMutate: (profileId, sessionId) => deps.afterMutate?.(profileId, sessionId),
       modelKey: deps.resolveModel ? (profileId, sessionId) => deps.resolveModel!(profileId, sessionId) : undefined

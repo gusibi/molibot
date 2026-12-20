@@ -180,6 +180,21 @@ export async function selectProjectSession(id: string, projectId = projectsStore
 const sessionListRequests = new Map<string, Promise<void>>();
 let listEndpoint = "";
 
+function sameProjectSessionList(
+  previous: DesktopProjectSession[] | undefined,
+  next: DesktopProjectSession[]
+): boolean {
+  if (!previous || previous.length !== next.length) return false;
+  return previous.every((item, index) => {
+    const candidate = next[index];
+    return Boolean(candidate)
+      && item.conversationId === candidate.conversationId
+      && item.title === candidate.title
+      && item.updatedAt === candidate.updatedAt
+      && item.origin === candidate.origin;
+  });
+}
+
 function invalidateSessionList(id: string): void {
   sessionListRequests.delete(id);
   projectsStore.sessionListLoading[id] = false;
@@ -205,7 +220,9 @@ export function refreshProjectSessionList(id: string, force = false): Promise<vo
     const ownsResult = () => projectsStore.endpoint === endpoint && sessionListRequests.get(id) === request;
     try {
       const sessions = await loadDesktopProjectSessions(endpoint, id);
-      if (ownsResult()) projectsStore.sessionsByProject[id] = sessions;
+      if (ownsResult() && !sameProjectSessionList(projectsStore.sessionsByProject[id], sessions)) {
+        projectsStore.sessionsByProject[id] = sessions;
+      }
     } catch (cause) {
       if (ownsResult()) {
         const error = cause instanceof Error ? cause.message : String(cause);
@@ -221,6 +238,12 @@ export function refreshProjectSessionList(id: string, force = false): Promise<vo
   });
   sessionListRequests.set(id, request);
   return request;
+}
+
+/** Refresh several project session lists (sidebar poll and manual refresh). */
+export function refreshProjectSessionLists(projectIds: string[], force = false): Promise<void> {
+  if (projectIds.length === 0) return Promise.resolve();
+  return Promise.all(projectIds.map((id) => refreshProjectSessionList(id, force))).then(() => undefined);
 }
 
 export async function newProjectSession(projectId = projectsStore.selectedProjectId): Promise<void> {

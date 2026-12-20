@@ -443,6 +443,19 @@ export async function observeDesktopProjectSession(
   );
 }
 
+/** Ledger-only usage refresh for a Project session while a turn runs. */
+export async function loadDesktopProjectSessionUsage(
+  endpoint: string,
+  projectId: string,
+  conversationId: string
+): Promise<DesktopSessionUsageSummary> {
+  const payload = await requestJson<{ ok: true; usage: DesktopSessionUsageSummary }>(
+    endpoint,
+    `/api/settings/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(conversationId)}?usageOnly=1`
+  );
+  return payload.usage;
+}
+
 export async function renameDesktopProjectSession(endpoint: string, projectId: string, conversationId: string, title: string): Promise<DesktopProjectSession> {
   const payload = await requestJson<{ ok: true; conversation: { id: string; title: string; updatedAt: string; origin?: string } }>(
     endpoint,
@@ -3315,6 +3328,20 @@ export async function loadDesktopSession(
     `/api/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`
   );
   return payload.session;
+}
+
+/** Ledger-only usage refresh for a main-chat session while a turn runs. */
+export async function loadDesktopSessionUsage(
+  endpoint: string,
+  profileId: string,
+  sessionId: string
+): Promise<DesktopSessionUsageSummary> {
+  const query = new URLSearchParams({ profileId, usageOnly: "1" });
+  const payload = await requestJson<{ ok: true; usage: DesktopSessionUsageSummary }>(
+    endpoint,
+    `/api/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`
+  );
+  return payload.usage;
 }
 
 export async function loadDesktopMemoryTrace(

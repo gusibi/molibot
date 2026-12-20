@@ -1073,4 +1073,7 @@ test("resolveChannelIdleCompaction applies channel defaults and forces web disab
     resolveChannelIdleCompaction("web", { enabled: true, idleMinutes: 10, minContextTokens: 500 }),
     { enabled: false, idleMinutes: 60, minContextTokens: 4000 }
   );
+  assert.equal(resolveChannelIdleCompaction("feishu", { idleMinutes: 1 }).idleMinutes, 5);
+  assert.equal(resolveChannelIdleCompaction("feishu", { idleMinutes: 0 }).idleMinutes, 5);
+  assert.equal(resolveChannelIdleCompaction("feishu", { idleMinutes: 99999 }).idleMinutes, 1440);
 });

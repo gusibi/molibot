@@ -32,7 +32,7 @@ const IDEMPOTENT_TOOLS = new Set(["write", "edit", "documentExport"]);
  * its persisted journal; this name-based classifier does not grant it.
  */
 const REPLAY_SAFE_TOOLS = new Set(
-  [...PURE_TOOLS, "grep", "find", "ls", "conversation_search"].filter((id) => id !== "codemode" && id !== "subagent" && id !== "mcpInvoke")
+  [...PURE_TOOLS, "grep", "find", "ls", "conversation_search", "memory_read"].filter((id) => id !== "codemode" && id !== "subagent" && id !== "mcpInvoke")
 );
 
 /**
@@ -70,8 +70,8 @@ function targetSummary(toolId: string, input: unknown): string {
 }
 
 function classify(toolId: string, input: unknown): SideEffectClass {
-  if (toolId === "recall_memory" || toolId === "read_memory" || toolId === "list_memory_index") return "pure";
-  if (toolId === "save_memory" || toolId === "forget_memory") return "non_idempotent";
+  if (toolId === "memory_read" || toolId === "recall_memory" || toolId === "read_memory" || toolId === "list_memory_index") return "pure";
+  if (toolId === "memory_write" || toolId === "save_memory" || toolId === "forget_memory") return "non_idempotent";
   if (PURE_TOOLS.has(toolId)) return "pure";
   if (IDEMPOTENT_TOOLS.has(toolId)) return "idempotent";
   if (toolId === "runtimeTask") {

@@ -1,17 +1,11 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { createFindTool, createGrepTool, createLsTool } from "@earendil-works/pi-coding-agent";
+import { createFindTool, createGrepTool } from "@earendil-works/pi-coding-agent";
 import { createPathGuard, resolveToolPath } from "$lib/server/agent/tools/path.js";
 
 /**
- * Read-only search tools (`grep`, `find`, `ls`) reused from pi.
- *
- * The agent previously had to shell out through `bash` for any search, which
- * meant unstructured output, no shared truncation, needless approval prompts and
- * BSD-vs-GNU flag differences across platforms.
- *
- * `grep` shells out to ripgrep and `find` to fd. Both are expected to be present
- * on PATH — `PI_OFFLINE` is set during bootstrap so pi reports a missing binary
- * instead of downloading one at runtime.
+ * Read-only search tools (`grep`, `find`) reused from pi for restricted,
+ * sandboxed, and read-only modes where shelling out through `bash` would
+ * either be blocked or trigger approval prompts.
  */
 
 /**
@@ -50,7 +44,6 @@ export function createFileSearchTools(options: {
   const ensureAllowedPath = createPathGuard(options.cwd, options.workspaceDir);
   return [
     createGrepTool(options.cwd),
-    createFindTool(options.cwd),
-    createLsTool(options.cwd)
+    createFindTool(options.cwd)
   ].map((tool) => withWorkspaceGuard(tool, options.cwd, ensureAllowedPath, options.source));
 }

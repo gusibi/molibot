@@ -2,7 +2,11 @@ import { agentWorkspaceDir, listAgentSessions, readActiveRoute, type AgentSessio
 import { admitStoredAgentSession } from "$lib/server/sessions/sessionAgentService.js";
 import { botAgentId, requireBotAgentId } from "$lib/server/sessions/executionIdentity.js";
 import { isTaskSessionId } from "$lib/server/agent/session/ids.js";
-import { DEFAULT_AGENT_ID, resolveChannelIdleCompaction } from "$lib/server/settings/schema.js";
+import {
+  DEFAULT_AGENT_ID,
+  MIN_CHANNEL_IDLE_COMPACTION_MINUTES,
+  resolveChannelIdleCompaction
+} from "$lib/server/settings/schema.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -1021,7 +1025,7 @@ export abstract class BaseChannelRuntime {
         sessionsByChat.set(chatId, list);
       }
 
-      const minIdleMs = policy.idleMinutes * 60_000;
+      const minIdleMs = Math.max(MIN_CHANNEL_IDLE_COMPACTION_MINUTES, policy.idleMinutes) * 60_000;
       for (const [chatId, chatSessions] of sessionsByChat.entries()) {
         if (this.running.has(chatId) || (this.chatQueues.get(chatId)?.size() ?? 0) > 0) {
           continue;
@@ -1048,12 +1052,13 @@ export abstract class BaseChannelRuntime {
         if (!sessionId || isTaskSessionId(sessionId)) continue;
         if (this.isScopeBusy(chatId)) continue;
 
+        // Project sessions are owned by the desktop/project workspace and are
+        // compacted explicitly by the owner; idle sweeps never touch them.
         const boundProject = getProjectStore().getChannelBinding(this.channelName, this.instanceId, chatId);
-        if (boundProject && !getProjectStore().getChannelConversation(this.channelName, this.instanceId, chatId)) {
-          continue;
-        }
+        if (boundProject) continue;
 
         const target = this.runners.resolveTarget(chatId, sessionId);
+        if (target.project) continue;
         if (target.store.readSessionOrigin(target.chatId, target.sessionId)?.origin === "automation") {
           continue;
         }

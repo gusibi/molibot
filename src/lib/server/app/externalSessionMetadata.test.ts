@@ -80,6 +80,7 @@ test("MomRuntimeStore keeps display metadata in step with the log and preserves 
     assert.equal(display.hasMessages, true);
     assert.equal(display.title, "First real question");
     assert.equal(display.eventPrompt, false);
+    assert.equal(display.lastAssistantAt, undefined);
 
     store.markSessionOrigin(chatId, sessionId, { origin: "chat" });
     display = readSessionDisplayMetadata(dir, sessionId);
@@ -90,6 +91,7 @@ test("MomRuntimeStore keeps display metadata in step with the log and preserves 
     const afterReply = readSessionDisplayMetadata(dir, sessionId);
     assert.equal(afterReply?.title, "First real question", "title stays on the first user message");
     assert.ok(afterReply && afterReply.updatedAt > display!.updatedAt, "updatedAt follows the newest message");
+    assert.equal(afterReply?.lastAssistantAt, "2026-07-01T00:00:05.000Z");
 
     store.clearSessionContext(chatId, sessionId);
     const cleared = readSessionDisplayMetadata(dir, sessionId);
@@ -145,6 +147,7 @@ test("rebuildExternalSessionMetadata derives metadata once and stays idempotent"
 
     const dir = contextsDir(root, "moli-t", "mybot", "111");
     assert.equal(readSessionDisplayMetadata(dir, "s-legacy")?.title, "Legacy telegram question");
+    assert.equal(readSessionDisplayMetadata(dir, "s-legacy")?.lastAssistantAt, "2026-07-01T00:00:05.000Z");
     assert.equal(readSessionDisplayMetadata(dir, "s-empty")?.hasMessages, false);
     assert.equal(readSessionDisplayMetadata(contextsDir(root, "moli-f", "fbot", "222"), "s-event")?.eventPrompt, true);
   } finally {
@@ -171,6 +174,7 @@ test("listExternalSessionMetaFromContexts reads metadata only and never parses t
     assert.equal(entry.channel, "telegram");
     assert.equal(entry.conversation.title, "Metadata only please");
     assert.equal(entry.conversation.updatedAt, "2026-07-01T00:00:00.000Z");
+    assert.equal(entry.conversation.lastAssistantAt, "2026-07-01T00:00:00.000Z");
     assert.equal(entry.preview, undefined, "ordinary lists omit the preview field");
 
     const managed = listManagedExternalCandidates(root);

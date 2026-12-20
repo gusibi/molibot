@@ -104,8 +104,9 @@ test("decideBashToolPolicy does not double-gate explicit hostApproval; the bash 
   assert.equal(decision.type, "allow");
 });
 
-test("deferred entries expose lightweight stubs through the common deferred-entry path", () => {
-  assert.match(indexSource, /\.\.\.deferredEntries\.flatMap\(\(item\) => item\.stub \? \[item\.stub\] : \[\]\)/);
+test("deferred entries stay unloaded without permissive stubs on initial turns", () => {
+  assert.doesNotMatch(indexSource, /createDeferredToolStub/);
+  assert.match(indexSource, /name: "render_ui"/);
 });
 
 test("tools index registers imageGenerate as a deferred tool with concise English discovery keywords", () => {
@@ -127,13 +128,9 @@ test("tools index registers webFetch as a deferred public-page reader", () => {
   assert.match(indexSource, /"article"/);
 });
 
-test("tools index registers docExtract as the deferred binary-document reader", () => {
-  assert.match(indexSource, /createDocExtractTool/);
-  assert.match(indexSource, /name: "docExtract"/);
-  assert.match(indexSource, /tool: docExtractRuntimeTool/);
-  assert.match(indexSource, /"pdf"/);
-  assert.match(indexSource, /"invoice"/);
-  assert.match(indexSource, /"attachment"/);
+test("tools index delegates binary document reading into read instead of a separate docExtract tool", () => {
+  assert.doesNotMatch(indexSource, /createDocExtractTool/);
+  assert.doesNotMatch(indexSource, /name: "docExtract"/);
 });
 
 test("tools index registers documentExport as the verified deliverable writer", () => {
@@ -279,7 +276,7 @@ test("a non-read MCP operation runs without an approval card in full access and 
     const codemode = inCodemodeSession(discussion.find(tool => tool.name === "codemode")!, workspaceDir);
     const orchestrated = await codemode.execute("tc-discussion-codemode", { code: 'text(ALL_TOOLS.map(tool => tool.name));' });
     assert.doesNotMatch(JSON.stringify(orchestrated), /Read-only discussion cannot/);
-    assert.match(JSON.stringify(orchestrated), /ls/);
+    assert.match(JSON.stringify(orchestrated), /grep/);
     assert.doesNotMatch(JSON.stringify(orchestrated), /"write"|"bash"/);
     const blocked = (discussion as unknown as {wrapTool: (tool: unknown) => {execute: (id: string, params: unknown) => Promise<{error?: string}>}}).wrapTool(fakeMcpTool);
     executions.length = 0;

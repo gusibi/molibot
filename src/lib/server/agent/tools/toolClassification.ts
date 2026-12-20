@@ -54,6 +54,7 @@ const LOCAL_READ_TOOLS = new Set([
   "conversationSearch",
   "toolSearch",
   "skillSearch",
+  "memory_read",
   "recall_memory",
   "read_memory",
   "list_memory_index",
@@ -146,7 +147,7 @@ export function getRuntimeToolClassification(
   if (options.isExtensionTool) {
     return { risk: "medium", source: "plugin", effect: "installed_app", thirdPartyHint: "undeclared" };
   }
-  if (["write", "edit", "save_memory", "forget_memory"].includes(toolName)) {
+  if (["write", "edit", "memory_write", "save_memory", "forget_memory"].includes(toolName)) {
     return { risk: "medium", source: "builtin", effect: "write", thirdPartyHint: "undeclared" };
   }
   if (NETWORK_TOOLS.has(toolName)) {

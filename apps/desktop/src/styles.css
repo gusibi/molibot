@@ -28561,6 +28561,7 @@ select.provider-input {
   .project-panel-loading .reicon,
   .project-transcript-loading>.reicon,
   .provider-modal-form .spin,
+  .project-refresh-btn .spin,
   .memory-trace-state>.reicon,
   .provider-auth-pulse,
   .miniapps-launchpad-cell {
@@ -37630,6 +37631,10 @@ button.momo-figure.agent-home-avatar-action:hover {
 .sidebar-section-head:focus-within .sidebar-section-action {
   opacity: 1;
   pointer-events: auto;
+}
+
+.project-refresh-btn .spin {
+  animation: activity-spin .8s linear infinite;
 }
 
 .sidebar-tree-children {

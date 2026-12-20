@@ -86,6 +86,7 @@
     loadDesktopHandover,
     acknowledgeDesktopHandover,
     loadDesktopNotifications,
+    loadDesktopPlans,
     markDesktopNotificationsRead,
     resolveDesktopHostBashById,
     runDesktopDurableExecutionAction,
@@ -96,6 +97,7 @@
     loadDesktopTaskUnreadCount,
     loadDesktopRuntimeEnv,
     loadDesktopSession,
+    loadDesktopSessionUsage,
     loadDesktopWebProfiles,
     resolveOnboardingAgentSelection,
     resolveOnboardingRepairTarget,
@@ -155,6 +157,8 @@
   import AgentFilesPage from "./lib/chat/AgentFilesPage.svelte";
   import AgentNotificationsPage from "./lib/chat/AgentNotificationsPage.svelte";
   import { createHomeInbox } from "./lib/chat/homeInbox";
+  import { deriveHomeDeskCards } from "./lib/chat/homeDeskCards";
+  import { resolveAgentSidebarClick } from "./lib/chat/agentSidebarClick";
   import { resolveSessionCompletedTarget } from "./lib/chat/homeNotificationView";
   import Bell from "reicon-svelte/icons/Bell";
   import Library from "reicon-svelte/icons/Library";
@@ -566,6 +570,7 @@
 
   let unreadNotifications: DesktopHomeNotification[] = [];
   let unreadNotificationsRequest = 0;
+  let agentSidebarClickRequest = 0;
   let lastUnreadNotificationsRefreshAt = 0;
   let observedNotificationKey = "";
   let observedNotificationSignatures = new Set<string>();
@@ -2500,6 +2505,7 @@
     // (capture → null), losing the restore target.
     reconnectRestore = untrack(captureViewForRestore);
     connectionGeneration += 1;
+    agentSidebarClickRequest += 1;
     connectedEndpoint = "";
     connectionReady = false;
     stopAgentActivityPolling();
@@ -2625,6 +2631,11 @@
         .map((message) => ({ ...message })),
       usage: detail.usage ?? null,
     };
+  }
+
+  async function loadUsage(profileId: string, sessionId: string) {
+    if (!connectedEndpoint) return null;
+    return loadDesktopSessionUsage(connectedEndpoint, profileId, sessionId);
   }
 
   async function resolvePlan(
@@ -2993,6 +3004,7 @@
         modelReady: () => modelReady,
         labels: () => conversationLabels(),
         loadTranscript,
+        loadUsage,
         refreshSidebar: refreshAgentSessions,
         resolveModel: (_profileId, sessionId) =>
           sessionModelOverrides.get(sessionId),
@@ -3666,6 +3678,172 @@
     } finally {
       if (request === agentSettingsRequest) agentSettingsLoading = false;
     }
+  }
+
+  /** The chat surface is actually showing the conversation (no panel/overlay). */
+  function isAgentChatSurfaceVisible(): boolean {
+    return (
+      workspacePane === "chat" &&
+      !settingsVisible &&
+      !agentSettingsActive &&
+      !projectPaneActive &&
+      !roomPaneActive &&
+      !agentFilesActive &&
+      !agentHistoryActive &&
+      !agentNotificationsActive
+    );
+  }
+
+  function currentAgentSidebarContext(): {
+    currentSessionAgentId?: string;
+    currentHomeAgentId?: string;
+  } {
+    if (!isAgentChatSurfaceVisible()) return {};
+    if (viewMode === "external") {
+      const owner =
+        activeExternalSessionItem?.agentId || selectedAgentId || "";
+      return activeExternalSessionId && owner
+        ? { currentSessionAgentId: owner }
+        : {};
+    }
+    if (viewMode !== "local") return {};
+    if (draftMode) {
+      return selectedAgentId ? { currentHomeAgentId: selectedAgentId } : {};
+    }
+    if (!activeSessionId) return {};
+    const owner = activeSessionItem?.agentId || selectedAgentId || "";
+    return owner ? { currentSessionAgentId: owner } : {};
+  }
+
+  /**
+   * Left sidebar Agent row click: prefer the Agent's live work (newest running
+   * session, then Momo's cards, newest unread completion, most recently
+   * finished within an hour) and fall back to the Agent home. Clicking the
+   * Agent whose session is already open returns to its home instead.
+   */
+  async function openAgentFromSidebar(agentId: string): Promise<void> {
+    const request = ++agentSidebarClickRequest;
+    const endpoint = connectedEndpoint;
+    const generation = connectionGeneration;
+    const current = currentAgentSidebarContext();
+    if (current.currentSessionAgentId === agentId) {
+      openAgentChat(agentId);
+      return;
+    }
+    if (current.currentHomeAgentId === agentId) return;
+    if (!endpoint || !connectionReady) {
+      openAgentChat(agentId);
+      return;
+    }
+    const stillCurrent = () =>
+      request === agentSidebarClickRequest &&
+      endpoint === connectedEndpoint &&
+      generation === connectionGeneration &&
+      connectionReady;
+    const cachedSessions = ordinarySessions.filter(
+      (item) => item.agentId === agentId,
+    );
+    const cachedActivity = agentActivities.find(
+      (item) => item.agentId === agentId,
+    );
+    const cachedUnread = unreadNotifications.filter(
+      (item) => !pendingNotificationReadIds.has(item.id),
+    );
+    const isMomo = agentId === defaultAgentId;
+    const [
+      sessionsResult,
+      activityResult,
+      handoverResult,
+      unreadResult,
+    ] = await Promise.allSettled([
+      listDesktopConversations(endpoint, {
+        channel: "web",
+        agentId,
+        limit: 100,
+        includeArchived: true,
+      }),
+      loadDesktopAgentActivity(endpoint),
+      isMomo ? loadDesktopHandover(endpoint) : Promise.resolve(null),
+      isMomo
+        ? Promise.resolve(null)
+        : loadDesktopNotifications(endpoint, { status: "unread", limit: 100 }),
+    ]);
+    if (!stillCurrent()) return;
+    const sessions =
+      sessionsResult.status === "fulfilled"
+        ? sessionsResult.value.items
+        : cachedSessions;
+    const activity =
+      activityResult.status === "fulfilled"
+        ? activityResult.value.find((item) => item.agentId === agentId)
+        : cachedActivity;
+    let freshUnread = cachedUnread;
+    let unreadSynced = false;
+    if (!isMomo && unreadResult.status === "fulfilled" && unreadResult.value) {
+      freshUnread = unreadResult.value.filter(
+        (item) => !pendingNotificationReadIds.has(item.id),
+      );
+      unreadSynced = true;
+    }
+    let momoHasCards = false;
+    if (isMomo) {
+      const runningProbe = resolveAgentSidebarClick({
+        agentId,
+        ...current,
+        sessions,
+        activity,
+        notifications: [],
+        momoHasCards: false,
+        defaultAgentId,
+      });
+      if (
+        !(runningProbe.kind === "session" && runningProbe.reason === "running")
+      ) {
+        const [notificationsResult, plansResult] = await Promise.allSettled([
+          loadDesktopNotifications(endpoint),
+          loadDesktopPlans(endpoint, { limit: 20 }),
+        ]);
+        if (!stillCurrent()) return;
+        if (notificationsResult.status === "fulfilled") {
+          freshUnread = notificationsResult.value.filter(
+            (item) => !pendingNotificationReadIds.has(item.id),
+          );
+          unreadSynced = true;
+        }
+        const handoverForCards =
+          handoverResult.status === "fulfilled" ? handoverResult.value : handover;
+        const plans =
+          plansResult.status === "fulfilled" ? plansResult.value.items : [];
+        momoHasCards = deriveHomeDeskCards({
+          notifications: freshUnread,
+          pending: handoverForCards?.pending ?? [],
+          memoryReview: handoverForCards?.memoryReview,
+          plans,
+        }).hasCards;
+      }
+    }
+    const resolved = resolveAgentSidebarClick({
+      agentId,
+      ...current,
+      sessions,
+      activity,
+      notifications: freshUnread,
+      momoHasCards,
+      defaultAgentId,
+    });
+    if (resolved.kind === "session") {
+      if (unreadSynced) unreadNotifications = freshUnread;
+      if (
+        !ordinarySessions.some(
+          (item) => item.sessionId === resolved.item.sessionId,
+        )
+      ) {
+        ordinarySessions = [...ordinarySessions, resolved.item];
+      }
+      await openSession(resolved.item);
+      return;
+    }
+    openAgentChat(agentId);
   }
 
   function openAgentChat(agentId: string): void {
@@ -6044,6 +6222,7 @@
       {locale}
       {copy}
       onAgent={openAgentChat}
+      onSelectAgent={(id) => void openAgentFromSidebar(id)}
       onHistory={openAgentHistory}
       onFiles={openAgentFiles}
       onSettings={(id) => void openAgentSettings(id)}

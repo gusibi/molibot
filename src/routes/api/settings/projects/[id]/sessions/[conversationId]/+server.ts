@@ -19,8 +19,13 @@ export const GET: RequestHandler = ({ params, url }) => {
   if (!getProjectStore().get(params.id)) return json({ ok: false, error: "Unknown project" }, { status: 404 });
   const conversation = getRuntime().sessions.getProjectConversation(params.id, params.conversationId);
   if (!conversation) return json({ ok: false, error: "Unknown project session" }, { status: 404 });
-  const knownRevision = url.searchParams.get("revision");
   const headers = { "Cache-Control": "no-store" };
+  // Live usage polling reads only the ledger summary while a turn runs, so it
+  // must not pull the entire transcript on every tick.
+  if (url.searchParams.get("usageOnly") === "1") {
+    return json({ ok: true, usage: sessionUsageSummary(conversation.id) }, { headers });
+  }
+  const knownRevision = url.searchParams.get("revision");
   if (knownRevision && knownRevision === projectConversationRevision(conversation.id, conversation.updatedAt)) {
     return json({ ok: true, revision: knownRevision, unchanged: true }, { headers });
   }

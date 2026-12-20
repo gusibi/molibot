@@ -30,7 +30,6 @@ import type { McpServerStatus } from "$lib/server/agent/tools/mcp.js";
 import { createMemoryTools } from "$lib/server/agent/tools/memory.js";
 import { expandLegacyDisabledToolNames } from "$lib/shared/agentToolNames.js";
 import { createConversationSearchTool } from "$lib/server/agent/tools/conversationSearch.js";
-import { createDocExtractTool } from "$lib/server/agent/tools/docExtract.js";
 import { createDocumentExportTool } from "$lib/server/agent/tools/documentExport.js";
 import { createProfileFilesTool } from "$lib/server/agent/tools/profileFiles.js";
 import { getReadToolDefinition } from "$lib/server/agent/tools/read.js";
@@ -97,62 +96,18 @@ function wrapSerializedTool<T extends AgentTool<any>>(tool: T): T {
   };
 }
 
-const deferredToolStubSchema = Type.Object({}, { additionalProperties: true });
-
-function createDeferredToolStub(options: {
-  name: string;
-  description: string;
-  delegateTool: AgentTool<any>;
-  loadDeferredTools: (toolNames: string[]) => string[];
-}): AgentTool<typeof deferredToolStubSchema> {
-  return {
-    name: options.name,
-    label: options.name,
-    description: options.description,
-    parameters: deferredToolStubSchema,
-    executionMode: "sequential",
-    execute: async (toolCallId, params, signal, onUpdate) => {
-      const loaded = options.loadDeferredTools([options.name]);
-      if (params && Object.keys(params as Record<string, unknown>).length > 0) {
-        return options.delegateTool.execute(toolCallId, params, signal, onUpdate);
-      }
-      return {
-        content: [{
-          type: "text",
-          text: loaded.length > 0
-            ? `${options.name} is now loaded. Call ${options.name} again with the required parameters.`
-            : `${options.name} is already loaded. Call ${options.name} again with the required parameters.`
-        }],
-        details: { loaded }
-      };
-    }
-  };
-}
-
 function createDeferredToolEntry(options: {
   name: string;
   description: string;
   keywords: string[];
   tool: AgentTool<any>;
-  loadDeferredTools: (toolNames: string[]) => string[];
-  exposeStub?: boolean;
-}): { entry: DeferredToolEntry; stub?: AgentTool<typeof deferredToolStubSchema> } {
+}): DeferredToolEntry {
   return {
-    entry: {
-      name: options.name,
-      label: options.name,
-      description: options.description,
-      keywords: options.keywords,
-      tool: options.tool
-    },
-    stub: options.exposeStub === false
-      ? undefined
-      : createDeferredToolStub({
-        name: options.name,
-        description: `Deferred lightweight entry for ${options.name}. Prefer toolSearch first for full schema; if called with valid parameters, this delegates to the real ${options.name} tool.`,
-        delegateTool: options.tool,
-        loadDeferredTools: options.loadDeferredTools
-      })
+    name: options.name,
+    label: options.name,
+    description: options.description,
+    keywords: options.keywords,
+    tool: options.tool
   };
 }
 
@@ -341,14 +296,7 @@ export function createMomTools(options: {
     getSettings: options.getSettings
   }));
   const webFetchRuntimeTool = wrapSerializedTool(createWebFetchTool());
-  const docExtractRuntimeTool = wrapSerializedTool(createDocExtractTool({
-    source: { channel: options.channel, botId: options.store.getBotId(), chatId: options.chatId },
-    channel: options.channel,
-    cwd: options.cwd,
-    workspaceDir: options.workspaceDir,
-    spillDir: toolOutputDir ?? join(options.cwd, ".mom-tool-output"),
-    getSettings: options.getSettings
-  }));
+  const renderUiRuntimeTool = options.channel === "web" ? wrapSerializedTool(createRenderUiTool()) : undefined;
   const documentExportRuntimeTool = wrapSerializedTool(createDocumentExportTool({
     cwd: options.cwd,
     workspaceDir: options.workspaceDir,
@@ -787,13 +735,15 @@ export function createMomTools(options: {
   registry.register(bashToolDef);
 
   const getActiveTools = (): AgentTool<any>[] => {
+    // Loaded deferred tools are append-only so the leading built-in tool block
+    // stays byte-identical for provider prompt caching.
     const rawTools = [
+      ...tools,
+      ...featureTools,
+      ...piExtensionTools,
       ...deferredTools
         .filter((entry) => loadedDeferredToolNames.has(entry.name))
-        .map((entry) => entry.tool),
-      ...tools.filter((tool) => !loadedDeferredToolNames.has(tool.name)),
-      ...featureTools,
-      ...piExtensionTools
+        .map((entry) => entry.tool)
     ];
     const enabledTools = rawTools.filter(tool => !agentDisabledTools.has(tool.name));
     const scopedTools = options.miniAppId
@@ -841,11 +791,13 @@ export function createMomTools(options: {
     const loaded: string[] = [];
     const requested = new Set(toolNames);
     const beforeLoaded = Array.from(loadedDeferredToolNames);
+    const beforeActive = getActiveTools().map((tool) => tool.name);
     for (const entry of deferredTools) {
       if (!requested.has(entry.name) || loadedDeferredToolNames.has(entry.name)) continue;
       loadedDeferredToolNames.add(entry.name);
       loaded.push(entry.name);
     }
+    const nextActive = getActiveTools();
     momLog("runner", "deferred_tools_load", {
       chatId: options.chatId,
       requested: Array.from(requested),
@@ -853,17 +805,32 @@ export function createMomTools(options: {
       beforeLoaded,
       afterLoaded: Array.from(loadedDeferredToolNames),
       deferredTools: deferredTools.map((entry) => entry.name),
-      activeLocalTools: getActiveTools().map((tool) => tool.name)
+      activeLocalTools: nextActive.map((tool) => tool.name)
     });
-    if (loaded.length > 0) {
+    const activeChanged = nextActive.length !== beforeActive.length
+      || nextActive.some((tool, index) => tool.name !== beforeActive[index]);
+    if (activeChanged) {
       // The Runner retains execution helpers on this collection across refreshes.
-      resultTools.splice(0, resultTools.length, ...getActiveTools());
+      resultTools.splice(0, resultTools.length, ...nextActive);
       options.onLocalToolsChanged?.(resultTools);
     }
     return loaded;
   };
 
-  const deferredEntries = [
+  const conversationSearchRuntimeTool = wrapSerializedTool(createConversationSearchTool({
+    index: getConversationSearchIndex(storagePaths.moryDbFile),
+    externalDataRoot: config.dataDir,
+    scope: {
+      channel: options.channel,
+      chatId: options.chatId,
+      botId,
+      projectId: options.project?.id
+    }
+  }));
+  const exposeFileSearchTools =
+    policy.executionTarget !== "host" || policy.readOnly || permissionMode === "plan";
+
+  const deferredEntries: DeferredToolEntry[] = [
     createDeferredToolEntry({
       name: "runtimeTask",
       description: "Create, list, inspect, update, and delete Runtime reminders and automations.",
@@ -887,31 +854,48 @@ export function createMomTools(options: {
         "later",
         "tomorrow"
       ],
-      tool: runtimeTaskTool,
-      loadDeferredTools
+      tool: runtimeTaskTool
     }),
     createDeferredToolEntry({
-      name: "followUp",
-      description: "Create, inspect, snooze, or complete an authorized follow-up task (Kanban Task in follow_up mode).",
+      name: "conversation_search",
+      description: "Search past conversation transcripts in this channel/project beyond the current context window.",
       keywords: [
-        "follow",
-        "followup",
-        "follow_up",
-        "delegate",
-        "track",
-        "monitor",
-        "checkin",
-        "snooze"
+        "conversation",
+        "history",
+        "chat",
+        "previous",
+        "past",
+        "earlier",
+        "transcript",
+        "search",
+        "之前",
+        "历史",
+        "聊过"
       ],
-      tool: followUpRuntimeTool,
-      loadDeferredTools
+      tool: conversationSearchRuntimeTool
     }),
+    ...(options.project?.id || options.submitKanbanReceipt
+      ? [createDeferredToolEntry({
+          name: "followUp",
+          description: "Create, inspect, snooze, or complete an authorized follow-up task (Kanban Task in follow_up mode).",
+          keywords: [
+            "follow",
+            "followup",
+            "follow_up",
+            "delegate",
+            "track",
+            "monitor",
+            "checkin",
+            "snooze"
+          ],
+          tool: followUpRuntimeTool
+        })]
+      : []),
     createDeferredToolEntry({
       name: "switchModel",
       description: "List configured runtime model options or safely switch the active model route.",
       keywords: ["switch", "model", "models", "route", "routing", "provider", "settings"],
-      tool: switchModelRuntimeTool,
-      loadDeferredTools
+      tool: switchModelRuntimeTool
     }),
     createDeferredToolEntry({
       name: "extensionManage",
@@ -929,8 +913,7 @@ export function createMomTools(options: {
         "扩展",
         "安装"
       ],
-      tool: extensionManageRuntimeTool,
-      loadDeferredTools
+      tool: extensionManageRuntimeTool
     }),
     createDeferredToolEntry({
       name: "miniAppManage",
@@ -948,50 +931,37 @@ export function createMomTools(options: {
         "安装",
         "更新"
       ],
-      tool: miniAppManageRuntimeTool,
-      loadDeferredTools
+      tool: miniAppManageRuntimeTool
     }),
     createDeferredToolEntry({
       name: "skillManage",
       description: "Draft, create, update, list, read, or promote reusable skills.",
       keywords: ["skill", "skills", "draft", "workflow", "promote", "create", "update", "manage"],
-      tool: skillManageRuntimeTool,
-      loadDeferredTools
+      tool: skillManageRuntimeTool
     }),
     createDeferredToolEntry({
       name: "profileFiles",
       description: "Read, bootstrap, write, or edit bot profile markdown files with parent fallback.",
       keywords: ["profile", "profiles", "bot", "soul", "identity", "tools", "user", "file", "files", "markdown"],
-      tool: profileFilesRuntimeTool,
-      loadDeferredTools
+      tool: profileFilesRuntimeTool
     }),
     createDeferredToolEntry({
       name: "webSearch",
       description: "Search current web information with configured providers, citations, and fallback diagnostics.",
       keywords: ["web", "search", "current", "latest", "news", "docs", "source", "citations", "internet"],
-      tool: webSearchRuntimeTool,
-      loadDeferredTools
+      tool: webSearchRuntimeTool
     }),
     createDeferredToolEntry({
       name: "webFetch",
       description: "Fetch and extract readable Markdown from a public webpage URL with network and output-size safeguards.",
       keywords: ["web", "fetch", "url", "link", "page", "website", "html", "markdown", "content", "article"],
-      tool: webFetchRuntimeTool,
-      loadDeferredTools
-    }),
-    createDeferredToolEntry({
-      name: "docExtract",
-      description: "Extract readable text and tables from PDF, DOCX, and XLSX workspace documents.",
-      keywords: ["document", "extract", "pdf", "docx", "xlsx", "word", "excel", "invoice", "contract", "report", "paper", "attachment"],
-      tool: docExtractRuntimeTool,
-      loadDeferredTools
+      tool: webFetchRuntimeTool
     }),
     createDeferredToolEntry({
       name: "documentExport",
       description: "Generate and re-read verify deliverable DOCX, XLSX, or PDF files; PPTX is intentionally unsupported.",
       keywords: ["document", "export", "generate", "docx", "xlsx", "pdf", "word", "excel", "report", "contract", "deliverable", "文档", "导出", "报告", "报表", "合同"],
-      tool: documentExportRuntimeTool,
-      loadDeferredTools
+      tool: documentExportRuntimeTool
     }),
     createDeferredToolEntry({
       name: "imageGenerate",
@@ -1009,8 +979,7 @@ export function createMomTools(options: {
         "logo",
         "img2img"
       ],
-      tool: imageGenerateRuntimeTool,
-      loadDeferredTools
+      tool: imageGenerateRuntimeTool
     }),
     createDeferredToolEntry({
       name: "videoGenerate",
@@ -1023,8 +992,7 @@ export function createMomTools(options: {
         "keyframes",
         "ti2vid"
       ],
-      tool: videoGenerateRuntimeTool,
-      loadDeferredTools
+      tool: videoGenerateRuntimeTool
     }),
     createDeferredToolEntry({
       name: "ttsGenerate",
@@ -1038,15 +1006,38 @@ export function createMomTools(options: {
         "audio",
         "speak"
       ],
-      tool: ttsGenerateRuntimeTool,
-      loadDeferredTools
+      tool: ttsGenerateRuntimeTool
     }),
-    // Installed Mini Apps. Deferred with no stub: the installed app set is
-    // dynamic, so their schemas must not enter the prompt's stable prefix, and
-    // a permissive stub would let the model call an app tool before it has seen
-    // the real schema.
+    ...(renderUiRuntimeTool
+      ? [createDeferredToolEntry({
+          name: "render_ui",
+          description: "Render a structured interactive A2UI card (charts, metrics, tables, comparisons, timelines, checklists, drafts, forms) in the Desktop/Web chat timeline.",
+          keywords: [
+            "ui",
+            "a2ui",
+            "render",
+            "card",
+            "chart",
+            "dashboard",
+            "table",
+            "visual",
+            "comparison",
+            "timeline",
+            "kpi",
+            "widget",
+            "diagram",
+            "图表",
+            "卡片",
+            "看板",
+            "可视化"
+          ],
+          tool: renderUiRuntimeTool
+        })]
+      : []),
+    // Installed Mini Apps. Deferred so dynamic app schemas stay out of the
+    // prompt's stable prefix until requested via toolSearch.
     ...(() => {
-      let miniAppEntries: ReturnType<typeof createDeferredToolEntry>[] = [];
+      let miniAppEntries: DeferredToolEntry[] = [];
       try {
         miniAppEntries = buildMiniAppDeferredTools(getMiniAppHost(), {
           cwd: options.cwd,
@@ -1062,9 +1053,7 @@ export function createMomTools(options: {
             name: miniApp.name,
             description: miniApp.description,
             keywords: miniApp.keywords,
-            tool: miniApp.tool,
-            loadDeferredTools,
-            exposeStub: false
+            tool: miniApp.tool
           });
         });
       } catch (error) {
@@ -1077,7 +1066,7 @@ export function createMomTools(options: {
       return miniAppEntries;
     })()
   ];
-  deferredTools = deferredEntries.map((item) => item.entry).filter(entry => !agentDisabledTools.has(entry.name));
+  deferredTools = deferredEntries.filter(entry => !agentDisabledTools.has(entry.name));
   // The Agent loop snapshots its tools before the first provider request.
   // Explicit @app invocation must therefore preload its tools now, rather
   // than relying on a later toolSearch state update.
@@ -1101,16 +1090,6 @@ export function createMomTools(options: {
         projectId: options.project?.id
       }
     }),
-    createConversationSearchTool({
-      index: getConversationSearchIndex(storagePaths.moryDbFile),
-      externalDataRoot: config.dataDir,
-      scope: {
-        channel: options.channel,
-        chatId: options.chatId,
-        botId,
-        projectId: options.project?.id
-      }
-    }),
     createSkillSearchTool({
       agentId: options.agentId,
       workspaceDir: options.workspaceDir,
@@ -1123,14 +1102,15 @@ export function createMomTools(options: {
       getDeferredTools: () => deferredTools,
       loadDeferredTools
     }),
-    ...deferredEntries.flatMap((item) => item.stub ? [item.stub] : []),
     ...(durableEvidenceTool ? [durableEvidenceTool] : []),
     ...(kanbanReceiptTool ? [kanbanReceiptTool] : []),
     toAgentTool(readToolDef),
     toAgentTool(bashToolDef),
     toAgentTool(editToolDef),
     toAgentTool(writeToolDef),
-    ...createFileSearchTools({ source: { channel: options.channel, botId: options.store.getBotId(), chatId: options.chatId }, cwd: options.cwd, workspaceDir: options.workspaceDir }),
+    ...(exposeFileSearchTools
+      ? createFileSearchTools({ source: { channel: options.channel, botId: options.store.getBotId(), chatId: options.chatId }, cwd: options.cwd, workspaceDir: options.workspaceDir })
+      : []),
     createSubagentTool({
       channel: options.channel,
       cwd: options.cwd,
@@ -1150,8 +1130,7 @@ export function createMomTools(options: {
       allowedAgents: permissionMode === "plan" ? ["scout", "planner"] : undefined,
       excludedTools: permissionMode === "plan" ? ["bash"] : undefined
     }),
-    createAttachTool({ ...options, source: { channel: options.channel, botId: options.store.getBotId(), chatId: options.chatId }, artifactDir }),
-    ...(options.channel === "web" ? [createRenderUiTool()] : [])
+    createAttachTool({ ...options, source: { channel: options.channel, botId: options.store.getBotId(), chatId: options.chatId }, artifactDir })
   ].map((tool) => wrapSerializedTool(tool));
 
   if (options.exposeLoadMcpTool) {

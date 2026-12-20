@@ -68,10 +68,14 @@ test("truncateMiddle preserves both opening and closing context", () => {
 });
 
 test("bash tool definition keeps sandbox guidance concise", () => {
-  const def = getBashToolDefinition({ cwd: "/tmp" });
-  assert.match(def.description, /runtime-managed sandbox/);
-  assert.match(def.description, /Use hostApproval only for host-only capabilities/);
+  const def = getBashToolDefinition({ cwd: "/tmp", executionTarget: "sandbox" });
+  assert.match(def.description, /sandboxed/);
+  assert.match(def.description, /hostApproval/);
   assert.doesNotMatch(def.description, /sandbox-exec|bubblewrap/);
+
+  const hostDef = getBashToolDefinition({ cwd: "/tmp", executionTarget: "host" });
+  assert.doesNotMatch(hostDef.description, /hostApproval/);
+  assert.equal("hostApproval" in (hostDef.inputSchema as any).properties, false);
 });
 
 test("bash exposes dated artifact directory to shell commands", async () => {

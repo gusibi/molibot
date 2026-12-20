@@ -8,6 +8,12 @@ import {
   type ImageRecognitionResult
 } from "$lib/server/agent/imageRecognition/imageRecognition.js";
 import { capToolOutput } from "$lib/server/agent/tools/outputBudget.js";
+import {
+  renderDocExtract,
+  runDocExtract,
+  SUPPORTED_DOCUMENT_EXTENSIONS,
+  type DocExtractDetails
+} from "$lib/server/agent/tools/docExtract.js";
 import { toolDefToAgentTool } from "$lib/server/agent/tools/helpers.js";
 import { createPathGuard, resolveToolPath } from "$lib/server/agent/tools/path.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateHead, type TruncationResult } from "$lib/server/agent/tools/truncate.js";
@@ -31,18 +37,25 @@ const readSchema = Type.Object({
   limit: Type.Optional(Type.Number()),
   refresh: Type.Optional(Type.Boolean({ description: "Read the file again without using a previous result." })),
   prompt: Type.Optional(Type.String({
-    description: "For image files, what to inspect or extract. May be changed across repeated reads of the same image."
+    description: "For image files, what to inspect or extract."
+  })),
+  ocr: Type.Optional(Type.Union([
+    Type.Literal("auto"),
+    Type.Literal("force"),
+    Type.Literal("never")
+  ], {
+    description: "PDF OCR mode: auto (default), force, or never."
   }))
 });
 
-interface ReadToolDetails {
+type ReadToolDetails = {
   truncation?: TruncationResult;
   imageMode?: "native" | "recognized";
   engineId?: string;
   attempts?: ImageRecognitionResult["attempts"];
   warnings?: string[];
   fullOutputPath?: string;
-}
+} | DocExtractDetails;
 
 export interface ReadToolOptions {
   cwd: string;
@@ -64,7 +77,7 @@ export function getReadToolDefinition(options: ReadToolOptions): ToolDefinition 
     id: "read",
     name: "read",
     description:
-      `Read text/image files from workspace. Use docExtract instead for PDF, DOCX, and XLSX documents. Supports offset/limit for partial reads of large files. Text output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
+      `Read workspace files: text (with offset/limit), images, and PDF/DOCX/XLSX documents (with optional PDF ocr). Text output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
     inputSchema: readSchema,
     risk: "low",
     source: "builtin",
@@ -79,7 +92,8 @@ export function getReadToolDefinition(options: ReadToolOptions): ToolDefinition 
         const raw = String((input as { path?: unknown })?.path ?? "");
         if (!raw) return null;
         const filePath = resolveToolPath(ctx.cwd, raw, ctx.sessionSource);
-        if (IMAGE_MIME_TYPES[extname(filePath).toLowerCase()]) return null;
+        const ext = extname(filePath).toLowerCase();
+        if (IMAGE_MIME_TYPES[ext] || SUPPORTED_DOCUMENT_EXTENSIONS.has(ext)) return null;
         const offset = (input as { offset?: unknown }).offset;
         const limit = (input as { limit?: unknown }).limit;
         const normalizedOffset = typeof offset === "number" && offset > 0 ? offset : 1;
@@ -111,11 +125,38 @@ export function getReadToolDefinition(options: ReadToolOptions): ToolDefinition 
       const filePath = resolveToolPath(ctx.cwd, path, ctx.sessionSource);
       ensureAllowedPath(filePath);
 
+      const extension = extname(filePath).toLowerCase();
+      if (SUPPORTED_DOCUMENT_EXTENSIONS.has(extension)) {
+        try {
+          const result = await runDocExtract(
+            { path, ocr: params.ocr },
+            {
+              source: ctx.sessionSource,
+              cwd: ctx.cwd,
+              workspaceDir: options.workspaceDir,
+              hostWideAccess: options.hostWideAccess,
+              spillDir: options.spillDir,
+              channel: options.channel,
+              getSettings: options.getSettings,
+              signal: ctx.signal,
+              recognizeImage: options.recognizeImage
+            }
+          );
+          return {
+            ok: true,
+            content: [{ type: "text", text: renderDocExtract(result) }],
+            details: result.details
+          };
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      }
+
       if (!ctx.fs.readBuffer) {
         throw new Error("fs.readBuffer is not implemented in execution context.");
       }
 
-      const mimeType = IMAGE_MIME_TYPES[extname(filePath).toLowerCase()];
+      const mimeType = IMAGE_MIME_TYPES[extension];
       if (mimeType) {
         const bytes = await ctx.fs.readBuffer(filePath);
         let image = { type: "image" as const, mimeType, data: bytes.toString("base64") };
@@ -197,11 +238,7 @@ export function getReadToolDefinition(options: ReadToolOptions): ToolDefinition 
       }
 
       if (buffer.subarray(0, 8192).includes(0)) {
-        const extension = extname(filePath).toLowerCase();
-        const hint = [".pdf", ".docx", ".xlsx"].includes(extension)
-          ? "Use docExtract for this document."
-          : "Use bash with a format-appropriate tool instead.";
-        return { ok: false, error: `${path} appears to be a binary file. ${hint}` };
+        return { ok: false, error: `${path} appears to be a binary file. Use bash with a format-appropriate tool instead.` };
       }
 
       const allLines = buffer.toString("utf-8").split("\n");

@@ -148,7 +148,10 @@ function conversationFromDisplay(ref: ExternalSessionRef, display: SessionDispla
     externalUserId: sessionKey(ref),
     title: display.title,
     createdAt: display.createdAt,
-    updatedAt: display.updatedAt
+    updatedAt: display.updatedAt,
+    ...(display.lastAssistantAt || (display.hasMessages && display.updatedAt)
+      ? { lastAssistantAt: display.lastAssistantAt || display.updatedAt }
+      : {})
   };
 }
 

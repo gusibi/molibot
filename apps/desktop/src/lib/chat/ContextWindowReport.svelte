@@ -71,7 +71,6 @@
   let filter = $state<ContextFilter>("all");
   let showAll = $state(false);
   let polledUsage = $state<ComposerContextUsage | null>(null);
-  let polledSessionUsage = $state<DesktopSessionUsageSummary | null>(null);
   let polledMessages = $state<ContextSourceMessage[]>([]);
   let pollError = $state("");
   let pollGeneration = 0;
@@ -79,11 +78,12 @@
   const sourceKey = $derived(`${endpoint}:${profileId}:${sessionId}:${projectId}:${external}`);
   let polledSourceKey = $state("");
   const currentUsage = $derived(polledSourceKey === sourceKey ? polledUsage ?? usage : usage);
-  const currentSessionUsage = $derived(polledSourceKey === sourceKey ? polledSessionUsage ?? sessionUsage : sessionUsage);
   const currentMessages = $derived(polledSourceKey === sourceKey && polledMessages.length > 0 ? polledMessages : messages);
   const hasRunningMessage = $derived(currentMessages.some((message) => (message as { stopReason?: string }).stopReason === "running"));
   const isLive = $derived(sending || hasRunningMessage);
-  const sessionView = $derived(deriveSessionUsageView(currentSessionUsage));
+  // The session ledger lives on the shared runtime entry, which polls it live
+  // while a turn runs; the report reads the same prop as the composer footer.
+  const sessionView = $derived(deriveSessionUsageView(sessionUsage));
   const liveTokens = $derived(
     estimateContextTextTokens(streamingText) + estimateContextTextTokens(streamingThinking)
   );
@@ -227,11 +227,9 @@
       if (stopped || generation !== pollGeneration) return;
       try {
         let detailMessages: ContextSourceMessage[];
-        let detailUsage: DesktopSessionUsageSummary | null = null;
         if (projectId) {
           const detail = await loadDesktopProjectSession(endpoint, projectId, sessionId);
           detailMessages = detail.messages;
-          detailUsage = detail.usage ?? null;
         } else if (external) {
           // External channel mirrors are read-only and live outside the web
           // index; the transcript endpoint is the only source that resolves them.
@@ -239,12 +237,10 @@
         } else {
           const detail = await loadDesktopSession(endpoint, profileId, sessionId);
           detailMessages = detail.messages;
-          detailUsage = detail.usage ?? null;
         }
         if (stopped || generation !== pollGeneration) return;
         polledSourceKey = sourceKey;
         polledUsage = deriveComposerContextUsage(detailMessages, fallbackContextWindow);
-        polledSessionUsage = detailUsage;
         polledMessages = detailMessages;
         pollError = "";
       } catch {

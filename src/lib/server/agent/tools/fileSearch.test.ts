@@ -31,19 +31,10 @@ function textOf(result: AgentToolResult<any>): string {
   return "";
 }
 
-test("registers grep, find and ls", async () => {
+test("registers grep and find without redundant ls", async () => {
   await withWorkspace((workspace) => {
     const tools = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
-    assert.deepEqual(tools.map((tool) => tool.name), ["grep", "find", "ls"]);
-  });
-});
-
-test("ls lists workspace entries", async () => {
-  await withWorkspace(async (workspace) => {
-    const [, , ls] = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
-    const output = textOf(await ls.execute("call-1", {}, undefined, undefined));
-    assert.match(output, /alpha\.txt/);
-    assert.match(output, /sub/);
+    assert.deepEqual(tools.map((tool) => tool.name), ["grep", "find"]);
   });
 });
 
@@ -66,8 +57,8 @@ test("find matches a glob", { skip: hasBinary("fd", "fdfind") ? false : "fd not 
 
 test("rejects a path outside the workspace roots", async () => {
   await withWorkspace(async (workspace) => {
-    const [grep, find, ls] = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
-    for (const [name, tool] of [["grep", grep], ["find", find], ["ls", ls]] as const) {
+    const [grep, find] = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
+    for (const [name, tool] of [["grep", grep], ["find", find]] as const) {
       await assert.rejects(
         () => tool.execute("call-4", { pattern: "x", path: "/etc" }, undefined, undefined),
         /outside allowed workspace roots/,
@@ -79,9 +70,9 @@ test("rejects a path outside the workspace roots", async () => {
 
 test("rejects a traversal escape from the workspace", async () => {
   await withWorkspace(async (workspace) => {
-    const [, , ls] = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
+    const [, find] = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
     await assert.rejects(
-      () => ls.execute("call-5", { path: "../.." }, undefined, undefined),
+      () => find.execute("call-5", { pattern: "*", path: "../.." }, undefined, undefined),
       /outside allowed workspace roots/
     );
   });
@@ -89,9 +80,9 @@ test("rejects a traversal escape from the workspace", async () => {
 
 test("memory paths stay reserved for the memory gateway", async () => {
   await withWorkspace(async (workspace) => {
-    const [, , ls] = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
+    const [, find] = createFileSearchTools({ cwd: workspace, workspaceDir: workspace });
     await assert.rejects(
-      () => ls.execute("call-6", { path: "memory" }, undefined, undefined),
+      () => find.execute("call-6", { pattern: "*", path: "memory" }, undefined, undefined),
       /memory gateway/
     );
   });

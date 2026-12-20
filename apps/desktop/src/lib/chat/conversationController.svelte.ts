@@ -105,6 +105,8 @@ export interface ConversationHost {
   clearComposer?(): void;
   /** Post-mutation hook, e.g. scroll to bottom. */
   afterMutate?(): void;
+  /** Fires when a turn enters or leaves the sending state (e.g. live usage polling). */
+  onSendingChange?(sending: boolean): void;
   setError(message: string): void;
   clearError(): void;
 }
@@ -157,6 +159,12 @@ export class ConversationController {
     queue: this.queue,
     turnSessionId: this.turnSessionId
   }));
+
+  private setSending(sending: boolean): void {
+    if (this.sending === sending) return;
+    this.sending = sending;
+    this.host.onSendingChange?.(sending);
+  }
 
   private abort: AbortController | null = null;
   /** Set by stop() so the resulting stream rejection is not reported as a turn error. */
@@ -418,7 +426,7 @@ export class ConversationController {
 
     const labels = this.host.labels();
     this.turnSequence += 1;
-    this.sending = true;
+    this.setSending(true);
     this.turnSessionId = sessionId;
     this.host.clearError();
     this.activity = hasFiles ? labels.uploading : labels.working;
@@ -529,7 +537,7 @@ export class ConversationController {
     } finally {
       this.resetStreamBuffers();
       if (!recoverConnection) this.settleRunningActivities();
-      this.sending = false;
+      this.setSending(false);
       this.stopRequested = false;
       this.abort = null;
       if (sessionBusy) void this.recoverRunningTurn(sessionId).catch(cause => {
@@ -621,7 +629,7 @@ export class ConversationController {
     if (!endpoint || !sessionId) return;
     const labels = this.host.labels();
     this.recovering = true;
-    this.sending = true;
+    this.setSending(true);
     this.turnSessionId = sessionId;
     this.activity = labels.working;
     this.host.afterMutate?.();
@@ -656,7 +664,7 @@ export class ConversationController {
       }
     } finally {
       this.recovering = false;
-      this.sending = false;
+      this.setSending(false);
       this.activity = "";
       await this.host.reload(sessionId);
       await this.host.refreshSessions?.();
@@ -719,7 +727,7 @@ export class ConversationController {
     this.turnSessionId = sessionId;
     this.turnContext = { profileId, projectId: this.host.projectId?.(), modelKey: this.host.modelKey?.(), thinkingLevel: this.host.thinkingLevel() };
     this.stopRequested = false;
-    this.sending = true;
+    this.setSending(true);
     try {
       if (!decisionResolved) {
         try {
@@ -750,7 +758,7 @@ export class ConversationController {
     } catch (cause) {
       this.host.setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      this.sending = false;
+      this.setSending(false);
       this.activity = "";
       this.resolvingApprovalId = null;
     }

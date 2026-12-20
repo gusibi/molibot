@@ -91,6 +91,96 @@ test("reconnects an unchanged MCP config after its stdio process exits", async (
   assert.equal(registry.getStatuses([config], process.cwd())[0]?.state, "connected");
 });
 
+async function waitForConnected(registry: McpToolRegistry, config: McpServerConfig, workspaceDir: string, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (registry.getStatuses([config], workspaceDir)[0]?.state === "connected") return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.fail(`MCP server ${config.id} did not reconnect within ${timeoutMs}ms`);
+}
+
+test("a connected MCP server that drops is reconnected automatically without a caller trigger", async (t) => {
+  const registry = new McpToolRegistry(undefined, { initialDelayMs: 40, maxDelayMs: 160 });
+  t.after(() => registry.closeAll());
+  const config = server("auto-recover");
+  const first = await registry.getTools([config], { workspaceDir: process.cwd() });
+
+  await invoke(tool(first, "die"));
+  await waitForConnected(registry, config, process.cwd());
+
+  const status = registry.getStatuses([config], process.cwd())[0];
+  assert.equal(status?.state, "connected");
+  assert.ok(status?.toolCount && status.toolCount > 0);
+  const tools = await registry.getTools([config], { workspaceDir: process.cwd() });
+  assert.equal(await invoke(tool(tools, "ping")), "pong");
+});
+
+test("a failed MCP connection keeps retrying until the server becomes reachable", async (t) => {
+  // Reserve a free port, then leave it closed so the first connect fails.
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const probeAddress = probe.address();
+  const port = typeof probeAddress === "object" && probeAddress ? probeAddress.port : 0;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+
+  const registry = new McpToolRegistry(undefined, { initialDelayMs: 40, maxDelayMs: 160 });
+  t.after(() => registry.closeAll());
+  const config: McpServerConfig = {
+    ...server("late-remote"),
+    transport: "http",
+    http: { url: `http://127.0.0.1:${port}/mcp`, headers: {} }
+  };
+
+  const initialTools = await registry.getTools([config], { workspaceDir: process.cwd() });
+  assert.deepEqual(initialTools, []);
+  assert.equal(registry.getStatuses([config], process.cwd())[0]?.state, "error");
+
+  const remote = new SdkMcpServer({ name: "molibot-late-http-fixture", version: "1.0.0" });
+  remote.registerTool("whoami", { description: "echo the connection" }, async () => ({
+    content: [{ type: "text", text: "late-http-ok" }]
+  }));
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: () => randomUUID(),
+    enableJsonResponse: true
+  });
+  await remote.connect(transport);
+  const http = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const raw = Buffer.concat(chunks).toString("utf8");
+    await transport.handleRequest(req, res, raw ? JSON.parse(raw) : undefined);
+  });
+  await new Promise<void>((resolve) => http.listen(port, "127.0.0.1", resolve));
+  t.after(async () => {
+    await transport.close().catch(() => undefined);
+    await remote.close().catch(() => undefined);
+    await new Promise<void>((resolve) => http.close(() => resolve()));
+  });
+
+  await waitForConnected(registry, config, process.cwd());
+  const tools = await registry.getTools([config], { workspaceDir: process.cwd() });
+  assert.equal(await invoke(tool(tools, "whoami")), "late-http-ok");
+});
+
+test("disabling a disconnected MCP server stops background retries", async (t) => {
+  const registry = new McpToolRegistry(undefined, { initialDelayMs: 25, maxDelayMs: 50 });
+  t.after(() => registry.closeAll());
+  const missing = {
+    ...server("disabled-retry"),
+    stdio: { command: "molibot-missing-mcp-command", args: [], cwd: "", env: {} }
+  };
+
+  await registry.getTools([missing], { workspaceDir: process.cwd() });
+  assert.equal(registry.getStatuses([missing], process.cwd())[0]?.state, "error");
+  await registry.reconcile([{ ...missing, enabled: false }], { workspaceDir: process.cwd(), connectEnabled: true });
+  const stoppedAt = registry.getStatuses([{ ...missing, enabled: false }], process.cwd())[0]?.lastAttemptAt;
+
+  await new Promise((resolve) => setTimeout(resolve, 140));
+  assert.equal(registry.getStatuses([{ ...missing, enabled: false }], process.cwd())[0]?.lastAttemptAt, stoppedAt);
+  assert.equal(registry.getStatuses([{ ...missing, enabled: false }], process.cwd())[0]?.state, "disabled");
+});
+
 test("keeps connections isolated while returning only the caller's scoped tools", async (t) => {
   const registry = new McpToolRegistry();
   t.after(() => registry.closeAll());

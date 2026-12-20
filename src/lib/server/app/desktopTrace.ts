@@ -584,6 +584,7 @@ export function buildDesktopAgentActivity(settings: RuntimeSettings, facts: Trac
     const run: DesktopAgentActivityRunItem = {
       status: fact.status === "started" || fact.status === "waiting" ? "working" : fact.status === "success" ? "completed" : "error",
       runId: fact.runId,
+      sessionId: fact.sessionId,
       channel: fact.channel,
       botId: fact.botId ?? "",
       botName: bot?.name || fact.botId || "",

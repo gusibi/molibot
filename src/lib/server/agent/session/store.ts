@@ -25,6 +25,8 @@ import type { FileAttachment, LoggedMessage } from "$lib/server/agent/core/types
 import { parseRunDetailEntries, type RunDetailEntry } from "$lib/server/agent/session/runDetail.js";
 import {
   buildMessagesFromSessionEntries,
+  sessionEntryMessage,
+  type BuildMessagesOptions,
   createCompactionSummaryMessage,
   createEntryId,
   createSessionHeader,
@@ -902,9 +904,9 @@ export class MomRuntimeStore {
     });
   }
 
-  loadContext(chatId: string, sessionId?: string): AgentMessage[] {
+  loadContext(chatId: string, sessionId?: string, options?: BuildMessagesOptions): AgentMessage[] {
     const id = sessionId ? this.sanitizeSessionId(sessionId) : this.getActiveSession(chatId);
-    const built = buildMessagesFromSessionEntries(this.readSessionFileEntries(chatId, id));
+    const built = buildMessagesFromSessionEntries(this.readSessionFileEntries(chatId, id), options);
     if (built.messages.length > 0) {
       return built.messages;
     }
@@ -921,22 +923,22 @@ export class MomRuntimeStore {
 
   /** Read only one execution from a shared task archive; legacy Sessions fall back to their full context. */
   /** Read only messages owned by this execution; missing records never borrow the active Session. */
-  loadRecordedRunContext(chatId: string, sessionId: string, runId: string): AgentMessage[] {
+  loadRecordedRunContext(chatId: string, sessionId: string, runId: string, options?: BuildMessagesOptions): AgentMessage[] {
     const id = this.sanitizeSessionId(sessionId);
     const run = String(runId ?? "").trim();
     if (!run) return [];
     return this.readSessionFileEntries(chatId, id)
       .filter((entry): entry is SessionMessageEntry => entry.type === "message" && entry.runId === run && entry.retention !== "turn_only")
-      .map((entry) => entry.message);
+      .map((entry) => sessionEntryMessage(entry, options));
   }
 
-  loadContextForRun(chatId: string, sessionId: string, runId: string): AgentMessage[] {
+  loadContextForRun(chatId: string, sessionId: string, runId: string, options?: BuildMessagesOptions): AgentMessage[] {
     const id = this.sanitizeSessionId(sessionId);
-    const messages = this.loadRecordedRunContext(chatId, id, runId);
+    const messages = this.loadRecordedRunContext(chatId, id, runId, options);
     if (messages.length > 0 || this.readSessionOrigin(chatId, id)?.archiveMode === "shared") {
       return messages;
     }
-    return this.loadContext(chatId, id);
+    return this.loadContext(chatId, id, options);
   }
 
   /** Replace one execution transcript without touching sibling runs in a shared archive. */
@@ -1211,7 +1213,7 @@ export class MomRuntimeStore {
     chatId: string,
     message: AgentMessage,
     sessionId?: string,
-    options?: { runId?: string; retention?: TurnRetentionPolicy; delivery?: "process" | "final" | "partial"; contextBreakdown?: SessionContextSnapshot; sourceId?: string }
+    options?: { runId?: string; retention?: TurnRetentionPolicy; delivery?: "process" | "final" | "partial"; contextBreakdown?: SessionContextSnapshot; sourceId?: string; modelContent?: string }
   ): string {
     const id = sessionId ? this.sanitizeSessionId(sessionId) : this.getActiveSession(chatId);
     const entryId = options?.sourceId
@@ -1240,6 +1242,7 @@ export class MomRuntimeStore {
       retention: options?.retention,
       delivery: options?.delivery,
       contextBreakdown: options?.contextBreakdown,
+      modelContent: options?.modelContent,
       message
     });
     if (this.readSessionOrigin(chatId, id)?.archiveMode === "shared") {

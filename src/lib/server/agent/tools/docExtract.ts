@@ -22,7 +22,8 @@ const MAX_ARCHIVE_ENTRIES = 10_000;
 const MAX_SHEET_ROWS = 100_000;
 const MAX_OCR_PAGES = 20;
 const MIN_NATIVE_PAGE_CHARS = 20;
-const SUPPORTED_EXTENSIONS = new Set([".pdf", ".docx", ".xlsx"]);
+export const SUPPORTED_DOCUMENT_EXTENSIONS = new Set([".pdf", ".docx", ".xlsx"]);
+const SUPPORTED_EXTENSIONS = SUPPORTED_DOCUMENT_EXTENSIONS;
 
 const docExtractSchema = Type.Object({
   path: Type.String({ description: "Workspace-relative path to a PDF, DOCX, or XLSX document." }),
@@ -245,6 +246,7 @@ export async function runDocExtract(input: { path: string; ocr?: OcrMode }, opti
   source?: Partial<import("$lib/server/sessions/agentStorage.js").SessionSource>;
   cwd: string;
   workspaceDir: string;
+  hostWideAccess?: boolean;
   spillDir?: string;
   channel?: string;
   getSettings?: () => RuntimeSettings;
@@ -254,12 +256,12 @@ export async function runDocExtract(input: { path: string; ocr?: OcrMode }, opti
   const requestedPath = String(input?.path ?? "").trim();
   if (!requestedPath) throw new Error("Document path is required.");
   const filePath = resolveToolPath(options.cwd, requestedPath, options.source);
-  const ensureAllowedPath = createPathGuard(options.cwd, options.workspaceDir);
+  const ensureAllowedPath = createPathGuard(options.cwd, options.workspaceDir, { hostWideAccess: options.hostWideAccess });
   ensureAllowedPath(filePath);
   const realFilePath = await fs.realpath(filePath);
   const canonicalCwd = await fs.realpath(options.cwd);
   const canonicalWorkspaceDir = await fs.realpath(options.workspaceDir);
-  createPathGuard(canonicalCwd, canonicalWorkspaceDir)(realFilePath);
+  createPathGuard(canonicalCwd, canonicalWorkspaceDir, { hostWideAccess: options.hostWideAccess })(realFilePath);
   const extension = extname(filePath).toLowerCase();
   if (!SUPPORTED_EXTENSIONS.has(extension)) {
     throw new Error(`Unsupported document type "${extension || "(none)"}". docExtract supports PDF, DOCX, and XLSX.`);
@@ -312,7 +314,7 @@ export async function runDocExtract(input: { path: string; ocr?: OcrMode }, opti
   };
 }
 
-function renderDocExtract(result: DocExtractResult): string {
+export function renderDocExtract(result: DocExtractResult): string {
   const { details } = result;
   const truncatedNote = details.truncated
     ? `\n\n[Document text truncated from ${details.totalLines} lines / ${formatSize(details.extractedBytes)} to fit the shared tool-output budget.${details.fullOutputPath ? ` Full output: ${details.fullOutputPath}` : ""}]`

@@ -35,7 +35,11 @@ export function memoryWriteReceiptsFromToolCall(
   const details = (result as { details?: unknown }).details;
   if (!details || typeof details !== "object") return [];
 
-  if (tool === "save_memory" || ["add", "add_content", "set_agent_self", "update"].includes(action)) {
+  const isSaveWrite =
+    tool === "save_memory" ||
+    (tool === "memory_write" && (action === "" || action === "save")) ||
+    ["add", "add_content", "set_agent_self", "update"].includes(action);
+  if (isSaveWrite) {
     const item = asRecord((details as { item?: unknown }).item);
     if (!item) return [];
     const operation: MemoryWriteOperation = action === "update" || item.supersedes ? "updated" : "added";

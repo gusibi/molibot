@@ -272,6 +272,7 @@ export function normalizeDefaultAgentSettings(agent: AgentSettings): AgentSettin
 }
 
 export const DEFAULT_CHANNEL_IDLE_COMPACTION_MINUTES = 60;
+export const MIN_CHANNEL_IDLE_COMPACTION_MINUTES = 5;
 export const DEFAULT_CHANNEL_IDLE_COMPACTION_MIN_TOKENS = 4000;
 export const DEFAULT_MEMORY_IDLE_EXTRACTION_MINUTES = 1.5;
 
@@ -302,7 +303,7 @@ export function resolveChannelIdleCompaction(
   return {
     enabled: typeof input?.enabled === "boolean" ? input.enabled : defaultEnabled,
     idleMinutes: Number.isFinite(rawMinutes)
-      ? Math.min(1440, Math.max(5, Math.round(rawMinutes)))
+      ? Math.min(1440, Math.max(MIN_CHANNEL_IDLE_COMPACTION_MINUTES, Math.round(rawMinutes)))
       : DEFAULT_CHANNEL_IDLE_COMPACTION_MINUTES,
     minContextTokens: Number.isFinite(rawTokens)
       ? Math.min(200_000, Math.max(500, Math.round(rawTokens)))

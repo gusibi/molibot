@@ -757,3 +757,57 @@ test("conversation plans survive save, edit, and a fresh store", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("lastAssistantAt survives reload and follows replies, edits, truncation and forks", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-last-assistant-"));
+  const original = { ...storagePaths };
+  try {
+    storagePaths.webWorkspaceDir = path.join(root, "web");
+    storagePaths.sessionsDir = path.join(root, "legacy");
+    storagePaths.dataDir = sessionDataRoot(storagePaths.sessionsDir);
+    const store = new SessionStore();
+    const owner = "web:personal:web-anonymous";
+    const session = store.createWebConversation(owner);
+    store.appendMessage(session.id, "user", "question");
+    assert.equal(new SessionStore().getConversationById(session.id, "web", owner)?.lastAssistantAt, undefined);
+    const reply = store.appendMessage(session.id, "assistant", "answer");
+    assert.equal(new SessionStore().getConversationById(session.id, "web", owner)?.lastAssistantAt, reply.createdAt);
+
+    store.renameConversation(session.id, "web", owner, "Renamed");
+    store.setConversationModelKey(session.id, "custom|provider|model");
+    assert.equal(
+      new SessionStore().getConversationById(session.id, "web", owner)?.lastAssistantAt,
+      reply.createdAt,
+      "metadata edits must not look like a newer reply"
+    );
+
+    const metaPath = path.join(root, "sessions", "default", "contexts", `${session.id}.meta.json`);
+    const raw = JSON.parse(readFileSync(metaPath, "utf8"));
+    delete raw.ui.conversation.lastAssistantAt;
+    writeFileSync(metaPath, JSON.stringify(raw), "utf8");
+    assert.equal(
+      new SessionStore().getConversationById(session.id, "web", owner)?.lastAssistantAt,
+      reply.createdAt,
+      "legacy sessions derive the reply timestamp from stored message rows"
+    );
+
+    const secondUser = store.appendMessage(session.id, "user", "follow-up");
+    const secondReply = store.appendMessage(session.id, "assistant", "second answer");
+    const child = store.forkConversationBeforeMessage(session.id, secondUser.id, "fork-before-reply");
+    assert.equal(new SessionStore().getConversationById(child.id, "web", owner)?.lastAssistantAt, reply.createdAt);
+
+    store.updateConversationMessage(session.id, secondReply.id, { content: "edited" });
+    assert.ok(new SessionStore().getConversationById(session.id, "web", owner)?.lastAssistantAt);
+    store.truncateMessagesFrom(session.id, secondUser.id);
+    assert.equal(
+      new SessionStore().getConversationById(session.id, "web", owner)?.lastAssistantAt,
+      reply.createdAt,
+      "truncation recomputes the remaining latest reply"
+    );
+    store.truncateMessagesFrom(session.id, reply.id);
+    assert.equal(new SessionStore().getConversationById(session.id, "web", owner)?.lastAssistantAt, undefined);
+  } finally {
+    Object.assign(storagePaths, original);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

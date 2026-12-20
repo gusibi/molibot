@@ -16,7 +16,7 @@ import type {
   DesktopSessionUsageSummary,
   DesktopThinkingSelection
 } from "@molibot/desktop-contract";
-import { loadDesktopProjectSession, observeDesktopProjectSession, type DesktopActivityEntry } from "../api";
+import { loadDesktopProjectSession, loadDesktopProjectSessionUsage, observeDesktopProjectSession, type DesktopActivityEntry } from "../api";
 import {
   collectSessionFileTouches,
   EMPTY_SESSION_FILE_TOUCHES,
@@ -117,6 +117,12 @@ export class ProjectChatStore {
       modelReady: () => this.deps?.modelReady() ?? false,
       labels: () => this.deps?.labels() ?? deps.labels(),
       loadTranscript: (profileId, sessionId) => this.loadTranscript(profileId, sessionId),
+      loadUsage: (_profileId, sessionId) => {
+        const endpoint = this.deps?.endpoint() ?? "";
+        const projectId = this.sessionProjectIds.get(sessionId) ?? "";
+        if (!endpoint || !projectId) return Promise.resolve(null);
+        return loadDesktopProjectSessionUsage(endpoint, projectId, sessionId);
+      },
       refreshSessions: (_profileId, sessionId) => {
         const projectId = this.sessionProjectIds.get(sessionId);
         return projectId ? this.deps?.refreshSessions?.(projectId) ?? Promise.resolve() : Promise.resolve();

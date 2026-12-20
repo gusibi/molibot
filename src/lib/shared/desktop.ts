@@ -380,6 +380,8 @@ export interface DesktopSubagentActivityItem {
 export interface DesktopAgentActivityRunItem {
   status: Exclude<DesktopAgentActivityStatus, "idle">;
   runId: string;
+  /** Runtime session id of the Session this run belongs to. */
+  sessionId: string;
   channel: string;
   botId: string;
   botName: string;
@@ -401,6 +403,8 @@ export interface DesktopAgentActivityItem {
   status: DesktopAgentActivityStatus;
   /** Empty when the Agent is idle and this record only carries recent run history. */
   runId: string;
+  /** Runtime session id of the current run when one is present. */
+  sessionId?: string;
   channel: string;
   botId: string;
   botName: string;
@@ -4117,8 +4121,12 @@ export interface DesktopConversationItem {
   agentId?: string;
   roomId?: string;
   sessionId: string;
+  /** Raw Agent runtime session id (Web session id or external context session id). */
+  agentSessionId?: string;
   title: string;
   updatedAt: string;
+  /** Timestamp of the latest assistant reply; drives recency/navigation. */
+  lastAssistantAt?: string;
   botId: string;
   botName: string;
   botDeleted: boolean;

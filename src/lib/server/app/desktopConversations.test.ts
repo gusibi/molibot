@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { SessionStore } from "$lib/server/sessions/store.js";
-import { rebuildExternalSessionMetadata } from "$lib/server/app/externalSessionsFromContexts.js";
+import { encodeExternalSessionId, rebuildExternalSessionMetadata } from "$lib/server/app/externalSessionsFromContexts.js";
 import { DatabaseSync } from "node:sqlite";
 import { TurnOrchestrator } from "$lib/server/agent/core/turnOrchestrator.js";
 import {
@@ -192,7 +192,7 @@ test("unified search matches source context and paginates each source independen
 test("buildWebItems maps entries, marks deleted profiles, and keeps web read/write", () => {
   const entries = [
     {
-      conversation: { id: "s-1", title: "Hello", updatedAt: "2026-07-01T00:00:00Z" },
+      conversation: { id: "s-1", title: "Hello", updatedAt: "2026-07-01T00:00:00Z", lastAssistantAt: "2026-07-01T00:00:05Z" },
       externalUserId: "web:personal:web-anonymous",
       lastMessageText: "world"
     },
@@ -209,6 +209,8 @@ test("buildWebItems maps entries, marks deleted profiles, and keeps web read/wri
   assert.equal(items[0].readOnly, false);
   assert.equal(items[0].purpose, "conversation");
   assert.equal(items[0].latestMessagePreview, "world");
+  assert.equal(items[0].agentSessionId, "s-1");
+  assert.equal(items[0].lastAssistantAt, "2026-07-01T00:00:05Z");
   // Deleted profile + project-tagged conversation.
   assert.equal(items[1].botDeleted, true);
   assert.equal(items[1].purpose, "project");
@@ -271,9 +273,10 @@ test("historical approval and Event Sessions never enter ordinary Chat", () => {
 });
 
 test("buildExternalItems marks external sessions read-only and recovers bot id", () => {
+  const encodedId = encodeExternalSessionId({ channel: "telegram", botId: "tg-bot", chatId: "123", sessionId: "raw-ext" });
   const entries: ExternalSessionEntry[] = [
     {
-      conversation: { id: "ext-1", channel: "telegram", externalUserId: "bot:tg-bot:chat:123:default", title: "TG chat", createdAt: "2026-07-01T00:00:00Z", updatedAt: "2026-07-01T00:00:00Z" },
+      conversation: { id: encodedId, channel: "telegram", externalUserId: "bot:tg-bot:chat:123:default", title: "TG chat", createdAt: "2026-07-01T00:00:00Z", updatedAt: "2026-07-01T00:00:05Z", lastAssistantAt: "2026-07-01T00:00:04Z" },
       channel: "telegram",
       externalUserId: "bot:tg-bot:chat:123:default",
       preview: "hi"
@@ -292,6 +295,8 @@ test("buildExternalItems marks external sessions read-only and recovers bot id",
   assert.equal(items[0].botDeleted, false);
   assert.equal(items[0].readOnly, true);
   assert.equal(items[0].purpose, "conversation");
+  assert.equal(items[0].agentSessionId, "raw-ext");
+  assert.equal(items[0].lastAssistantAt, "2026-07-01T00:00:04Z");
   assert.equal(items[1].botDeleted, true);
   assert.equal(items[1].botName, "ext-deleted");
 });
@@ -710,5 +715,23 @@ test("listDesktopSessionRuns reconciles orphaned waiting_for_approval rows, excl
     } finally {
       orchestrator.close();
     }
+  });
+});
+
+test("external sessions project lastAssistantAt and resolve raw runtime session ids", () => {
+  withTempStorage(root => {
+    seedExternalSession(root, "111", "s-ext", [
+      { role: "user", content: "hello", timestamp: "2026-07-01T00:00:00.000Z" },
+      { role: "assistant", content: "reply", timestamp: "2026-07-01T00:00:05.000Z" }
+    ], "2026-07-01T00:00:00.000Z");
+    rebuildExternalSessionMetadata(root);
+    const sessions = new SessionStore();
+    const ctx = { sessions, settings: querySettings(), dataRoot: root, isActive: () => true };
+    const encoded = encodeExternalSessionId({ channel: "telegram", botId: "mybot", chatId: "111", sessionId: "s-ext" });
+    const found = listDesktopAgentConversations({ agentId: "default", sessionId: "s-ext" }, ctx);
+    assert.equal(found.items.length, 1);
+    assert.equal(found.items[0]?.sessionId, encoded);
+    assert.equal(found.items[0]?.agentSessionId, "s-ext");
+    assert.equal(found.items[0]?.lastAssistantAt, "2026-07-01T00:00:05.000Z");
   });
 });

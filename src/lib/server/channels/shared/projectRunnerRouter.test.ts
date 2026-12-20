@@ -16,7 +16,7 @@ import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker";
 import type { HookManager } from "$lib/server/agent/hooks";
 import { ProjectAwareRunnerPool } from "./projectRunnerRouter";
 
-test("Project-bound channel scopes share the project runtime with the Desktop router", () => {
+test("Project-bound channel scopes share the project runtime with the Desktop router", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "molibot-project-router-"));
   const original = {
     projectsDir: storagePaths.projectsDir,
@@ -79,10 +79,15 @@ test("Project-bound channel scopes share the project runtime with the Desktop ro
     // it and keys the runner by the conversation's own identity, matching the
     // Web/Desktop router so both surfaces share one agent context.
     const pinned = sessions.createProjectConversation(project.id, "web:personal:web-anonymous");
+    const pinnedUpdatedAt = pinned.updatedAt;
     getProjectStore().setChannelConversation("feishu", "feishu-test", "oc_bound", pinned.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
     const pinnedTarget = router.resolveTarget("oc_bound", "default");
     assert.equal(pinnedTarget.conversationId, pinned.id);
     assert.equal(pinnedTarget.chatId, pinned.externalUserId);
+    // Resolving a target is read-only: it must not bump the conversation's
+    // updatedAt or reorder project session lists.
+    assert.equal(sessions.getProjectConversation(project.id, pinned.id)?.updatedAt, pinnedUpdatedAt);
     getProjectStore().setChannelConversation("feishu", "feishu-test", "oc_bound", null);
     assert.equal(router.resolveTarget("oc_bound", "default").conversationId !== pinned.id, true);
 

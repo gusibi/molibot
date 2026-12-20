@@ -828,7 +828,7 @@ export class MemoryGateway {
       const isTopic = record.nodeKind === "topic" || record.type === "topic";
       const summary = record.content.replace(/\s+/g, " ").trim();
       const promptText = isTopic && record.path
-        ? `- [topic] ${record.path} (${record.title?.trim() || record.subject || "topic"}): ${summary} (use read_memory for details)`
+        ? `- [topic] ${record.path} (${record.title?.trim() || record.subject || "topic"}): ${summary} (use memory_read for details)`
         : `- ${summary}`;
       const tokens = tokenizeWords(promptText).length;
       if (tokens === 0 || usedTokens + tokens > tokenBudget) continue;

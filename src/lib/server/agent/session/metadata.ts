@@ -35,6 +35,8 @@ export interface SessionDisplayMetadata {
   title: string;
   createdAt: string;
   updatedAt: string;
+  /** Newest assistant message timestamp; drives recent-session navigation. */
+  lastAssistantAt?: string;
   hasMessages: boolean;
   eventPrompt: boolean;
   latestPreview?: string;
@@ -96,6 +98,13 @@ export function deriveSessionDisplayMetadata(entries: SessionFileEntry[]): Sessi
   const header = entries.find((entry) => entry.type === "session");
   const firstUser = messageEntries.find((entry) => entry.message.role === "user");
   const lastMessage = messageEntries[messageEntries.length - 1];
+  let lastAssistantAt: string | undefined;
+  for (let i = messageEntries.length - 1; i >= 0; i -= 1) {
+    const entry = messageEntries[i];
+    if (entry.message.role !== "assistant" || !entry.timestamp) continue;
+    lastAssistantAt = entry.timestamp;
+    break;
+  }
   const createdAt = header?.timestamp ?? messageEntries[0]?.timestamp ?? EMPTY_TIMESTAMP;
   let latestPreview: string | undefined;
   for (let i = messageEntries.length - 1; i >= 0; i -= 1) {
@@ -112,6 +121,7 @@ export function deriveSessionDisplayMetadata(entries: SessionFileEntry[]): Sessi
     title: summarizeTitle(firstUser ? contentText(messageContent(firstUser.message)) : ""),
     createdAt,
     updatedAt: lastMessage?.timestamp ?? createdAt,
+    ...(lastAssistantAt ? { lastAssistantAt } : {}),
     hasMessages: messageEntries.length > 0,
     eventPrompt: isEventPromptSession(entries),
     ...(latestPreview ? { latestPreview } : {})
@@ -194,6 +204,7 @@ function displayEquals(a: SessionDisplayMetadata, b: SessionDisplayMetadata): bo
   return a.title === b.title
     && a.createdAt === b.createdAt
     && a.updatedAt === b.updatedAt
+    && (a.lastAssistantAt ?? "") === (b.lastAssistantAt ?? "")
     && a.hasMessages === b.hasMessages
     && a.eventPrompt === b.eventPrompt
     && (a.latestPreview ?? "") === (b.latestPreview ?? "");
