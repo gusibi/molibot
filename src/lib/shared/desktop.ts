@@ -2078,6 +2078,7 @@ export interface DesktopProviderItem {
   modelCount: number;
   defaultModel: string;
   path: string;
+  sttPath?: string;
   thinkingFormat: DesktopProviderThinkingFormat | null;
   /** Optional embedding model on this provider; auto-detected when empty. */
   embeddingModel?: string;
@@ -2145,6 +2146,7 @@ export interface DesktopProviderUpdateRequest {
   models: DesktopProviderModel[];
   defaultModel: string;
   path: string;
+  sttPath?: string;
   thinkingFormat: DesktopProviderThinkingFormat | null;
   embeddingModel?: string;
 }
@@ -3647,7 +3649,7 @@ export interface DesktopMiniAppItem {
     accepts: Array<"text" | "image" | "file">;
   }>;
   aiCapabilities: Array<"text" | "transcription">;
-  hostCapabilities: Array<"audioCapture" | "fileSave">;
+  hostCapabilities: Array<"audioCapture" | "fileSave" | "captionWindow">;
   /**
    * Live sidebar badge the app set on itself, or null.
    *

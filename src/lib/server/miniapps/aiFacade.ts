@@ -420,7 +420,7 @@ export function createMiniAppAiFacade(options: CreateFacadeOptions): MiniAppAiFa
           status: "success", durationMs: Date.now() - startedAt, audioSeconds: durationSeconds,
           provider: target.providerId, model: target.model, api: "audio-transcriptions"
         });
-        return { text: result.text, durationSeconds };
+        return { text: result.text, durationSeconds, ...(result.segments ? { segments: result.segments } : {}) };
       } catch (cause) {
         const error = cause instanceof MiniAppAiError
           ? cause

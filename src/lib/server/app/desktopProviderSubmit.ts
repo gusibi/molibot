@@ -49,6 +49,7 @@ export function buildNewCustomProvider(req: DesktopProviderCreateRequest): Custo
     defaultModel: req.defaultModel,
     embeddingModel: req.embeddingModel,
     path: req.path,
+    sttPath: req.sttPath,
     thinkingFormat: req.thinkingFormat
   });
 }

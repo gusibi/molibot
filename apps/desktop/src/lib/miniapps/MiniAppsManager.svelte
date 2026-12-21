@@ -273,7 +273,7 @@
               {/if}
               {#if app.hostCapabilities.length > 0}
                 <span class="miniapp-pill">
-                  {app.hostCapabilities.map((capability) => capability === "audioCapture" ? session.text.miniAppAudioCaptureCapability : capability === "fileSave" ? session.text.miniAppFileSaveCapability : capability).join(", ")}
+                  {app.hostCapabilities.map((capability) => capability === "audioCapture" ? session.text.miniAppAudioCaptureCapability : capability === "fileSave" ? session.text.miniAppFileSaveCapability : capability === "captionWindow" ? session.text.miniAppCaptionWindowCapability : capability).join(", ")}
                 </span>
               {/if}
             </div>

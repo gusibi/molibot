@@ -55,6 +55,7 @@ export async function _handleMiniAppAudioRequest(request: Request, host: AudioIn
       startMs: String(raw.startMs),
       endMs: String(raw.endMs)
     });
+    if (raw.silent === true) query.set("silent", "1");
     return host.handleHttp(raw.appId, new Request(`http://miniapp.local/api/chunks/${raw.meetingId}?${query}`, {
       method: "POST",
       headers: { "content-type": typeof raw.mimeType === "string" ? raw.mimeType : "audio/wav" },

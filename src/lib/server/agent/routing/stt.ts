@@ -12,10 +12,43 @@ export interface SttTarget {
   declared: boolean;
 }
 
+export interface TranscriptionSegment {
+  /** Seconds from the start of the submitted audio chunk, when reported. */
+  start?: number;
+  end?: number;
+  speaker?: string;
+  text: string;
+}
+
 export interface TranscriptionResult {
   text: string | null;
   errorMessage: string | null;
+  segments?: TranscriptionSegment[];
   failureCode?: "provider_auth" | "provider_endpoint" | "provider_response" | "rate_limited" | "provider_timeout" | "provider_failed";
+}
+
+function parseTranscriptionSegments(payload: unknown): TranscriptionSegment[] | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const raw = (payload as { segments?: unknown }).segments;
+  if (!Array.isArray(raw)) return undefined;
+  const segments: TranscriptionSegment[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Record<string, unknown>;
+    const segmentText = typeof item.text === "string" ? item.text.trim() : "";
+    const speakerRaw = [item.speaker, item.speaker_label, item.speakerLabel, item.speaker_id, item.speakerId]
+      .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+    if (!segmentText && !speakerRaw) continue;
+    const start = typeof item.start === "number" && Number.isFinite(item.start) && item.start >= 0 ? item.start : undefined;
+    const end = typeof item.end === "number" && Number.isFinite(item.end) && item.end >= 0 ? item.end : undefined;
+    segments.push({
+      ...(start !== undefined ? { start } : {}),
+      ...(end !== undefined ? { end } : {}),
+      ...(speakerRaw ? { speaker: speakerRaw.trim().slice(0, 60) } : {}),
+      text: segmentText
+    });
+  }
+  return segments.length > 0 ? segments : undefined;
 }
 
 interface SttOptions {
@@ -84,6 +117,9 @@ function normalizeApiPath(path: string | undefined, fallback: string): string {
 function buildApiUrl(baseUrl: string, path: string | undefined, fallbackPath: string): string {
   const base = baseUrl.replace(/\/+$/, "");
   const normalizedPath = normalizeApiPath(path, fallbackPath);
+  if (normalizedPath.startsWith("/v1/") && base.endsWith("/v1")) {
+    return `${base}${normalizedPath.slice(3)}`;
+  }
   return `${base}${normalizedPath}`;
 }
 
@@ -108,7 +144,7 @@ export function resolveSttTarget(settings: RuntimeSettings, requireExplicitRoute
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
         model: routed.model,
-        path: provider.path,
+        path: provider.sttPath || provider.path,
         providerId: provider.id,
         verification: configuredModel?.verification?.stt ?? "missing",
         declared: Boolean(configuredModel?.tags?.includes("stt"))
@@ -127,7 +163,7 @@ export function resolveSttTarget(settings: RuntimeSettings, requireExplicitRoute
       baseUrl: provider.baseUrl,
       apiKey: provider.apiKey,
       model: sttModel.id,
-      path: provider.path,
+      path: provider.sttPath || provider.path,
       providerId: provider.id,
       verification: sttModel.verification?.stt ?? "missing",
       declared: true
@@ -252,8 +288,10 @@ export async function transcribeAudioViaConfiguredProvider({
         if (signal?.aborted) throw error;
         return null;
       }) as { text?: unknown } | null;
-      const text = typeof payload?.text === "string" ? payload.text.trim() : "";
-      if (!text && !(allowEmptyText && typeof payload?.text === "string")) {
+      const segments = parseTranscriptionSegments(payload);
+      const segmentText = segments?.map((segment) => segment.text).filter(Boolean).join("\n").trim() ?? "";
+      const text = typeof payload?.text === "string" ? payload.text.trim() : segmentText;
+      if (!text && !segments && !(allowEmptyText && typeof payload?.text === "string")) {
         lastErrorMessage = "语音转写接口返回成功，但没有返回文本内容。请检查模型兼容性。";
         if (attempt < maxAttempts) {
           momWarn(channel, "voice_transcription_empty_retry", {
@@ -277,7 +315,7 @@ export async function transcribeAudioViaConfiguredProvider({
         attempt,
         maxAttempts
       });
-      return { text, errorMessage: null };
+      return { text, errorMessage: null, ...(segments ? { segments } : {}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const safeMessage = redactDiagnosticText(message, [target.apiKey]) || "unknown error";

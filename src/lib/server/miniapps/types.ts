@@ -86,7 +86,7 @@ export interface MiniAppAiManifest {
   uploadLimits: MiniAppUploadLimitManifest[];
 }
 
-export type MiniAppHostCapability = "audioCapture" | "fileSave";
+export type MiniAppHostCapability = "audioCapture" | "fileSave" | "captionWindow";
 
 export interface MiniAppHostManifest {
   capabilities: MiniAppHostCapability[];
@@ -357,7 +357,11 @@ export interface MiniAppAiFacade {
     path: string;
     language?: string;
     signal?: AbortSignal;
-  }): Promise<{ text: string; durationSeconds: number }>;
+  }): Promise<{
+    text: string;
+    durationSeconds: number;
+    segments?: Array<{ start?: number; end?: number; speaker?: string; text: string }>;
+  }>;
 }
 
 /**

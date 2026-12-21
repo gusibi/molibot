@@ -54,6 +54,7 @@
   } = $props();
 
   let frame = $state<HTMLIFrameElement | null>(null);
+  let captionsVisible = false;
 
   const app = $derived(miniAppsStore.items.find((item) => item.id === appId) ?? null);
 
@@ -77,6 +78,35 @@
       return;
     }
     const request = parsed.value;
+    if (request.action === "captions.show" || request.action === "captions.hide") {
+      if (!app?.hostCapabilities?.includes("captionWindow")) {
+        frame?.contentWindow?.postMessage(miniAppHostCapabilityResult(request.requestId, {
+          ok: false,
+          error: "This Mini App is not allowed to show live captions."
+        }), "*");
+        return;
+      }
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        if (request.action === "captions.show") {
+          await invoke("caption_window_show", { title: request.title ?? null, lines: request.lines });
+          captionsVisible = true;
+        } else {
+          await invoke("caption_window_hide");
+          captionsVisible = false;
+        }
+        frame?.contentWindow?.postMessage(miniAppHostCapabilityResult(request.requestId, {
+          ok: true,
+          payload: { visible: request.action === "captions.show" }
+        }), "*");
+      } catch (cause) {
+        frame?.contentWindow?.postMessage(miniAppHostCapabilityResult(request.requestId, {
+          ok: false,
+          error: cause instanceof Error ? cause.message : String(cause)
+        }), "*");
+      }
+      return;
+    }
     if (request.action === "file.save") {
       if (!app?.hostCapabilities?.includes("fileSave")) {
         frame?.contentWindow?.postMessage(miniAppHostCapabilityResult(request.requestId, {
@@ -119,7 +149,7 @@
     }
     try {
       const payload = request.action === "audio.start"
-        ? await startMiniAppAudioCapture(appId, request.meetingId, request.trackId)
+        ? await startMiniAppAudioCapture(appId, request.meetingId, request.trackId, request.source ?? "microphone")
         : request.action === "audio.pause"
           ? await pauseMiniAppAudioCapture(appId)
           : request.action === "audio.resume"
@@ -179,7 +209,13 @@
   }
 
   window.addEventListener("message", onMessage);
-  onDestroy(() => window.removeEventListener("message", onMessage));
+  onDestroy(() => {
+    window.removeEventListener("message", onMessage);
+    if (captionsVisible) {
+      captionsVisible = false;
+      void import("@tauri-apps/api/core").then(({ invoke }) => invoke("caption_window_hide")).catch(() => {});
+    }
+  });
 </script>
 
 {#if unavailableReason}

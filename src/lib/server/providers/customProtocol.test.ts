@@ -6,6 +6,8 @@ import test from "node:test";
 import {
   buildAnthropicBaseUrl,
   buildAnthropicCompatibleHeaders,
+  buildDirectProviderUrl,
+  buildOpenAIBaseUrl,
   buildOpenAICompatibleHeaders,
   callDirectCustomProvider,
   testCustomProvider
@@ -159,4 +161,28 @@ test("custom provider vision probe uses the workspace smoke image", async () => 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("base URLs ending in /v1 do not duplicate the version segment", () => {
+  assert.equal(
+    buildOpenAIBaseUrl("https://api-inference.modelscope.cn/v1", "/v1/chat/completions"),
+    "https://api-inference.modelscope.cn/v1"
+  );
+  assert.equal(
+    buildDirectProviderUrl({
+      baseUrl: "https://api-inference.modelscope.cn/v1",
+      path: "/v1/chat/completions",
+      protocol: "openai-compatible"
+    }),
+    "https://api-inference.modelscope.cn/v1/chat/completions"
+  );
+  assert.equal(
+    buildDirectProviderUrl({
+      baseUrl: "https://api.example.com",
+      path: "/v1/chat/completions",
+      protocol: "openai-compatible"
+    }),
+    "https://api.example.com/v1/chat/completions"
+  );
 });

@@ -747,6 +747,7 @@ function sanitizeCustomProviders(input: unknown): CustomProviderConfig[] {
       defaultModel,
       embeddingModel: String(item.embeddingModel ?? "").trim() || undefined,
       path: String(item.path ?? "").trim() || (protocol === "anthropic" ? "/v1/messages" : "/v1/chat/completions"),
+      sttPath: String(item.sttPath ?? "").trim() || undefined,
       thinkingFormat: resolveCustomProviderThinkingFormat(item.thinkingFormat, { id, name, baseUrl })
     });
   }
@@ -1300,6 +1301,7 @@ export class SettingsStore {
         protocol TEXT NOT NULL DEFAULT 'openai-compatible',
         default_model TEXT NOT NULL,
         path TEXT NOT NULL,
+        stt_path TEXT NOT NULL DEFAULT '',
         supports_thinking INTEGER,
         thinking_format TEXT NOT NULL DEFAULT '',
         reasoning_effort_map_json TEXT NOT NULL DEFAULT '{}',
@@ -1359,6 +1361,11 @@ export class SettingsStore {
     }
     try {
       db.exec("ALTER TABLE settings_custom_providers ADD COLUMN embedding_model TEXT NOT NULL DEFAULT ''");
+    } catch {
+      // column already exists
+    }
+    try {
+      db.exec("ALTER TABLE settings_custom_providers ADD COLUMN stt_path TEXT NOT NULL DEFAULT ''");
     } catch {
       // column already exists
     }
@@ -1667,7 +1674,7 @@ export class SettingsStore {
       }
 
       const providerRows = db.prepare(`
-        SELECT id, name, enabled, base_url, api_key, protocol, default_model, path, supports_thinking, thinking_format, reasoning_effort_map_json, embedding_model
+        SELECT id, name, enabled, base_url, api_key, protocol, default_model, path, stt_path, supports_thinking, thinking_format, reasoning_effort_map_json, embedding_model
         FROM settings_custom_providers
         ORDER BY id ASC
       `).all() as Array<{
@@ -1679,6 +1686,7 @@ export class SettingsStore {
         protocol: string;
         default_model: string;
         path: string;
+        stt_path: string;
         supports_thinking: number | null;
         thinking_format: string;
         reasoning_effort_map_json: string;
@@ -1727,6 +1735,7 @@ export class SettingsStore {
         defaultModel: row.default_model,
         embeddingModel: row.embedding_model?.trim() || undefined,
         path: row.path,
+        ...(row.stt_path?.trim() ? { sttPath: row.stt_path.trim() } : {}),
         thinkingFormat: resolveCustomProviderThinkingFormat(row.thinking_format, {
           id: row.id,
           name: row.name || row.id,
@@ -1916,8 +1925,8 @@ export class SettingsStore {
         db.exec("DELETE FROM settings_custom_providers");
         const insertProvider = db.prepare(`
           INSERT INTO settings_custom_providers
-            (id, name, enabled, base_url, api_key, protocol, default_model, path, thinking_format, embedding_model, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, name, enabled, base_url, api_key, protocol, default_model, path, stt_path, thinking_format, embedding_model, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         const insertModel = db.prepare(`
           INSERT INTO settings_custom_provider_models
@@ -1934,6 +1943,7 @@ export class SettingsStore {
             provider.protocol ?? "openai-compatible",
             provider.defaultModel,
             provider.path,
+            provider.sttPath ?? "",
             provider.thinkingFormat ?? "",
             provider.embeddingModel ?? "",
             now

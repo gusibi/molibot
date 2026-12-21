@@ -70,6 +70,7 @@ export function buildUpdatedDesktopProvider(
     defaultModel,
     embeddingModel: String(request.embeddingModel ?? "").trim() || undefined,
     path: String(request.path ?? "").trim() || defaultPathForProtocol(protocol),
+    sttPath: String(request.sttPath ?? "").trim() || undefined,
     thinkingFormat: sanitizeOptionalThinkingFormat(request.thinkingFormat)
   };
 }

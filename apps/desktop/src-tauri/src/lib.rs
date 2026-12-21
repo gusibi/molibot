@@ -1,6 +1,7 @@
 mod app_menu;
 mod app_logo;
 mod audio;
+mod caption_window;
 mod computer_use;
 mod artifact_protocol;
 mod desktop_preferences;
@@ -227,6 +228,12 @@ async fn save_file_dialog(
         builder = builder.add_filter("JPEG Image", &["jpg", "jpeg"]);
     } else if default_name.ends_with(".md") {
         builder = builder.add_filter("Markdown", &["md"]);
+    } else if default_name.ends_with(".html") {
+        builder = builder.add_filter("HTML document", &["html"]);
+    } else if default_name.ends_with(".docx") {
+        builder = builder.add_filter("Word document", &["docx"]);
+    } else if default_name.ends_with(".m4a") {
+        builder = builder.add_filter("M4A audio", &["m4a"]);
     }
     builder.save_file(move |picked| {
         let _ = sender.send(picked);
@@ -446,6 +453,7 @@ pub fn run() {
         .manage(Mutex::new(DesktopState::default()))
         .manage(audio::AudioState::default())
         .manage(audio::MeetingCaptureState::default())
+        .manage(std::sync::Mutex::new(caption_window::CaptionPayload::default()))
         // Mini App UIs load from this fixed origin so the CSP can name it, even
         // though the service port is only known at runtime. The upstream comes
         // from supervisor state, never from the iframe.
@@ -521,6 +529,9 @@ pub fn run() {
             audio::acknowledge_meeting_capture_chunk,
             audio::stop_meeting_capture,
             audio::close_meeting_capture,
+            caption_window::caption_window_show,
+            caption_window::caption_window_hide,
+            caption_window::caption_window_state,
             computer_use::computer_use_frontmost
         ])
         .setup(|app| {

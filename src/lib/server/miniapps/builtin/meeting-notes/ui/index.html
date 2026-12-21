@@ -12,10 +12,26 @@
         <div>
           <h1 class="app-bar-title" data-i18n="title">Meeting Notes</h1>
         </div>
-        <nav id="view-tabs" class="view-tabs" role="tablist" aria-label="Meeting Notes">
-          <button id="live-tab" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view" data-i18n="live">Live</button>
-          <button id="history-tab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" data-i18n="history">History</button>
-        </nav>
+        <div class="app-bar-actions">
+          <select id="meeting-language" class="language-select" aria-label="Meeting language">
+            <option value="" data-i18n="languageAuto">Auto detect</option>
+            <option value="zh-CN" data-i18n="languageZh">中文</option>
+            <option value="en-US" data-i18n="languageEn">English</option>
+          </select>
+          <select id="capture-source" class="language-select source-select" aria-label="Audio source">
+            <option value="microphone" data-i18n="sourceMic">Microphone</option>
+            <option value="system" data-i18n="sourceSystem">System audio</option>
+          </select>
+          <select id="translation-target" class="language-select translation-select" aria-label="Subtitle translation">
+            <option value="" data-i18n="translationOff">No translation</option>
+            <option value="zh-CN" data-i18n="translationZh">Chinese subtitles</option>
+            <option value="en-US" data-i18n="translationEn">English subtitles</option>
+          </select>
+          <nav id="view-tabs" class="view-tabs" role="tablist" aria-label="Meeting Notes">
+            <button id="live-tab" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view" data-i18n="live">Live</button>
+            <button id="history-tab" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" data-i18n="history">History</button>
+          </nav>
+        </div>
       </header>
 
       <p id="status" class="banner" role="status" hidden></p>
@@ -24,7 +40,12 @@
         <div id="live-empty" class="empty-state">
           <h2 data-i18n="readyTitle">Record a meeting</h2>
           <p id="transcription-setup" class="transcription-setup" role="status"></p>
-          <button id="new" class="btn btn-primary btn-large" type="button" data-i18n="newMeeting">Start recording</button>
+          <div class="start-actions">
+            <button id="new" class="btn btn-primary btn-large" type="button" data-i18n="newMeeting">Start recording</button>
+            <button id="import-audio-btn" class="btn btn-secondary btn-large" type="button" data-i18n="importAudio">Import audio</button>
+            <input id="import-audio-file" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm,.aac,.flac" hidden />
+          </div>
+          <p id="source-hint" class="source-hint" data-i18n="sourceHint">For online meetings, install a loopback audio driver and choose System audio.</p>
           <span class="privacy-note" data-i18n="privacy">Audio is saved locally and sent to the configured speech model for transcription.</span>
         </div>
 
@@ -51,6 +72,17 @@
             <div><strong id="finish-title" data-i18n="finishConfirm">End recording and generate the final notes?</strong><span data-i18n="finishHint">Your saved audio and transcript will be kept.</span></div>
             <div class="finish-actions"><button id="finish-cancel" class="btn btn-tertiary" type="button" data-i18n="cancel">Cancel</button><button id="finish-now" class="btn btn-danger" type="button" data-i18n="finishNow">End now</button></div>
           </div>
+          <section id="live-captions" class="live-captions" aria-live="polite" aria-label="Live captions" hidden>
+            <header class="live-captions-head">
+              <div>
+                <span class="eyebrow" data-i18n="liveCaptions">Live captions</span>
+                <p id="live-captions-hint" class="live-captions-hint" data-i18n="liveCaptionsHint">Updates appear as each audio segment is processed.</p>
+              </div>
+              <button id="caption-window-toggle" class="btn btn-tertiary" type="button" aria-pressed="false" data-i18n="floatCaptions">Float captions</button>
+            </header>
+            <ol id="live-captions-list" class="live-captions-list"></ol>
+            <p id="live-captions-empty" class="content-empty" data-i18n="liveCaptionsEmpty">Waiting for speech…</p>
+          </section>
           <div id="live-detail" class="meeting-content"></div>
         </article>
       </section>

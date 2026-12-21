@@ -2340,6 +2340,7 @@ export type DesktopMiniAppAudioRequest =
       startMs: number;
       endMs: number;
       mimeType: string;
+      silent?: boolean;
       audioBase64: string;
     }
   | {
@@ -4344,6 +4345,7 @@ export function providerItemToUpdateRequest(provider: DesktopProviderItem): Desk
     })),
     defaultModel: provider.defaultModel,
     path: provider.path,
+    sttPath: provider.sttPath,
     thinkingFormat: provider.thinkingFormat
   };
 }

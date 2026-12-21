@@ -1,3 +1,24 @@
+## 2026-12-22 — 会议纪要 P1/P2：实时字幕浮窗、系统音频、翻译、导入与导出
+
+- **说话人区分与多句转写**：STT 返回带 `speaker` 的 `segments` 时，一个音频分块会保存多条带说话人与相对时间戳的逐字稿（不再受 `utterances.chunk_id UNIQUE` 限制）；数据库升级到 schema v3，v2 → v3 先在同目录生成带时间戳的数据库备份（含 WAL/SHM），再原地迁移保留会议、逐字稿、音频与转写，并新增 `meetings.translation_target` 与 `utterances.translation` 字段；不兼容的旧版本改为备份后重建，不静默丢弃。
+- **实时字幕与桌面浮窗**：会议现场新增每 1 秒增量游标轮询（`GET /meetings/:id/live?since=`），录制期间实时显示最近字幕（说话人 / 原文 / 译文）；桌面端新增 `captionWindow` 宿主能力与置顶透明底部居中的独立字幕窗口（`caption_window_show/hide/state`，加载 `index.html?window=captions` 的 `CaptionWindow.svelte`），字幕浮窗只在桌面端可用，关闭会议、切换页面或销毁面板时隐藏。宿主协议 `molibot-miniapp-host-capability` v1 新增 `captions.show`（最多 4 行、字段有界）与 `captions.hide`。
+- **双语字幕翻译**：创建会议或历史详情可选择字幕目标语言并修改；转写完成后异步、分批、限并发调用文本模型翻译并持久化，失败行可重试，目标语言切换会清理失败记录重新安排；纪要生成、转写与翻译共用有界 AI 槽位，避免相互饿死。
+- **系统音频与静音跳过**：开始录音前可选麦克风或系统音频；桌面 Rust 采集支持 `source: "microphone" | "system"`，系统模式按回环设备名选择输入设备，找不到时返回可操作错误（提示安装 BlackHole 等回环驱动并路由会议输出）；原生采集按约 4 秒分块并在分块近静音时标记 `silent`，上传与音频路由转发该标记，服务端对静音块直接完成并跳过 STT；控件、宿主协议与协调器同步扩展。
+- **导入本地音频**：新增「导入录音」，浏览器端 `decodeAudioData` + `OfflineAudioContext` 混合单声道并重采样到 16 kHz，按 60 秒分块上传原始二进制（`/chunks` 声明 25 MiB 上传上限），完成后调用 finish 并进入历史详情；支持最大 400 MB / 6 小时，失败清理刚创建的会议。manifest 升至 2.6.0，内置打包同步注册 `ui/export.js`。
+- **打印与导出补齐**：新增无第三方依赖的 DOCX 导出（存储型 ZIP + OOXML，转义 XML、支持标题/列表/加粗、剥离证据标记、包含说话人与译文），桌面端通过原生保存对话框落盘（普通浏览器回退下载）；新增 macOS `afconvert` M4A/AAC 导出并缓存、非 macOS 返回不可用；既有打印/HTML 导出保留。
+- **模型配置与 ModelScope**：设置、Provider 管理/提交、共享类型新增可选 `sttPath`（独立语音转写路径，不影响聊天路径），桌面 Provider 表单提供输入；引导预设新增 ModelScope/魔搭（`https://api-inference.modelscope.cn/v1`，默认 `Qwen/Qwen3-32B`）；修复 OpenAI 兼容 Provider 与 STT URL 在 baseUrl 已含 `/v1` 时重复拼接 `/v1/v1` 的问题，并保持设置持久化 round-trip。
+
+验证：`meetingNotes.test.ts` / `bootstrap.test.ts` / `uiDesignBaseline.test.ts` 共 47 项通过（覆盖 schema v2→v3 备份迁移、多句/说话人、静音跳过、增量 live、翻译目标与失败重试计划、M4A、DOCX ZIP/OOXML、源守卫与内置 `export.js` 注册）；定向服务端回归（宿主能力、音频路由、Provider、STT、URL 拼接、设置 round-trip、manifest、HTTP 路由）88 项通过；桌面 `providerPresets.test.ts` / `api.test.ts` 119 项通过；桌面 `svelte-check` 4209 文件 0 错误 0 警告；Rust `caption_window` 1 项、`audio::meeting_capture_tests` 3 项、`miniapp_protocol` 11 项通过且 `cargo check --bins` 成功；在隔离临时构建上运行 WebKit Playwright `tests/ui/miniapp-meeting.spec.ts` 2 项通过（实时字幕、失败重试、导入、说话人、字幕翻译、DOCX/M4A 下载，均连真实隔离服务与脚本化模型）。未验证：真实 ModelScope/第三方 STT/文本 Provider 联网调用、真实麦克风与 BlackHole 等系统回环硬件采集、真实 Tauri 字幕浮窗与原生保存对话框的视觉/交互走查、Word 打开 DOCX 与 M4A 播放器播放、桌面原生应用重建（未打断用户运行中的实例）、完整 `pnpm verify:feature` / 完整 Playwright UI / 完整原生套件。已知既有未改文件 `apps/desktop/src/lib/a2ui/components/A2uiAudioCard.svelte` 会使 `api-transport-guard` 失败，非本次改动引入。
+
+## 2026-12-21 — 会议纪要小程序可用性补齐（语言、手改纪要与打印导出）
+
+- **会议语言选择**：会议纪要 UI 顶栏新增会议语言选择（自动识别 / 中文 / 英文），创建会议时作为 `language` 写入会议并进一步传入每个音频分块的转写请求；历史自动识别继续累积识别到的语言列表。
+- **纪要手动编辑**：历史详情纪要区新增编辑按钮，打开内联编辑器后可保存或取消；`PATCH /meetings/:id` 支持同时或单独更新 `title` 与 `summary`（清除旧错误），录音 / 暂停 / 收尾 / 总结中的会议拒绝修改纪要并返回 409，超长（>200,000 字符）或空标题返回 400。编辑期间轮询刷新不会覆盖编辑器，保存或取消后重新加载详情。
+- **打印 / 导出打印版**：历史详情操作区新增「打印 / 导出打印版」，生成自包含 A4 打印 HTML（纪要 Markdown 轻量渲染、去除证据标记、逐字稿与时长元信息、页面内打印按钮与打印样式），通过宿主机 `file.save` 能力调用原生保存对话框（manifest 声明 `fileSave`，版本 2.4.0 → 2.5.0 触发内置应用更新）；仅普通浏览器打开时退回 Blob 下载，桌面端保存失败会显示错误而不是假装成功。
+- **实时纪要不再被转写队列饿死**：`scheduleLiveNotes` 不再等待转写队列完全清空，在 AI 并发池有空位时即可安排阶段性纪要，持续录音期间实时纪要也能产出；新增回归用例覆盖队列持续非空时 live notes 仍生成。
+
+验证：`meetingNotes.test.ts` 16 项与 `uiDesignBaseline.test.ts` / `manifest.test.ts` / `bootstrap.test.ts` 共 50 项通过（覆盖语言透传、PATCH 持久化/409/400/404、实时纪要调度回归、UI 源与 manifest 守卫）。未验证：扩展后的 `tests/ui/miniapp-meeting.spec.ts` 未运行、桌面原生 `file.save` 保存对话框与打印样式实际视觉走查、隔离实例冷启动走查、`pnpm check`（本次仅改 `.js` / `.mjs` 运行时文件，未重跑）及完整 `pnpm verify:feature` / Playwright UI / 原生套件。
+
 ## 2026-12-21 — Codemode 嵌套工具结构化结果修正
 
 - **结构化结果契约对齐**：`createCodemodeTool` 的 `executeTool` 在模型内部工具与普通工具两条返回路径上补充 `structured: true`，与 `bridge.agent()` 声明的 `structuredOutputSchema` 一致；Codemode 脚本不再只收到 `textOf(structuredOutput)` 的空字符串，`models.classify()` / `models.generateImages()` 及其他嵌套工具的结构化返回值可被脚本正常读取（修复 `gen.output[0]` 读取失败导致生成图片未展示）。

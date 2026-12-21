@@ -1077,3 +1077,47 @@ test("resolveChannelIdleCompaction applies channel defaults and forces web disab
   assert.equal(resolveChannelIdleCompaction("feishu", { idleMinutes: 0 }).idleMinutes, 5);
   assert.equal(resolveChannelIdleCompaction("feishu", { idleMinutes: 99999 }).idleMinutes, 1440);
 });
+
+test("custom provider sttPath survives a settings store restart and sanitize", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-provider-stt-path-"));
+  const originalSettingsFile = storagePaths.settingsFile;
+  const originalSettingsDbFile = storagePaths.settingsDbFile;
+  storagePaths.settingsFile = path.join(root, "settings.json");
+  storagePaths.settingsDbFile = path.join(root, "settings.sqlite");
+
+  try {
+    const { sanitizeSettings } = await import("$lib/server/settings/sanitize.js");
+    const provider = {
+      id: "modelscope",
+      name: "ModelScope",
+      enabled: true,
+      protocol: "openai-compatible" as const,
+      baseUrl: "https://api-inference.modelscope.cn",
+      apiKey: "ms-test",
+      models: [
+        { id: "Qwen/Qwen3-32B", tags: ["text" as const], supportedRoles: ["system", "user", "assistant", "tool"] as const, enabled: true },
+        { id: "iic/SenseVoiceSmall", tags: ["stt" as const], supportedRoles: ["system", "user", "assistant", "tool"] as const, enabled: true }
+      ],
+      defaultModel: "Qwen/Qwen3-32B",
+      path: "/v1/chat/completions",
+      sttPath: "/v1/audio/transcriptions"
+    };
+    new SettingsStore().save({
+      ...defaultRuntimeSettings,
+      customProviders: [
+        { ...provider, models: provider.models.map((model) => ({ ...model, supportedRoles: [...model.supportedRoles] })) }
+      ]
+    });
+    const restarted = new SettingsStore().load();
+    const saved = restarted.customProviders.find((item) => item.id === "modelscope");
+    assert.equal(saved?.path, "/v1/chat/completions");
+    assert.equal(saved?.sttPath, "/v1/audio/transcriptions");
+    assert.equal(sanitizeSettings({ customProviders: [saved] }, restarted).customProviders[0]?.sttPath, "/v1/audio/transcriptions");
+    const withoutSttPath = sanitizeSettings({ customProviders: [{ ...saved, sttPath: undefined }] }, restarted).customProviders[0];
+    assert.equal(withoutSttPath?.sttPath, undefined);
+  } finally {
+    storagePaths.settingsFile = originalSettingsFile;
+    storagePaths.settingsDbFile = originalSettingsDbFile;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

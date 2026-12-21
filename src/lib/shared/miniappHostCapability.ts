@@ -1,6 +1,14 @@
 export const MINIAPP_HOST_CAPABILITY_PROTOCOL = "molibot-miniapp-host-capability" as const;
 export const MINIAPP_HOST_CAPABILITY_VERSION = 1 as const;
 
+export type MiniAppAudioSource = "microphone" | "system";
+
+export interface MiniAppCaptionLine {
+  speaker?: string;
+  text: string;
+  translation?: string;
+}
+
 export type MiniAppHostCapabilityRequest =
   | {
       protocol: typeof MINIAPP_HOST_CAPABILITY_PROTOCOL;
@@ -9,6 +17,7 @@ export type MiniAppHostCapabilityRequest =
       action: "audio.start";
       meetingId: string;
       trackId: string;
+      source?: MiniAppAudioSource;
     }
   | {
       protocol: typeof MINIAPP_HOST_CAPABILITY_PROTOCOL;
@@ -23,6 +32,20 @@ export type MiniAppHostCapabilityRequest =
       action: "file.save";
       filename: string;
       dataUrl: string;
+    }
+  | {
+      protocol: typeof MINIAPP_HOST_CAPABILITY_PROTOCOL;
+      version: typeof MINIAPP_HOST_CAPABILITY_VERSION;
+      requestId: string;
+      action: "captions.show";
+      title?: string;
+      lines: MiniAppCaptionLine[];
+    }
+  | {
+      protocol: typeof MINIAPP_HOST_CAPABILITY_PROTOCOL;
+      version: typeof MINIAPP_HOST_CAPABILITY_VERSION;
+      requestId: string;
+      action: "captions.hide";
     };
 
 export interface MiniAppHostCapabilityResult {
@@ -52,13 +75,17 @@ export function parseMiniAppHostCapabilityMessage(value: unknown): MiniAppHostCa
   if (!validToken(raw.requestId)) return { ok: false, reason: "invalid requestId" };
   if (raw.action === "audio.start") {
     if (!validToken(raw.meetingId) || !validToken(raw.trackId)) return { ok: false, reason: "invalid audio target" };
+    if (raw.source !== undefined && raw.source !== "microphone" && raw.source !== "system") {
+      return { ok: false, reason: "invalid audio source" };
+    }
     return { ok: true, value: {
       protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
       version: MINIAPP_HOST_CAPABILITY_VERSION,
       requestId: raw.requestId,
       action: raw.action,
       meetingId: raw.meetingId,
-      trackId: raw.trackId
+      trackId: raw.trackId,
+      ...(raw.source ? { source: raw.source } : {})
     } };
   }
   if (["audio.pause", "audio.resume", "audio.stop", "audio.status"].includes(String(raw.action))) {
@@ -83,6 +110,49 @@ export function parseMiniAppHostCapabilityMessage(value: unknown): MiniAppHostCa
       action: "file.save",
       filename: raw.filename.trim(),
       dataUrl: raw.dataUrl
+    } };
+  }
+  if (raw.action === "captions.show") {
+    if (raw.title !== undefined && (typeof raw.title !== "string" || raw.title.length > 120)) {
+      return { ok: false, reason: "invalid caption title" };
+    }
+    if (!Array.isArray(raw.lines) || raw.lines.length === 0 || raw.lines.length > 4) {
+      return { ok: false, reason: "captions must contain 1-4 lines" };
+    }
+    const lines: MiniAppCaptionLine[] = [];
+    for (const entry of raw.lines) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { ok: false, reason: "invalid caption line" };
+      const line = entry as Record<string, unknown>;
+      if (typeof line.text !== "string" || !line.text.trim() || line.text.length > 600) {
+        return { ok: false, reason: "invalid caption text" };
+      }
+      if (line.speaker !== undefined && (typeof line.speaker !== "string" || line.speaker.length > 80)) {
+        return { ok: false, reason: "invalid caption speaker" };
+      }
+      if (line.translation !== undefined && (typeof line.translation !== "string" || line.translation.length > 600)) {
+        return { ok: false, reason: "invalid caption translation" };
+      }
+      lines.push({
+        text: line.text.trim(),
+        ...(typeof line.speaker === "string" && line.speaker.trim() ? { speaker: line.speaker.trim() } : {}),
+        ...(typeof line.translation === "string" && line.translation.trim() ? { translation: line.translation.trim() } : {})
+      });
+    }
+    return { ok: true, value: {
+      protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
+      version: MINIAPP_HOST_CAPABILITY_VERSION,
+      requestId: raw.requestId,
+      action: "captions.show",
+      ...(typeof raw.title === "string" && raw.title.trim() ? { title: raw.title.trim() } : {}),
+      lines
+    } };
+  }
+  if (raw.action === "captions.hide") {
+    return { ok: true, value: {
+      protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
+      version: MINIAPP_HOST_CAPABILITY_VERSION,
+      requestId: raw.requestId,
+      action: "captions.hide"
     } };
   }
   return { ok: false, reason: "unsupported action" };

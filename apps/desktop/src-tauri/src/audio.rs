@@ -59,6 +59,7 @@ struct MeetingPendingChunk {
     start_ms: u64,
     end_ms: u64,
     path: PathBuf,
+    silent: bool,
 }
 
 #[derive(Serialize)]
@@ -67,6 +68,7 @@ pub struct MeetingCaptureStarted {
     capture_id: String,
     sample_rate: u32,
     channels: u16,
+    source: String,
 }
 
 #[derive(Serialize)]
@@ -77,6 +79,7 @@ pub struct MeetingCaptureChunk {
     start_ms: u64,
     end_ms: u64,
     mime_type: String,
+    silent: bool,
     audio_base64: String,
 }
 
@@ -359,8 +362,63 @@ pub fn cancel_recording(state: tauri::State<'_, AudioState>) -> Result<(), Strin
     Ok(())
 }
 
-const MEETING_CHUNK_SECONDS: usize = 10;
+const MEETING_CHUNK_SECONDS: usize = 4;
 const MEETING_CAPTURE_QUEUE_DEPTH: usize = 8;
+const MEETING_SILENCE_RMS: f32 = 0.002;
+
+fn chunk_is_silent(samples: &[f32]) -> bool {
+    if samples.is_empty() {
+        return true;
+    }
+    let energy: f32 = samples
+        .iter()
+        .map(|sample| {
+            let value = sample.clamp(-1.0, 1.0);
+            value * value
+        })
+        .sum();
+    (energy / samples.len() as f32).sqrt() < MEETING_SILENCE_RMS
+}
+
+fn is_loopback_device_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    [
+        "blackhole",
+        "loopback",
+        "soundflower",
+        "vb-cable",
+        "vb cable",
+        "virtual audio",
+        "existential audio",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn select_meeting_input_device(
+    host: &cpal::Host,
+    source: &str,
+) -> Result<(cpal::Device, String), String> {
+    if source == "system" {
+        let devices = host
+            .input_devices()
+            .map_err(|error| format!("input device enumeration failed: {error}"))?;
+        for device in devices {
+            let name = device.name().unwrap_or_default();
+            if is_loopback_device_name(&name) {
+                return Ok((device, "system".into()));
+            }
+        }
+        return Err(
+            "No virtual loopback input was found. Install BlackHole (or another loopback driver), route the meeting app's output to it, then select System audio again."
+                .into(),
+        );
+    }
+    let device = host
+        .default_input_device()
+        .ok_or_else(|| "no microphone input device available".to_string())?;
+    Ok((device, "microphone".into()))
+}
 
 fn write_meeting_chunk(
     directory: &Path,
@@ -390,6 +448,7 @@ fn write_meeting_chunk(
         start_ms: start_frame * 1000 / sample_rate.max(1) as u64,
         end_ms: (start_frame + frames) * 1000 / sample_rate.max(1) as u64,
         path,
+        silent: chunk_is_silent(samples),
     })
 }
 
@@ -432,6 +491,7 @@ pub fn start_meeting_capture(
     app_id: String,
     meeting_id: String,
     track_id: String,
+    source: Option<String>,
     state: tauri::State<'_, MeetingCaptureState>,
 ) -> Result<MeetingCaptureStarted, String> {
     let mut guard = state
@@ -451,7 +511,14 @@ pub fn start_meeting_capture(
     if !valid_token(&app_id) || !valid_token(&meeting_id) || !valid_token(&track_id) {
         return Err("meeting capture target is invalid".into());
     }
-    ensure_microphone_access()?;
+    let requested_source = match source.as_deref().unwrap_or("microphone") {
+        "system" => "system",
+        "microphone" | "" => "microphone",
+        _ => return Err("meeting capture source must be microphone or system".into()),
+    };
+    if requested_source == "microphone" {
+        ensure_microphone_access()?;
+    }
 
     let capture_id = uuid::Uuid::new_v4().to_string();
     let directory = app
@@ -470,7 +537,7 @@ pub fn start_meeting_capture(
     let next_seq = Arc::new(Mutex::new(0_u32));
     let total_frames = Arc::new(Mutex::new(0_u64));
     let error = Arc::new(Mutex::new(None));
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(u32, u16), String>>();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(u32, u16, String), String>>();
 
     let stop_thread = stop_flag.clone();
     let paused_thread = paused.clone();
@@ -480,12 +547,13 @@ pub fn start_meeting_capture(
     let total_frames_thread = total_frames.clone();
     let error_thread = error.clone();
     let directory_thread = directory.clone();
+    let source_thread = requested_source.to_string();
     let join = std::thread::spawn(move || {
         let host = cpal::default_host();
-        let device = match host.default_input_device() {
-            Some(device) => device,
-            None => {
-                let _ = ready_tx.send(Err("no microphone input device available".into()));
+        let (device, selected_source) = match select_meeting_input_device(&host, &source_thread) {
+            Ok(selected) => selected,
+            Err(cause) => {
+                let _ = ready_tx.send(Err(cause));
                 return;
             }
         };
@@ -565,7 +633,7 @@ pub fn start_meeting_capture(
             let _ = ready_tx.send(Err(format!("failed to start microphone: {cause}")));
             return;
         }
-        let _ = ready_tx.send(Ok((sample_rate, channels)));
+        let _ = ready_tx.send(Ok((sample_rate, channels, selected_source)));
 
         let chunk_samples = sample_rate as usize * channels as usize * MEETING_CHUNK_SECONDS;
         let mut buffer = Vec::<f32>::with_capacity(chunk_samples + chunk_samples / 4);
@@ -644,7 +712,7 @@ pub fn start_meeting_capture(
     });
 
     match ready_rx.recv() {
-        Ok(Ok((sample_rate, channels))) => {
+        Ok(Ok((sample_rate, channels, selected_source))) => {
             *guard = Some(ActiveMeetingCapture {
                 capture_id: capture_id.clone(),
                 app_id,
@@ -665,6 +733,7 @@ pub fn start_meeting_capture(
                 capture_id,
                 sample_rate,
                 channels,
+                source: selected_source,
             })
         }
         Ok(Err(cause)) => {
@@ -778,6 +847,7 @@ pub fn next_meeting_capture_chunk(
         start_ms: chunk.start_ms,
         end_ms: chunk.end_ms,
         mime_type: "audio/wav".into(),
+        silent: chunk.silent,
         audio_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
     }))
 }
@@ -888,9 +958,26 @@ mod meeting_capture_tests {
         assert_eq!(chunk.seq, 4);
         assert_eq!(chunk.start_ms, 2_000);
         assert_eq!(chunk.end_ms, 3_000);
+        assert_eq!(chunk.silent, false);
         let reader = hound::WavReader::open(&chunk.path).expect("read meeting chunk");
         assert_eq!(reader.spec().sample_rate, 16_000);
         assert_eq!(reader.duration(), 16_000);
         fs::remove_dir_all(directory).expect("remove capture fixture");
+    }
+
+    #[test]
+    fn near_silent_chunks_are_flagged_for_server_side_skip() {
+        let silent = vec![0.0002_f32; 16_000];
+        let noisy = vec![0.02_f32; 16_000];
+        assert!(chunk_is_silent(&silent));
+        assert!(!chunk_is_silent(&noisy));
+    }
+
+    #[test]
+    fn loopback_device_matching_prefers_virtual_audio_drivers() {
+        assert!(is_loopback_device_name("BlackHole 2ch"));
+        assert!(is_loopback_device_name("Loopback Audio"));
+        assert!(is_loopback_device_name("VB-Cable"));
+        assert!(!is_loopback_device_name("MacBook Pro Microphone"));
     }
 }

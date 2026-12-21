@@ -105,3 +105,44 @@ test("STT provider response logging redacts credential-shaped text", async () =>
   assert.match(logs, /<redacted>/);
   assert.doesNotMatch(logs, new RegExp(apiKey));
 });
+
+test("STT uses a dedicated sttPath without changing the chat path and parses diarized segments", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = "";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requestedUrl = String(input);
+    return new Response(JSON.stringify({
+      text: "hello world",
+      segments: [
+        { start: 0.1, end: 1.4, speaker: "SPEAKER_00", text: "hello" },
+        { start: 1.5, end: 2.8, speaker_label: "SPEAKER_01", text: "world" }
+      ]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const settings = sttSettings();
+    settings.customProviders[0] = {
+      ...settings.customProviders[0],
+      baseUrl: "https://stt.example/v1",
+      path: "/v1/chat/completions",
+      sttPath: "/v1/audio/transcriptions"
+    };
+    const result = await transcribeAudioViaConfiguredProvider({
+      channel: "stt-test",
+      settings,
+      data: Buffer.from("voice-bytes"),
+      filename: "voice.wav",
+      mimeType: "audio/wav",
+      maxAttempts: 1
+    });
+    assert.equal(requestedUrl, "https://stt.example/v1/audio/transcriptions");
+    assert.equal(result.text, "hello world");
+    assert.deepEqual(result.segments, [
+      { start: 0.1, end: 1.4, speaker: "SPEAKER_00", text: "hello" },
+      { start: 1.5, end: 2.8, speaker: "SPEAKER_01", text: "world" }
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

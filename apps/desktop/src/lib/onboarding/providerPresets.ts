@@ -8,6 +8,7 @@ export type OnboardingPresetId =
   | "moonshotai-cn"
   | "siliconflow"
   | "openrouter"
+  | "modelscope"
   | "ollama"
   | "custom";
 
@@ -159,6 +160,22 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingProviderPreset[] = 
     requiresApiKey: true,
     expandAdvancedByDefault: true,
     keyUrl: "https://openrouter.ai/keys"
+  },
+  {
+    id: "modelscope",
+    nameZh: "魔搭 ModelScope",
+    nameEn: "ModelScope",
+    taglineZh: "国内开源模型社区 · API Inference",
+    taglineEn: "Open-model community API",
+    providerName: "ModelScope",
+    protocol: "openai-compatible",
+    baseUrl: "https://api-inference.modelscope.cn/v1",
+    defaultModel: "Qwen/Qwen3-32B",
+    contextWindow: 128000,
+    tags: ["text", "tool"],
+    thinkingFormat: null,
+    requiresApiKey: true,
+    keyUrl: "https://modelscope.cn/my/myaccesstoken"
   },
   {
     id: "ollama",

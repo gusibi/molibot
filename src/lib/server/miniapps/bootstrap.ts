@@ -20,6 +20,7 @@ import meetingNotesUiHtmlSource from "./builtin/meeting-notes/ui/index.html?raw"
 import meetingNotesUiScriptSource from "./builtin/meeting-notes/ui/app.js?raw";
 import meetingNotesUiStyleSource from "./builtin/meeting-notes/ui/styles.css?raw";
 import meetingNotesUiIconSource from "./builtin/meeting-notes/ui/icon.svg?raw";
+import meetingNotesUiExportSource from "./builtin/meeting-notes/ui/export.js?raw";
 import miniChatManifestSource from "./builtin/mini-chat/manifest.json?raw";
 import miniChatNoticesSource from "./builtin/mini-chat/THIRD_PARTY_NOTICES.md?raw";
 import miniChatServerSource from "./builtin/mini-chat/server/index.mjs?raw";
@@ -121,6 +122,7 @@ const BUILTIN_APPS: BuiltinMiniApp[] = [
       "server/index.mjs": meetingNotesServerSource,
       "ui/index.html": meetingNotesUiHtmlSource,
       "ui/app.js": meetingNotesUiScriptSource,
+      "ui/export.js": meetingNotesUiExportSource,
       "ui/styles.css": meetingNotesUiStyleSource,
       "ui/icon.svg": meetingNotesUiIconSource
     }

@@ -127,7 +127,7 @@ rather than a silently missing app:
 | `tools[].fileParams` | Optional file staging (requires `engines.molibot >=2.9.26`). Each entry names a schema property (`string`, or `string[]` with `multiple: true`), an `accepts` subset of `file`/`image`, and a per-file `maxBytes` (1..64 MiB, default 25 MiB). At call time the host copies each referenced file into the app's `dataDir/incoming/` using the agent file tools' own path semantics, rewrites the parameter in place to the staged dataDir-relative path, and exposes metadata as `context.stagedFiles[param]`. |
 | `ai.capabilities` | Optional host AI facade; v1 supports `text` and `transcription`. |
 | `ai.uploadLimits` | Transcription apps only; explicit `/api/*` raw-body routes, capped at 25 MiB. |
-| `host.capabilities` | Optional device capability grant. V1 supports only `audioCapture`; declaring it does not bypass Desktop and service-side authorization checks. |
+| `host.capabilities` | Optional host device capabilities: `audioCapture`, `fileSave`, `captionWindow`. Declaring one only makes its postMessage requests eligible; the desktop host still enforces capability checks and native permissions. |
 | unknown top-level keys | **Rejected** — a typo must not be silently ignored. |
 
 Apps using `contributions` or `ai` must require `engines.molibot >=2.9.8`. Older hosts reject the manifest; there are no compatibility aliases.
@@ -236,6 +236,10 @@ disagree, and the bug will only appear for users who use both.
 - The v1 UI bridge posts `{ protocol: "molibot-miniapp", version: 1, action: "composer.insert", payload: { text, mode } }`. It can append or replace at most 32 KiB in an editable draft, never send it. Keep the app useful if the host ignores the bridge.
 - `context.ai.generateText()`, `.chat()` and `.transcribe()` use the owner's live host routing and credentials. The app declares capabilities and never sees a key. A text-capable app may call `context.ai.listTextModels()` to receive credential-free `{ currentKey, options: [{ key, label }] }` metadata, then pass a returned `modelKey` to `generateText()` or `chat()`; omitting it follows the configured Mini App default. Text calls use `low` reasoning and may supply `onTextDelta(delta)`; text deltas cross the app process boundary before the promise resolves with the same complete result and usage. `chat()` accepts an alternating, user-first/user-last `user`/`assistant` history (at most 100 messages and 64 KiB) and only applies a system prompt when the app explicitly supplies one. These calls route through Pi directly and do not enter the Agent Runner or inherit an Agent's prompt, memory, Skills, or tools. Provider failures expose a bounded, credential-redacted description so the app can offer useful configuration guidance. Transcription accepts only a real file contained by the app data directory, at most 25 MiB and 10 minutes.
 - A declared non-JSON upload route receives `Uint8Array` in `request.body` and normalized `request.contentType`; undeclared routes retain the 1 MiB JSON contract.
+- Host device capabilities use a separate postMessage protocol from the composer bridge: `{ protocol: "molibot-miniapp-host-capability", version: 1, requestId, action, ...payload }`. The host replies to the iframe with `{ type: "result", ok, payload?, error? }` for the same `requestId`. Declare each capability in `host.capabilities` first.
+  - `audioCapture`: `audio.start` (requires meeting/track ids and optional `source: "microphone" | "system"`), `audio.pause`, `audio.resume`, `audio.stop`, `audio.status`. System source selects a declared loopback input device and fails with an actionable error when none exists.
+  - `fileSave`: `file.save` with `filename` and a base64 `dataUrl`; the native desktop dialog returns `{ path }` or `cancelled`.
+  - `captionWindow`: `captions.show` with an optional title and 1–4 bounded lines `{ speaker?, text, translation? }`, plus `captions.hide`; the desktop owns the always-on-top caption window and broadcasts updates. Bound every field; never send credentials or host paths.
 - Stable AI errors are `capability_not_declared`, `capability_unavailable`, `invalid_request`, `rate_limited`, `provider_failed`, and `aborted`.
 - Persist jobs and segment states before starting asynchronous work. Catch every background promise, make repeated segment requests idempotent, and convert active states to `interrupted` when the runtime starts after a service restart.
 
@@ -297,8 +301,9 @@ contained there, but this is not a permission sandbox: the code still has the
 owner's OS permissions. The directory convention ("an app only touches its own
 `data/`") is enforced at the HTTP routing boundary, not as a security guarantee.
 
-The UI has a separate isolation boundary: a distinct origin, sandboxed iframe,
-and no host APIs.
+The UI has a separate isolation boundary: a distinct origin and sandboxed
+iframe. It has no ambient host APIs; only the explicit postMessage capabilities
+declared in the manifest are bridged by the desktop host.
 
 Two obligations follow for you as an author:
 
@@ -331,9 +336,11 @@ The host writes one file of its own there, `_host.json`, recording your
 
 - **Ordinary upgrade** — keep `schemaVersion` the same, replace `apps/<id>`,
   restart. Data is untouched.
-- **Schema change** — bump `schemaVersion`. Molibot does **not** migrate your
-  data. It stops the app with an error instead of guessing, so migrate the data
-  yourself before shipping the new code.
+- **Schema change** — bump `schemaVersion` and migrate your own data during
+  startup. The host records the manifest schema in `_host.json` and treats a
+  mismatch as a warning rather than refusing to start, so your app must make
+  its migration safe, idempotent, and non-destructive (for example, take a
+  backup before altering tables).
 
 Uninstalling asks the owner whether to delete `data/<id>`. If they keep it,
 reinstalling the code restores their history.

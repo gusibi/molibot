@@ -84,6 +84,7 @@ export const POST: RequestHandler = async ({ request }) => {
       defaultModel: String(body.defaultModel ?? "").trim(),
       embeddingModel: String(body.embeddingModel ?? "").trim() || undefined,
       path: String(body.path ?? "").trim(),
+      sttPath: String(body.sttPath ?? "").trim() || undefined,
       thinkingFormat: body.thinkingFormat
     });
     const { saved } = upsertCustomProvider(runtime, newProvider, {

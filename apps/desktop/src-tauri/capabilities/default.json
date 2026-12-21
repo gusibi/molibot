@@ -4,7 +4,8 @@
   "description": "Capabilities for Molibot desktop windows",
   "windows": [
     "chat",
-    "settings"
+    "settings",
+    "captions"
   ],
   "permissions": [
     "core:default",

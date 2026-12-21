@@ -2,8 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
-const DB_SCHEMA_VERSION = 2;
+const execFileAsync = promisify(execFile);
+
+const DB_SCHEMA_VERSION = 3;
 const MAX_AI_JOBS = 2;
 const NOTES_TIMEOUT_MS = 45_000;
 const MAX_TRACK_SEQ = 100_000;
@@ -13,6 +17,11 @@ const LIVE_NOTES_INTERVAL_MS = 60_000;
 const LIVE_NOTES_EVIDENCE_CHARS = 6_000;
 const RETRY_DELAYS_MS = [1_000, 3_000];
 const RETRYABLE_AI_ERRORS = new Set(["provider_failed", "provider_timeout", "rate_limited"]);
+const TRANSLATION_INTERVAL_MS = 12_000;
+const TRANSLATION_BATCH_SIZE = 8;
+const TRANSLATION_BATCH_CHARS = 3_000;
+const SOURCE_KINDS = new Set(["microphone", "system", "import"]);
+const TRACK_LABELS = { microphone: "Microphone", system: "System audio", import: "Imported audio" };
 
 function text(value) { return String(value ?? "").trim(); }
 function now() { return new Date().toISOString(); }
@@ -25,7 +34,17 @@ function int(value, name, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
 }
 function backupStamp() { return new Date().toISOString().replace(/[^0-9]/g, ""); }
 
-function prepareV2Storage(context) {
+function normalizeLanguage(value) {
+  const raw = text(value);
+  if (!raw) return "";
+  try {
+    return new Intl.Locale(raw).toString();
+  } catch {
+    throw Object.assign(new Error("language must be a BCP-47 tag."), { status: 400 });
+  }
+}
+
+function prepareStorage(context) {
   const dbPath = path.join(context.dataDir, "meetings.sqlite");
   if (!fs.existsSync(dbPath)) return;
   let version = 0;
@@ -37,8 +56,19 @@ function prepareV2Storage(context) {
     version = 0;
   }
   if (version === DB_SCHEMA_VERSION) return;
-
   const stamp = backupStamp();
+  if (version === 2) {
+    // v2 -> v3 is additive and preserves meetings, transcripts and audio. Take
+    // a file backup first, then let the open step rebuild the utterances table
+    // (to drop the single-utterance-per-chunk constraint) in place.
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const source = `${dbPath}${suffix}`;
+      if (fs.existsSync(source)) fs.copyFileSync(source, `${dbPath}.backup-${stamp}${suffix}`);
+    }
+    context.logger?.warn?.("meeting_notes_schema_migrate", { from: version, to: DB_SCHEMA_VERSION });
+    return;
+  }
+
   for (const suffix of ["", "-wal", "-shm"]) {
     const source = `${dbPath}${suffix}`;
     if (fs.existsSync(source)) fs.renameSync(source, `${dbPath}.backup-${stamp}${suffix}`);
@@ -77,15 +107,50 @@ function groupBounded(items, maxChars) {
 
 export default function create(context) {
   fs.mkdirSync(context.dataDir, { recursive: true });
-  prepareV2Storage(context);
+  prepareStorage(context);
   const db = new DatabaseSync(path.join(context.dataDir, "meetings.sqlite"));
   db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;");
+  const existingVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
+  if (existingVersion === 2) {
+    // v3 allows one chunk to yield several speaker-labelled utterances, so the
+    // old UNIQUE(chunk_id) constraint is rebuilt away without losing rows.
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS utterances_v3 (
+        id TEXT PRIMARY KEY,
+        meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        chunk_id TEXT NOT NULL REFERENCES audio_chunks(id) ON DELETE CASCADE,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        speaker_label TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL,
+        translation TEXT NOT NULL DEFAULT '',
+        confidence REAL,
+        is_final INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT OR IGNORE INTO utterances_v3
+        (id, meeting_id, track_id, chunk_id, start_ms, end_ms, speaker_label, text, translation, confidence, is_final, created_at, updated_at)
+        SELECT id, meeting_id, track_id, chunk_id, start_ms, end_ms, speaker_label, text, '', confidence, is_final, created_at, updated_at FROM utterances;
+      DROP TABLE utterances;
+      ALTER TABLE utterances_v3 RENAME TO utterances;
+      COMMIT;
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS utterances_timeline_idx ON utterances(meeting_id, start_ms, end_ms);
+      ALTER TABLE meetings ADD COLUMN translation_target TEXT NOT NULL DEFAULT '';
+      PRAGMA user_version=3;
+    `);
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS meetings (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       status TEXT NOT NULL,
       language TEXT NOT NULL DEFAULT '',
+      translation_target TEXT NOT NULL DEFAULT '',
       started_at TEXT NOT NULL,
       ended_at TEXT,
       summary TEXT NOT NULL DEFAULT '',
@@ -140,15 +205,15 @@ export default function create(context) {
       end_ms INTEGER NOT NULL,
       speaker_label TEXT NOT NULL DEFAULT '',
       text TEXT NOT NULL,
+      translation TEXT NOT NULL DEFAULT '',
       confidence REAL,
       is_final INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      UNIQUE(chunk_id)
+      updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS audio_chunks_queue_idx ON audio_chunks(status, next_attempt_at, created_at);
     CREATE INDEX IF NOT EXISTS utterances_timeline_idx ON utterances(meeting_id, start_ms, end_ms);
-    PRAGMA user_version=2;
+    PRAGMA user_version=3;
   `);
 
   const recoveredAt = now();
@@ -162,12 +227,17 @@ export default function create(context) {
   let retryTimer = null;
   const liveNoteJobs = new Set();
   const summaryJobs = new Set();
+  const translationJobs = new Set();
+  const translationTimers = new Map();
+  const translationLastAt = new Map();
+  const failedTranslations = new Set();
 
   const meetingRow = (row) => row && ({
     id: row.id,
     title: row.title,
     status: row.status,
     language: row.language,
+    translationTarget: row.translation_target || "",
     startedAt: row.started_at,
     endedAt: row.ended_at,
     summary: row.summary,
@@ -218,6 +288,7 @@ export default function create(context) {
     endMs: row.end_ms,
     speakerLabel: row.speaker_label,
     text: row.text,
+    translation: row.translation || "",
     confidence: row.confidence,
     isFinal: Boolean(row.is_final),
     createdAt: row.created_at,
@@ -297,13 +368,18 @@ export default function create(context) {
     const meetingId = randomUUID();
     const trackId = randomUUID();
     const title = text(input.title) || `Meeting ${stamp.slice(0, 16).replace("T", " ")}`;
-    const language = text(input.language);
+    const language = normalizeLanguage(input.language);
+    const translationTarget = normalizeLanguage(input.translationTarget);
+    const sourceKind = text(input.sourceKind) || "microphone";
+    if (!SOURCE_KINDS.has(sourceKind)) {
+      throw Object.assign(new Error("sourceKind must be microphone, system, or import."), { status: 400 });
+    }
     db.exec("BEGIN IMMEDIATE");
     try {
-      db.prepare("INSERT INTO meetings (id,title,status,language,started_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-        .run(meetingId, title.slice(0, 200), "recording", language, stamp, stamp, stamp);
+      db.prepare("INSERT INTO meetings (id,title,status,language,translation_target,started_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+        .run(meetingId, title.slice(0, 200), "recording", language, translationTarget, stamp, stamp, stamp);
       db.prepare("INSERT INTO tracks (id,meeting_id,source_kind,label,created_at,updated_at) VALUES (?,?,?,?,?,?)")
-        .run(trackId, meetingId, "microphone", "Microphone", stamp, stamp);
+        .run(trackId, meetingId, sourceKind, TRACK_LABELS[sourceKind], stamp, stamp);
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
@@ -347,18 +423,20 @@ export default function create(context) {
     fs.writeFileSync(absolute, body);
     const stamp = now();
     const id = randomUUID();
+    const silent = input.silent === true || input.silent === "true" || input.silent === "1";
     try {
       db.prepare(`INSERT INTO audio_chunks
-        (id,meeting_id,track_id,seq,start_ms,end_ms,audio_path,mime,bytes,sha256,status,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(id, meetingId, trackId, seq, startMs, endMs, relative, mime, body.byteLength, sha256, "queued", stamp, stamp);
+        (id,meeting_id,track_id,seq,start_ms,end_ms,audio_path,mime,bytes,sha256,status,text,duration_seconds,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(id, meetingId, trackId, seq, startMs, endMs, relative, mime, body.byteLength, sha256,
+          silent ? "complete" : "queued", "", silent ? (endMs - startMs) / 1000 : 0, stamp, stamp);
     } catch (error) {
       fs.rmSync(absolute, { force: true });
       const raced = chunkRow(db.prepare("SELECT * FROM audio_chunks WHERE track_id=? AND seq=?").get(trackId, seq));
       if (raced) return raced;
       throw error;
     }
-    schedulePump();
+    if (!silent) schedulePump();
     return chunkRow(db.prepare("SELECT * FROM audio_chunks WHERE id=?").get(id));
   }
 
@@ -395,7 +473,7 @@ export default function create(context) {
 
   function pump() {
     if (disposed) return;
-    const transcriptionSlots = MAX_AI_JOBS - liveNoteJobs.size - summaryJobs.size;
+    const transcriptionSlots = MAX_AI_JOBS - liveNoteJobs.size - summaryJobs.size - translationJobs.size;
     while (activeTranscriptions < transcriptionSlots) {
       const queued = nextQueuedChunk();
       if (!queued) break;
@@ -416,8 +494,11 @@ export default function create(context) {
   }
 
   function scheduleLiveNotes(meetingId) {
-    if (disposed || liveNoteJobs.has(meetingId) || nextQueuedChunk() ||
-        activeTranscriptions + liveNoteJobs.size + summaryJobs.size > MAX_AI_JOBS) return;
+    // Live notes share the bounded AI pool with transcription but must still
+    // run while a recording keeps the upload queue non-empty: reserve a slot
+    // instead of waiting for a completely idle pipeline.
+    if (disposed || liveNoteJobs.has(meetingId) ||
+        activeTranscriptions + liveNoteJobs.size + summaryJobs.size + translationJobs.size > MAX_AI_JOBS) return;
     liveNoteJobs.add(meetingId);
     void updateLiveNotes(meetingId)
       .then(() => true)
@@ -462,6 +543,138 @@ export default function create(context) {
       .run(text(result.text), latest, now(), meetingId);
   }
 
+  function untranslatedUtterances(meetingId, limit = 50) {
+    return db.prepare(`SELECT * FROM utterances WHERE meeting_id=? AND translation='' AND trim(text)<>'' ORDER BY start_ms, id LIMIT ?`)
+      .all(meetingId, limit)
+      .map(utteranceRow)
+      .filter((utterance) => !failedTranslations.has(utterance.id));
+  }
+
+  function clearTranslationTimer(meetingId) {
+    const timer = translationTimers.get(meetingId);
+    if (timer) clearTimeout(timer);
+    translationTimers.delete(meetingId);
+  }
+
+  function scheduleTranslation(meetingId, { immediate = false } = {}) {
+    if (disposed) return;
+    const meeting = getMeeting(meetingId);
+    if (!meeting?.translationTarget) return;
+    if (translationJobs.has(meetingId)) return;
+    if (!untranslatedUtterances(meetingId, 1).length) return;
+    const last = translationLastAt.get(meetingId) ?? 0;
+    const wait = immediate ? 0 : Math.max(0, last + TRANSLATION_INTERVAL_MS - Date.now());
+    if (wait > 0) {
+      if (translationTimers.has(meetingId)) return;
+      const timer = setTimeout(() => {
+        translationTimers.delete(meetingId);
+        scheduleTranslation(meetingId, { immediate: true });
+      }, wait);
+      timer.unref?.();
+      translationTimers.set(meetingId, timer);
+      return;
+    }
+    if (activeTranscriptions + liveNoteJobs.size + translationJobs.size + summaryJobs.size > MAX_AI_JOBS) {
+      if (!translationTimers.has(meetingId)) {
+        const timer = setTimeout(() => {
+          translationTimers.delete(meetingId);
+          scheduleTranslation(meetingId, { immediate: true });
+        }, 1_000);
+        timer.unref?.();
+        translationTimers.set(meetingId, timer);
+      }
+      return;
+    }
+    translationJobs.add(meetingId);
+    translationLastAt.set(meetingId, Date.now());
+    void translateMeetingBatch(meetingId, meeting.translationTarget)
+      .catch((error) => context.logger?.warn?.("meeting_notes_translation_failed", {
+        meetingId,
+        code: text(error?.code) || "translation_failed"
+      }))
+      .finally(() => {
+        translationJobs.delete(meetingId);
+        schedulePump();
+        if (!disposed && getMeeting(meetingId)?.translationTarget && untranslatedUtterances(meetingId, 1).length) {
+          scheduleTranslation(meetingId);
+        }
+      });
+  }
+
+  async function translateMeetingBatch(meetingId, target) {
+    const items = [];
+    let chars = 0;
+    for (const utterance of untranslatedUtterances(meetingId, 50)) {
+      if (items.length >= TRANSLATION_BATCH_SIZE) break;
+      if (items.length && chars + utterance.text.length > TRANSLATION_BATCH_CHARS) break;
+      items.push(utterance);
+      chars += utterance.text.length;
+    }
+    if (!items.length) return;
+    const targetLabel = target.startsWith("zh")
+      ? "Simplified Chinese (zh-CN)"
+      : target.startsWith("en") ? "English (en)" : target;
+    try {
+      const result = await context.ai.generateText({
+        system: `Translate meeting transcript lines into ${targetLabel}. Keep meaning, numbers, and names accurate. Return ONLY a JSON array of objects {"id":"<input id>","translation":"<translation>"} covering every input id. No markdown fences or commentary.`,
+        prompt: JSON.stringify(items.map((item) => ({ id: item.id, text: item.text }))),
+        maxTokens: 4_000,
+        signal: AbortSignal.timeout(NOTES_TIMEOUT_MS)
+      });
+      if (disposed) return;
+      const raw = text(result.text).replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+      const start = raw.indexOf("[");
+      const end = raw.lastIndexOf("]");
+      let parsed = null;
+      try {
+        parsed = start >= 0 && end > start ? JSON.parse(raw.slice(start, end + 1)) : null;
+      } catch {
+        parsed = null;
+      }
+      if (!Array.isArray(parsed)) throw Object.assign(new Error("Invalid translation response."), { code: "provider_response" });
+      const known = new Set(items.map((item) => item.id));
+      const update = db.prepare("UPDATE utterances SET translation=?, updated_at=? WHERE id=? AND meeting_id=? AND translation=''");
+      const stamp = now();
+      const translatedIds = new Set();
+      let applied = 0;
+      for (const entry of parsed) {
+        if (!entry || typeof entry !== "object") continue;
+        const id = text(entry.id);
+        const translation = text(entry.translation);
+        if (!known.has(id) || !translation) continue;
+        translatedIds.add(id);
+        const changed = update.run(translation.slice(0, 4_000), stamp, id, meetingId);
+        applied += Number(changed.changes ?? 0);
+      }
+      if (!applied) throw Object.assign(new Error("Translation response contained no matching lines."), { code: "provider_response" });
+      for (const item of items) if (!translatedIds.has(item.id)) failedTranslations.add(item.id);
+    } catch (error) {
+      if (disposed) return;
+      for (const item of items) failedTranslations.add(item.id);
+      throw error;
+    }
+  }
+
+  function speakerSegments(result, chunk) {
+    const segments = Array.isArray(result.segments) ? result.segments : [];
+    const usable = segments.filter((segment) => segment && typeof segment.text === "string" && segment.text.trim());
+    if (!usable.length || !usable.some((segment) => text(segment.speaker))) return null;
+    return usable.map((segment) => {
+      let startMs = Number.isFinite(segment.start) ? chunk.startMs + Math.round(segment.start * 1000) : chunk.startMs;
+      startMs = Math.min(Math.max(startMs, chunk.startMs), Math.max(chunk.startMs, chunk.endMs - 1));
+      let endMs = Number.isFinite(segment.end) ? chunk.startMs + Math.round(segment.end * 1000) : null;
+      if (endMs === null || endMs <= startMs) endMs = Math.min(chunk.endMs, startMs + 3_000);
+      if (endMs > chunk.endMs) endMs = chunk.endMs;
+      if (endMs <= startMs) endMs = startMs + 1;
+      return {
+        startMs,
+        endMs,
+        speakerLabel: text(segment.speaker).slice(0, 60),
+        text: text(segment.text)
+      };
+    }).filter((segment) => segment.text);
+  }
+
   async function transcribeChunk(chunkId) {
     const chunk = chunkRow(db.prepare("SELECT * FROM audio_chunks WHERE id=?").get(chunkId));
     if (!chunk) return;
@@ -470,20 +683,26 @@ export default function create(context) {
       const result = await context.ai.transcribe({ path: chunk.audioPath, language: meeting?.language || undefined });
       if (disposed) return;
       const transcript = text(result.text);
+      const segments = speakerSegments(result, chunk);
+      const rows = segments ?? (transcript
+        ? [{ startMs: chunk.startMs, endMs: chunk.endMs, speakerLabel: "", text: transcript }]
+        : []);
+      const chunkText = transcript || rows.map((row) => row.text).join("\n");
       const stamp = now();
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare("UPDATE audio_chunks SET status='complete', text=?, duration_seconds=?, error='', next_attempt_at=NULL, updated_at=? WHERE id=?")
-          .run(transcript, Number(result.durationSeconds ?? 0), stamp, chunkId);
+          .run(chunkText, Number(result.durationSeconds ?? 0), stamp, chunkId);
         db.prepare("DELETE FROM utterances WHERE chunk_id=?").run(chunkId);
-        if (transcript) {
-          db.prepare(`INSERT INTO utterances
-            (id,meeting_id,track_id,chunk_id,start_ms,end_ms,speaker_label,text,confidence,is_final,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .run(randomUUID(), chunk.meetingId, chunk.trackId, chunk.id, chunk.startMs, chunk.endMs, "", transcript, null, 1, stamp, stamp);
+        const insert = db.prepare(`INSERT INTO utterances
+          (id,meeting_id,track_id,chunk_id,start_ms,end_ms,speaker_label,text,confidence,is_final,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+        for (const row of rows) {
+          insert.run(randomUUID(), chunk.meetingId, chunk.trackId, chunk.id, row.startMs, row.endMs, row.speakerLabel, row.text, null, 1, stamp, stamp);
         }
         db.exec("COMMIT");
-        if (transcript) scheduleLiveNotes(chunk.meetingId);
+        if (rows.length) scheduleLiveNotes(chunk.meetingId);
+        scheduleTranslation(chunk.meetingId);
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
@@ -547,6 +766,7 @@ export default function create(context) {
       throw error;
     }
     schedulePump();
+    scheduleTranslation(meetingId, { immediate: true });
     void maybeFinalize(meetingId);
     return detail(meetingId);
   }
@@ -649,6 +869,8 @@ export default function create(context) {
     if (summaryJobs.has(meetingId)) return detail(meetingId);
     db.prepare("UPDATE meetings SET status='finalizing', summary_completeness='none', error='', updated_at=? WHERE id=?")
       .run(now(), meetingId);
+    for (const utterance of getUtterances(meetingId)) failedTranslations.delete(utterance.id);
+    scheduleTranslation(meetingId, { immediate: true });
     void maybeFinalize(meetingId);
     return detail(meetingId);
   }
@@ -666,12 +888,130 @@ export default function create(context) {
     return detail(meetingId);
   }
 
-  function rename(meetingId, title) {
-    const value = text(title);
-    if (!value) throw Object.assign(new Error("Title is required."), { status: 400 });
-    const result = db.prepare("UPDATE meetings SET title=?, updated_at=? WHERE id=?").run(value.slice(0, 200), now(), meetingId);
-    if (!result.changes) throw Object.assign(new Error("Meeting not found."), { status: 404 });
+  function updateMeeting(meetingId, input = {}) {
+    const meeting = getMeeting(meetingId);
+    if (!meeting) throw Object.assign(new Error("Meeting not found."), { status: 404 });
+    const assignments = [];
+    const values = [];
+    if (input.title !== undefined) {
+      const value = text(input.title);
+      if (!value) throw Object.assign(new Error("Title is required."), { status: 400 });
+      assignments.push("title=?");
+      values.push(value.slice(0, 200));
+    }
+    if (input.translationTarget !== undefined) {
+      const target = normalizeLanguage(input.translationTarget);
+      assignments.push("translation_target=?");
+      values.push(target);
+      failedTranslations.clear();
+    }
+    if (input.summary !== undefined) {
+      if (typeof input.summary !== "string") {
+        throw Object.assign(new Error("summary must be a string."), { status: 400 });
+      }
+      if (["recording", "paused", "finalizing", "summarizing"].includes(meeting.status)) {
+        throw Object.assign(new Error("Wait for processing to finish before editing the notes."), { status: 409 });
+      }
+      const value = input.summary.replace(/\r\n/g, "\n").trim();
+      if (value.length > 200_000) {
+        throw Object.assign(new Error("Meeting notes are limited to 200,000 characters."), { status: 400 });
+      }
+      assignments.push("summary=?", "error=''");
+      values.push(value);
+    }
+    if (!assignments.length) return detail(meetingId);
+    assignments.push("updated_at=?");
+    values.push(now(), meetingId);
+    db.prepare(`UPDATE meetings SET ${assignments.join(", ")} WHERE id=?`).run(...values);
+    if (input.translationTarget !== undefined) scheduleTranslation(meetingId, { immediate: true });
     return detail(meetingId);
+  }
+
+  function retryTranslation(meetingId, input = {}) {
+    const meeting = getMeeting(meetingId);
+    if (!meeting) throw Object.assign(new Error("Meeting not found."), { status: 404 });
+    if (input.target !== undefined) {
+      const target = normalizeLanguage(input.target);
+      db.prepare("UPDATE meetings SET translation_target=?, updated_at=? WHERE id=?").run(target, now(), meetingId);
+    }
+    const current = getMeeting(meetingId);
+    if (!current.translationTarget) {
+      throw Object.assign(new Error("Set a translation target first."), { status: 400 });
+    }
+    for (const utterance of getUtterances(meetingId)) failedTranslations.delete(utterance.id);
+    scheduleTranslation(meetingId, { immediate: true });
+    return detail(meetingId);
+  }
+
+  function liveSnapshot(meetingId, since = "") {
+    const meeting = getMeeting(meetingId);
+    if (!meeting) return null;
+    const cursor = text(since);
+    const utterances = cursor
+      ? db.prepare("SELECT * FROM utterances WHERE meeting_id=? AND updated_at >= ? ORDER BY start_ms, end_ms, id").all(meetingId, cursor).map(utteranceRow)
+      : getUtterances(meetingId);
+    const tracks = getTracks(meetingId);
+    const chunks = getChunks(meetingId);
+    const coverage = completeness(meetingId, tracks, chunks);
+    const processed = chunks.filter((chunk) => chunk.status === "complete").length;
+    const pending = coverage.pendingChunks.length;
+    const failed = coverage.failedChunks.length;
+    const transcriptionStatus = pending ? "processing"
+      : failed || coverage.missingChunks.length ? (utterances.length ? "partial" : "failed")
+      : utterances.length ? "ready"
+      : processed ? "no_speech" : "waiting";
+    return {
+      meeting: {
+        id: meeting.id,
+        title: meeting.title,
+        status: meeting.status,
+        language: meeting.language,
+        translationTarget: meeting.translationTarget,
+        startedAt: meeting.startedAt,
+        endedAt: meeting.endedAt,
+        liveNotes: meeting.liveNotes,
+        liveNotesThroughMs: meeting.liveNotesThroughMs,
+        summary: meeting.summary,
+        summaryCompleteness: meeting.summaryCompleteness,
+        error: meeting.error,
+        updatedAt: meeting.updatedAt
+      },
+      utterances,
+      transcription: {
+        status: transcriptionStatus,
+        processed,
+        pending,
+        failed,
+        total: chunks.length
+      },
+      cursor: now()
+    };
+  }
+
+  async function compressedAudio(meetingId, format) {
+    if (format !== "m4a") throw Object.assign(new Error("Unsupported audio export format."), { status: 400 });
+    const source = getMeetingAudioBuffer(meetingId);
+    if (!source) return null;
+    const directory = path.join(context.dataDir, "audio", meetingId);
+    fs.mkdirSync(directory, { recursive: true });
+    const key = createHash("sha256").update(source).digest("hex").slice(0, 16);
+    const outputPath = path.join(directory, `export-${key}.m4a`);
+    if (fs.existsSync(outputPath)) return fs.readFileSync(outputPath);
+    const inputPath = path.join(directory, `export-${key}.wav`);
+    fs.writeFileSync(inputPath, source);
+    try {
+      if (process.platform !== "darwin") {
+        throw Object.assign(new Error("M4A export uses the built-in macOS audio converter."), { status: 501 });
+      }
+      await execFileAsync("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", inputPath, outputPath], { timeout: 120_000 });
+      return fs.readFileSync(outputPath);
+    } catch (error) {
+      if (error?.status) throw error;
+      context.logger?.warn?.("meeting_notes_audio_export_failed", { meetingId, format, code: text(error?.code) || "conversion_failed" });
+      throw Object.assign(new Error("Audio conversion failed."), { status: 500 });
+    } finally {
+      fs.rmSync(inputPath, { force: true });
+    }
   }
 
   function retryChunk(chunkId) {
@@ -798,6 +1138,12 @@ export default function create(context) {
       if (request.path === "/meetings" && request.method === "POST") return { status: 201, body: createMeeting(request.body), changed: true };
       if (parts[0] === "meetings" && parts[1] && parts.length === 2 && request.method === "GET") return { body: { meeting: detail(parts[1]) } };
       if (parts[0] === "meetings" && parts[2] === "audio" && request.method === "GET") {
+        const format = text(request.query.format?.[0]).toLowerCase();
+        if (format) {
+          const audioBuf = await compressedAudio(parts[1], format);
+          if (!audioBuf) return { status: 404, body: { error: "Audio not found." } };
+          return { status: 200, headers: { "content-type": "audio/mp4" }, body: audioBuf };
+        }
         const audioBuf = getMeetingAudioBuffer(parts[1]);
         if (!audioBuf) return { status: 404, body: { error: "Audio not found." } };
         return {
@@ -806,19 +1152,28 @@ export default function create(context) {
           body: audioBuf
         };
       }
+      if (parts[0] === "meetings" && parts[2] === "live" && request.method === "GET") {
+        const snapshot = liveSnapshot(parts[1], request.query.since?.[0] ?? "");
+        if (!snapshot) return { status: 404, body: { error: "Meeting not found." } };
+        return { body: snapshot };
+      }
+      if (parts[0] === "meetings" && parts[2] === "translate" && request.method === "POST") {
+        return { status: 202, body: { meeting: retryTranslation(parts[1], request.body ?? {}) }, changed: true };
+      }
       if (parts[0] === "meetings" && parts[2] === "pause" && request.method === "POST") return { body: { meeting: setCaptureState(parts[1], "paused") }, changed: true };
       if (parts[0] === "meetings" && parts[2] === "resume" && request.method === "POST") return { body: { meeting: setCaptureState(parts[1], "recording") }, changed: true };
       if (parts[0] === "meetings" && parts[2] === "finish" && request.method === "POST") return { status: 202, body: { meeting: finish(parts[1], request.body) }, changed: true };
       if (parts[0] === "meetings" && parts[2] === "regenerate" && request.method === "POST") return { status: 202, body: { meeting: regenerate(parts[1]) }, changed: true };
       if (parts[0] === "meetings" && parts[2] === "retry-transcription" && request.method === "POST") return { status: 202, body: { meeting: retryMeetingTranscription(parts[1]) }, changed: true };
-      if (parts[0] === "meetings" && parts[1] && parts.length === 2 && request.method === "PATCH") return { body: { meeting: rename(parts[1], request.body?.title) }, changed: true };
+      if (parts[0] === "meetings" && parts[1] && parts.length === 2 && request.method === "PATCH") return { body: { meeting: updateMeeting(parts[1], request.body ?? {}) }, changed: true };
       if (parts[0] === "meetings" && parts[1] && parts.length === 2 && request.method === "DELETE") { remove(parts[1]); return { body: { ok: true }, changed: true }; }
       if (parts[0] === "chunks" && parts[1] && parts.length === 2 && request.method === "POST") {
         const chunk = addChunk(parts[1], {
           trackId: request.query.trackId?.[0],
           seq: request.query.seq?.[0],
           startMs: request.query.startMs?.[0],
-          endMs: request.query.endMs?.[0]
+          endMs: request.query.endMs?.[0],
+          silent: request.query.silent?.[0]
         }, request.body, request.contentType || "application/octet-stream");
         return { status: 202, body: { chunk }, changed: true };
       }
@@ -871,6 +1226,8 @@ export default function create(context) {
     dispose() {
       disposed = true;
       if (retryTimer) clearTimeout(retryTimer);
+      for (const timer of translationTimers.values()) clearTimeout(timer);
+      translationTimers.clear();
       db.close();
     }
   };

@@ -74,6 +74,15 @@ export function normalizeProviderBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/$/, "");
 }
 
+function appendDistinctPath(base: string, prefix: string): string {
+  if (!prefix) return base;
+  // Presets often end in `/v1` while the default endpoint path also begins with
+  // `/v1`. Duplicating the segment produced `/v1/v1/chat/completions`.
+  if (base.endsWith(prefix)) return base;
+  if (prefix.startsWith("/v1/") && base.endsWith("/v1")) return `${base}${prefix.slice(3)}`;
+  return `${base}${prefix}`;
+}
+
 export function buildOpenAIBaseUrl(baseUrl: string, path: string | undefined): string {
   const base = normalizeProviderBaseUrl(baseUrl);
   const normalizedPath = normalizeProviderPath(path, "openai-compatible");
@@ -81,12 +90,20 @@ export function buildOpenAIBaseUrl(baseUrl: string, path: string | undefined): s
 
   if (normalizedPath.endsWith(chatCompletionsSuffix)) {
     const prefix = normalizedPath.slice(0, -chatCompletionsSuffix.length);
-    return `${base}${prefix}`;
+    return appendDistinctPath(base, prefix);
   }
 
   const slash = normalizedPath.lastIndexOf("/");
   const dir = slash > 0 ? normalizedPath.slice(0, slash) : "";
-  return `${base}${dir}`;
+  return appendDistinctPath(base, dir);
+}
+
+export function buildDirectProviderUrl(provider: Pick<CustomProviderConfig, "baseUrl" | "path" | "protocol">): string {
+  const base = normalizeProviderBaseUrl(provider.baseUrl);
+  const protocol = resolveCustomProviderProtocol(provider.protocol);
+  const path = normalizeProviderPath(provider.path, protocol);
+  if (path.startsWith("/v1/") && base.endsWith("/v1")) return `${base}${path.slice(3)}`;
+  return `${base}${path}`;
 }
 
 export function buildAnthropicBaseUrl(baseUrl: string, path: string | undefined): string {
@@ -102,11 +119,6 @@ export function buildAnthropicBaseUrl(baseUrl: string, path: string | undefined)
   const slash = normalizedPath.lastIndexOf("/");
   const dir = slash > 0 ? normalizedPath.slice(0, slash) : "";
   return `${base}${dir}`;
-}
-
-export function buildDirectProviderUrl(provider: Pick<CustomProviderConfig, "baseUrl" | "path" | "protocol">): string {
-  const protocol = resolveCustomProviderProtocol(provider.protocol);
-  return `${normalizeProviderBaseUrl(provider.baseUrl)}${normalizeProviderPath(provider.path, protocol)}`;
 }
 
 export function buildOpenAICompatibleHeaders(

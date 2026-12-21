@@ -6,8 +6,8 @@ import {
   findOnboardingPreset
 } from "./providerPresets";
 
-test("onboarding provides 8 domestic/mainstream presets with valid defaults", () => {
-  assert.equal(ONBOARDING_PROVIDER_PRESETS.length, 8);
+test("onboarding provides 9 domestic/mainstream presets with valid defaults", () => {
+  assert.equal(ONBOARDING_PROVIDER_PRESETS.length, 9);
   const ids = ONBOARDING_PROVIDER_PRESETS.map((preset) => preset.id);
   assert.deepEqual(ids, [
     "deepseek",
@@ -17,6 +17,7 @@ test("onboarding provides 8 domestic/mainstream presets with valid defaults", ()
     "moonshotai-cn",
     "siliconflow",
     "openrouter",
+    "modelscope",
     "ollama"
   ]);
 

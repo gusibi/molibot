@@ -2,13 +2,13 @@
   "manifestVersion": 1,
   "id": "meeting-notes",
   "name": "Meeting Notes",
-  "version": "2.4.0",
+  "version": "2.6.0",
   "description": "Capture a recoverable live meeting timeline and generate evidence-grounded notes.",
   "engines": { "molibot": ">=2.9.9 <4" },
   "runtime": { "entry": "server/index.mjs" },
   "ui": { "entry": "ui/index.html", "icon": "ui/icon.svg" },
-  "data": { "schemaVersion": 2 },
-  "host": { "capabilities": ["audioCapture"] },
+  "data": { "schemaVersion": 3 },
+  "host": { "capabilities": ["audioCapture", "fileSave", "captionWindow"] },
   "ai": {
     "capabilities": ["text", "transcription"],
     "uploadLimits": [{ "path": "/api/chunks", "maxBytes": 26214400 }]

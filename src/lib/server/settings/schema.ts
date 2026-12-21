@@ -156,6 +156,12 @@ export interface CustomProviderConfig {
   /** @deprecated One-time migration source; embedding lanes live in plugins.memory.embeddingModels. */
   embeddingModel?: string;
   path: string;
+  /**
+   * Optional dedicated endpoint path for speech-to-text (for providers whose
+   * `/audio/transcriptions` route differs from the chat completions `path`).
+   * Falls back to `path` when empty so existing STT-only providers keep working.
+   */
+  sttPath?: string;
   thinkingFormat?: CustomProviderThinkingFormat;
 }
 

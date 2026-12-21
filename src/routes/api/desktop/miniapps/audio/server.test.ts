@@ -33,11 +33,13 @@ test("audio chunks only reach a declared app capability and preserve timing", as
     startMs: 30000,
     endMs: 40000,
     mimeType: "audio/wav",
+    silent: true,
     audioBase64: Buffer.from("wav").toString("base64")
   }), target as never);
   assert.equal(response.status, 202);
   assert.equal(target.calls[0].path, "/chunks/meeting_1");
   assert.equal(new URL(target.calls[0].request.url).searchParams.get("seq"), "3");
+  assert.equal(new URL(target.calls[0].request.url).searchParams.get("silent"), "1");
   assert.deepEqual(Buffer.from(await target.calls[0].request.arrayBuffer()), Buffer.from("wav"));
 });
 

@@ -66,6 +66,8 @@ Archived material lives under `archive/`: quarterly root-record archives (`prd-a
 
 ### Architecture and operation
 
+- [会议纪要小程序使用与配置指南](guides/miniapps/meeting-notes.md) — 模型/ModelScope 配置、系统音频回环、实时字幕浮窗、导入、翻译与打印导出
+- [编写 Mini App](guides/miniapps/authoring.md) — manifest、工具、HTTP、宿主设备能力与数据升级契约
 - [Architecture decisions (ADR)](adr/)
 - [Pi runtime upgrade and rollback](guides/pi-upgrade.md) — 1.4 compatibility, execution database backups and service cutover
 - [Pi Codemode integration validation](reviews/pi-codemode-integration-validation.md) — shared authorization, approval continuation, execution isolation and input measurement

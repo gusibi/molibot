@@ -46,3 +46,63 @@ test("rejects unknown actions, versions, and malformed identifiers", () => {
     assert.equal(parseMiniAppHostCapabilityMessage(message).ok, false);
   }
 });
+
+
+test("accepts audio source and bounded caption window requests", () => {
+  const sourced = parseMiniAppHostCapabilityMessage({
+    protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
+    version: 1,
+    requestId: "request_source",
+    action: "audio.start",
+    meetingId: "meeting_1",
+    trackId: "track_1",
+    source: "system"
+  });
+  assert.equal(sourced.ok, true);
+  if (sourced.ok && sourced.value.action === "audio.start") assert.equal(sourced.value.source, "system");
+
+  const invalidSource = parseMiniAppHostCapabilityMessage({
+    protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
+    version: 1,
+    requestId: "request_bad_source",
+    action: "audio.start",
+    meetingId: "meeting_1",
+    trackId: "track_1",
+    source: "desktop"
+  });
+  assert.equal(invalidSource.ok, false);
+
+  const captions = parseMiniAppHostCapabilityMessage({
+    protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
+    version: 1,
+    requestId: "request_captions",
+    action: "captions.show",
+    title: "Weekly sync",
+    lines: [
+      { speaker: "Alice", text: "Hello", translation: "你好" },
+      { text: "Second line" }
+    ]
+  });
+  assert.equal(captions.ok, true);
+  if (captions.ok && captions.value.action === "captions.show") {
+    assert.equal(captions.value.lines.length, 2);
+    assert.equal(captions.value.lines[0].translation, "你好");
+  }
+
+  assert.equal(parseMiniAppHostCapabilityMessage({
+    protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
+    version: 1,
+    requestId: "request_hide",
+    action: "captions.hide"
+  }).ok, true);
+
+  for (const lines of [[], Array.from({ length: 5 }, () => ({ text: "x" })), [{ text: "" }], [{ text: "x".repeat(601) }]]) {
+    assert.equal(parseMiniAppHostCapabilityMessage({
+      protocol: MINIAPP_HOST_CAPABILITY_PROTOCOL,
+      version: 1,
+      requestId: "request_bad_captions",
+      action: "captions.show",
+      lines
+    }).ok, false);
+  }
+});

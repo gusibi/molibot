@@ -6,6 +6,7 @@ interface NativeCaptureStarted {
   captureId: string;
   sampleRate: number;
   channels: number;
+  source?: "microphone" | "system";
 }
 
 interface NativeCaptureStatus {
@@ -26,6 +27,7 @@ interface NativeCaptureChunk {
   startMs: number;
   endMs: number;
   mimeType: string;
+  silent?: boolean;
   audioBase64: string;
 }
 
@@ -56,6 +58,7 @@ async function pumpOne(): Promise<boolean> {
     startMs: chunk.startMs,
     endMs: chunk.endMs,
     mimeType: chunk.mimeType,
+    silent: chunk.silent === true,
     audioBase64: chunk.audioBase64
   });
   await invoke("acknowledge_meeting_capture_chunk", { captureId: capture.captureId, seq: chunk.seq });
@@ -88,10 +91,20 @@ function stopPolling(): void {
   polling = null;
 }
 
-export async function startMiniAppAudioCapture(appId: string, meetingId: string, trackId: string): Promise<AudioCaptureView> {
+export async function startMiniAppAudioCapture(
+  appId: string,
+  meetingId: string,
+  trackId: string,
+  source: "microphone" | "system" = "microphone"
+): Promise<AudioCaptureView> {
   const existing = await nativeStatus();
-  if (existing) throw new Error("Another meeting is already using the microphone.");
-  const started = await invoke<NativeCaptureStarted>("start_meeting_capture", { appId, meetingId, trackId });
+  if (existing) throw new Error("Another meeting is already using an audio input.");
+  const started = await invoke<NativeCaptureStarted>("start_meeting_capture", {
+    appId,
+    meetingId,
+    trackId,
+    source
+  });
   current = {
     captureId: started.captureId,
     appId,

@@ -1,5 +1,6 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
+import CaptionWindow from "./lib/miniapps/CaptionWindow.svelte";
 import "@fontsource/geist-sans/400.css";
 import "@fontsource/geist-sans/500.css";
 import "@fontsource/geist-sans/600.css";
@@ -12,6 +13,7 @@ import "./themes/index.css";
 import "./settings-controls.css";
 import "katex/dist/katex.min.css";
 
-mount(App, {
+const windowKind = new URL(window.location.href).searchParams.get("window");
+mount(windowKind === "captions" ? CaptionWindow : App, {
   target: document.getElementById("app")!
 });

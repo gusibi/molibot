@@ -1085,6 +1085,10 @@
                     <span class="provider-field-label">{session.text.providerPath}</span>
                     <input class="provider-input" value={editor.path} autocomplete="off" spellcheck="false" oninput={(event) => updateProviderEdit((draft) => ({ ...draft, path: (event.currentTarget as HTMLInputElement).value }))} />
                   </label>
+                  <label class="provider-field">
+                    <span class="provider-field-label">{session.text.providerSttPath}</span>
+                    <input class="provider-input" value={editor.sttPath ?? ""} autocomplete="off" spellcheck="false" placeholder="/v1/audio/transcriptions" oninput={(event) => updateProviderEdit((draft) => ({ ...draft, sttPath: (event.currentTarget as HTMLInputElement).value }))} />
+                  </label>
                 {/if}
               </div>
             </div>

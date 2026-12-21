@@ -65,6 +65,7 @@ export function buildDesktopProviderItem(
     defaultModel: provider.defaultModel ?? "",
     embeddingModel: provider.embeddingModel ?? "",
     path: provider.path ?? "",
+    sttPath: provider.sttPath ?? "",
     thinkingFormat: sanitizeOptionalThinkingFormat(provider.thinkingFormat) ?? null,
     models: models.map(buildDesktopProviderModel)
   };

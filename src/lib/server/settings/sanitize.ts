@@ -1792,6 +1792,7 @@ export function sanitizeSettings(input: { [K in keyof RuntimeSettings]?: unknown
       defaultModel,
       embeddingModel: String((row as { embeddingModel?: unknown }).embeddingModel ?? "").trim() || undefined,
       path: String(row.path ?? "").trim() || (protocol === "anthropic" ? "/v1/messages" : "/v1/chat/completions"),
+      sttPath: String((row as { sttPath?: unknown }).sttPath ?? "").trim() || undefined,
       thinkingFormat: resolveCustomProviderThinkingFormat(
         (row as { thinkingFormat?: unknown }).thinkingFormat,
         { id, name, baseUrl }
