@@ -21,7 +21,13 @@
    * it (DESIGN.md). Pages publish this content through `ChatHeader`; this
    * component only renders whatever the mounted page published.
    */
-  let { locale = "zh-CN" }: { locale?: "zh-CN" | "en" } = $props();
+  let {
+    locale = "zh-CN",
+    hideActivityTrigger = false
+  }: {
+    locale?: "zh-CN" | "en";
+    hideActivityTrigger?: boolean;
+  } = $props();
 
   let popoverOpen = $state(false);
   const copy = $derived(translator(locale));
@@ -95,7 +101,7 @@
         {@render $windowHeader.actions()}
       </div>
     {/if}
-    {#if $backgroundJobsHeader.visible && $backgroundJobsHeader.onOpenTab}
+    {#if !hideActivityTrigger && $backgroundJobsHeader.visible && $backgroundJobsHeader.onOpenTab}
       <Popover.Root bind:open={popoverOpen}>
         <Popover.Trigger
           class="activity-header-trigger"

@@ -25,6 +25,7 @@
     DesktopPlanListItem,
   } from "@molibot/desktop-contract";
   import {
+    crossChannelSessions,
     executionId,
     failureText,
     notificationTitle,
@@ -274,7 +275,22 @@
 
   async function openCrossChannel(
     item: DesktopHomeNotification,
+    target?: { sessionId?: string; channel?: string; title?: string },
   ): Promise<void> {
+    const sessions = crossChannelSessions(item);
+    const resolvedSessionId = target?.sessionId || (sessions.length === 1 ? sessions[0].sessionId : "");
+    if (resolvedSessionId && onOpen) {
+      const matched = sessions.find((entry) => entry.sessionId === resolvedSessionId);
+      const targetEndpoint = endpoint;
+      const opened = await onOpen({
+        sessionId: resolvedSessionId,
+        channel: target?.channel || matched?.channel || undefined,
+        title: target?.title || matched?.title || undefined,
+        agentId: item.botId || undefined,
+      });
+      if (opened && !stale) await inbox.commitRead(targetEndpoint, item);
+      return;
+    }
     if (!stale) await inbox.commitRead(endpoint, item);
     onHistory?.();
   }
@@ -328,7 +344,17 @@
         return;
       }
       case "open_cross_channel": {
-        if (item && !stale) void openCrossChannel(item);
+        if (item && !stale) {
+          const targetSessionId = typeof payload.sessionId === "string" ? payload.sessionId : undefined;
+          const targetChannel = typeof payload.channel === "string" ? payload.channel : undefined;
+          const targetTitle = typeof payload.title === "string" ? payload.title : undefined;
+          void openCrossChannel(
+            item,
+            targetSessionId
+              ? { sessionId: targetSessionId, channel: targetChannel, title: targetTitle }
+              : undefined,
+          );
+        }
         return;
       }
       case "open_conversation": {

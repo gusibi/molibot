@@ -3,6 +3,8 @@ import test from "node:test";
 import type { DesktopHomeNotification } from "@molibot/desktop-contract";
 import {
   actionOpens,
+  crossChannelSessionLabel,
+  crossChannelSessions,
   displayTime,
   matchesNotificationCategory,
   memoryReviewSummary,
@@ -129,4 +131,39 @@ test("failed memory-review notifications route primary action to logs when no re
   });
   assert.equal(openActionLabel(failedWithPending, true), "打开记忆中心");
   assert.equal(openActionLabel(failedWithPending, false), "Open Memory Center");
+});
+
+test("cross-channel notifications parse sessions and format direct conversation labels", () => {
+  const single = makeNotification({
+    type: "cross-channel",
+    payload: {
+      count: 2,
+      channels: ["weixin"],
+      latestAt: "2026-12-22T11:28:00.000Z",
+      sessions: [
+        { sessionId: "ext-1", channel: "weixin", title: "周末聚餐", replyCount: 2, latestAt: "2026-12-22T11:28:00.000Z" }
+      ]
+    }
+  });
+  assert.equal(crossChannelSessions(single).length, 1);
+  assert.equal(openActionLabel(single, true), "查看对话");
+  assert.equal(openActionLabel(single, false), "Open conversation");
+
+  const multi = makeNotification({
+    type: "cross-channel",
+    payload: {
+      count: 3,
+      channels: ["weixin", "feishu"],
+      latestAt: "2026-12-22T11:28:00.000Z",
+      sessions: [
+        { sessionId: "ext-1", channel: "weixin", title: "周末聚餐", replyCount: 2, latestAt: "2026-12-22T11:28:00.000Z" },
+        { sessionId: "ext-2", channel: "feishu", preview: "请确认发版窗口", replyCount: 1, latestAt: "2026-12-22T11:10:00.000Z" }
+      ]
+    }
+  });
+  const parsed = crossChannelSessions(multi);
+  assert.equal(parsed.length, 2);
+  assert.equal(crossChannelSessionLabel(parsed[0], { zh: true, multiChannel: true, showCount: true }), "微信 · 周末聚餐 (2 条)");
+  assert.equal(crossChannelSessionLabel(parsed[1], { zh: true, multiChannel: true, showCount: true }), "飞书 · 请确认发版窗口");
+  assert.equal(crossChannelSessionLabel(parsed[0], { zh: true, multiChannel: false, showCount: true }), "周末聚餐 (2 条)");
 });

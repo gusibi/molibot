@@ -7,6 +7,8 @@
   import AlertDialog from "../components/ui/AlertDialog.svelte";
   import Button from "../components/ui/Button.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
+  import Check from "reicon-svelte/icons/Check";
+  import Refresh from "reicon-svelte/icons/Refresh";
   import Reorder from "reicon-svelte/icons/Reorder";
   import X from "reicon-svelte/icons/X";
 
@@ -126,18 +128,18 @@
   <div class="skills-sheet">
     <header class="skills-sheet-head">
       <div><h2 id="skill-maintenance-title">{copy.skillMaintenanceTitle}</h2></div>
-      <Button variant="icon" title={copy.skillClose} disabled={busy} onclick={() => (open = false)}><X size={15} aria-hidden="true" /></Button>
+      <Button variant="icon" size="compact" title={copy.skillClose} disabled={busy} onclick={() => (open = false)}><X size={15} aria-hidden="true" /></Button>
     </header>
     <div class="skills-sheet-body">
       <div class="skill-maintenance-tools">
         <div class="segmented" role="group" aria-label={copy.skillMaintenanceTitle}>
           {#each [{ id: "duplicates", label: copy.skillMaintenanceDuplicates, count: duplicates.length }, { id: "backups", label: copy.skillMaintenanceBackups, count: scan?.backups.length ?? 0 }, { id: "links", label: copy.skillMaintenanceLinks, count: (scan?.brokenLinks.length ?? 0) + (scan?.groups.reduce((total, group) => total + group.entries.length, 0) ?? 0) }] as item}
-            <Button class={`segmented-item${tab === item.id ? " active" : ""}`} aria-pressed={tab === item.id} disabled={busy} onclick={() => { tab = item.id as typeof tab; comparison = null; }}>{item.label} ({item.count})</Button>
+            <Button class={`segmented-item${tab === item.id ? " active" : ""}`} aria-pressed={tab === item.id} disabled={busy} onclick={() => { tab = item.id as typeof tab; comparison = null; }}>{item.label} <span class="skill-maintenance-tab-count">{item.count}</span></Button>
           {/each}
         </div>
-        <Button disabled={busy} onclick={() => void refresh()}>{copy.skillMaintenanceScan}</Button>
+        <Button size="compact" class="skill-maintenance-scan-btn" disabled={busy} onclick={() => void refresh()}><Refresh size={12} aria-hidden="true" />{copy.skillMaintenanceScan}</Button>
       </div>
-      {#if busy}<p role="status">{copy.skillMaintenanceScanning}</p>{/if}
+      {#if busy}<p class="skills-detail-muted" role="status">{copy.skillMaintenanceScanning}</p>{/if}
       {#if error}<p class="skills-sheet-error" role="alert">{error}</p>{/if}
       {#if notice}<p class="skills-preflight-ok" role="status">{notice}</p>{/if}
       {#if scan?.warnings.length}
@@ -147,34 +149,61 @@
         </details>
       {/if}
       {#if scan && tab === "duplicates"}
-        <div class="skill-maintenance-tools">
-          <Button disabled={busy} onclick={() => { selected = duplicates.filter((group) => group.relation === "identical" && group.writable).slice(0, 100).map((group) => group.id); }}>{copy.skillMaintenanceSelectIdentical}</Button>
-          <Button disabled={busy || !selected.length} onclick={() => (selected = [])}>{copy.skillMaintenanceClear}</Button>
-        </div>
+        {#if duplicates.length > 0}
+          <div class="skill-maintenance-bulkbar">
+            <Button size="compact" disabled={busy} onclick={() => { selected = duplicates.filter((group) => group.relation === "identical" && group.writable).slice(0, 100).map((group) => group.id); }}>{copy.skillMaintenanceSelectIdentical}</Button>
+            <Button size="compact" disabled={busy || !selected.length} onclick={() => (selected = [])}>{copy.skillMaintenanceClear}</Button>
+            {#if selected.length > 0}
+              <span class="skill-maintenance-selected-count">{selected.length} / {duplicates.length}</span>
+            {/if}
+          </div>
+        {/if}
         {#if !duplicates.length}<p class="skills-detail-muted">{copy.skillMaintenanceNoDuplicates}</p>{/if}
         {#each duplicates as group (group.id)}
-          <section class="skills-preflight" aria-label={group.name}>
-            <div class="skills-preflight-head">
-              <strong>{group.name}</strong><span>{group.relation === "identical" ? copy.skillMaintenanceIdentical : copy.skillMaintenanceDifferent} · {group.scope === "global" ? copy.skillScopeGlobal : group.scope.startsWith("project:") ? copy.skillScopeProject : copy.skillScopeAgent}</span>
-              <Button aria-pressed={selected.includes(group.id)} disabled={busy || !group.writable || (!selected.includes(group.id) && selected.length >= 100)} onclick={() => { selected = selected.includes(group.id) ? selected.filter((id) => id !== group.id) : [...selected, group.id]; }}>{copy.skillMaintenanceSelect}</Button>
+          {@const isSelected = selected.includes(group.id)}
+          <section class="skills-preflight skill-maintenance-group" class:is-selected={isSelected} aria-label={group.name}>
+            <div class="skill-maintenance-group-head">
+              <div class="skill-maintenance-group-meta">
+                <strong>{group.name}</strong>
+                <span class="skill-maintenance-pill" data-relation={group.relation}>{group.relation === "identical" ? copy.skillMaintenanceIdentical : copy.skillMaintenanceDifferent}</span>
+                <span class="skill-maintenance-pill">{group.scope === "global" ? copy.skillScopeGlobal : group.scope.startsWith("project:") ? copy.skillScopeProject : copy.skillScopeAgent}</span>
+              </div>
+              <Button size="compact" variant={isSelected ? "primary" : "secondary"} aria-pressed={isSelected} disabled={busy || !group.writable || (!isSelected && selected.length >= 100)} onclick={() => { selected = isSelected ? selected.filter((id) => id !== group.id) : [...selected, group.id]; }}>{#if isSelected}<Check size={12} aria-hidden="true" />{/if}{copy.skillMaintenanceSelect}</Button>
             </div>
             {#if !group.writable}<p class="skills-sheet-error">{copy.skillMaintenanceReadOnly}</p>{/if}
-            <SelectControl value={sources[group.id]} ariaLabel={`${copy.skillMaintenanceKeep}: ${group.name}`} options={group.entries.map((entry) => ({ value: entry.id, label: entry.path }))} disabled={busy || !group.writable} onChange={(id) => choose(group.id, id)} />
+            <div class="skill-maintenance-keep-row">
+              <span class="skill-maintenance-keep-label">{copy.skillMaintenanceKeep}</span>
+              <SelectControl value={sources[group.id]} ariaLabel={`${copy.skillMaintenanceKeep}: ${group.name}`} options={group.entries.map((entry) => ({ value: entry.id, label: entry.path }))} disabled={busy || !group.writable} onChange={(id) => choose(group.id, id)} />
+            </div>
             <ul class="skill-maintenance-entries">
               {#each group.entries as entry (entry.id)}
-                <li><div><code translate="no">{entry.path}</code><span>{entry.platforms.join(", ")} · {entry.isLink ? copy.skillLocationLink : copy.skillLocationCopy}</span></div>
-                  {#if entry.id !== sources[group.id]}<Button disabled={busy} onclick={() => void compare(group, entry.id)}>{copy.skillMaintenanceCompare}</Button>{/if}
+                <li class:is-kept={entry.id === sources[group.id]}>
+                  <div>
+                    <code translate="no">{entry.path}</code>
+                    <span>{entry.platforms.join(", ")} · {entry.isLink ? copy.skillLocationLink : copy.skillLocationCopy}</span>
+                  </div>
+                  {#if entry.id === sources[group.id]}
+                    <span class="skill-maintenance-kept-badge">{copy.skillMaintenanceKeep}</span>
+                  {:else}
+                    <Button size="compact" disabled={busy} onclick={() => void compare(group, entry.id)}>{copy.skillMaintenanceCompare}</Button>
+                  {/if}
                 </li>
               {/each}
             </ul>
-            <p class="skills-preflight-description"><code translate="no">{group.destination}</code></p>
+            <div class="skill-maintenance-dest">
+              <span>{copy.skillConsolidateDestination}</span>
+              <code translate="no">{group.destination}</code>
+            </div>
           </section>
         {/each}
         {#if comparison}
           <section class="skills-preflight" aria-label={copy.skillMaintenanceCompareTitle}>
-            <h3>{copy.skillMaintenanceCompareTitle}</h3>
+            <div class="skill-maintenance-group-head">
+              <h3>{copy.skillMaintenanceCompareTitle}</h3>
+              <Button variant="icon" size="compact" title={copy.skillClose} onclick={() => (comparison = null)}><X size={14} aria-hidden="true" /></Button>
+            </div>
             <div class="skill-maintenance-comparison"><code translate="no">{comparison.left.path}</code><code translate="no">{comparison.right.path}</code></div>
-            {#if !comparison.files.length}<p>{copy.skillMaintenanceNoChanges}</p>{/if}
+            {#if !comparison.files.length}<p class="skills-detail-muted">{copy.skillMaintenanceNoChanges}</p>{/if}
             {#each comparison.files as file (file.path)}
               <details open={comparison.files.length === 1}>
                 <summary><code translate="no">{file.path}</code> · {file.status === "added" ? copy.skillMaintenanceAdded : file.status === "removed" ? copy.skillMaintenanceRemoved : copy.skillMaintenanceChanged}</summary>
@@ -188,33 +217,58 @@
       {:else if scan && tab === "backups"}
         {#if !scan.backups.length}<p class="skills-detail-muted">{copy.skillMaintenanceNoBackups}</p>{/if}
         {#each scan.backups as backup (backup.id)}
-          <section class="skills-preflight" aria-label={backup.path}>
-            <code translate="no">{backup.path}</code>
-            <p class="skills-preflight-description">{copy.skillMaintenanceCreated}: {new Date(backup.createdAt).toLocaleString()} · {backup.bytes.toLocaleString()} B</p>
+          <section class="skills-preflight skill-maintenance-backup" aria-label={backup.path}>
+            <div class="skill-maintenance-group-head">
+              <div class="skill-maintenance-backup-info">
+                <code translate="no">{backup.path}</code>
+                <p class="skills-preflight-description">{copy.skillMaintenanceCreated}: {new Date(backup.createdAt).toLocaleString()} · {backup.bytes.toLocaleString()} B</p>
+              </div>
+              <div class="skill-maintenance-backup-actions">
+                <Button size="compact" disabled={busy || !backup.writable} onclick={() => void review({ kind: "restore", id: backup.id })}>{copy.skillMaintenanceRestore}</Button>
+                <Button size="compact" danger disabled={busy || !backup.writable || backup.references.length > 0} onclick={() => void review({ kind: "delete-backup", id: backup.id })}>{copy.skillMaintenanceDelete}</Button>
+              </div>
+            </div>
             {#if backup.references.length}
               <p class="skills-sheet-error">{copy.skillMaintenanceReferenced}</p>
               <ul class="skill-maintenance-paths">{#each backup.references as reference}<li><code translate="no">{reference}</code></li>{/each}</ul>
             {/if}
-            <div class="skill-maintenance-tools">
-              <Button disabled={busy || !backup.writable} onclick={() => void review({ kind: "restore", id: backup.id })}>{copy.skillMaintenanceRestore}</Button>
-              <Button danger disabled={busy || !backup.writable || backup.references.length > 0} onclick={() => void review({ kind: "delete-backup", id: backup.id })}>{copy.skillMaintenanceDelete}</Button>
-            </div>
           </section>
         {/each}
       {:else if scan && tab === "links"}
         {#if !scan.brokenLinks.length}<p class="skills-detail-muted">{copy.skillMaintenanceNoBroken}</p>{/if}
         {#each scan.brokenLinks as link (link.id)}
-          <section class="skills-preflight" aria-label={link.path}>
-            <strong>{copy.skillLocationBroken}</strong><code translate="no">{link.path}</code><code translate="no">→ {link.target}</code><span>{link.platforms.join(", ")}</span>
-            <Button danger disabled={busy || !link.writable} onclick={() => void review({ kind: "remove-link", id: link.id })}>{copy.skillMaintenanceRemoveLink}</Button>
+          <section class="skills-preflight skill-maintenance-broken" aria-label={link.path}>
+            <div class="skill-maintenance-group-head">
+              <div class="skill-maintenance-group-meta">
+                <span class="skill-maintenance-pill is-danger">{copy.skillLocationBroken}</span>
+                <span class="skill-maintenance-pill">{link.platforms.join(", ")}</span>
+              </div>
+              <Button size="compact" danger disabled={busy || !link.writable} onclick={() => void review({ kind: "remove-link", id: link.id })}>{copy.skillMaintenanceRemoveLink}</Button>
+            </div>
+            <div class="skill-maintenance-broken-paths">
+              <code translate="no">{link.path}</code>
+              <code class="skill-maintenance-arrow-path" translate="no">→ {link.target}</code>
+            </div>
           </section>
         {/each}
         {#each scan.groups as group (group.id)}
-          <section class="skills-preflight" aria-label={group.name}>
-            <div class="skills-preflight-head"><strong>{group.name}</strong><span>{group.relation === "linked" ? copy.skillMaintenanceLinked : group.relation === "identical" ? copy.skillMaintenanceIdentical : group.relation === "different" ? copy.skillMaintenanceDifferent : copy.skillMaintenanceSingle} · {group.scope === "global" ? copy.skillScopeGlobal : group.scope.startsWith("project:") ? copy.skillScopeProject : copy.skillScopeAgent}</span></div>
+          <section class="skills-preflight skill-maintenance-group" aria-label={group.name}>
+            <div class="skill-maintenance-group-head">
+              <div class="skill-maintenance-group-meta">
+                <strong>{group.name}</strong>
+                <span class="skill-maintenance-pill">{group.relation === "linked" ? copy.skillMaintenanceLinked : group.relation === "identical" ? copy.skillMaintenanceIdentical : group.relation === "different" ? copy.skillMaintenanceDifferent : copy.skillMaintenanceSingle}</span>
+                <span class="skill-maintenance-pill">{group.scope === "global" ? copy.skillScopeGlobal : group.scope.startsWith("project:") ? copy.skillScopeProject : copy.skillScopeAgent}</span>
+              </div>
+            </div>
             <ul class="skill-maintenance-entries" aria-label={copy.skillMaintenanceReferences}>
               {#each group.entries as entry (entry.id)}
-                <li><div><code translate="no">{entry.path}</code><span>{entry.platforms.join(", ")} · {entry.isLink ? copy.skillLocationLink : copy.skillLocationCopy}</span><code translate="no">→ {entry.realPath}</code></div></li>
+                <li>
+                  <div>
+                    <code translate="no">{entry.path}</code>
+                    <span>{entry.platforms.join(", ")} · {entry.isLink ? copy.skillLocationLink : copy.skillLocationCopy}</span>
+                    <code class="skill-maintenance-arrow-path" translate="no">→ {entry.realPath}</code>
+                  </div>
+                </li>
               {/each}
             </ul>
           </section>

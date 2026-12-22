@@ -37,6 +37,8 @@
   import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
   import {
     actionOpens,
+    crossChannelSessionLabel,
+    crossChannelSessions,
     displayTime,
     executionId,
     failureText,
@@ -286,7 +288,11 @@
       item.type === "materials"
     )
       return true;
-    if (item.type === "cross-channel") return Boolean(onHistory);
+    if (item.type === "cross-channel") {
+      const sessions = crossChannelSessions(item);
+      if (sessions.length === 1 && onOpen) return true;
+      return Boolean(onHistory);
+    }
     if (item.type === "action-required")
       return Boolean(liveItem(item) || actionOpens(item));
     return true;
@@ -317,6 +323,17 @@
       return;
     }
     if (item.type === "cross-channel") {
+      const sessions = crossChannelSessions(item);
+      if (sessions.length === 1 && onOpen) {
+        const only = sessions[0];
+        void onOpen({
+          sessionId: only.sessionId,
+          channel: only.channel,
+          title: only.title,
+          agentId: item.botId || undefined,
+        });
+        return;
+      }
       onHistory?.();
       return;
     }
@@ -333,6 +350,21 @@
     }
     onTasks();
   }
+  function openCrossChannelSession(
+    item: DesktopHomeNotification,
+    session: { sessionId: string; channel: string; title?: string },
+  ): void {
+    if (item.status === "unread" && !stale) {
+      void read(item);
+    }
+    void onOpen?.({
+      sessionId: session.sessionId,
+      channel: session.channel,
+      title: session.title,
+      agentId: item.botId || undefined,
+    });
+  }
+
   function openReflectionLogs(item: DesktopHomeNotification): void {
     if (item.status === "unread" && !stale) {
       void read(item);
@@ -597,6 +629,24 @@
                 <p class="notification-preview">
                   {payloadList(item, "createdFiles").join(" · ")}
                 </p>
+              {:else if item.type === "cross-channel"}
+                {@const sessions = crossChannelSessions(item)}
+                {#if sessions.length === 1}
+                  {@const summary = sessions[0].title || sessions[0].preview}
+                  {#if summary}
+                    <p class="notification-preview">{summary}</p>
+                  {/if}
+                {:else if sessions.length > 1}
+                  {@const multiChannel = new Set(sessions.map((s) => s.channel)).size > 1}
+                  <div class="notification-inline-decisions">
+                    {#each sessions.slice(0, 6) as session (session.sessionId)}
+                      <Button
+                        disabled={stale || !onOpen}
+                        onclick={() => openCrossChannelSession(item, session)}
+                      >{crossChannelSessionLabel(session, { zh, multiChannel, showCount: true })}</Button>
+                    {/each}
+                  </div>
+                {/if}
               {:else if item.type === "task-failed" && failureText(item)}
                 <p class="notification-error">{failureText(item)}</p>
               {:else if item.type === "action-required"}

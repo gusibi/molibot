@@ -1660,7 +1660,7 @@ test("Content card owns the window's full height and its own identity row", () =
   );
   assert.match(styles, /\.chat-session-head-title \{[^}]*font-weight:\s*500;/s);
   assert.match(styles, /\.chat-session-head-agent \{[^}]*font-weight:\s*600;/s);
-  assert.match(view, /<div class="workspace-main"[^>]*>\s*(?:<!--[\s\S]*?-->\s*)?<ChatSessionHead \{locale\} \/>/);
+  assert.match(view, /<div class="workspace-main"[^>]*>\s*(?:<!--[\s\S]*?-->\s*)?<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>/);
   assert.match(sessionHead, /class="chat-session-head"/);
   assert.match(sessionHead, /data-theme-region="header"/);
   assert.match(sessionHead, /<AgentAvatar[\s\S]*windowHeader\.agentAvatar/);
@@ -1861,12 +1861,12 @@ test("shared Button maps its variant to the global control-family class", () => 
   assert.match(projectSettingsDialog, /<Button variant="primary" type="submit"/);
 });
 
-test("settings entry uses the filled settings2 glyph; mini apps uses widget2 duotone", () => {
+test("settings entry uses the filled settings2 glyph; mini apps and plans live on the right utility rail", () => {
   const projectDetail = read("./lib/projects/ProjectDetail.svelte");
   assert.match(chatSidebar, /import Settings2 from "reicon-svelte\/icons\/Settings2"/);
   assert.match(chatSidebar, /<Settings2 class="sidebar-footer-gear" size=\{16\} weight="Filled"/);
   assert.match(projectDetail, /<Settings2 size=\{16\} weight="Filled"/);
-  assert.match(chatSidebar, /icon: Widget2/);
+  assert.doesNotMatch(chatSidebar, /key: "plans"|key: "miniapps"/);
   assert.doesNotMatch(chatSidebar, /TuningSquare2/);
   assert.doesNotMatch(projectDetail, /TuningSquare2/);
 });
@@ -2527,8 +2527,9 @@ test("the header gauge switches the conversation to its statistics page", () => 
     view,
     /<ConversationStatsPage[\s\S]*?usage=\{composerContextUsage\}[\s\S]*?messages=\{contextSessionMessages\}[\s\S]*?onBack=\{\(\) => \(statsOpen = false\)\}/,
   );
-  // The gauge sits in the same header action row as the history drawer.
-  assert.match(view, /<Gauge size=\{16\} aria-hidden="true" \/>[\s\S]*?Agent 全部对话/);
+  // The gauge stays in the conversation header (not in the right utility rail).
+  assert.match(view, /<Gauge size=\{16\} aria-hidden="true" \/>/);
+  assert.doesNotMatch(read("./lib/chat/RightUtilityRail.svelte"), /Gauge|statsTitle/);
   // A conversation switch (session, agent profile, channel) closes the page
   // rather than leaving the previous conversation's numbers under a new title.
   assert.match(
@@ -2541,7 +2542,7 @@ test("the header gauge switches the conversation to its statistics page", () => 
   assert.match(view, /viewMode === "external" \? \(?externalTranscript\?\.messages \?\? \[\]\)? : messages/);
   assert.match(view, /external=\{viewMode === "external"\}/);
   assert.match(contextWindowReport, /loadDesktopExternalTranscript\(endpoint, sessionId\)/);
-  assert.match(view, /from "reicon-svelte\/icons\/History"/);
+  assert.match(read("./lib/chat/RightUtilityRail.svelte"), /from "reicon-svelte\/icons\/History"/);
   assert.match(contextWindowReport, /const interval = isLive \? 1_000 : 3_000/);
   assert.match(contextWindowReport, /deriveSessionUsageView\(sessionUsage\)/);
   assert.doesNotMatch(contextWindowReport, /polledSessionUsage/);
@@ -2655,7 +2656,6 @@ test("Room chrome publishes its identity and actions to the shared window header
   const sidebar = read("./lib/chat/ChatSidebar.svelte");
   // Rooms are a list section (like conversations/projects), so the rail toggles
   // a rooms flyout rather than opening a workspace destination.
-  assert.ok(sidebar.indexOf("onSelect: onOpenAgents") < sidebar.indexOf("onSelect: onOpenPlans"));
   assert.match(sidebar, /onclick=\{\(\) => onToggleFlyout\?\.\("rooms"\)\}/);
   assert.match(view, /activeWorkspacePane=\{workspacePane\}/);
 });
@@ -3559,7 +3559,7 @@ test("project detail reuses the chat header chrome for a single visual language"
   assert.doesNotMatch(projectDetail, /sourceInitial=|\$\{project\.name\} \//);
   assert.doesNotMatch(projectDetail, /subtitle=\{project\.rootPath\}/);
   assert.match(projectDetail, /class="icon-button"[\s\S]*aria-label=\{copy\.search\}/);
-  assert.match(projectDetail, /class="icon-button"[\s\S]*aria-label=\{copy\.files\}/);
+  assert.match(projectDetail, /class="icon-button"[\s\S]*aria-label=\{copy\.projectSettings\}/);
   assert.doesNotMatch(projectDetail, /aria-label=\{copy\.delete\}/);
   // Project publishes its title/source and actions through the shared header,
   // which renders them in the card's own identity row.
@@ -4183,13 +4183,13 @@ test("project file panel follows file changes live and stays resizable", () => {
   // The panel has no width ceiling of its own — only the transcript floor it may
   // not steal — so the old 720px cap is gone.
   assert.doesNotMatch(view, /FILES_MAX/);
-  // The filesCap reserves the sidebar in BOTH tiers (the nav is never hidden for
-  // the panel), so dragging the panel can never steal the nav's width.
-  assert.match(view, /function filesCap\(windowWidth: number, sidebar: number\)[\s\S]*windowWidth - sidebar - chatTrackMinWidth\(windowWidth\)/);
+  // The filesCap reserves both the sidebar and right utility rail so dragging
+  // the panel can never steal the nav's width.
+  assert.match(view, /function filesCap\(windowWidth: number, sidebar: number, rightRail = 0\)[\s\S]*windowWidth - sidebar - rightRail - chatTrackMinWidth\(windowWidth\)/);
   // Dragging the panel touches ONLY the panel: its manipulation updates
   // `filesWidth` (and the resizing flag), never the nav.
   assert.match(view, /const filesManipulation = new DirectManipulation\(\{[\s\S]*?onUpdate\(snapshot\) \{\s*filesWidth = clampFilesWidth\(snapshot\.position\);\s*resizingFiles\s*=[^}]*\}/s);
-  assert.match(view, /\$: filesMaxWidth = inspectorVisible\s*\?\s*filesCap\(viewportWidth, reservedSidebarWidth\)\s*:\s*Number\.POSITIVE_INFINITY/);
+  assert.match(view, /\$: filesMaxWidth = inspectorVisible\s*\?\s*filesCap\(viewportWidth, reservedSidebarWidth, reservedRightRailWidth\)\s*:\s*Number\.POSITIVE_INFINITY/);
   assert.match(view, /\$: effectiveFilesWidth = Math\.min\(filesWidth, filesMaxWidth\)/);
   assert.match(view, /--sidebar-w:\$\{effectiveSidebarWidth\}px; --files-w:\$\{effectiveFilesWidth\}px/);
   assert.match(view, /bind:innerWidth=\{viewportWidth\}/);
@@ -4380,7 +4380,7 @@ test("settings navigation keeps shared resources and uses a dedicated Agent sett
   assert.match(app, /<AgentSettingsPage SwitchControl=\{SettingsSwitch\} backLabel=\{locale === "zh-CN" \? "返回 Agent 列表" : "Back to Agent list"\}/);
   assert.match(app, /<WindowDragMask \/>\s*<aside class="settings-sidebar">/);
   assert.doesNotMatch(styles, /\.settings-layout\.agent-editor\s*\{[^}]*grid-template-columns/);
-  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} \/>\s*\{#if agentSettingsActive\}/);
+  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>\s*\{#if agentSettingsActive\}/);
   assert.match(view, /<AgentSettingsPage\s*onClose=\{closeAgentSettings\}/);
   const openSettingsBody = view.slice(view.indexOf("async function openAgentSettings("), view.indexOf("function openAgentChat("));
   // With an agent id the dedicated in-chat page owns the edit; the flat
@@ -5069,31 +5069,32 @@ test("Chat mounts one shared inspector host for artifact, durable, and session P
   // (see the tab-separation guard below) but the mount seam is single.
   assert.match(view, /type ChatInspector =[\s\S]*?kind: "artifact"[\s\S]*?miniApp\?: string[\s\S]*?miniAppNonce\?: number[\s\S]*?\} \| null/);
   assert.match(view, /\$: filePanelOpen = inspector\?\.kind === "artifact"/);
-  // ONE inspector host, every surface. Durable Execution and the Session Plan
-  // are modes in the same right-hand host, so neither can introduce another
-  // width budget or replace the conversation.
-  assert.match(view, /\$: inspectorVisible =\s*artifactPanelVisible\s*\|\|\s*durablePanelVisible\s*\|\|\s*inspector\?\.kind === "session-plan"\s*\|\|\s*inspector\?\.kind === "session-activity";/);
+  // ONE inspector host, every surface. Durable Execution, Session Plan,
+  // Activity, History, and Mini Apps all share the same right-hand host.
+  assert.match(view, /\$: inspectorVisible =\s*artifactPanelVisible\s*\|\|\s*durablePanelVisible\s*\|\|\s*historyInspectorVisible\s*\|\|\s*miniAppsInspectorVisible\s*\|\|\s*inspector\?\.kind === "session-plan"\s*\|\|\s*activityInspectorVisible;/);
   assert.match(view, /kind: "durable-execution"/);
   assert.match(view, /kind: "session-plan"/);
+  assert.match(view, /kind: "history"/);
+  assert.match(view, /kind: "miniapps"/);
   assert.doesNotMatch(view, /sessionFilesAsideVisible/);
   assert.doesNotMatch(view, /class="file-list"/);
   // Conversation identity comes from the live pane, and so does the scope: the
   // panel never re-scopes per selected artifact (that used to swap the Project
   // tree for a two-tab session view with no way back).
-  assert.match(view, /\$: artifactPanelVisible =\s*filePanelOpen &&\s*serviceState === "ready" &&\s*\(projectPaneActive \|\| onboardingAgents\.length > 0\)/);
+  assert.match(view, /\$: artifactPanelVisible =\s*filePanelOpen &&\s*serviceState === "ready" &&\s*\(Boolean\(inspector\?\.kind === "artifact" && inspector\.miniApp\) \|\|\s*projectPaneActive \|\|\s*onboardingAgents\.length > 0\)/);
   assert.match(view, /sessionId=\{projectPaneActive\s*\?\s*\(projectsStore\.selectedSessionId \?\? ""\)\s*:\s*inspectorSessionId\}/);
   assert.match(view, /profileId=\{projectPaneActive \? "personal" : inspectorProfileId\}/);
-  // One grid class, one resizer, one max-width computation for both adapters —
-  // a second panel must never introduce a fourth column.
+  // One grid class, one resizer, one max-width computation for all adapters.
   assert.match(view, /class:with-files=\{inspectorVisible\}/);
-  assert.match(view, /\$: filesMaxWidth = inspectorVisible\s*\?\s*filesCap\(viewportWidth, reservedSidebarWidth\)\s*:\s*Number\.POSITIVE_INFINITY/);
+  assert.match(view, /class:with-right-rail=\{rightRailVisible\}/);
+  assert.match(view, /\$: filesMaxWidth = inspectorVisible\s*\?\s*filesCap\(viewportWidth, reservedSidebarWidth, reservedRightRailWidth\)\s*:\s*Number\.POSITIVE_INFINITY/);
   assert.match(view, /\{#if inspectorVisible(?: && !inspectorMaximized)?\}[\s\S]{0,400}class="files-resizer"/);
-  // ChatView mounts exactly one Artifact Panel plus the Durable Execution adapter;
-  // both render inside the shared inspector host. MiniAppPanel and ProjectFilePanel
-  // no longer appear as direct mounts (PRD test seam #4).
+  // ChatView mounts one shared inspector host plus the right utility rail.
   assert.match(view, /<ArtifactPanel/);
   assert.match(view, /<DurableExecutionInspector/);
   assert.match(view, /<SessionPlanInspector/);
+  assert.match(view, /<MiniAppsInspector/);
+  assert.match(view, /<RightUtilityRail/);
   assert.doesNotMatch(view, /<MiniAppPanel\b/);
   assert.doesNotMatch(view, /<ProjectFilePanel\b/);
   // Opening a Mini App keeps any open files alive rather than replacing them.
@@ -5383,14 +5384,12 @@ test("the Mini App panel obeys the shared panel layout rules", () => {
   assert.match(styles, /\.file-panel-head \{[^}]*z-index: 31/s);
 });
 
-test("Mini Apps are reachable as a primary destination", () => {
-  // The destination is a first-class sidebar entry that opens on the Launchpad:
-  // the recent-apps tree section was removed as redundant with it.
-  assert.match(chatSidebar, /key: "miniapps"[\s\S]{0,200}onSelect: onOpenMiniApps/);
-  assert.match(chatSidebar, /copy\.miniAppsNav/);
-  assert.match(chatSidebar, /icon: Widget2/);
+test("Mini Apps are reachable from the persistent right utility rail and open Launchpad for management", () => {
+  const rightRail = read("./lib/chat/RightUtilityRail.svelte");
+  assert.match(rightRail, /onSelect\("miniapps"\)/);
+  assert.match(rightRail, /copy\.miniAppsNav/);
   assert.match(workspacePane, /pane === "miniapps"[\s\S]{0,120}<MiniAppsLaunchpad/);
-  assert.doesNotMatch(chatSidebar, /MiniAppsSidebarSection/);
+  assert.doesNotMatch(chatSidebar, /MiniAppsSidebarSection|key: "miniapps"/);
 });
 
 test("the Mini Apps destination opens on a Launchpad of usable apps, management one click away", () => {
@@ -5623,20 +5622,21 @@ test("interrupted turns retain their answers and expose a centered system status
 
 // ------------------------------------------- Mini App platform §2.2-§2.5
 
-test("the conversation offers one shared Mini App opener from the header and inline reference", () => {
-  assert.match(view, /<MiniAppsQuickMenu[\s\S]*onOpenApp=\{openMiniAppInspector\}/);
-  assert.match(projectDetail, /<MiniAppsQuickMenu[\s\S]*onOpenApp=\{onOpenMiniApp\}/);
-  assert.match(miniAppsQuickMenu, /onOpenApp\(app\.id\)/);
-  assert.match(miniAppsQuickMenu, /loadMiniAppQuickAccess/);
-  assert.match(miniAppsQuickMenu, /recordMiniAppRecent/);
-  assert.match(miniAppsQuickMenu, /remainingApps/);
-  assert.match(miniAppsQuickMenu, /catalogEndpoint/);
-  assert.match(miniAppsQuickMenu, /loadMiniApps\(endpoint\)\.then/);
-  assert.match(miniAppsQuickMenu, /miniAppsStore\.loadError/);
-  assert.match(miniAppsQuickMenu, /onOpenLaunchpad/);
+test("the conversation offers one shared Mini App opener from the right utility rail and inline reference", () => {
+  const miniAppsInspector = read("./lib/miniapps/MiniAppsInspector.svelte");
+  assert.match(view, /<MiniAppsInspector[\s\S]*onOpenApp=\{openMiniAppInspector\}/);
+  assert.match(view, /<RightUtilityRail[\s\S]*showMiniApps=\{true\}/);
+  assert.match(miniAppsInspector, /onOpenApp\(appId\)/);
+  assert.match(miniAppsInspector, /loadMiniAppQuickAccess/);
+  assert.match(miniAppsInspector, /recordMiniAppRecent/);
+  assert.match(miniAppsInspector, /remainingApps/);
+  assert.match(miniAppsInspector, /catalogEndpoint/);
+  assert.match(miniAppsInspector, /loadMiniApps\(endpoint\)\.then/);
+  assert.match(miniAppsInspector, /miniAppsStore\.loadError/);
+  assert.match(miniAppsInspector, /onOpenLaunchpad/);
   assert.match(transcript, /messageActions\?\.onOpenMiniApp/);
   assert.match(read("./lib/chat/ChatMarkdown.svelte"), /invocation\.token\.slice\(1\)/);
-  assert.match(styles, /\.miniapps-quick-menu\s*\{/);
+  assert.match(styles, /\.miniapps-inspector\s*\{/);
   assert.match(styles, /\.markdown-body button\.message-invocation\s*\{/);
 });
 
@@ -6381,7 +6381,7 @@ test("window chrome shares one material behind independent content cards", () =>
   assert.doesNotMatch(view, /window-toolbar-surface/);
   assert.match(styles, /\.window-material\s*\{[^}]*inset: 0;[^}]*background: var\(--sidebar-material-tint\);[^}]*backdrop-filter: var\(--sidebar-material-filter\);[^}]*pointer-events: none;/s);
   assert.match(styles, /\.chat-layout \.chat-sidebar::before\s*\{\s*display: none;/s);
-  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} \/>\s*\{#if agentSettingsActive\}/);
+  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>\s*\{#if agentSettingsActive\}/);
   assert.match(view, /<div class="workspace-inspector" class:is-maximized=\{inspectorMaximized\}>/);
   assert.match(styles, /\.workspace-main,\s*\.workspace-inspector\s*\{[^}]*grid-row: 1 \/ 3;[^}]*margin: var\(--workspace-inset\) var\(--workspace-inset\) var\(--workspace-inset\) 0;[^}]*border-radius: var\(--rounded-md\)/s);
   assert.match(styles, /\.chat-layout:not\(\.sidebar-rail-only\) > :is\(\.workspace-main, \.workspace-inspector:not\(\.is-maximized\)\) \{[^}]*box-shadow: var\(--content-shadow\)/s);
@@ -6517,7 +6517,7 @@ test("Agent history opens in the workspace and keeps its Agent scope through pag
   assert.match(openHistory, /agentHistoryActive = true/);
   assert.match(openHistory, /browserOpen = false/);
   assert.match(view, /else if agentHistoryActive}[\s\S]*?<ConversationBrowserDialog[\s\S]*?page[\s\S]*?agentId=\{historyAgentId\}/);
-  assert.match(browser, /drawer \? "session-history-list" : "agent-history-page"/);
+  assert.match(browser, /isSidePanel \? "session-history-list" : "agent-history-page"/);
   assert.match(browser, /PRIMARY_SCOPES\.filter\(value => value !== "project"\)/);
   assert.match(browser, /searchDesktopConversations\(endpoint, \{[\s\S]*?agentId, includeArchived/);
   assert.match(browser, /agentId !== requestedAgent/);
@@ -7079,4 +7079,11 @@ test("MCP settings polls connection status while visible without forcing reconne
   assert.match(mcpSection, /stopMcpOauthPoll\(\)/);
   assert.match(mcpStore, /export async function refreshMcpSummary/);
   assert.match(mcpStore, /loadDesktopMcp\(endpoint\)/);
+});
+
+test("right utility rail hides background jobs and subagents outside conversation contexts", () => {
+  assert.match(view, /\$:\s*activityRailVisible\s*=\s*Boolean\(activityScope\)/);
+  assert.match(view, /<RightUtilityRail[\s\S]*showActivity=\{activityRailVisible\}/);
+  assert.match(view, /if \(!activityRailVisible && inspector\?\.kind === "session-activity"\)/);
+  assert.match(view, /:\s*chatActivityContext\s*\?\s*activeChatSessionForActivity/);
 });

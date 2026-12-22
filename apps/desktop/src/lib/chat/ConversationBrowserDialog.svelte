@@ -27,6 +27,9 @@
     open = false,
     page = false,
     drawer = false,
+    inspector = false,
+    motionClosing = false,
+    onMotionEnd = () => {},
     activeSessionId = "",
     onCloseAutoFocus = undefined,
     locale = "zh-CN",
@@ -44,6 +47,9 @@
     open?: boolean;
     page?: boolean;
     drawer?: boolean;
+    inspector?: boolean;
+    motionClosing?: boolean;
+    onMotionEnd?: (event: AnimationEvent) => void;
     activeSessionId?: string;
     onCloseAutoFocus?: (event: Event) => void;
     locale?: string;
@@ -100,9 +106,11 @@
     return labels[value];
   };
 
+  const isSidePanel = $derived(drawer || inspector);
+
   function requestClose(): void {
     if (completing) return;
-    if (!drawer) completing = true;
+    if (!isSidePanel) completing = true;
     onClose();
   }
 
@@ -199,7 +207,7 @@
   }
   function pick(item: DesktopConversationSearchItem): void {
     if (completing) return;
-    if (!drawer) completing = true;
+    if (!isSidePanel) completing = true;
     onSelect(item);
   }
 
@@ -303,8 +311,15 @@
 {/snippet}
 
 {#snippet historyList()}
-  <section class={drawer ? "session-history-list" : "agent-history-page"} aria-label={labels.search}>
-    {#if drawer}
+  <section class={isSidePanel ? "session-history-list" : "agent-history-page"} aria-label={labels.search}>
+    {#if inspector}
+      <header class="file-panel-head">
+        <div class="inspector-head-title">
+          <h2 id="session-history-title">{locale === "zh-CN" ? "对话历史" : "History"}</h2>
+        </div>
+        <button type="button" class="icon-button" aria-label={labels.close} title={labels.close} onclick={requestClose}><X size={16} aria-hidden="true" /></button>
+      </header>
+    {:else if drawer}
       <header class="memory-trace-header trace-report-header">
         <div class="trace-report-header-title"><h2 id="session-history-title">{locale === "zh-CN" ? "历史记录" : "History"}</h2></div>
         <button type="button" class="icon-button" aria-label={labels.close} title={labels.close} onclick={requestClose}><X size={16} aria-hidden="true" /></button>
@@ -317,9 +332,9 @@
         {#if query}<button type="button" aria-label={labels.clearSearch} onclick={() => (query = "")}><XCircle size={16} aria-hidden="true" /></button>{/if}
       </div>
       <SelectControl value={scope} options={[{ value: "all", label: locale === "zh-CN" ? "全部来源" : "All sources" }, ...(["web", "telegram", "feishu", "qq", "weixin"] as const).map(value => ({ value, label: labels[value] }))]} ariaLabel={labels.scopeFilter} onChange={value => selectScope(value as DesktopConversationSearchScope)} />
-      {#if !drawer}<Button onclick={requestClose}><ArrowLeft size={14} aria-hidden="true" />{labels.close}</Button>{/if}
+      {#if !isSidePanel}<Button onclick={requestClose}><ArrowLeft size={14} aria-hidden="true" />{labels.close}</Button>{/if}
     </div>
-    {#if !drawer}
+    {#if !isSidePanel}
     <div class="agent-history-selection-toolbar">
       <Button disabled={deleting} onclick={() => { selecting = !selecting; selectedIds = []; }}>{#if selecting}<X size={14} aria-hidden="true" />{locale === "zh-CN" ? "取消多选" : "Cancel selection"}{:else}<Checklist size={14} aria-hidden="true" />{locale === "zh-CN" ? "多选" : "Select"}{/if}</Button>
       {#if selecting}
@@ -330,7 +345,7 @@
     {/if}
     {#if error}<p class="browser-state browser-error" role="alert">{error}</p>{/if}
     <div class="agent-history-table">
-      {#if !drawer}<div class="agent-history-columns" aria-hidden="true"><span>{locale === "zh-CN" ? "对话标题" : "Conversation"}</span><span>{locale === "zh-CN" ? "最后更新" : "Last updated"}</span></div>{/if}
+      {#if !isSidePanel}<div class="agent-history-columns" aria-hidden="true"><span>{locale === "zh-CN" ? "对话标题" : "Conversation"}</span><span>{locale === "zh-CN" ? "最后更新" : "Last updated"}</span></div>{/if}
       {#if loading}
         <p class="browser-state" role="status">{labels.loading}</p>
       {:else if !totalItems}
@@ -339,7 +354,7 @@
         {#each groups as group (group.source)}
           <div class="agent-history-rows">
             {#each group.items as item (item.sessionId)}
-              <AgentConversationRow {item} source={item.source} active={drawer && item.sessionId === activeSessionId} sourceLabel={scopeLabel(item.source)} {locale} {formatTime} onSelect={() => selecting ? toggleSelection(item.sessionId) : pick(item)} onDelete={drawer ? undefined : () => removeItems([item.sessionId])} selectable={selecting} selected={selectedIds.includes(item.sessionId)} onToggle={() => toggleSelection(item.sessionId)} onCopyPath={onCopyPath ? () => onCopyPath(item) : undefined} onRevealInFinder={onRevealInFinder ? () => onRevealInFinder(item) : undefined} />
+              <AgentConversationRow {item} source={item.source} active={isSidePanel && item.sessionId === activeSessionId} sourceLabel={scopeLabel(item.source)} {locale} {formatTime} onSelect={() => selecting ? toggleSelection(item.sessionId) : pick(item)} onDelete={isSidePanel ? undefined : () => removeItems([item.sessionId])} selectable={selecting} selected={selectedIds.includes(item.sessionId)} onToggle={() => toggleSelection(item.sessionId)} onCopyPath={onCopyPath ? () => onCopyPath(item) : undefined} onRevealInFinder={onRevealInFinder ? () => onRevealInFinder(item) : undefined} />
             {/each}
           </div>
           {#if group.hasMore}<Button class="agent-history-more" disabled={loadingMore[group.source]} onclick={() => loadMore(group)}>{loadingMore[group.source] ? labels.loading : labels.loadMore}</Button>{/if}
@@ -349,7 +364,16 @@
   </section>
 {/snippet}
 
-{#if drawer}
+{#if inspector}
+  <aside
+    class="session-history-inspector"
+    class:motion-closing={motionClosing}
+    aria-labelledby="session-history-title"
+    onanimationend={onMotionEnd}
+  >
+    {@render historyList()}
+  </aside>
+{:else if drawer}
   <Dialog {open} overlayClass="memory-trace-backdrop session-history-backdrop" contentClass="memory-trace-drawer session-history-drawer" labelledBy="session-history-title" onOpenChange={handleOpenChange} onOpenAutoFocus={focusSearch} {onCloseAutoFocus}>
     {@render historyList()}
   </Dialog>

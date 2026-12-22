@@ -426,16 +426,16 @@
   }
 
   const taskCategoryOptions = $derived([
-    { value: "user", label: `${session.text.tasksUserTab} · ${taskCategoryCounts.user}` },
-    { value: "project", label: `${session.text.tasksProjectTab} · ${taskCategoryCounts.project}` },
-    { value: "one-shot", label: `${session.text.tasksOneShotTab} · ${taskCategoryCounts["one-shot"]}` },
-    { value: "system", label: `${session.text.tasksSystemTab} · ${taskCategoryCounts.system}` }
+    { value: "user", label: session.text.tasksUserTab, count: taskCategoryCounts.user },
+    { value: "project", label: session.text.tasksProjectTab, count: taskCategoryCounts.project },
+    { value: "one-shot", label: session.text.tasksOneShotTab, count: taskCategoryCounts["one-shot"] },
+    { value: "system", label: session.text.tasksSystemTab, count: taskCategoryCounts.system }
   ]);
   const taskGroups = $derived(activeTaskView === "one-shot"
-    ? [{ label: "", items: displayTaskItems }]
+    ? [{ id: "one-shot", label: "", items: displayTaskItems }]
     : [
-      { label: session.text.tasksEnabled, items: displayTaskItems.filter((task) => task.enabled) },
-      { label: session.text.tasksPaused, items: displayTaskItems.filter((task) => !task.enabled) }
+      { id: "enabled", label: session.text.tasksEnabled, items: displayTaskItems.filter((task) => task.enabled) },
+      { id: "paused", label: session.text.tasksPaused, items: displayTaskItems.filter((task) => !task.enabled) }
     ]);
 
   function runningExecution(task: DesktopTaskSummary["items"][number]) {
@@ -696,37 +696,43 @@
       {#if !projectId}
         <div class="segmented workspace-task-filters" role="group" aria-label={session.text.tasksCategories}>
           {#each taskCategoryOptions as item}
-            <Button class={`segmented-item${activeTaskView === item.value ? " active" : ""}`} aria-pressed={activeTaskView === item.value} onclick={() => selectTaskCategory(item.value as typeof activeTaskView)}>{item.label}</Button>
+            <Button class={`segmented-item${activeTaskView === item.value ? " active" : ""}`} aria-pressed={activeTaskView === item.value} onclick={() => selectTaskCategory(item.value as typeof activeTaskView)}>{item.label} <span class="workspace-category-count">{item.count}</span></Button>
           {/each}
         </div>
       {/if}
       {#if projectId}<span class="workspace-filter-count">{session.text.tasksTotal} <strong>{displayTaskItems.length}</strong></span>{/if}
-      <span class="workspace-filter-summary" title={activeTaskView === "one-shot"
-        ? `${session.text.tasksReminderPending} ${oneShotCounts.pending} · ${session.text.tasksReminderReminded} ${oneShotCounts.reminded} · ${session.text.tasksReminderUnread} ${oneShotCounts.unread}`
-        : projectId
-          ? `${session.text.tasksRunCount} ${projectRunTotal}`
-          : `${session.text.tasksRunCount} ${executionTotals.total} · ${session.text.tasksSuccessful} ${executionTotals.completed} · ${session.text.tasksFailed} ${executionTotals.failed}`}>
-        {#if activeTaskView === "one-shot"}
-          {session.text.tasksReminderPending} {oneShotCounts.pending} · {session.text.tasksReminderReminded} {oneShotCounts.reminded} · {session.text.tasksReminderUnread} {oneShotCounts.unread}
-        {:else if projectId}
-          {session.text.tasksRunCount} {projectRunTotal}
-        {:else}
-          {session.text.tasksRunCount} {executionTotals.total} · {session.text.tasksSuccessful} {executionTotals.completed} · {session.text.tasksFailed} {executionTotals.failed}
+      <div class="automation-filter-trailing">
+        <span class="workspace-filter-summary automation-stats-strip" title={activeTaskView === "one-shot"
+          ? `${session.text.tasksReminderPending} ${oneShotCounts.pending} · ${session.text.tasksReminderReminded} ${oneShotCounts.reminded} · ${session.text.tasksReminderUnread} ${oneShotCounts.unread}`
+          : projectId
+            ? `${session.text.tasksRunCount} ${projectRunTotal}`
+            : `${session.text.tasksRunCount} ${executionTotals.total} · ${session.text.tasksSuccessful} ${executionTotals.completed} · ${session.text.tasksFailed} ${executionTotals.failed}`}>
+          {#if activeTaskView === "one-shot"}
+            <span class="automation-stat-item">{session.text.tasksReminderPending} <strong>{oneShotCounts.pending}</strong></span>
+            <span class="automation-stat-item">{session.text.tasksReminderReminded} <strong>{oneShotCounts.reminded}</strong></span>
+            {#if oneShotCounts.unread > 0}<span class="automation-stat-item is-accent">{session.text.tasksReminderUnread} <strong>{oneShotCounts.unread}</strong></span>{/if}
+          {:else if projectId}
+            <span class="automation-stat-item">{session.text.tasksRunCount} <strong>{projectRunTotal}</strong></span>
+          {:else}
+            <span class="automation-stat-item">{session.text.tasksRunCount} <strong>{executionTotals.total}</strong></span>
+            <span class="automation-stat-item is-ok"><i aria-hidden="true"></i>{executionTotals.completed}</span>
+            {#if executionTotals.failed > 0}<span class="automation-stat-item is-warn"><i aria-hidden="true"></i>{executionTotals.failed}</span>{/if}
+          {/if}
+        </span>
+        {#if presentation === "project"}{@render taskActions()}{/if}
+        {#if selectingTasks || displayTaskItems.length > 0}
+          <Button variant="secondary" size="compact" aria-pressed={selectingTasks} onclick={toggleBulkSelection}>
+            {selectingTasks ? session.text.cancel : session.locale === "zh-CN" ? "批量操作" : "Bulk actions"}
+          </Button>
         {/if}
-      </span>
-      {#if presentation === "project"}{@render taskActions()}{/if}
-      {#if selectingTasks || displayTaskItems.length > 0}
-        <Button aria-pressed={selectingTasks} onclick={toggleBulkSelection}>
-          {selectingTasks ? session.text.cancel : session.locale === "zh-CN" ? "批量操作" : "Bulk actions"}
-        </Button>
-      {/if}
+      </div>
     </div>
     {#if selectingTasks}
       <div class="workspace-filterbar" role="group" aria-label={session.locale === "zh-CN" ? "任务批量操作" : "Bulk task actions"}>
         <span role="status">{session.locale === "zh-CN" ? "已选" : "Selected"} {visibleTaskSelection.length}</span>
-        <Button disabled={!displayTaskItems.length} onclick={() => { tasksStore.selected = new Set(displayTaskItems.map(task => task.id)); }}>{session.locale === "zh-CN" ? "全选当前列表" : "Select all visible"}</Button>
-        <Button disabled={!bulkTriggerIds.length || Boolean(tasksStore.busy)} onclick={() => void executeTaskAction("trigger", bulkTriggerIds)}>{session.text.tasksTrigger} ({bulkTriggerIds.length})</Button>
-        <Button danger disabled={!bulkDeleteIds.length || Boolean(tasksStore.busy)} onclick={() => requestDeleteTask(bulkDeleteIds)}>{session.text.channelDelete} ({bulkDeleteIds.length})</Button>
+        <Button size="compact" disabled={!displayTaskItems.length} onclick={() => { tasksStore.selected = new Set(displayTaskItems.map(task => task.id)); }}>{session.locale === "zh-CN" ? "全选当前列表" : "Select all visible"}</Button>
+        <Button size="compact" disabled={!bulkTriggerIds.length || Boolean(tasksStore.busy)} onclick={() => void executeTaskAction("trigger", bulkTriggerIds)}>{session.text.tasksTrigger} ({bulkTriggerIds.length})</Button>
+        <Button size="compact" danger disabled={!bulkDeleteIds.length || Boolean(tasksStore.busy)} onclick={() => requestDeleteTask(bulkDeleteIds)}>{session.text.channelDelete} ({bulkDeleteIds.length})</Button>
       </div>
     {/if}
       <div class:detail-open={Boolean(selectedTask)} class="automation-workspace-layout">
@@ -740,16 +746,23 @@
         </EmptyState>
       </div>
           {:else}
-          {#each taskGroups as group (group.label)}
-            {#if group.items.length > 0 && group.label}<h3 class="workspace-list-group">{group.label}<span>{group.items.length}</span></h3>{/if}
+          {#each taskGroups as group (group.id)}
+            {#if group.items.length > 0 && group.label}
+              <h3 class="workspace-list-group" data-group={group.id}>
+                <i class="workspace-list-group-dot" aria-hidden="true"></i>
+                <span>{group.label}</span>
+                <span class="workspace-list-group-count">{group.items.length}</span>
+              </h3>
+            {/if}
           {#each group.items as task (task.id)}
+            {@const nextRun = task.type === "periodic" && task.enabled ? taskNextOccurrence(task) : null}
             <div role="button" tabindex="0" class:active={selectingTasks ? tasksStore.selected.has(task.id) : selectedTask?.id === task.id} class:running={isTaskRunning(task.id)} class:paused={!task.enabled} class:unread={task.reminderUnread} class="automation-task-row" aria-label={taskTitle(task)} aria-pressed={selectingTasks ? tasksStore.selected.has(task.id) : selectedTask?.id === task.id} data-status={task.status} in:listIn={{ disabled: Boolean(tasksStore.query.trim()) }} out:listOut={{ disabled: Boolean(tasksStore.query.trim()) }} animate:listFlip={{ disabled: Boolean(tasksStore.query.trim()) }} onclick={() => activateTask(task.id)} onkeydown={(event) => { if (event.currentTarget === event.target && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); activateTask(task.id); } }}>
               <div class="automation-task-card-top">
                   <span class="automation-task-row-mark" aria-hidden="true">
                     {#if isTaskRunning(task.id)}
                       <Loader class="automation-spinner" size={13} aria-hidden="true" />
                     {:else if task.type === "periodic"}
-                      {#if task.category === "system"}<Cpu size={16} />{:else if task.category === "project"}<Folder size={16} />{:else}<Refresh size={16} />{/if}
+                      {#if task.category === "system"}<Cpu size={14} />{:else if task.category === "project"}<Folder size={14} />{:else}<Refresh size={14} />{/if}
                     {:else if task.status === "completed"}
                       <Check size={13} class="one-shot-mark-completed" />
                     {:else if task.status === "error" || task.status === "skipped"}
@@ -758,11 +771,15 @@
                       <Bell size={13} class="one-shot-mark-pending" />
                     {/if}
                   </span>
-                <strong class="automation-task-card-title">{taskTitle(task)}</strong>
-                <span class={`row-outcome outcome-${task.lastRun?.status ?? "none"} state-${task.status}`}>
-                  {#if task.reminderUnread}<i class="unread-dot" aria-hidden="true"></i>{/if}
-                  {task.type === "one-shot" || isTaskRunning(task.id) ? taskStatusText(task) : task.enabled ? session.text.tasksEnabled : session.text.tasksPaused}
-                </span>
+                <strong class="automation-task-card-title" title={taskTitle(task)}>{taskTitle(task)}</strong>
+                {#if task.type === "one-shot" || isTaskRunning(task.id) || task.reminderUnread}
+                  <span class={`row-outcome outcome-${task.lastRun?.status ?? "none"} state-${task.status}`}>
+                    {#if task.reminderUnread}<i class="unread-dot" aria-hidden="true"></i>{/if}
+                    {task.type === "one-shot" || isTaskRunning(task.id) ? taskStatusText(task) : session.text.tasksEnabled}
+                  </span>
+                {:else if nextRun}
+                  <span class="task-next-run-hint" title={`${session.text.tasksNextRun}: ${formatNextOccurrenceStamp(nextRun)}`}>{formatRelativeUntil(nextRun)}</span>
+                {/if}
               </div>
 
 
@@ -772,15 +789,9 @@
                   <span class="task-target-pill">{taskTargetLabel(task)}</span>
                 {/if}
                 <span class="task-schedule-line">
-                  <Clock size={12} aria-hidden="true" />
+                  <Clock size={11} aria-hidden="true" />
                   <span>{taskScheduleText(task)}</span>
                 </span>
-                {#if task.type === "periodic" && task.enabled}
-                  {@const nextRun = taskNextOccurrence(task)}
-                  {#if nextRun}
-                    <span class="task-next-run-hint" title={`${session.text.tasksNextRun}: ${formatNextOccurrenceStamp(nextRun)}`}>{formatRelativeUntil(nextRun)}</span>
-                  {/if}
-                {/if}
                 {#if !selectingTasks && task.type === "one-shot" && task.executions[0]}
                   <button class="task-session-link" type="button" title={session.text.tasksOpenSession} aria-label={session.text.tasksOpenSession} disabled={!task.executions[0].sessionId || Boolean(tasksStore.busy)} onclick={(event) => { event.stopPropagation(); void openTaskSession(task.id, task.executions[0].id); }}><ChatDots size={13} aria-hidden="true" /></button>
                 {/if}
@@ -810,11 +821,11 @@
                     <button class="danger-action" type="button" disabled={Boolean(tasksStore.busy)} onclick={() => requestDeleteTask([selectedTask.id])}><Trash size={13} aria-hidden="true" />{session.text.channelDelete}</button>
                   {:else}
                     {#if isTaskRunning(selectedTask.id) && runningExecution(selectedTask)?.runId}
-                      <button class="automation-run-button danger-action" type="button" disabled={isTaskUpdating(selectedTask.id)} onclick={() => void stopTaskRun(selectedTask.id, runningExecution(selectedTask)?.runId ?? "")}><StopCircle size={13} aria-hidden="true" />{session.text.tasksStop}</button>
+                      <Button variant="secondary" size="compact" danger disabled={isTaskUpdating(selectedTask.id)} onclick={() => void stopTaskRun(selectedTask.id, runningExecution(selectedTask)?.runId ?? "")}><StopCircle size={13} aria-hidden="true" />{session.text.tasksStop}</Button>
                     {:else}
-                      <Button variant="primary" disabled={!selectedTask.enabled || isTaskStarting(selectedTask.id) || isTaskUpdating(selectedTask.id)} onclick={() => void executeTaskAction("trigger", [selectedTask.id])}>{#if isTaskStarting(selectedTask.id)}<Loader class="automation-spinner" size={13} aria-hidden="true" />{:else}<Play weight="Filled" size={13} aria-hidden="true" />{/if}{isTaskStarting(selectedTask.id) ? session.text.tasksStarting : session.text.tasksTrigger}</Button>
+                      <Button variant="primary" size="compact" disabled={!selectedTask.enabled || isTaskStarting(selectedTask.id) || isTaskUpdating(selectedTask.id)} onclick={() => void executeTaskAction("trigger", [selectedTask.id])}>{#if isTaskStarting(selectedTask.id)}<Loader class="automation-spinner" size={12} aria-hidden="true" />{:else}<Play weight="Filled" size={11} aria-hidden="true" />{/if}{isTaskStarting(selectedTask.id) ? session.text.tasksStarting : session.text.tasksTrigger}</Button>
                     {/if}
-                    {#if selectedTask.executions[0]?.sessionId}<Button onclick={() => void openTaskSession(selectedTask.id, selectedTask.executions[0].id)}><ChatDots size={13} aria-hidden="true" />{selectedTask.category === "system" ? session.text.tasksOpenExecution : session.text.tasksOpenSession}</Button>{/if}
+                    {#if selectedTask.executions[0]?.sessionId}<Button size="compact" onclick={() => void openTaskSession(selectedTask.id, selectedTask.executions[0].id)}><ChatDots size={12} aria-hidden="true" />{selectedTask.category === "system" ? session.text.tasksOpenExecution : session.text.tasksOpenSession}</Button>{/if}
                     {#if selectedTask.category !== "system"}<OverflowMenu label={session.text.workspaceMore}><button role="menuitem" type="button" disabled={isTaskRunning(selectedTask.id) || isTaskUpdating(selectedTask.id)} onclick={() => void setTaskEnabled(selectedTask.id, !selectedTask.enabled)}>{#if selectedTask.enabled}<Pause size={14} aria-hidden="true" />{:else}<Play size={14} aria-hidden="true" />{/if}{selectedTask.enabled ? session.text.tasksPause : session.text.tasksResume}</button><button role="menuitem" type="button" disabled={Boolean(tasksStore.busy) || tasksStore.taskEdit !== null} onclick={() => beginTaskEdit(selectedTask)}><Pen size={14} aria-hidden="true" />{session.text.channelEdit}</button><button role="menuitem" class="danger-action" type="button" disabled={Boolean(tasksStore.busy)} onclick={() => requestDeleteTask([selectedTask.id])}><Trash size={14} aria-hidden="true" />{session.text.channelDelete}</button></OverflowMenu>{/if}
                   {/if}
                 </div>
@@ -891,24 +902,26 @@
                   class:is-running={nextUpDisplay.tone === "running" || nextUpDisplay.tone === "starting"}
                   onclick={() => (selectedTaskId = nextUpcomingRun.task.id)}
                 >
-                  <span class="next-up-badge">
-                    {#if nextUpDisplay.tone === "running" || nextUpDisplay.tone === "starting"}
-                      <Loader class="automation-spinner" size={11} aria-hidden="true" />
-                    {:else}
-                      <i class="next-up-dot" aria-hidden="true"></i>
-                    {/if}
-                    {nextUpDisplay.badgeText}
-                  </span>
+                  <div class="next-up-top">
+                    <span class="next-up-badge">
+                      {#if nextUpDisplay.tone === "running" || nextUpDisplay.tone === "starting"}
+                        <Loader class="automation-spinner" size={11} aria-hidden="true" />
+                      {:else}
+                        <i class="next-up-dot" aria-hidden="true"></i>
+                      {/if}
+                      {nextUpDisplay.badgeText}
+                    </span>
+                    <div class="next-up-timing">
+                      <span class="next-up-stamp">{formatNextOccurrenceStamp(nextUpcomingRun.at)}</span>
+                      {#if nextUpDisplay.countdownText}
+                        <span class="next-up-countdown">{nextUpDisplay.countdownText}</span>
+                      {/if}
+                    </div>
+                  </div>
                   <div class="next-up-main">
-                    <strong>{taskTitle(nextUpcomingRun.task)}</strong>
+                    <strong title={taskTitle(nextUpcomingRun.task)}>{taskTitle(nextUpcomingRun.task)}</strong>
                     {#if !projectId && taskTargetLabel(nextUpcomingRun.task)}
                       <span class="next-up-target">{taskTargetLabel(nextUpcomingRun.task)}</span>
-                    {/if}
-                  </div>
-                  <div class="next-up-timing">
-                    <span class="next-up-stamp">{formatNextOccurrenceStamp(nextUpcomingRun.at)}</span>
-                    {#if nextUpDisplay.countdownText}
-                      <span class="next-up-countdown">{nextUpDisplay.countdownText}</span>
                     {/if}
                   </div>
                 </button>

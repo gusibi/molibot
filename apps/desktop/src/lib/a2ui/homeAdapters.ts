@@ -14,6 +14,8 @@ import type {
 import type { Translation } from "../i18n";
 import {
   actionOpens,
+  crossChannelSessionLabel,
+  crossChannelSessions,
   displayTime,
   notificationTitle,
   payloadList,
@@ -362,6 +364,8 @@ export function homeReadyNotificationToA2uiSurface(input: {
     };
   }
 
+  const crossSessions = item.type === "cross-channel" ? crossChannelSessions(item) : [];
+
   let headerAction: A2uiSurface["headerAction"];
   if (!stale) {
     if (item.type === "plan-completed") {
@@ -369,7 +373,21 @@ export function homeReadyNotificationToA2uiSurface(input: {
     } else if (item.type === "materials") {
       headerAction = { kind: "command", command: "open_files_read", payload: { itemId: item.id } };
     } else if (item.type === "cross-channel") {
-      headerAction = { kind: "command", command: "open_cross_channel", payload: { itemId: item.id } };
+      if (crossSessions.length === 1) {
+        const only = crossSessions[0];
+        headerAction = {
+          kind: "command",
+          command: "open_cross_channel",
+          payload: {
+            itemId: item.id,
+            sessionId: only.sessionId,
+            channel: only.channel,
+            ...(only.title ? { title: only.title } : {})
+          }
+        };
+      } else if (crossSessions.length === 0) {
+        headerAction = { kind: "command", command: "open_cross_channel", payload: { itemId: item.id } };
+      }
     } else if (sessionId) {
       headerAction = { kind: "command", command: "open_conversation", payload: { itemId: item.id } };
     } else if (previewable) {
@@ -417,6 +435,18 @@ export function homeReadyNotificationToA2uiSurface(input: {
       };
       children.push("channels");
     }
+    if (crossSessions.length === 1) {
+      const only = crossSessions[0];
+      const summary = only.title || only.preview;
+      if (summary) {
+        components.cross_summary = {
+          type: "text",
+          content: summary,
+          variant: "muted"
+        };
+        children.push("cross_summary");
+      }
+    }
   }
 
   if (item.type === "task-failed" && failureLabel) {
@@ -448,14 +478,60 @@ export function homeReadyNotificationToA2uiSurface(input: {
       disabled: stale
     });
   } else if (item.type === "cross-channel") {
-    buttons.push({
-      id: "open_history",
-      label: zh ? "查看对话" : "Open history",
-      variant: "secondary",
-      command: "open_cross_channel",
-      payload: { itemId: item.id },
-      disabled: stale
-    });
+    if (crossSessions.length === 1) {
+      const only = crossSessions[0];
+      buttons.push({
+        id: "open_cross_session_0",
+        label: zh ? "查看对话" : "Open conversation",
+        variant: "secondary",
+        command: "open_cross_channel",
+        payload: {
+          itemId: item.id,
+          sessionId: only.sessionId,
+          channel: only.channel,
+          ...(only.title ? { title: only.title } : {})
+        },
+        disabled: stale
+      });
+    } else if (crossSessions.length > 1) {
+      const distinctChannels = new Set(crossSessions.map((session) => session.channel));
+      const multiChannel = distinctChannels.size > 1;
+      const visibleSessions = crossSessions.slice(0, 4);
+      visibleSessions.forEach((session, index) => {
+        buttons.push({
+          id: `open_cross_session_${index}`,
+          label: crossChannelSessionLabel(session, { zh, multiChannel, showCount: true }),
+          variant: "secondary",
+          command: "open_cross_channel",
+          payload: {
+            itemId: item.id,
+            sessionId: session.sessionId,
+            channel: session.channel,
+            ...(session.title ? { title: session.title } : {})
+          },
+          disabled: stale
+        });
+      });
+      if (crossSessions.length > visibleSessions.length) {
+        buttons.push({
+          id: "open_history",
+          label: zh ? "全部历史" : "All history",
+          variant: "ghost",
+          command: "open_cross_channel",
+          payload: { itemId: item.id },
+          disabled: stale
+        });
+      }
+    } else {
+      buttons.push({
+        id: "open_history",
+        label: zh ? "查看对话" : "Open history",
+        variant: "secondary",
+        command: "open_cross_channel",
+        payload: { itemId: item.id },
+        disabled: stale
+      });
+    }
   } else {
     if (previewable) {
       buttons.push({

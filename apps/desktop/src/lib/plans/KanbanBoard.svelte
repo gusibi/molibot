@@ -1,7 +1,9 @@
 <script lang="ts">
   import BoxAdd from "reicon-svelte/icons/BoxAdd";
+  import CheckCircle from "reicon-svelte/icons/CheckCircle";
   import ChevronDown from "reicon-svelte/icons/ChevronDown";
   import ChevronUp from "reicon-svelte/icons/ChevronUp";
+  import Plus from "reicon-svelte/icons/Plus";
   import Button from "../components/ui/Button.svelte";
   import type { DesktopKanbanBoardItem, DesktopKanbanBoardPage, DesktopKanbanStage } from "@molibot/desktop-contract";
   import type { Translation } from "../i18n";
@@ -39,13 +41,37 @@
   function columnCount(stage: DesktopKanbanStage): number {
     return page?.counts[stage] ?? columns[stage].length;
   }
-  function cardMeta(item: DesktopKanbanBoardItem): string {
-    if (item.kind === "kanban" && item.checklist) return copy.kanbanCardChecklist.replace("{done}", String(item.checklist.doneChecked)).replace("{total}", String(item.checklist.checkedTotal));
-    if (item.progress) return copy.kanbanCardSteps.replace("{done}", String(item.progress.completed)).replace("{total}", String(item.progress.total));
-    return "";
+  function cardProgress(item: DesktopKanbanBoardItem): { done: number; total: number; label: string; pct: number } | null {
+    if (item.kind === "kanban" && item.checklist && item.checklist.checkedTotal > 0) {
+      const done = item.checklist.doneChecked;
+      const total = item.checklist.checkedTotal;
+      return {
+        done,
+        total,
+        label: copy.kanbanCardChecklist.replace("{done}", String(done)).replace("{total}", String(total)),
+        pct: Math.min(100, Math.round((done / total) * 100))
+      };
+    }
+    if (item.progress && item.progress.total > 0) {
+      const done = item.progress.completed;
+      const total = item.progress.total;
+      return {
+        done,
+        total,
+        label: copy.kanbanCardSteps.replace("{done}", String(done)).replace("{total}", String(total)),
+        pct: Math.min(100, Math.round((done / total) * 100))
+      };
+    }
+    return null;
+  }
+  function cardGoal(item: DesktopKanbanBoardItem): string {
+    const goal = item.goal?.trim() ?? "";
+    const title = item.title?.trim() ?? "";
+    if (!goal || goal === title) return "";
+    return goal;
   }
   function hasMeta(item: DesktopKanbanBoardItem): boolean {
-    return Boolean(item.executorLabel || cardMeta(item));
+    return Boolean(item.executorLabel || cardProgress(item));
   }
   function handleDragStart(item: DesktopKanbanBoardItem, event: DragEvent): void {
     dragId = item.executionId;
@@ -83,6 +109,7 @@
       {#each stages as stage (stage)}
         <section
           class="kanban-column"
+          data-stage={stage}
           role="listitem"
           class:drop-target={dropStage === stage}
           aria-label={copy[columnKeys[stage]]}
@@ -91,14 +118,30 @@
           ondrop={(event) => { event.preventDefault(); handleDrop(stage); }}
         >
           <header class="kanban-column-head">
+            <span class="kanban-stage-indicator" data-stage={stage} aria-hidden="true"></span>
             <h3>{copy[columnKeys[stage]]}</h3>
-            <span class="kanban-column-count">{columnCount(stage)}</span>
+            <span class="kanban-column-count tnum">{columnCount(stage)}</span>
+            {#if stage === "todo"}
+              <button
+                type="button"
+                class="kanban-column-add-btn"
+                title={copy.kanbanNewTask}
+                aria-label={copy.kanbanNewTask}
+                onclick={onCreate}
+              >
+                <Plus size={14} aria-hidden="true" />
+              </button>
+            {/if}
           </header>
           <div class="kanban-column-body">
             {#each columns[stage] as item (item.executionId)}
+              {@const progress = cardProgress(item)}
+              {@const goal = cardGoal(item)}
               <button
                 type="button"
                 class="kanban-card"
+                class:is-dragging={dragId === item.executionId}
+                data-stage={item.stage}
                 data-kanban-id={item.executionId}
                 draggable="true"
                 onclick={() => onOpen(item)}
@@ -107,24 +150,44 @@
               >
                 <span class="kanban-card-top">
                   <strong title={item.title}>{item.title}</strong>
-                  {#if item.stage === "todo" && item.doingSubState === "queued"}<span class="kanban-card-tag" data-substate="queued">{copy.kanbanSubStateQueued}</span>{/if}
-                  {#if item.mode === "follow_up"}<span class="kanban-card-tag" data-mode="follow_up">{copy.kanbanModeFollowUp}</span>{/if}
-                  {#if item.form === "team"}<span class="kanban-card-tag" data-form="team">{copy.kanbanFormTeam}</span>{/if}
+                  {#if (item.stage === "todo" && item.doingSubState === "queued") || item.mode === "follow_up" || item.form === "team"}
+                    <span class="kanban-card-tags">
+                      {#if item.stage === "todo" && item.doingSubState === "queued"}<span class="kanban-card-tag" data-substate="queued">{copy.kanbanSubStateQueued}</span>{/if}
+                      {#if item.mode === "follow_up"}<span class="kanban-card-tag" data-mode="follow_up">{copy.kanbanModeFollowUp}</span>{/if}
+                      {#if item.form === "team"}<span class="kanban-card-tag" data-form="team">{copy.kanbanFormTeam}</span>{/if}
+                    </span>
+                  {/if}
                 </span>
-                {#if item.goal}<span class="kanban-card-goal" title={item.goal}>{item.goal}</span>{/if}
-                {#if hasMeta(item)}
-                  <span class="kanban-card-meta">
-                    {#if item.executorLabel}<span class="kanban-card-executor" title={copy.kanbanExecutorLabel}>{item.executorLabel}</span>{/if}
-                    {#if cardMeta(item)}<span class="kanban-card-progress">{cardMeta(item)}</span>{/if}
+                {#if goal}<span class="kanban-card-goal" title={goal}>{goal}</span>{/if}
+                {#if item.stage === "doing" && (item.doingSubState === "waiting_user" || item.doingSubState === "waiting_approval") && item.waitingReason}
+                  <span class="kanban-card-waiting" title={item.waitingReason}>
+                    <i aria-hidden="true"></i>
+                    <span>{item.waitingReason}</span>
                   </span>
                 {/if}
-                {#if item.stage === "doing" && (item.doingSubState === "waiting_user" || item.doingSubState === "waiting_approval") && item.waitingReason}
-                  <span class="kanban-card-waiting" title={item.waitingReason}>{item.waitingReason}</span>
+                {#if hasMeta(item)}
+                  <span class="kanban-card-footer">
+                    {#if item.executorLabel}<span class="kanban-card-executor" title={copy.kanbanExecutorLabel}>{item.executorLabel}</span>{/if}
+                    {#if progress}
+                      <span class="kanban-card-progress" class:is-complete={progress.done >= progress.total}>
+                        {#if progress.done >= progress.total}<CheckCircle size={12} aria-hidden="true" />{/if}
+                        <span>{progress.label}</span>
+                        <span class="kanban-card-progress-bar" aria-hidden="true">
+                          <span style={`transform: scaleX(${progress.pct / 100})`}></span>
+                        </span>
+                      </span>
+                    {/if}
+                  </span>
                 {/if}
               </button>
             {/each}
             {#if stage === "todo"}
-              <button type="button" class="kanban-add-card" title={copy.kanbanNewTask} aria-label={copy.kanbanNewTask} onclick={onCreate}><BoxAdd size={18} aria-hidden="true" /></button>
+              <button type="button" class="kanban-add-card" title={copy.kanbanNewTask} aria-label={copy.kanbanNewTask} onclick={onCreate}>
+                <BoxAdd size={16} aria-hidden="true" />
+                <span>{copy.kanbanNewTask}</span>
+              </button>
+            {:else if columns[stage].length === 0}
+              <div class="kanban-column-empty" aria-hidden="true"></div>
             {/if}
           </div>
         </section>

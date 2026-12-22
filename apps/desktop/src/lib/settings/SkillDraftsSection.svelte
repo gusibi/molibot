@@ -88,7 +88,7 @@
     {#each data.items as item (item.filePath)}
       <div class="settings-row">
         <div class="profile-info"><strong>{item.name}</strong><p>{item.description}</p><small>{item.botId} {item.chatId}</small></div>
-        <Button disabled={busy || Boolean(editing)} onclick={() => edit(item)}>{zh ? "审核" : "Review"}</Button>
+        <Button size="compact" disabled={busy || Boolean(editing)} onclick={() => edit(item)}>{zh ? "审核" : "Review"}</Button>
       </div>
     {/each}
     {#if editing}
@@ -103,10 +103,10 @@
         </SettingsField>
         <SettingsField label={zh ? "草稿内容" : "Draft content"} wide><textarea rows="12" bind:value={editing.content} required disabled={busy}></textarea></SettingsField>
         <div class="draft-actions">
-          <Button disabled={busy} onclick={() => { editing = undefined; }}>{session.text.cancel}</Button>
-          <Button disabled={busy} danger onclick={() => { deleting = true; }}>{session.text.channelDelete}</Button>
-          <Button type="submit" disabled={busy || !editing.content.trim()}>{session.text.save}</Button>
-          <Button variant="primary" disabled={busy || !editing.name.trim() || !editing.content.trim()} onclick={() => void apply("promote")}>{zh ? "发布为技能" : "Publish as skill"}</Button>
+          <Button size="compact" disabled={busy} onclick={() => { editing = undefined; }}>{session.text.cancel}</Button>
+          <Button size="compact" disabled={busy} danger onclick={() => { deleting = true; }}>{session.text.channelDelete}</Button>
+          <Button size="compact" type="submit" disabled={busy || !editing.content.trim()}>{session.text.save}</Button>
+          <Button size="compact" variant="primary" disabled={busy || !editing.name.trim() || !editing.content.trim()} onclick={() => void apply("promote")}>{zh ? "发布为技能" : "Publish as skill"}</Button>
         </div>
       </form>
     {/if}
@@ -125,7 +125,7 @@
       <SettingsField label={zh ? "自动生成草稿" : "Generate drafts automatically"} element="div"><IosSwitch checked={data.skillDrafts.autoSave.enabled} disabled={busy || !data.skillDrafts.template.skillPath.trim()} ariaLabel={zh ? "自动生成草稿" : "Generate drafts automatically"} onCheckedChange={(checked) => { if (data) data.skillDrafts.autoSave.enabled = checked; }} /></SettingsField>
       <label class="draft-check"><input type="checkbox" bind:checked={data.skillDrafts.autoSave.allowRecoveredToolFailures} disabled={busy} />{zh ? "允许已恢复的工具失败" : "Allow recovered tool failures"}</label>
       <label class="draft-check"><input type="checkbox" bind:checked={data.skillDrafts.autoSave.allowModelRetries} disabled={busy} />{zh ? "允许运行中重试模型" : "Allow model retries"}</label>
-      <div class="draft-actions"><Button type="submit" disabled={busy}>{zh ? "保存生成规则" : "Save generation rules"}</Button></div>
+      <div class="draft-actions"><Button size="compact" type="submit" disabled={busy}>{zh ? "保存生成规则" : "Save generation rules"}</Button></div>
     </form>
   {/if}
 </details>

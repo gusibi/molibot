@@ -12,7 +12,6 @@
     publishSessionPlan,
   } from "./lib/chat/sessionPlanUi";
   import CheckCircle from "reicon-svelte/icons/CheckCircle";
-  import Layers from "reicon-svelte/icons/Layers";
   import SessionActionsMenu from "./lib/chat/SessionActionsMenu.svelte";
   import Pen from "reicon-svelte/icons/Pen";
   import Search4 from "reicon-svelte/icons/Search4";
@@ -162,7 +161,6 @@
   import { resolveSessionCompletedTarget } from "./lib/chat/homeNotificationView";
   import Bell from "reicon-svelte/icons/Bell";
   import Library from "reicon-svelte/icons/Library";
-  import History from "reicon-svelte/icons/History";
   import Gauge from "reicon-svelte/icons/Gauge";
   import ConversationStatsPage from "./lib/chat/ConversationStatsPage.svelte";
   import AgentHome from "./lib/chat/AgentHome.svelte";
@@ -215,8 +213,9 @@
   import { shouldOpenArtifactAsDiff } from "./lib/artifacts/artifactOpenMode";
   import SessionPlanInspector from "./lib/chat/SessionPlanInspector.svelte";
   import DurableExecutionInspector from "./lib/chat/DurableExecutionInspector.svelte";
+  import RightUtilityRail, { type RightRailPanel } from "./lib/chat/RightUtilityRail.svelte";
   import MiniAppActionToast from "./lib/miniapps/MiniAppActionToast.svelte";
-  import MiniAppsQuickMenu from "./lib/miniapps/MiniAppsQuickMenu.svelte";
+  import MiniAppsInspector from "./lib/miniapps/MiniAppsInspector.svelte";
   import {
     projectsStore,
     projectsView,
@@ -590,18 +589,19 @@
 
   $: effectiveActivityAgentId =
     viewMode === "external" ? activeExternalAgentId : selectedAgentId;
-  $: activeChatSessionForActivity =
+  $: chatActivityContext =
     workspacePane === "chat" &&
     !agentFilesActive &&
     !agentHistoryActive &&
     !agentNotificationsActive &&
-    !agentSettingsActive
-      ? viewMode === "external"
-        ? activeExternalSessionId
-        : !draftMode
-          ? activeSessionId
-          : ""
-      : "";
+    !agentSettingsActive;
+  $: activeChatSessionForActivity = chatActivityContext
+    ? viewMode === "external"
+      ? activeExternalSessionId
+      : !draftMode
+        ? activeSessionId
+        : ""
+    : "";
   $: activityScope = projectPaneActive
     ? projectsViewSnapshot.selectedSessionId
       ? { sessionId: projectsViewSnapshot.selectedSessionId }
@@ -614,11 +614,18 @@
         : requestedRoomId
           ? { roomId: requestedRoomId }
           : null
-      : activeChatSessionForActivity
-        ? { sessionId: activeChatSessionForActivity }
-        : effectiveActivityAgentId
-          ? { agentId: effectiveActivityAgentId }
-          : null;
+      : chatActivityContext
+        ? activeChatSessionForActivity
+          ? { sessionId: activeChatSessionForActivity }
+          : effectiveActivityAgentId
+            ? { agentId: effectiveActivityAgentId }
+            : null
+        : null;
+  $: activityRailVisible = Boolean(activityScope);
+  $: if (!activityRailVisible && inspector?.kind === "session-activity") {
+    inspector = null;
+    inspectorClosing = false;
+  }
   $: activityScopeIsSession = Boolean(activityScope && "sessionId" in activityScope);
   $: activityScopeKey = activityScope
     ? JSON.stringify(activityScope)
@@ -1678,14 +1685,57 @@
   $: artifactPanelVisible =
     filePanelOpen &&
     serviceState === "ready" &&
-    (projectPaneActive || onboardingAgents.length > 0);
+    (Boolean(inspector?.kind === "artifact" && inspector.miniApp) ||
+      projectPaneActive ||
+      onboardingAgents.length > 0);
   $: durablePanelVisible =
     durablePanelOpen && serviceState === "ready" && Boolean(connectedEndpoint);
+  const RIGHT_RAIL_W = 44;
+  $: rightRailVisible = !startupPending && serviceState === "ready";
+  $: rightRailChatContext =
+    workspacePane === "chat" &&
+    !agentFilesActive &&
+    !agentHistoryActive &&
+    !agentNotificationsActive;
+  $: reservedRightRailWidth = rightRailVisible ? RIGHT_RAIL_W : 0;
+  $: historyInspectorVisible =
+    inspector?.kind === "history" &&
+    serviceState === "ready" &&
+    rightRailChatContext &&
+    !projectPaneActive &&
+    !roomPaneActive;
+  $: miniAppsInspectorVisible =
+    inspector?.kind === "miniapps" &&
+    serviceState === "ready";
+  $: activityInspectorVisible =
+    inspector?.kind === "session-activity" &&
+    serviceState === "ready" &&
+    activityRailVisible;
   $: inspectorVisible =
     artifactPanelVisible ||
     durablePanelVisible ||
+    historyInspectorVisible ||
+    miniAppsInspectorVisible ||
     inspector?.kind === "session-plan" ||
-    inspector?.kind === "session-activity";
+    activityInspectorVisible;
+  $: activeRightRailPanel = (
+    !inspector || inspectorClosing
+      ? null
+      : inspector.kind === "history"
+        ? "history"
+        : inspector.kind === "session-plan" ||
+            inspector.kind === "durable-execution"
+          ? "plan"
+          : inspector.kind === "session-activity"
+            ? "activity"
+            : inspector.kind === "miniapps"
+              ? "miniapps"
+              : inspector.kind === "artifact"
+                ? inspector.miniApp
+                  ? "miniapps"
+                  : "files"
+                : null
+  ) as RightRailPanel | null;
   // Taper the chat floor below the narrow breakpoint so crossing it does not
   // move the divider by the full difference between the two floors.
   function chatTrackMinWidth(windowWidth: number): number {
@@ -1698,8 +1748,11 @@
   // The panel has no width ceiling of its own; the only bound is the transcript
   // floor it may not steal. The sidebar stays in the grid at every width (it is
   // never hidden for the panel), so its width is reserved here too.
-  function filesCap(windowWidth: number, sidebar: number): number {
-    return Math.max(FILES_MIN, windowWidth - sidebar - chatTrackMinWidth(windowWidth));
+  function filesCap(windowWidth: number, sidebar: number, rightRail = 0): number {
+    return Math.max(
+      FILES_MIN,
+      windowWidth - sidebar - rightRail - chatTrackMinWidth(windowWidth),
+    );
   }
   // What the first grid track reserves: the full sidebar, or the rail plus its
   // flyout. The flyout reuses the remembered expanded width (see `sidebarWidth`).
@@ -1707,7 +1760,7 @@
     ? SIDEBAR_RAIL_W + (collapsedFlyout ? sidebarWidth : 0)
     : sidebarWidth;
   $: filesMaxWidth = inspectorVisible
-    ? filesCap(viewportWidth, reservedSidebarWidth)
+    ? filesCap(viewportWidth, reservedSidebarWidth, reservedRightRailWidth)
     : Number.POSITIVE_INFINITY;
   $: sidebarMaxWidth = !inspectorVisible
     ? SIDEBAR_MAX
@@ -1716,6 +1769,7 @@
         Math.min(
           SIDEBAR_MAX,
           viewportWidth -
+            reservedRightRailWidth -
             Math.min(filesWidth, filesMaxWidth) -
             chatTrackMinWidth(viewportWidth),
         ),
@@ -1788,6 +1842,8 @@
       }
     | { kind: "session-plan" }
     | { kind: "session-activity"; tab: ActivityInspectorTab }
+    | { kind: "history" }
+    | { kind: "miniapps" }
     | null;
   let inspector: ChatInspector = null;
   let inspectorClosing = false;
@@ -1969,31 +2025,6 @@
     searchOpen = false;
     statsOpen = false;
   }
-  let historyTrigger: HTMLElement | null = null;
-  let historyDrawerOpen = false;
-  let historyDrawerAgentId: string | undefined;
-  function openHistoryDrawer(event: MouseEvent): void {
-    historyTrigger = event.currentTarget as HTMLElement;
-    historyDrawerAgentId = selectedAgentId || "__unassigned__";
-    historyDrawerOpen = true;
-  }
-  function restoreHistoryFocus(event: Event): void {
-    event.preventDefault();
-    historyTrigger?.focus();
-  }
-  $: if (
-    historyDrawerOpen &&
-    (!conversationDetailActive ||
-      agentFilesActive ||
-      agentHistoryActive ||
-      agentNotificationsActive ||
-      projectPaneActive ||
-      roomPaneActive ||
-      workspacePane !== "chat" ||
-      settingsVisible ||
-      historyDrawerAgentId !== (selectedAgentId || "__unassigned__"))
-  )
-    historyDrawerOpen = false;
 
   function openAgentFiles(id: string): void {
     openAgentChat(id);
@@ -5564,22 +5595,59 @@
     durableExecutionScheduler?.wake("manual");
   }
 
-  function openActiveDurableExecutionInspector(): void {
-    const executionId = currentDurableExecution?.execution.id;
-    if (executionId) void openDurableExecutionInspector(executionId);
-    else openWorkspacePane("plans");
+  function maybeCollapseSidebarForInspector(): void {
+    if (viewportWidth < 980 && !sidebarCollapsed && !homeNarrow) {
+      sidebarCollapsed = true;
+      collapsedFlyout = null;
+    }
+  }
+
+  function selectRightRailPanel(panel: RightRailPanel): void {
+    if (activeRightRailPanel === panel) {
+      closeInspector();
+      return;
+    }
+    maybeCollapseSidebarForInspector();
+    if (panel === "history") {
+      inspectorClosing = false;
+      inspector = { kind: "history" };
+      return;
+    }
+    if (panel === "plan") {
+      const executionId = currentDurableExecution?.execution.id;
+      if (executionId) {
+        void openDurableExecutionInspector(executionId);
+      } else {
+        inspectorClosing = false;
+        inspector = { kind: "session-plan" };
+      }
+      return;
+    }
+    if (panel === "activity") {
+      const preferredTab: ActivityInspectorTab =
+        $backgroundJobsHeader.subagents.working > 0 ||
+        ($backgroundJobsHeader.subagents.total > 0 &&
+          $backgroundJobsHeader.jobs.active === 0)
+          ? "subagents"
+          : "jobs";
+      openActivityInspector(preferredTab);
+      return;
+    }
+    if (panel === "files") {
+      inspectorClosing = false;
+      inspector = { kind: "artifact" };
+      return;
+    }
+    if (panel === "miniapps") {
+      inspectorClosing = false;
+      inspector = { kind: "miniapps" };
+    }
   }
 
   function openMiniAppInspector(appId: string, deepLinkPath = ""): void {
     // Opening the panel is the owner seeing whatever the badge was announcing,
     // so the badge is retired here rather than by the app guessing.
     void clearMiniAppBadge(appId);
-    // Opening an app panel returns to Chat from non-conversation panes (such as
-    // the Mini Apps manager), while preserving Project Chat when the user
-    // opened the app from inside a Project conversation.
-    if (!projectPaneActive) {
-      workspacePane = "chat";
-    }
     inspectorClosing = false;
     inspector = {
       kind: "artifact",
@@ -6039,6 +6107,7 @@
   class:home-narrow={homeNarrow}
   class:home-nav-open={homeSidebarOpen}
   class:with-files={inspectorVisible}
+  class:with-right-rail={rightRailVisible}
   class:resizing={resizingSidebar || resizingFiles}
   class:resizing-sidebar={resizingSidebar}
   style={`--sidebar-w:${effectiveSidebarWidth}px; --files-w:${effectiveFilesWidth}px`}
@@ -6327,7 +6396,7 @@
   <div class="workspace-main" inert={homeNarrow && homeSidebarOpen}>
     <!-- The card owns its identity row, so the page title/actions sit inside
          the surface instead of a background band above it. -->
-    <ChatSessionHead {locale} />
+    <ChatSessionHead {locale} hideActivityTrigger={rightRailVisible} />
     {#if agentSettingsActive}
       {#if !agentSettingsLoading && agentsStore.agentEdit}
         <AgentSettingsPage
@@ -6490,15 +6559,6 @@
                   onclick={() => (statsOpen = !statsOpen)}
                   ><Gauge size={16} aria-hidden="true" /></Button
                 >
-                <Button
-                  variant="icon"
-                  title={locale === "zh-CN"
-                    ? "Agent 全部对话"
-                    : "Agent conversations"}
-                  aria-expanded={historyDrawerOpen}
-                  onclick={openHistoryDrawer}
-                  ><History size={16} aria-hidden="true" /></Button
-                >
               {/if}
               {#if !startupPending && viewMode === "local" && draftMode && selectedAgent && !agentFilesActive && !agentHistoryActive && !agentNotificationsActive}
                 <Button
@@ -6520,22 +6580,6 @@
                   ><Tuning3 size={16} aria-hidden="true" /></Button
                 >
               {/if}
-              {#if durableActiveCount > 0}
-                <button
-                  type="button"
-                  class="durable-header-badge"
-                  aria-label={copy.durableExecution}
-                  title={copy.durableExecution}
-                  onclick={openActiveDurableExecutionInspector}
-                >
-                  <Layers size={16} aria-hidden="true" />
-                  <span
-                    >{durableActiveCount > 99
-                      ? "99+"
-                      : durableActiveCount}</span
-                  >
-                </button>
-              {/if}
               {#if !agentFilesActive && !agentHistoryActive && !agentNotificationsActive && serviceState === "ready" && onboardingAgents.length > 0}
                 <TranscriptSearch
                   bind:this={transcriptSearch}
@@ -6552,12 +6596,6 @@
                   onPrevious={() => gotoMatch(-1)}
                   onNext={() => gotoMatch(1)}
                   onClose={toggleSearch}
-                />
-                <MiniAppsQuickMenu
-                  {copy}
-                  endpoint={connectedEndpoint || serviceEndpoint || ""}
-                  onOpenApp={openMiniAppInspector}
-                  onOpenLaunchpad={() => openWorkspacePane("miniapps")}
                 />
                 {#if conversationDetailActive}
                   <SessionActionsMenu
@@ -6600,19 +6638,6 @@
                       )}
                   />
                 {/if}
-                <button
-                  class="icon-button"
-                  type="button"
-                  aria-pressed={filePanelOpen}
-                  aria-label={copy.files}
-                  title={copy.files}
-                  onclick={toggleFilesInspector}
-                >
-                  <Sidebar class="flip" size={16} aria-hidden="true" />
-                  {#if sessionFiles.length}<span class="icon-badge"
-                      >{sessionFiles.length}</span
-                    >{/if}
-                </button>
               {/if}
             {/snippet}
           </ChatHeader>
@@ -7190,13 +7215,85 @@
       {#if inspector?.kind === "session-plan"}
         <SessionPlanInspector
           {copy}
+          {locale}
+          endpoint={connectedEndpoint || serviceEndpoint || ""}
+          onClose={closeInspector}
+          onSelectPlan={(item) => {
+            if (item.kind === "legacy-plan" && item.stage === "doing") {
+              void openDurableExecutionInspector(item.executionId);
+            } else {
+              closeInspector(true);
+              openWorkspacePane("plans", item.executionId);
+            }
+          }}
+          onOpenPlanBoard={() => {
+            closeInspector(true);
+            openWorkspacePane("plans");
+          }}
+          motionClosing={inspectorClosing}
+          onMotionEnd={finishInspectorClose}
+        />
+      {/if}
+
+      {#if historyInspectorVisible}
+        <ConversationBrowserDialog
+          endpoint={connectedEndpoint}
+          inspector
+          open={true}
+          {locale}
+          agentId={selectedAgentId || "__unassigned__"}
+          activeSessionId={contextSessionId ?? ""}
+          includeArchived={true}
+          motionClosing={inspectorClosing}
+          onMotionEnd={finishInspectorClose}
+          onDeleted={() => {
+            void refreshAgentSessions().catch((cause) => (error = String(cause)));
+            void refreshBackgroundJobsPresence(true);
+          }}
+          onCopyPath={copySessionPath}
+          onRevealInFinder={revealSessionInFinder}
+          labels={{
+            search: copy.searchConversations,
+            searchEmpty: copy.searchEmpty,
+            loading: copy.loading,
+            loadMore: copy.loadMore,
+            empty: copy.noConversations,
+            close: copy.closePanel,
+            all: copy.searchScopeAll,
+            web: copy.channelWeb,
+            project: copy.projects,
+            channels: copy.searchScopeChannels,
+            allChannels: copy.searchScopeAllChannels,
+            scopeFilter: copy.searchScopeFilter,
+            clearSearch: `${copy.channelQrClear} ${copy.search}`.trim(),
+            telegram: copy.channelTelegram,
+            feishu: copy.channelFeishu,
+            qq: copy.channelQq,
+            weixin: copy.channelWeixin,
+            unknownBot: copy.unknownBot,
+          }}
+          formatTime={formatListTime}
+          onSelect={(item) => void openSearchResult(item)}
+          onClose={closeInspector}
+        />
+      {/if}
+
+      {#if miniAppsInspectorVisible}
+        <MiniAppsInspector
+          {copy}
+          endpoint={connectedEndpoint || serviceEndpoint || ""}
+          onOpenApp={openMiniAppInspector}
+          onOpenLaunchpad={() => {
+            closeInspector(true);
+            openWorkspacePane("miniapps");
+          }}
           onClose={closeInspector}
           motionClosing={inspectorClosing}
           onMotionEnd={finishInspectorClose}
         />
       {/if}
 
-      {#if inspector?.kind === "session-activity"}
+      {#if activityInspectorVisible && inspector?.kind === "session-activity"}
         <SessionActivityInspector
           endpoint={connectedEndpoint || ""}
           tab={inspector.tab}
@@ -7229,45 +7326,22 @@
     </div>
   {/if}
 
-  <ConversationBrowserDialog
-    endpoint={connectedEndpoint}
-    drawer
-    open={historyDrawerOpen}
-    {locale}
-    agentId={historyDrawerAgentId}
-    activeSessionId={contextSessionId ?? ""}
-    includeArchived={true}
-    onDeleted={() => {
-      void refreshAgentSessions().catch((cause) => (error = String(cause)));
-      void refreshBackgroundJobsPresence(true);
-    }}
-    onCopyPath={copySessionPath}
-    onRevealInFinder={revealSessionInFinder}
-    labels={{
-      search: copy.searchConversations,
-      searchEmpty: copy.searchEmpty,
-      loading: copy.loading,
-      loadMore: copy.loadMore,
-      empty: copy.noConversations,
-      close: copy.closePanel,
-      all: copy.searchScopeAll,
-      web: copy.channelWeb,
-      project: copy.projects,
-      channels: copy.searchScopeChannels,
-      allChannels: copy.searchScopeAllChannels,
-      scopeFilter: copy.searchScopeFilter,
-      clearSearch: `${copy.channelQrClear} ${copy.search}`.trim(),
-      telegram: copy.channelTelegram,
-      feishu: copy.channelFeishu,
-      qq: copy.channelQq,
-      weixin: copy.channelWeixin,
-      unknownBot: copy.unknownBot,
-    }}
-    formatTime={formatListTime}
-    onSelect={(item) => void openSearchResult(item)}
-    onClose={() => (historyDrawerOpen = false)}
-    onCloseAutoFocus={restoreHistoryFocus}
-  />
+  {#if rightRailVisible}
+    <RightUtilityRail
+      activePanel={activeRightRailPanel}
+      showHistory={rightRailChatContext && !projectPaneActive && !roomPaneActive}
+      showPlan={true}
+      showActivity={activityRailVisible}
+      showFiles={rightRailChatContext && !roomPaneActive}
+      showMiniApps={true}
+      planActiveCount={durableActiveCount + ($sessionPlanInspector ? 1 : 0)}
+      activityActiveCount={$backgroundJobsHeader.activeCount}
+      filesCount={rightRailChatContext && !projectPaneActive ? sessionFiles.length : 0}
+      {locale}
+      {copy}
+      onSelect={selectRightRailPanel}
+    />
+  {/if}
 
   <ConversationBrowserDialog
     endpoint={connectedEndpoint}

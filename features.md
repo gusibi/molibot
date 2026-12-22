@@ -1,3 +1,12 @@
+## 2026-12-23 — 跨渠道通知直达会话、右侧工具栏与桌面界面细节修订
+
+- **跨渠道通知直达具体会话**：`buildCrossChannel` 按 `channel|botId|chatId|sessionId` 分组统计回复数与最新时间，按最新回复倒序最多输出 8 个会话；handover 接口通过 `resolveExternalSession` 解析外部渠道会话的桌面不透明会话 id、标题与摘要，写入 `DesktopHandoverCrossChannel.sessions` 并由通知写入器同步到 `cross-channel` 通知 payload（无会话时保持旧聚合结构）。桌面端 `crossChannelSessions` 解析 payload，首页卡片、通知中心与 A2UI 表面在单会话时显示摘要并直接「查看对话」，多会话时逐条展示会话按钮（卡片最多 4 个、通知页最多 6 个，超出提供「全部历史」），打开后跳转对应外部会话并按需标记已读。
+- **右侧常驻工具栏**：新增 `RightUtilityRail.svelte`，把对话历史、任务计划、执行摘要、文件与小应用收拢为右侧 rail，顶栏后台任务入口与非会话上下文的 rail 项按上下文隐藏；`ChatView` 新增 `history` / `miniapps` 检查器类型，侧栏移除计划看板与小应用入口、输入框上方文件按钮和历史抽屉、`MiniAppsQuickMenu` 与 `ProjectDetail` 的快捷菜单/文件按钮；对话历史复用 `ConversationBrowserDialog` 的 `inspector` 模式。`MiniAppsInspector.svelte` 提供搜索、收藏、最近、全部应用分组、最近使用与收藏持久化以及启动台入口；布局宽度预算扣除右侧 rail，窄屏打开检查器时自动折叠侧栏。
+- **任务计划检查器与看板视觉升级**：`SessionPlanInspector` 读取桌面看板（`doing` / `todo` / `done` 标签、数量、空态、刷新按钮与进行中计划卡），支持跳转计划板或打开所选计划；`KanbanBoard` 增加阶段色点、卡片进度条/完成态、等待原因、拖拽态、空列占位、待办列头部新增按钮与卡片标签/目标整理。
+- **自动化任务、技能与设置界面细节**：任务分类计数、任务行下次运行提示、统计条分段与状态点、下一项日程卡片布局和紧凑操作按钮；技能列表启用开关移到卡片头部、来源/排序筛选并排、维护/草稿/安装/编辑对话框统一关闭按钮与紧凑按钮；补充安装名称提示文案。
+
+验证：服务端 `desktopHandover.test.ts` / handover 路由 `server.test.ts` 35 项通过；桌面 `homeAdapters.test.ts` / `homeNotificationView.test.ts` 13 项通过；桌面 `chat-ui.test.mjs` / `settings-navigation.test.mjs` / `reactive-statement-guard.test.mjs` / `runes-store-reactivity-guard.test.mjs` / `api-transport-guard.test.mjs` 共 346 项中 344 项通过，2 项为既有基线失败（`A2uiAudioCard.svelte` 直接 fetch、`EmptyState.svelte` 动态组件），非本次改动引入；桌面 `svelte-check` 4211 文件 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：桌面原生窗口内右侧工具栏、看板、技能与通知卡片视觉/交互走查，隔离实例冷启动走查，完整 `pnpm verify:feature` / 完整 Playwright UI / 完整原生套件。
+
 ## 2026-12-22 — 会议纪要 P1/P2：实时字幕浮窗、系统音频、翻译、导入与导出
 
 - **说话人区分与多句转写**：STT 返回带 `speaker` 的 `segments` 时，一个音频分块会保存多条带说话人与相对时间戳的逐字稿（不再受 `utterances.chunk_id UNIQUE` 限制）；数据库升级到 schema v3，v2 → v3 先在同目录生成带时间戳的数据库备份（含 WAL/SHM），再原地迁移保留会议、逐字稿、音频与转写，并新增 `meetings.translation_target` 与 `utterances.translation` 字段；不兼容的旧版本改为备份后重建，不静默丢弃。

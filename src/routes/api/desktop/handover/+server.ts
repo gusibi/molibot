@@ -1,14 +1,24 @@
+import { resolve } from "node:path";
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "@sveltejs/kit";
+import { config } from "$lib/server/app/env.js";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { SqliteTraceStore } from "$lib/server/agent/hooks/traceStore.js";
 import { getEventExecutionLeaseStore } from "$lib/server/agent/eventsLeaseStore.js";
 import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
 import { listDesktopSessionRuns, resolveDesktopSessionFilePath } from "$lib/server/app/desktopConversations.js";
+import { encodeExternalSessionId, listExternalSessionsFromContexts } from "$lib/server/app/externalSessionsFromContexts.js";
+import { findAgentSession } from "$lib/server/sessions/agentStorage.js";
 import { PlanService } from "$lib/server/agent/plans/service.js";
 import { DurableExecutionCoordinator } from "$lib/server/agent/durable/coordinator.js";
-import { readDesktopHandover, type HandoverTaskInput } from "$lib/server/app/desktopHandover.js";
+import {
+  readDesktopHandover,
+  type CrossChannelSessionRef,
+  type CrossChannelSessionResolved,
+  type HandoverTaskInput
+} from "$lib/server/app/desktopHandover.js";
 import type { DesktopHandoverResponse } from "$lib/shared/desktop.js";
+import type { Channel } from "$lib/shared/types/message.js";
 import { reflectionLocalDate } from "$lib/server/memory/reflection.js";
 import { readDesktopHomeMemoryReview } from "$lib/server/app/desktopMemory.js";
 import { reconcileCrossChannelNotification, reconcileMemoryReviewNotification, reconcilePendingNotifications, reconcilePlanCompletions } from "$lib/server/app/homeNotificationWriters.js";
@@ -39,6 +49,15 @@ export const GET: RequestHandler = async () => {
       sessionExistence.set(sessionId, exists);
       return exists;
     };
+    const dataRoot = resolve(config.dataDir);
+    const externalSessionCache = new Map<string, CrossChannelSessionResolved | null>();
+    const resolveExternalSession = (ref: CrossChannelSessionRef): CrossChannelSessionResolved | null => {
+      const cacheKey = `${ref.channel}|${ref.botId ?? ""}|${ref.chatId}|${ref.sessionId}`;
+      if (externalSessionCache.has(cacheKey)) return externalSessionCache.get(cacheKey) ?? null;
+      const result = lookupExternalSession(dataRoot, ref);
+      externalSessionCache.set(cacheKey, result);
+      return result;
+    };
     const plans = new PlanService();
     const handover = readDesktopHandover({
       settings: runtime.getSettings(),
@@ -49,6 +68,7 @@ export const GET: RequestHandler = async () => {
       brokerPending: () => getApprovalBroker().listPendingRequests(),
       sessionRuns: () => listDesktopSessionRuns().runs,
       sessionSummary: (sessionId) => sessionSummary(runtime, sessionId),
+      resolveExternalSession,
       sessionResolves: (sessionId) => sessionExists(sessionId),
       onOrphanedApproval: (requestId) => { runtime.hostBashStore.expirePending(requestId); },
       plans,
@@ -95,6 +115,44 @@ function reconcileActionNotifications(
     );
   } catch {
     // A notification write must never break the handover read.
+  }
+}
+
+function lookupExternalSession(dataRoot: string, ref: CrossChannelSessionRef): CrossChannelSessionResolved | null {
+  try {
+    let opaqueId = "";
+    if (ref.botId && ref.chatId) {
+      opaqueId = encodeExternalSessionId({
+        channel: ref.channel as Channel,
+        botId: ref.botId,
+        chatId: ref.chatId,
+        sessionId: ref.sessionId
+      });
+    } else {
+      const located = findAgentSession(dataRoot, ref.sessionId, {
+        channel: ref.channel as Channel,
+        ...(ref.botId ? { botId: ref.botId } : {}),
+        ...(ref.chatId ? { chatId: ref.chatId } : {})
+      });
+      if (!located?.source) return null;
+      opaqueId = encodeExternalSessionId({
+        channel: located.source.channel as Channel,
+        botId: located.source.botId,
+        chatId: located.source.chatId,
+        sessionId: ref.sessionId
+      });
+    }
+    const entry = listExternalSessionsFromContexts(dataRoot, undefined, new Set([opaqueId]))[0];
+    if (!entry) return null;
+    const title = entry.conversation.title?.trim() ?? "";
+    const preview = entry.preview?.replace(/[#*_`>]/g, " ").replace(/\s+/g, " ").trim().slice(0, SUMMARY_PREVIEW_LIMIT) ?? "";
+    return {
+      sessionId: entry.conversation.id,
+      ...(title && title !== "New Session" ? { title } : {}),
+      ...(preview ? { preview } : {})
+    };
+  } catch {
+    return null;
   }
 }
 

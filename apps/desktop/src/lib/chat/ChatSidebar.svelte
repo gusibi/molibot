@@ -4,8 +4,6 @@
   import Pen from "../icons/duotone/components/Pen.svelte";
   import RulerPen from "../icons/duotone/components/RulerPen.svelte";
   import Users2 from "../icons/duotone/components/Users2.svelte";
-  import Widget2 from "../icons/duotone/components/Widget2.svelte";
-  import Bulb2 from "reicon-svelte/icons/Bulb2";
   import Package from "reicon-svelte/icons/Package";
   import SendClock from "reicon-svelte/icons/SendClock";
   import Settings2 from "reicon-svelte/icons/Settings2";
@@ -51,7 +49,6 @@
     onOpenAutoTasks,
     onOpenSkills,
     onOpenMemory,
-    onOpenPlans,
     onOpenSettings,
     onOpenDefaultAgent,
     onOpenConversations,
@@ -71,8 +68,7 @@
     onDeleteSession,
     onCopySessionPath,
     onRevealSessionInFinder,
-    onActivateProjectSession,
-    onOpenMiniApps
+    onActivateProjectSession
   }: {
     copy: Translation;
     conversationContent: Snippet;
@@ -107,7 +103,7 @@
     onOpenAutoTasks: () => void;
     onOpenSkills: () => void;
     onOpenMemory: () => void;
-    onOpenPlans: () => void;
+    onOpenPlans?: () => void;
     onOpenSettings: () => void;
     onOpenDefaultAgent?: () => void;
     onOpenConversations: () => void;
@@ -128,14 +124,12 @@
     onCopySessionPath?: (item: DesktopConversationItem) => void | Promise<void>;
     onRevealSessionInFinder?: (item: DesktopConversationItem) => void | Promise<void>;
     onActivateProjectSession: () => void;
-    onOpenMiniApps: () => void;
+    onOpenMiniApps?: () => void;
   } = $props();
 
   const workspaceItems = $derived([
     { key: "automations", label: copy.autoTasks, icon: SendClock, active: activeWorkspacePane === "automations", badge: automationUnreadCount, onSelect: onOpenAutoTasks },
-    { key: "plans", label: copy.planBoardNav, icon: Bulb2, active: activeWorkspacePane === "plans", badge: 0, onSelect: onOpenPlans },
-    { key: "skills", label: copy.skillsSquare, icon: RulerPen, active: activeWorkspacePane === "skills", badge: 0, onSelect: onOpenSkills },
-    { key: "miniapps", label: copy.miniAppsNav, icon: Widget2, active: activeWorkspacePane === "miniapps", badge: 0, onSelect: onOpenMiniApps }
+    { key: "skills", label: copy.skillsSquare, icon: RulerPen, active: activeWorkspacePane === "skills", badge: 0, onSelect: onOpenSkills }
   ]);
 
   const listProps = $derived({

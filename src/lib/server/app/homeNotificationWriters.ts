@@ -201,7 +201,12 @@ export function reconcileCrossChannelNotification(store: HomeNotificationStore, 
     store.record({
       type: "cross-channel",
       dedupeKey: "cross-channel:owner",
-      payload: { count: crossChannel.count, channels: crossChannel.channels, latestAt: crossChannel.latestAt }
+      payload: {
+        count: crossChannel.count,
+        channels: crossChannel.channels,
+        latestAt: crossChannel.latestAt,
+        ...(crossChannel.sessions?.length ? { sessions: crossChannel.sessions } : {})
+      }
     });
   }
 }

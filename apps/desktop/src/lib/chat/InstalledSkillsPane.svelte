@@ -1476,45 +1476,47 @@
       {/each}
     </div>
     {#if view !== "platforms"}
-      <div class="skills-source-filter">
-        <SelectControl
-          value={sourceFilter}
-          ariaLabel={copy.skillSourceLabel}
-          options={sourceOptions}
-          onChange={(value) => { sourceFilter = value; closeSkill(); }}
-        />
+      <div class="skills-filter-controls">
+        <div class="skills-source-filter">
+          <SelectControl
+            value={sourceFilter}
+            ariaLabel={copy.skillSourceLabel}
+            options={sourceOptions}
+            onChange={(value) => { sourceFilter = value; closeSkill(); }}
+          />
+        </div>
+        {#if view === "discovered"}
+          <div class="skills-source-filter">
+            <SelectControl
+              value={statusFilter}
+              ariaLabel={copy.skillStatusLabel}
+              options={statusOptions}
+              onChange={(value) => { statusFilter = value; closeSkill(); }}
+            />
+          </div>
+        {:else}
+          <div class="skills-source-filter skills-sort-filter">
+            <SelectControl
+              value={sortMode}
+              ariaLabel={copy.skillSortLabel}
+              options={[
+                { value: "name", label: copy.skillSortName },
+                { value: "usage", label: copy.skillSortUsage },
+                { value: "health", label: copy.skillSortHealth }
+              ]}
+              onChange={(value) => { sortMode = value as typeof sortMode; closeSkill(); }}
+            />
+          </div>
+        {/if}
       </div>
-      {#if view === "discovered"}
-        <div class="skills-source-filter">
-          <SelectControl
-            value={statusFilter}
-            ariaLabel={copy.skillStatusLabel}
-            options={statusOptions}
-            onChange={(value) => { statusFilter = value; closeSkill(); }}
-          />
-        </div>
-      {:else}
-        <div class="skills-source-filter">
-          <SelectControl
-            value={sortMode}
-            ariaLabel={copy.skillSortLabel}
-            options={[
-              { value: "name", label: copy.skillSortName },
-              { value: "usage", label: copy.skillSortUsage },
-              { value: "health", label: copy.skillSortHealth }
-            ]}
-            onChange={(value) => { sortMode = value as typeof sortMode; closeSkill(); }}
-          />
-        </div>
-      {/if}
     {/if}
   </div>
 
   {#if selectionMode && view === "installed"}
     <div class="skills-batch-bar" role="region" aria-label={copy.skillBatchSelect}>
       <strong>{copy.skillBatchSelected.replace("{count}", String(selectedIds.length))}</strong>
-      <Button variant="secondary" class="compact" disabled={batchBusy || selectedIds.length === 0} onclick={() => void applyBatch(true)}>{copy.skillBatchEnable}</Button>
-      <Button variant="secondary" class="compact" disabled={batchBusy || selectedIds.length === 0} onclick={() => void applyBatch(false)}>{copy.skillBatchDisable}</Button>
+      <Button variant="secondary" size="compact" disabled={batchBusy || selectedIds.length === 0} onclick={() => void applyBatch(true)}>{copy.skillBatchEnable}</Button>
+      <Button variant="secondary" size="compact" disabled={batchBusy || selectedIds.length === 0} onclick={() => void applyBatch(false)}>{copy.skillBatchDisable}</Button>
       <Button variant="icon" title={copy.skillBatchExit} ariaLabel={copy.skillBatchExit} onclick={toggleSelectionMode}><X size={15} aria-hidden="true" /></Button>
     </div>
   {/if}
@@ -1568,17 +1570,28 @@
               >
                 <div class="installed-skill-header">
                   <div class="installed-skill-icon" data-tone={visual.tone} aria-hidden="true">
-                    <Icon size={18} />
+                    <Icon size={17} />
                   </div>
                   <div class="installed-skill-header-info">
                     <div class="installed-skill-title">
-                      <strong>{skill.name}</strong>
+                      <strong title={skill.name}>{skill.name}</strong>
                     </div>
                   </div>
                   {#if selectionMode}
                     <span class="skills-select-mark" data-on={selectedIds.includes(skill.id)} aria-hidden="true">
                       {#if selectedIds.includes(skill.id)}<Check size={13} />{/if}
                     </span>
+                  {:else if skill.health !== "missing" && skill.health !== "broken"}
+                    <div class="installed-skill-header-controls">
+                      <IosSwitch
+                        checked={skill.enabled}
+                        ariaLabel={`${skill.name}: ${skill.enabled ? copy.providerEnabled : copy.providerDisabled}`}
+                        disabled={skillManagerStore.busyId === skill.id}
+                        onCheckedChange={(checked) => void toggleManagedSkill(skill.id, checked)}
+                      />
+                    </div>
+                  {:else}
+                    <span class="installed-skill-state">{skill.id.startsWith("builtin:") ? copy.skillBuiltinRemoved : healthLabel(skill.health)}</span>
                   {/if}
                 </div>
 
@@ -1615,23 +1628,11 @@
                       </span>
                     {/if}
                   </div>
-                  {#if skill.health !== "missing" && skill.health !== "broken"}
-                    <div class="installed-skill-header-controls">
-                      <IosSwitch
-                        checked={skill.enabled}
-                        ariaLabel={`${skill.name}: ${skill.enabled ? copy.providerEnabled : copy.providerDisabled}`}
-                        disabled={skillManagerStore.busyId === skill.id}
-                        onCheckedChange={(checked) => void toggleManagedSkill(skill.id, checked)}
-                      />
-                    </div>
-                  {:else}
-                    <span class="installed-skill-state">{skill.id.startsWith("builtin:") ? copy.skillBuiltinRemoved : healthLabel(skill.health)}</span>
-                  {/if}
                   <div class="installed-skill-actions">
                     {#if onTrySkill && skill.availability.state !== "unavailable"}
                       <Button
                         variant="icon"
-                        class="compact"
+                        class="compact installed-skill-try-btn"
                         title={copy.skillTryInChat}
                         ariaLabel={`${copy.skillTryInChat}: ${skill.name}`}
                         onclick={() => trySkill(skill)}
@@ -1826,11 +1827,11 @@
           <section class="skills-advanced-section" aria-label={copy.skillBatchUpdateTitle}>
             <div class="skills-advanced-head">
               <h2>{copy.skillBatchUpdateTitle}</h2>
-              <Button variant="secondary" class="compact" disabled={scanningUpdates || updatingAll} onclick={() => void scanAllUpdates()}>
+              <Button variant="secondary" size="compact" disabled={scanningUpdates || updatingAll} onclick={() => void scanAllUpdates()}>
                 {scanningUpdates ? copy.skillUpdateChecking : copy.skillBatchCheckAll}
               </Button>
               {#if updatableScan.length > 0}
-                <Button variant="primary" class="compact" disabled={updatingAll || scanningUpdates} onclick={() => void updateAllScanned()}>
+                <Button variant="primary" size="compact" disabled={updatingAll || scanningUpdates} onclick={() => void updateAllScanned()}>
                   {updatingAll ? copy.skillBatchWorking : `${copy.skillBatchUpdateApply} ${updatableScan.length}`}
                 </Button>
               {/if}
@@ -1948,12 +1949,12 @@
         {/if}
         {#if onTrySkill && detail && detail.kind === "installed" && detail.enabled && detail.runtime.loaded}
           {@const loadedDetail = detail}
-          <Button variant="secondary" class="compact" title={copy.skillTryInChatHint} onclick={() => trySkill({ id: loadedDetail.id, name: loadedDetail.name, aliases: loadedDetail.trigger.aliases })}>
+          <Button variant="secondary" size="compact" title={copy.skillTryInChatHint} onclick={() => trySkill({ id: loadedDetail.id, name: loadedDetail.name, aliases: loadedDetail.trigger.aliases })}>
             <MagicWand size={13} aria-hidden="true" />{copy.skillTryInChat}
           </Button>
         {/if}
         {#if detail?.kind === "installed" && detail.managed}
-          <Button variant="secondary" class="compact" onclick={openDistribute}><ArrowUpRight size={13} aria-hidden="true" />{copy.skillDetailDistribute}</Button>
+          <Button variant="secondary" size="compact" onclick={openDistribute}><ArrowUpRight size={13} aria-hidden="true" />{copy.skillDetailDistribute}</Button>
         {/if}
         <Button variant="icon" title={copiedPath ? copy.skillCopyPathDone : copy.skillDetailCopyPath} onclick={() => void copyPath()}><Copy size={15} aria-hidden="true" /></Button>
         <Button variant="icon" title={copy.skillDetailReveal} onclick={() => void revealDir()}><FolderOpenIcon size={15} aria-hidden="true" /></Button>
@@ -2081,7 +2082,7 @@
                       <code translate="no">{backup.name}</code>
                       <span>{formatModified(backup.createdAt)} · {countText(copy.skillBackupFiles, copy.skillBackupFilesOne, backup.fileCount)}</span>
                     </div>
-                    <Button variant="secondary" class="compact" disabled={backupBusy === backup.path} onclick={() => void restoreBackup(backup.path)}>
+                    <Button variant="secondary" size="compact" disabled={backupBusy === backup.path} onclick={() => void restoreBackup(backup.path)}>
                       {copy.skillBackupRestore}
                     </Button>
                   </li>
@@ -2103,7 +2104,7 @@
                   </p>
                 </div>
                 {#if detail.method !== "link" && detail.source.kind === "git"}
-                  <Button variant="secondary" class="compact" disabled={updateCheckId === detail.id} onclick={() => void runUpdateCheck()}>
+                  <Button variant="secondary" size="compact" disabled={updateCheckId === detail.id} onclick={() => void runUpdateCheck()}>
                     <Refresh size={13} aria-hidden="true" />{updateCheckId === detail.id ? copy.skillUpdateChecking : copy.skillUpdateCheck}
                   </Button>
                 {/if}
@@ -2115,10 +2116,10 @@
                     <p class="skills-update-commits"><code translate="no">{updateCheck.currentCommit.slice(0, 8)}</code> → <code translate="no">{updateCheck.latestCommit.slice(0, 8)}</code></p>
                     {#if updateCheck.localChanges}<p class="skills-update-warning"><Warning size={12} aria-hidden="true" />{copy.skillUpdateLocalChanges}</p>{/if}
                     <div class="skills-update-actions">
-                      <Button variant="secondary" class="compact" disabled={updatePreviewId === detail.id} onclick={() => void runUpdatePreview()}>
+                      <Button variant="secondary" size="compact" disabled={updatePreviewId === detail.id} onclick={() => void runUpdatePreview()}>
                         {updatePreviewId === detail.id ? copy.skillUpdatePreviewLoading : copy.skillUpdatePreview}
                       </Button>
-                      <Button variant="primary" class="compact" onclick={startGitUpdate}>{copy.skillUpdateApply}</Button>
+                      <Button variant="primary" size="compact" onclick={startGitUpdate}>{copy.skillUpdateApply}</Button>
                     </div>
                     {#if updatePreviewError}<p class="skills-update-warning" role="alert">{copy.skillUpdatePreviewFailed}: {updatePreviewError}</p>{/if}
                     {#if updatePreview}
@@ -2144,7 +2145,7 @@
             <div class="skills-detail-content-head">
               <h3>{copy.skillDetailContent}<span class="skills-detail-content-path" translate="no">{selectedFile}</span></h3>
               {#if detail.kind === "installed" && selectedFile.toLowerCase().endsWith("skill.md")}
-                <Button variant="icon" class="compact" title={copy.skillEditCta} ariaLabel={copy.skillEditCta} onclick={() => void openEdit()}>
+                <Button variant="icon" size="compact" title={copy.skillEditCta} ariaLabel={copy.skillEditCta} onclick={() => void openEdit()}>
                   <Code size={14} aria-hidden="true" />
                 </Button>
               {/if}
@@ -2426,6 +2427,7 @@
         </div>
 
         <div class="skills-method">
+          <span class="skills-method-label">{copy.skillInstallMethod}</span>
           <div class="segmented" role="group" aria-label={copy.skillInstallMethod}>
             <Button class={`segmented-item${installMethod === "copy" ? " active" : ""}`} aria-pressed={installMethod === "copy"} onclick={() => { installMethod = "copy"; preflight = null; }}>{copy.skillMethodCopy}</Button>
             <Button class={`segmented-item${installMethod === "link" ? " active" : ""}`} aria-pressed={installMethod === "link"} onclick={() => { installMethod = "link"; preflight = null; }}>{copy.skillMethodLink}</Button>
@@ -2726,7 +2728,10 @@
 <Dialog open={createOpen} contentClass="skills-form-dialog" labelledBy="skills-create-title" onOpenChange={(next) => (createOpen = next)}>
   <form class="skills-form" onsubmit={(event) => { event.preventDefault(); void confirmCreate(); }}>
     <header class="skills-form-head">
-      <h2 id="skills-create-title">{copy.skillCreateTitle}</h2>
+      <div class="skills-form-head-title">
+        <h2 id="skills-create-title">{copy.skillCreateTitle}</h2>
+      </div>
+      <Button variant="icon" size="compact" title={copy.skillClose} disabled={creating} onclick={() => (createOpen = false)}><X size={15} aria-hidden="true" /></Button>
     </header>
     <div class="skills-form-body">
       <div class="skills-form-row">
@@ -2786,11 +2791,14 @@
   </form>
 </Dialog>
 
-<Dialog open={editOpen} contentClass="skills-form-dialog" labelledBy="skills-edit-title" onOpenChange={(next) => (editOpen = next)}>
+<Dialog open={editOpen} contentClass="skills-form-dialog skills-edit-dialog" labelledBy="skills-edit-title" onOpenChange={(next) => (editOpen = next)}>
   <form class="skills-form" onsubmit={(event) => { event.preventDefault(); void confirmEdit(); }}>
     <header class="skills-form-head">
-      <h2 id="skills-edit-title">{copy.skillEditTitle}</h2>
-      <span class="skills-form-file" translate="no">{selectedFile.split("/").pop() ?? ""}</span>
+      <div class="skills-form-head-title">
+        <h2 id="skills-edit-title">{copy.skillEditTitle}</h2>
+        <span class="skills-form-file" translate="no">{selectedFile.split("/").pop() ?? ""}</span>
+      </div>
+      <Button variant="icon" size="compact" title={copy.skillClose} disabled={editSaving} onclick={() => (editOpen = false)}><X size={15} aria-hidden="true" /></Button>
     </header>
     <div class="skills-form-body">
       <textarea class="skills-editor skills-editor-full" spellcheck="false" aria-label={copy.skillEditTitle} value={editContent} oninput={(event) => (editContent = event.currentTarget.value)}></textarea>
@@ -2808,8 +2816,10 @@
 <Dialog open={skillSettingsOpen} contentClass="skills-settings-dialog" labelledBy="skills-settings-dialog-title" onOpenChange={(next) => (skillSettingsOpen = next)}>
   <div class="skills-form">
     <header class="skills-form-head">
-      <h2 id="skills-settings-dialog-title">{copy.skillsSettingsButton}</h2>
-      <button class="modal-close" type="button" aria-label={copy.dialogClose} onclick={() => (skillSettingsOpen = false)}><X size={16} aria-hidden="true" /></button>
+      <div class="skills-form-head-title">
+        <h2 id="skills-settings-dialog-title">{copy.skillsSettingsButton}</h2>
+      </div>
+      <Button variant="icon" size="compact" title={copy.dialogClose} onclick={() => (skillSettingsOpen = false)}><X size={15} aria-hidden="true" /></Button>
     </header>
     <div class="skills-form-body skills-settings-dialog-body">
       <SkillsSection />

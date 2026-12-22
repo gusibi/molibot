@@ -129,3 +129,94 @@ test("homeReadyNotificationToA2uiSurface renders embedded custom A2UI surface wh
   assert.equal(surface.components.wx?.type, "weather_card");
   assert.equal(surface.dismissAction?.kind, "command");
 });
+
+test("homeReadyNotificationToA2uiSurface opens the single cross-channel conversation directly", () => {
+  const surface = homeReadyNotificationToA2uiSurface({
+    item: {
+      id: "n-cc-1",
+      type: "cross-channel",
+      status: "unread",
+      createdAt: "2026-12-22T11:28:00.000Z",
+      updatedAt: "2026-12-22T11:28:00.000Z",
+      payload: {
+        count: 2,
+        channels: ["weixin"],
+        latestAt: "2026-12-22T11:28:00.000Z",
+        sessions: [
+          {
+            sessionId: "ext-wx-1",
+            channel: "weixin",
+            title: "磁盘排查记录",
+            replyCount: 2,
+            latestAt: "2026-12-22T11:28:00.000Z"
+          }
+        ]
+      }
+    },
+    sessionId: "",
+    previewable: false,
+    expanded: false,
+    stale: false,
+    zh: true,
+    copy,
+    formatTime: () => "11:28",
+    failureLabel: ""
+  });
+
+  assert.equal(surface.headerAction?.kind, "command");
+  if (surface.headerAction?.kind === "command") {
+    assert.equal(surface.headerAction.command, "open_cross_channel");
+    assert.equal(surface.headerAction.payload?.sessionId, "ext-wx-1");
+  }
+  assert.equal(surface.components.cross_summary?.type, "text");
+  if (surface.components.cross_summary?.type === "text") {
+    assert.equal(surface.components.cross_summary.content, "磁盘排查记录");
+  }
+  assert.equal(surface.components.actions?.type, "button_group");
+  if (surface.components.actions?.type === "button_group") {
+    assert.equal(surface.components.actions.buttons.length, 1);
+    assert.equal(surface.components.actions.buttons[0].label, "查看对话");
+    assert.equal(surface.components.actions.buttons[0].payload?.sessionId, "ext-wx-1");
+  }
+});
+
+test("homeReadyNotificationToA2uiSurface lists each cross-channel conversation when replies span multiple sessions", () => {
+  const surface = homeReadyNotificationToA2uiSurface({
+    item: {
+      id: "n-cc-2",
+      type: "cross-channel",
+      status: "unread",
+      createdAt: "2026-12-22T11:28:00.000Z",
+      updatedAt: "2026-12-22T11:28:00.000Z",
+      payload: {
+        count: 2,
+        channels: ["weixin"],
+        latestAt: "2026-12-22T11:28:00.000Z",
+        sessions: [
+          { sessionId: "ext-wx-1", channel: "weixin", title: "周末安排", replyCount: 1, latestAt: "2026-12-22T11:28:00.000Z" },
+          { sessionId: "ext-wx-2", channel: "weixin", title: "磁盘告警", replyCount: 1, latestAt: "2026-12-22T11:10:00.000Z" }
+        ]
+      }
+    },
+    sessionId: "",
+    previewable: false,
+    expanded: false,
+    stale: false,
+    zh: true,
+    copy,
+    formatTime: () => "11:28",
+    failureLabel: ""
+  });
+
+  assert.equal(surface.headerAction, undefined);
+  assert.equal(surface.components.actions?.type, "button_group");
+  if (surface.components.actions?.type === "button_group") {
+    assert.deepEqual(
+      surface.components.actions.buttons.map((b) => ({ label: b.label, sessionId: b.payload?.sessionId })),
+      [
+        { label: "周末安排", sessionId: "ext-wx-1" },
+        { label: "磁盘告警", sessionId: "ext-wx-2" }
+      ]
+    );
+  }
+});

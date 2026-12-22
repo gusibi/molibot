@@ -1,8 +1,16 @@
 import type {
+  DesktopHandoverCrossChannelSession,
   DesktopHandoverPending,
   DesktopHomeNotification,
   DesktopHomeNotificationType
 } from "@molibot/desktop-contract";
+
+const CROSS_CHANNEL_LABELS: Record<string, { zh: string; en: string }> = {
+  telegram: { zh: "Telegram", en: "Telegram" },
+  feishu: { zh: "飞书", en: "Feishu" },
+  qq: { zh: "QQ", en: "QQ" },
+  weixin: { zh: "微信", en: "WeChat" }
+};
 
 export type NotificationStatusFilter = "all" | "unread" | "read";
 export type NotificationCategoryFilter = "all" | "session" | "plan" | "memory" | "task" | "action" | "channel";
@@ -34,6 +42,60 @@ export function payloadText(item: DesktopHomeNotification, key: string): string 
 
 export function payloadList(item: DesktopHomeNotification, key: string): string[] {
   return stringList(item.payload[key]);
+}
+
+export function crossChannelSessions(item: DesktopHomeNotification): DesktopHandoverCrossChannelSession[] {
+  const raw = item.payload.sessions;
+  if (!Array.isArray(raw)) return [];
+  const out: DesktopHandoverCrossChannelSession[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+    const channel = typeof record.channel === "string" ? record.channel.trim() : "";
+    if (!sessionId || !channel) continue;
+    const title = typeof record.title === "string" && record.title.trim() ? record.title.trim() : undefined;
+    const preview = typeof record.preview === "string" && record.preview.trim() ? record.preview.trim() : undefined;
+    const replyCount = typeof record.replyCount === "number" && Number.isFinite(record.replyCount) && record.replyCount > 0
+      ? Math.floor(record.replyCount)
+      : 1;
+    const latestAt = typeof record.latestAt === "string" && record.latestAt.trim()
+      ? record.latestAt.trim()
+      : displayTime(item);
+    out.push({
+      sessionId,
+      channel,
+      ...(title ? { title } : {}),
+      ...(preview ? { preview } : {}),
+      replyCount,
+      latestAt
+    });
+  }
+  return out;
+}
+
+function truncateText(text: string, maxLen: number): string {
+  const chars = [...text.trim()];
+  if (chars.length <= maxLen) return chars.join("");
+  return `${chars.slice(0, Math.max(1, maxLen - 1)).join("")}…`;
+}
+
+export function crossChannelSessionLabel(
+  session: DesktopHandoverCrossChannelSession,
+  options: { zh: boolean; multiChannel: boolean; showCount: boolean; maxLen?: number }
+): string {
+  const { zh, multiChannel, showCount, maxLen = 24 } = options;
+  const chMeta = CROSS_CHANNEL_LABELS[session.channel];
+  const chName = chMeta ? (zh ? chMeta.zh : chMeta.en) : session.channel;
+  const rawName = session.title || session.preview || "";
+  const baseName = rawName
+    ? truncateText(rawName, maxLen)
+    : (zh ? `${chName}对话` : `${chName} chat`);
+  const withChannel = multiChannel && rawName ? `${chName} · ${baseName}` : baseName;
+  if (showCount && session.replyCount > 1) {
+    return zh ? `${withChannel} (${session.replyCount} 条)` : `${withChannel} (${session.replyCount})`;
+  }
+  return withChannel;
 }
 
 export function notificationTitle(item: DesktopHomeNotification, zh: boolean): string {
@@ -87,7 +149,9 @@ export function openActionLabel(item: DesktopHomeNotification, zh: boolean): str
     case "materials":
       return zh ? "打开文件与附件" : "Open files and attachments";
     case "cross-channel":
-      return zh ? "打开历史" : "Open history";
+      return crossChannelSessions(item).length === 1
+        ? (zh ? "查看对话" : "Open conversation")
+        : (zh ? "打开历史" : "Open history");
     case "action-required":
       return payloadText(item, "planId") ? (zh ? "查看计划" : "View plan") : (zh ? "查看来源对话" : "Open source");
     case "task-result":

@@ -1,6 +1,5 @@
 <script lang="ts">
   import MessageSearch from "reicon-svelte/icons/MessageSearch";
-  import Sidebar from "reicon-svelte/icons/Sidebar";
   import Settings2 from "reicon-svelte/icons/Settings2";
   import Folder from "reicon-svelte/icons/Folder";
   import Gauge from "reicon-svelte/icons/Gauge";
@@ -17,7 +16,6 @@
   import ProjectChat from "./ProjectChat.svelte";
   import { projectChatStore } from "./projectChatStore.svelte";
   import ProjectSettingsDialog from "./ProjectSettingsDialog.svelte";
-  import MiniAppsQuickMenu from "../miniapps/MiniAppsQuickMenu.svelte";
   import { loadDesktopModels } from "../api";
   import type { DesktopModelOption } from "@molibot/desktop-contract";
   import { SETTINGS_CHANGED_EVENT, session as sessionStore } from "../stores/session.svelte";
@@ -206,15 +204,6 @@
             </button>
           {/if}
         {/if}
-        <MiniAppsQuickMenu
-          {copy}
-          endpoint={projectsStore.endpoint}
-          onOpenApp={onOpenMiniApp}
-          onOpenLaunchpad={onOpenMiniApps}
-        />
-        <button class="icon-button" type="button" aria-label={copy.files} title={copy.files} onclick={onOpenFiles}>
-          <Sidebar class="flip" size={16} aria-hidden="true" />
-        </button>
         <button class="icon-button" type="button" aria-label={copy.projectSettings} title={copy.projectSettings} onclick={() => (settingsOpen = true)}><Settings2 size={16} weight="Filled" aria-hidden="true" /></button>
       {/snippet}
     </ChatHeader>

@@ -621,12 +621,24 @@ export interface DesktopHandoverCounts {
  * listed as individual results; one summary keeps the page honest without
  * repeating the recent-conversation list.
  */
+export interface DesktopHandoverCrossChannelSession {
+  /** Opaque external session id (opens directly via external transcript endpoint). */
+  sessionId: string;
+  channel: string;
+  title?: string;
+  preview?: string;
+  replyCount: number;
+  latestAt: string;
+}
+
 export interface DesktopHandoverCrossChannel {
   count: number;
   /** Unique source channels, in the order they first appear. */
   channels: string[];
   /** Newest reply in the group. */
   latestAt: string;
+  /** Distinct conversations with new replies, newest-first. */
+  sessions?: DesktopHandoverCrossChannelSession[];
 }
 
 export interface DesktopHandoverNextScheduled {

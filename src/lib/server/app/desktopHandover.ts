@@ -15,6 +15,7 @@ import type {
   DesktopHomeMemoryReview,
   DesktopHandoverCounts,
   DesktopHandoverCrossChannel,
+  DesktopHandoverCrossChannelSession,
   DesktopHandoverDetailCode,
   DesktopHandoverItem,
   DesktopHandoverItemKind,
@@ -69,11 +70,25 @@ export interface HandoverEvidence {
   memoryReview?: DesktopHomeMemoryReview;
 }
 
+export interface CrossChannelSessionRef {
+  channel: string;
+  botId?: string;
+  chatId: string;
+  sessionId: string;
+}
+
+export interface CrossChannelSessionResolved {
+  sessionId: string;
+  title?: string;
+  preview?: string;
+}
+
 export interface BuildHandoverInput {
   now: Date;
   settings: RuntimeSettings;
   evidence: HandoverEvidence;
   projectSessionIds?: ReadonlySet<string>;
+  resolveExternalSession?: (ref: CrossChannelSessionRef) => CrossChannelSessionResolved | null;
 }
 
 export interface HandoverReadDeps {
@@ -86,6 +101,8 @@ export interface HandoverReadDeps {
   sessionRuns: () => DesktopSessionRun[];
   /** Title or last message of a Session, so a waiting run never shows a blank row. */
   sessionSummary?: (sessionId: string) => { title?: string; preview?: string };
+  /** Resolves a trace fact's external channel session to its opaque Desktop id and title. */
+  resolveExternalSession?: (ref: CrossChannelSessionRef) => CrossChannelSessionResolved | null;
   /**
    * Whether a Session still exists. A pending decision whose source was deleted
    * is not a decision the user can make, so it must not reach the page.
@@ -316,15 +333,19 @@ function runAgentId(fact: TraceFactRecord): string {
   return payloadAgent || agentIdForSession(fact.sessionId) || "";
 }
 
+const MAX_CROSS_CHANNEL_SESSIONS = 8;
+
 /**
  * Ad-hoc replies on another channel are conversations, not work the Agent did
  * on its own. They are collapsed into one line so the page stops claiming the
- * owner missed answers they already read in WeChat or Feishu.
+ * owner missed answers they already read in WeChat or Feishu, while still
+ * carrying the distinct conversations so the user can jump straight to each one.
  */
 function buildCrossChannel(
   runs: TraceFactRecord[],
   projectSessionIds: ReadonlySet<string>,
-  defaultAgentId: string
+  defaultAgentId: string,
+  resolveExternalSession?: (ref: CrossChannelSessionRef) => CrossChannelSessionResolved | null
 ): DesktopHandoverCrossChannel | undefined {
   const external = runs.filter((fact) =>
     fact.factType === "run" &&
@@ -336,16 +357,69 @@ function buildCrossChannel(
   if (external.length === 0) return undefined;
   const channels: string[] = [];
   let latest = 0;
+  const groups = new Map<string, {
+    channel: string;
+    botId?: string;
+    chatId: string;
+    sessionId: string;
+    replyCount: number;
+    latestMs: number;
+  }>();
   for (const fact of external) {
     const channel = String(fact.channel ?? "").trim();
     if (channel && !channels.includes(channel)) channels.push(channel);
     const at = Date.parse(String(fact.finishedAt ?? fact.updatedAt ?? ""));
-    if (Number.isFinite(at) && at > latest) latest = at;
+    const atMs = Number.isFinite(at) ? at : 0;
+    if (atMs > latest) latest = atMs;
+    const rawSessionId = String(fact.sessionId ?? "").trim();
+    if (!rawSessionId) continue;
+    const botId = String(fact.botId ?? "").trim() || undefined;
+    const chatId = String(fact.chatId ?? "").trim();
+    const key = `${channel}|${botId ?? ""}|${chatId}|${rawSessionId}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.replyCount += 1;
+      if (atMs > existing.latestMs) existing.latestMs = atMs;
+    } else {
+      groups.set(key, {
+        channel,
+        botId,
+        chatId,
+        sessionId: rawSessionId,
+        replyCount: 1,
+        latestMs: atMs
+      });
+    }
+  }
+  const sessions: DesktopHandoverCrossChannelSession[] = [];
+  const sortedGroups = [...groups.values()].sort(
+    (left, right) => right.latestMs - left.latestMs || left.sessionId.localeCompare(right.sessionId)
+  );
+  for (const group of sortedGroups) {
+    if (sessions.length >= MAX_CROSS_CHANNEL_SESSIONS) break;
+    const resolved = resolveExternalSession
+      ? resolveExternalSession({
+          channel: group.channel,
+          ...(group.botId ? { botId: group.botId } : {}),
+          chatId: group.chatId,
+          sessionId: group.sessionId
+        })
+      : { sessionId: group.sessionId };
+    if (!resolved) continue;
+    sessions.push({
+      sessionId: resolved.sessionId,
+      channel: group.channel,
+      ...(resolved.title ? { title: resolved.title } : {}),
+      ...(resolved.preview ? { preview: resolved.preview } : {}),
+      replyCount: group.replyCount,
+      latestAt: new Date(group.latestMs || latest || Date.now()).toISOString()
+    });
   }
   return {
     count: external.length,
     channels,
-    latestAt: new Date(latest || Date.now()).toISOString()
+    latestAt: new Date(latest || Date.now()).toISOString(),
+    ...(sessions.length > 0 ? { sessions } : {})
   };
 }
 
@@ -372,7 +446,12 @@ export function buildDesktopHandover(input: BuildHandoverInput): DesktopHandover
   // Ad-hoc chat replies are conversations, not work the Agent did on its own.
   // They stay in the recent-conversation list; only other-channel replies get
   // one aggregate card so the page acknowledges them without repeating them.
-  const crossChannel = buildCrossChannel(adHocRuns, input.projectSessionIds ?? new Set(), defaultAgentId);
+  const crossChannel = buildCrossChannel(
+    adHocRuns,
+    input.projectSessionIds ?? new Set(),
+    defaultAgentId,
+    input.resolveExternalSession
+  );
 
   const nextRunByTask = new Map<string, string>();
   for (const schedule of input.evidence.schedules) {
@@ -507,6 +586,7 @@ export function readDesktopHandover(deps: HandoverReadDeps): DesktopHandover {
     now,
     settings: deps.settings,
     projectSessionIds,
+    ...(deps.resolveExternalSession ? { resolveExternalSession: deps.resolveExternalSession } : {}),
     evidence: {
       runs,
       notices,

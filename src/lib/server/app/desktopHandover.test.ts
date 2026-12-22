@@ -398,8 +398,55 @@ test("Replies the owner already read on another channel collapse into one aggreg
   assert.equal(handover.crossChannel?.count, 3);
   assert.deepEqual(handover.crossChannel?.channels, ["feishu", "weixin"]);
   assert.equal(handover.crossChannel?.latestAt, "2026-10-22T09:40:00.000Z");
+  assert.deepEqual(
+    handover.crossChannel?.sessions?.map((s) => ({ sessionId: s.sessionId, channel: s.channel, replyCount: s.replyCount })),
+    [
+      { sessionId: "wx-1", channel: "weixin", replyCount: 1 },
+      { sessionId: "fs-2", channel: "feishu", replyCount: 1 },
+      { sessionId: "fs-1", channel: "feishu", replyCount: 1 }
+    ]
+  );
   assert.equal(handover.counts.completed, 0, "the aggregate never inflates the result count");
   assert.equal(handover.state, "active");
+});
+
+test("Cross-channel aggregate groups multiple replies in the same conversation and resolves external session metadata", () => {
+  const handover = buildDesktopHandover({
+    now: NOW,
+    settings: settings(),
+    resolveExternalSession: (ref) => ({
+      sessionId: `ext:${ref.channel}:${ref.sessionId}`,
+      title: ref.sessionId === "wx-1" ? "周末安排" : "服务器磁盘告警",
+      preview: ref.sessionId === "wx-1" ? "周六下午三点见" : "已清理日志文件"
+    }),
+    evidence: evidence({
+      runs: [
+        runFact({ runId: "wx-r1", sessionId: "wx-1", channel: "weixin", finishedAt: "2026-10-22T09:00:00.000Z" }),
+        runFact({ runId: "wx-r2", sessionId: "wx-1", channel: "weixin", finishedAt: "2026-10-22T09:30:00.000Z" }),
+        runFact({ runId: "wx-r3", sessionId: "wx-2", channel: "weixin", finishedAt: "2026-10-22T09:15:00.000Z" })
+      ]
+    })
+  });
+
+  assert.equal(handover.crossChannel?.count, 3);
+  assert.deepEqual(handover.crossChannel?.sessions, [
+    {
+      sessionId: "ext:weixin:wx-1",
+      channel: "weixin",
+      title: "周末安排",
+      preview: "周六下午三点见",
+      replyCount: 2,
+      latestAt: "2026-10-22T09:30:00.000Z"
+    },
+    {
+      sessionId: "ext:weixin:wx-2",
+      channel: "weixin",
+      title: "服务器磁盘告警",
+      preview: "已清理日志文件",
+      replyCount: 1,
+      latestAt: "2026-10-22T09:15:00.000Z"
+    }
+  ]);
 });
 
 test("A scheduled delivery stays an individual result even when it goes to another channel", () => {
