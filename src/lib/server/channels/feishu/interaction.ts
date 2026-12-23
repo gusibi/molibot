@@ -20,7 +20,17 @@ function actionElement(buttons: InteractionButton[]): any | null {
   return actions.length > 0 ? { tag: "action", layout: "flow", actions } : null;
 }
 
-export function buildFeishuInteractionCard(view: InteractionView): lark.InteractiveCard {
+export interface FeishuInteractionCardOptions {
+  closeButton?: {
+    label: string;
+    token: string;
+  };
+}
+
+export function buildFeishuInteractionCard(
+  view: InteractionView,
+  options?: FeishuInteractionCardOptions
+): lark.InteractiveCard {
   const elements: any[] = [];
   if (view.body) elements.push({ tag: "markdown", content: formatFeishuCardMarkdown(view.body) });
   for (const section of view.sections ?? []) {
@@ -40,7 +50,22 @@ export function buildFeishuInteractionCard(view: InteractionView): lark.Interact
     if (sectionActions) elements.push(sectionActions);
   }
   const actions = actionElement(view.actions ?? []);
-  if (actions) elements.push(actions);
+  if (options?.closeButton?.token) {
+    const closeAction = {
+      tag: "button",
+      type: "default",
+      text: { tag: "plain_text", content: options.closeButton.label },
+      value: { kind: "interaction_close", token: options.closeButton.token }
+    };
+    if (actions) {
+      actions.actions.push(closeAction);
+      elements.push(actions);
+    } else {
+      elements.push({ tag: "action", layout: "flow", actions: [closeAction] });
+    }
+  } else if (actions) {
+    elements.push(actions);
+  }
   if (view.note) {
     elements.push({
       tag: "note",

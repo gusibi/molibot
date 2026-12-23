@@ -31,7 +31,7 @@
   - 只消费标准 Markdown / GFM：图片标题用 `![alt](src "title")` 渲染为 `<figure>` / `<figcaption>`，任务列表用 `- [ ]` / `- [x]`；禁止引入自定义块语法或 directive。
   - Web 端由 `src/styles/markdown.css` 镜像同一组数值（颜色改用 Web 语义 token）并经 `src/app.css` 全局引入；主聊天、流式回答、Markdown 文件预览与会话历史预览共用一份，禁止在页面 `<style>` 里再写 `:global(.markdown-body ...)` 副本。
   - 语音附件一律走共享 `AudioPlayer`（Desktop `lib/components/AudioPlayer.svelte`、Web `components/ui/audio-player`），宿主容器只负责卡片表面，不再使用原生 `<audio controls>`。
-  - **两套可切换的文档皮肤**通过 `:root[data-doc-style="feishu|notion"]` 表达，与 `data-theme-family` 正交：主题族管颜色与表面，文档皮肤管 Markdown 的阅读节奏。默认飞书；Notion 只在同一份 `--md-*` 轴上覆盖差异（更紧的标题留白、h1 无分隔线、链接继承色+下划线、引用 3px 实色边框、表头 400 字重、行内代码红字），数值参照 Notion 官方导出页面的 CSS 缩放到 14px 正文基准。**渲染器不感知皮肤**：两套共用同一个 `renderMarkdown()` 输出、同一份缓存与流式骨架，禁止为皮肤分叉解析或复制第二份 `.markdown-body`。Desktop 由 `App.svelte` 持久化 `molibot-desktop-doc-style` 并写入根节点，Web 由 `app.html` 首屏前初始化、`+layout.svelte` 跨标签同步。
+  - **可切换的文档皮肤**通过 `:root[data-doc-style="feishu|notion|editorial|blueprint|zine"]` 表达（Desktop 完整提供五套，Web 保持飞书/Notion 两套），与 `data-theme-family` 正交：主题族管颜色与表面，文档皮肤管 Markdown 的阅读节奏与版式语言。默认飞书；Notion、刊物社论（衬线长文 × 等宽章节编号 × 拉引 × 三线表）、技术蓝图（等宽 `§` 编号 × 虚线分隔 × `NOTE //` 批注框 × 网格表）与杂志手账（荧光笔 `<strong>` × 描边徽章 H2 × 硬投影便签引用）均在同一份 `--md-*` 轴与语义 token 上覆盖差异。**渲染器不感知皮肤**：所有皮肤共用同一个 `renderMarkdown()` 输出、同一份缓存与流式骨架，禁止为皮肤分叉解析或复制第二份 `.markdown-body`。Desktop 由 `App.svelte` 持久化 `molibot-desktop-doc-style` 并写入根节点，Web 由 `app.html` 首屏前初始化、`+layout.svelte` 跨标签同步。
 - **数字排版**：
   - 变化计数、耗时、文件大小与表格列默认使用等宽表格数字（`tabular-nums`）；`time`、`input`、`select`、`td`、`th` 需显式声明以防 `font:` 简写重置。
   - Markdown 渲染正文（`.markdown-body`）恢复比例数字（其内部表格仍为表格数字）；散落在正文中需对齐的计数器显式添加 `.tnum`。
@@ -104,7 +104,7 @@
 - **真实状态与面向人的文案**：
   - 只展示真实运行与持久化回执状态：不凭模型文本宣称文件已修改（`pitfall #20`），不从耗时或调用次数推算进度百分比，不把未提交 final 的过程文本当成最终回答（`pitfall #57`），也不把中间重试失败标为整轮失败。
   - 每轮回答仅有一个统一可折叠过程区（入口统一为「查看过程」，默认收起，内部按真实时间线展示思考、进度与工具调用）和一个独立最终结果区；回合进行到哪一步只在输入卡片顶部的固定运行状态行叙述一次，时间线不重复（仅模型连接恢复时过程入口直接显示恢复状态）；待审批请求、待决定计划与需人工处理的失败直接外露在过程区之外。
-  - Agent 的本地对话把普通用户消息排成带折角的纸条，使用主题自身的消息表面。Momo 根据回合信号显示思考、待拍板、停止或完成。只有已提交且有产出（新建或修改了文件、生成了素材）的最终回答才盖「已办好」章。历史印章以静态样式展示，印章由主题 token 着色。
+  - Agent 的本地对话把普通用户消息直接使用主题自身的消息气泡表面（不加装饰折角）。Momo 根据回合信号显示思考、待拍板、停止或完成。只有已提交且有产出（新建或修改了文件、生成了素材）的最终回答才盖「已办好」章。历史印章以静态样式展示，印章由主题 token 着色。
   - 文案以用户任务为先，时间与状态使用本地化格式；原始模型 key、协议、trace ID、完整服务端路径与 cron 表达式作为次级详情展示。
 
 ## 7. 主题与无障碍

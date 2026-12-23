@@ -481,6 +481,35 @@ test("image recognition settings survive save to a fresh store load", () => {
   }
 });
 
+test("skill search decision settings survive save to a fresh store load", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-skill-search-settings-"));
+  const originalSettingsFile = storagePaths.settingsFile;
+  const originalSettingsDbFile = storagePaths.settingsDbFile;
+  storagePaths.settingsFile = path.join(root, "settings.json");
+  storagePaths.settingsDbFile = path.join(root, "settings.sqlite");
+
+  try {
+    const skillSearch = {
+      local: { enabled: true },
+      decision: {
+        enabled: true,
+        decisionModelId: "llm:main",
+        timeoutMs: 12345,
+        minConfidence: 0.72
+      }
+    };
+
+    new SettingsStore().save({ ...defaultRuntimeSettings, skillSearch });
+    const restarted = new SettingsStore().load();
+
+    assert.deepEqual(restarted.skillSearch, skillSearch);
+  } finally {
+    storagePaths.settingsFile = originalSettingsFile;
+    storagePaths.settingsDbFile = originalSettingsDbFile;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("pi extension enable state and per-bot exclusions survive a settings store restart", () => {
   const root = mkdtempSync(path.join(tmpdir(), "molibot-pi-extension-settings-"));
   const originalSettingsFile = storagePaths.settingsFile;

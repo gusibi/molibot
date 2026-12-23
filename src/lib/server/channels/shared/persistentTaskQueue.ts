@@ -44,6 +44,7 @@ export interface PersistentTaskQueueOptions<TPayload> {
   instanceId: string;
   dbFile?: string;
   process: (payload: TPayload, record: PersistentTaskRecord<TPayload>) => Promise<void>;
+  onTasksRemoved?: (scopeId: string, ids: number[], reason: "deleted" | "cleared") => void;
 }
 
 export class PersistentTaskQueue<TPayload> {
@@ -51,6 +52,7 @@ export class PersistentTaskQueue<TPayload> {
   private readonly channel: string;
   private readonly instanceId: string;
   private readonly processTask: (payload: TPayload, record: PersistentTaskRecord<TPayload>) => Promise<void>;
+  private readonly onTasksRemoved?: (scopeId: string, ids: number[], reason: "deleted" | "cleared") => void;
   private readonly activeScopes = new Set<string>();
 
   constructor(options: PersistentTaskQueueOptions<TPayload>) {
@@ -63,6 +65,7 @@ export class PersistentTaskQueue<TPayload> {
     this.channel = options.channel;
     this.instanceId = options.instanceId;
     this.processTask = options.process;
+    this.onTasksRemoved = options.onTasksRemoved;
 
     this.ensureSchema();
     this.quarantineInterruptedTasks();
@@ -203,6 +206,7 @@ export class PersistentTaskQueue<TPayload> {
       DELETE FROM inbound_tasks
       WHERE id = ?
     `).run(id);
+    this.onTasksRemoved?.(scopeId, [id], "deleted");
     return "deleted";
   }
 
@@ -241,17 +245,40 @@ export class PersistentTaskQueue<TPayload> {
 
   cancelPending(scopeId: string, expectedIds?: number[]): CancelPendingResult {
     if (expectedIds === undefined) {
-      const result = this.db.prepare(`
-        DELETE FROM inbound_tasks
-        WHERE channel = ?
-          AND instance_id = ?
-          AND scope_id = ?
-          AND status = 'pending'
-      `).run(this.channel, this.instanceId, scopeId);
-      return { cleared: Number(result.changes ?? 0), stale: false };
+      let removedIds: number[] = [];
+      let cleared = 0;
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const rows = this.db.prepare(`
+          SELECT id
+          FROM inbound_tasks
+          WHERE channel = ?
+            AND instance_id = ?
+            AND scope_id = ?
+            AND status = 'pending'
+        `).all(this.channel, this.instanceId, scopeId) as Array<{ id: number }>;
+        removedIds = rows.map((row) => Number(row.id));
+        const result = this.db.prepare(`
+          DELETE FROM inbound_tasks
+          WHERE channel = ?
+            AND instance_id = ?
+            AND scope_id = ?
+            AND status = 'pending'
+        `).run(this.channel, this.instanceId, scopeId);
+        cleared = Number(result.changes ?? 0);
+        this.db.exec("COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+      if (removedIds.length > 0) {
+        this.onTasksRemoved?.(scopeId, removedIds, "cleared");
+      }
+      return { cleared, stale: false };
     }
 
     const expected = [...new Set(expectedIds)].sort((a, b) => a - b);
+    let cleared = 0;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const rows = this.db.prepare(`
@@ -280,12 +307,16 @@ export class PersistentTaskQueue<TPayload> {
           AND status = 'pending'
           AND id IN (${placeholders})
       `).run(this.channel, this.instanceId, scopeId, ...expected);
+      cleared = Number(result.changes ?? 0);
       this.db.exec("COMMIT");
-      return { cleared: Number(result.changes ?? 0), stale: false };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    if (cleared > 0) {
+      this.onTasksRemoved?.(scopeId, expected, "cleared");
+    }
+    return { cleared, stale: false };
   }
 
   retryRecovery(scopeId: string, id: number, readmit?: (payload: TPayload) => void): "retried" | "running" | "not_found" {

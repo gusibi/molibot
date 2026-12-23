@@ -122,12 +122,6 @@
    Region adaptation — WPS — a clean paper workspace with the WPS red on the chrome.
    Scoped to the documented [data-theme-region] hooks; never changes layout. */
 
-:root[data-theme-family="wps"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
 :root[data-theme-family="wps"] [data-theme-region="sidebar"]::before {
   background: linear-gradient(180deg, color-mix(in srgb, var(--card-bg) 42%, var(--sidebar-bg)), var(--sidebar-bg));
   backdrop-filter: none;

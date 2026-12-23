@@ -149,12 +149,6 @@
    without a section like this fall back to the shared chrome. */
 
 /* Header — QQ's title bar: a light blue sheen over a bottom rule. */
-:root[data-theme-family="qq"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
 
 /* Sidebar — QQ's nav: a blue gradient veil instead of the neutral glass. */
 :root[data-theme-family="qq"] [data-theme-region="sidebar"]::before {

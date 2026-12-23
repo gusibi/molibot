@@ -121,12 +121,6 @@
    Region adaptation — Rosé Pine — warm muted chrome with the pine/iris accent on the selection.
    Scoped to the documented [data-theme-region] hooks; never changes layout. */
 
-:root[data-theme-family="rose-pine"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
 :root[data-theme-family="rose-pine"] [data-theme-region="sidebar"]::before {
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, var(--sidebar-bg)), var(--sidebar-bg));
   backdrop-filter: none;

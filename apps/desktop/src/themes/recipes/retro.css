@@ -3,7 +3,12 @@
  * bevel details while sharing this stricter component grammar.
  */
 
-:root[data-theme-recipe="retro"] [data-theme-region="header"]::before,
+:root[data-theme-recipe="retro"] [data-theme-region="header"]::before {
+  background: var(--header-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 :root[data-theme-recipe="retro"] [data-theme-region="sidebar"]::before {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

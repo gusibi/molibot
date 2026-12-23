@@ -129,12 +129,6 @@
    Region adaptation — Facebook — white surfaces, the blue is the outgoing bubble and selection.
    Scoped to the documented [data-theme-region] hooks; never changes layout. */
 
-:root[data-theme-family="facebook"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
 :root[data-theme-family="facebook"] [data-theme-region="sidebar"]::before {
   background: linear-gradient(180deg, color-mix(in srgb, var(--card-bg) 30%, var(--sidebar-bg)), var(--sidebar-bg));
   backdrop-filter: none;

@@ -267,6 +267,13 @@ export class SharedInteractionService<TTarget> {
     return record.oneShot;
   }
 
+  resolveTokenAction(token: string, actorId: string): InteractionAction | null {
+    this.cleanup();
+    const record = this.tokens.get(String(token ?? ""));
+    if (!record || record.expiresAt <= Date.now() || record.context.actorId !== actorId) return null;
+    return record.action;
+  }
+
   async handleToken(
     token: string,
     actual: { actorId: string; chatId?: string; scopeId?: string; target?: TTarget }

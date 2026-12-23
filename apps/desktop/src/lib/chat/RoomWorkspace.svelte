@@ -348,7 +348,7 @@
     {#if selected}
       <div class="agent-settings-shell">
         <div class="agent-settings-layout">
-          <aside class="settings-sidebar agent-settings-sidebar">
+          <aside class="settings-sidebar agent-settings-sidebar" data-theme-region="sidebar">
             <button class="settings-back" type="button" disabled={submitting} onclick={cancelEdit}><ArrowLeft size={16} aria-hidden="true" /><span>{words.settingsBack}</span></button>
             <nav class="settings-nav-list" aria-label={words.settings}>
               {#each settingsSections as section (section.id)}

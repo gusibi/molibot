@@ -3282,22 +3282,24 @@ export type DesktopSkillManagerAction =
   | { action: "restore-backup"; request: DesktopSkillBackupRestoreRequest }
   | { action: "reveal"; request: { id: string } };
 
+export interface DesktopSkillSearchDecisionModelOption {
+  id: string;
+  name: string;
+  provider: string;
+  /** False while the configured decision model still lacks credentials or a model. */
+  ready: boolean;
+}
+
 export interface DesktopSkillSearchConfig {
   localEnabled: boolean;
-  apiEnabled: boolean;
-  apiProvider: string;
-  apiModel: string;
-  maxTokens: number;
-  temperature: number;
+  decisionEnabled: boolean;
+  /** Empty follows the decision model selected for Auto thinking. */
+  decisionModelId: string;
   timeoutMs: number;
   minConfidence: number;
-  /** Endpoint override; empty means the Provider's own endpoint. */
-  apiBaseUrl: string;
-  /** Request path for the routing call, e.g. /v1/chat/completions. */
-  apiPath: string;
-  /** The key itself never leaves the server; the client only learns whether one exists. */
-  apiKeySet: boolean;
-  providers: Array<{ id: string; name: string; defaultModel: string; models: string[] }>;
+  decisionModels: DesktopSkillSearchDecisionModelOption[];
+  /** The model skill search will actually call for the current selection. */
+  activeDecisionModelId: string;
 }
 
 export interface DesktopSkillSearchConfigResponse {
@@ -3307,17 +3309,10 @@ export interface DesktopSkillSearchConfigResponse {
 
 export interface DesktopSkillSearchConfigUpdate {
   localEnabled: boolean;
-  apiEnabled: boolean;
-  apiProvider: string;
-  apiModel: string;
-  maxTokens: number;
-  temperature: number;
+  decisionEnabled: boolean;
+  decisionModelId: string;
   timeoutMs: number;
   minConfidence: number;
-  apiBaseUrl?: string;
-  apiPath?: string;
-  /** Only sent when the owner typed a new key; an omitted field keeps the stored one. */
-  apiKey?: string;
 }
 
 

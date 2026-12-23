@@ -13283,27 +13283,8 @@ button.chat-session-head-agent:hover {
   box-shadow: var(--soft-shadow);
 }
 
-/* The user's note keeps the paper's folded corner but takes the same neutral
-   surface as any sent turn. On the macOS family it used to be the one warm
-   block in a grey reading column, which pulled the eye from the replies to
-   the owner's own prompts. */
-.message-row.mine .desk-user-note {
-  position: relative;
-  border-start-end-radius: var(--desk-note-corner, var(--rounded-md));
-}
-
-.desk-user-note::after {
-  content: "";
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
-  width: 10px;
-  height: 10px;
-  border-start-end-radius: inherit;
-  background: color-mix(in srgb, var(--bubble-mine-text) 17%, transparent);
-  clip-path: polygon(0 0, 100% 0, 100% 100%);
-  pointer-events: none;
-}
+/* User turns use the active theme's own clean message bubble without a
+   decorative corner fold. */
 
 .desk-turn-avatar,
 .desk-agent-avatar .agent-avatar {
@@ -14928,13 +14909,23 @@ button.chat-session-head-agent:hover {
   border-bottom: 1px solid var(--md-border-strong);
 }
 
-/* Notion inline code is red on a translucent chip; fenced code keeps its
-   highlighted colours and flat 3px card. */
+/* Notion inline code uses a high-contrast crimson derived from `--danger` and
+   `--label-primary` (never `--syntax-code-string`, which belongs to fenced dark
+   code blocks and becomes illegible on light inline chips). Fenced code keeps
+   its highlighted colours and flat 3px card. */
 :root[data-doc-style="notion"] .markdown-body code {
-  color: var(--syntax-code-string, #c0413e);
-  background: var(--md-surface);
+  color: color-mix(in srgb, var(--danger) 76%, var(--label-primary));
+  background: color-mix(in srgb, var(--label-primary) 7%, transparent);
+  padding: 0.14em 0.42em;
   border: 0;
-  border-radius: 3px;
+  border-radius: 4px;
+  font-size: 0.86em;
+  font-weight: 450;
+}
+
+:root[data-doc-style="notion"][data-resolved-appearance="dark"] .markdown-body code {
+  color: color-mix(in srgb, var(--danger) 82%, var(--label-primary));
+  background: color-mix(in srgb, var(--label-primary) 10%, transparent);
 }
 
 :root[data-doc-style="notion"] .markdown-body pre code {
@@ -14961,6 +14952,508 @@ button.chat-session-head-agent:hover {
 
 :root[data-doc-style="notion"] .markdown-body hr {
   background: color-mix(in srgb, var(--label-primary) 10%, transparent);
+}
+
+/* ─── Document style: Editorial (刊物社论) ────────────────────────────
+ * A serif monograph / magazine reading voice on the same .markdown-body DOM:
+ * serif body paired with tracked monospace metadata, double-ruled centered H1,
+ * auto-numbered H2 chapters, pull-quote blockquotes, booktabs tables, and a
+ * fleuron section divider. Colours stay strictly on semantic tokens.
+ */
+:root[data-doc-style="editorial"] {
+  --md-fs-body: 15px;
+  --md-lh-body: 27px;
+  --md-fs-h1: 28px;
+  --md-lh-h1: 38px;
+  --md-fs-h2: 20px;
+  --md-lh-h2: 28px;
+  --md-fs-h3: 12px;
+  --md-lh-h3: 18px;
+  --md-fs-h4: 16px;
+  --md-lh-h4: 24px;
+  --md-fs-h5: 15px;
+  --md-lh-h5: 23px;
+  --md-fs-code: 12.5px;
+  --md-lh-code: 20px;
+  --md-fs-table: 13.5px;
+  --md-lh-table: 22px;
+  --md-fs-caption: 12px;
+  --md-lh-caption: 18px;
+  --md-gap-block: 16px;
+  --md-gap-heading: 12px;
+  --md-gap-tight: 5px;
+  --md-radius: 2px;
+  --md-radius-panel: 2px;
+}
+
+:root[data-doc-style="editorial"] .markdown-body {
+  font-family: "Iowan Old Style", "Palatino Linotype", "Charter", Georgia, "Songti SC", "STSong", "Noto Serif SC", serif;
+  letter-spacing: 0.01em;
+  counter-reset: md-ed-sec;
+}
+
+:root[data-doc-style="editorial"] :is(.markdown-body h1, .markdown-body h2, .markdown-body h4, .markdown-body h5, .markdown-body h6) {
+  font-family: "Iowan Old Style", "Charter", Georgia, "Songti SC", "STSong", "Noto Serif SC", serif;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+:root[data-doc-style="editorial"] .markdown-body h1 {
+  text-align: center;
+  margin-top: 32px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 3px double color-mix(in srgb, var(--label-primary) 28%, transparent);
+}
+
+:root[data-doc-style="editorial"] .markdown-body h2 {
+  counter-increment: md-ed-sec;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 32px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--label-primary) 14%, transparent);
+}
+
+:root[data-doc-style="editorial"] .markdown-body h2::before {
+  content: counter(md-ed-sec, decimal-leading-zero);
+  font-family: var(--font-mono);
+  font-size: var(--md-fs-caption);
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  flex-shrink: 0;
+  transform: translateY(-2px);
+}
+
+:root[data-doc-style="editorial"] .markdown-body h3 {
+  font-family: var(--font-ui);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--label-secondary);
+  margin-top: 24px;
+  margin-bottom: 8px;
+}
+
+:root[data-doc-style="editorial"] .markdown-body :is(a, .message-invocation) {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 4px;
+}
+
+:root[data-doc-style="editorial"] .markdown-body :is(a, button.message-invocation):hover {
+  color: var(--accent);
+}
+
+:root[data-doc-style="editorial"] .markdown-body blockquote {
+  position: relative;
+  border-left: 0;
+  margin: 22px 10px;
+  padding: 16px 22px;
+  border-top: 1px solid color-mix(in srgb, var(--label-primary) 18%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--label-primary) 18%, transparent);
+  font-family: "Iowan Old Style", Georgia, "Kaiti SC", "STKaiti", "Songti SC", serif;
+  font-style: italic;
+  font-size: var(--md-fs-h4);
+  line-height: 1.75;
+  color: var(--label-primary);
+}
+
+:root[data-doc-style="editorial"] .markdown-body blockquote::before {
+  content: "\201C";
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  font-family: Georgia, serif;
+  font-style: normal;
+  font-size: 2.5em;
+  line-height: 1;
+  color: color-mix(in srgb, var(--accent) 36%, transparent);
+  pointer-events: none;
+}
+
+:root[data-doc-style="editorial"] .markdown-body code {
+  padding: 0 3px 1px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--label-primary) 26%, transparent);
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.82em;
+}
+
+:root[data-doc-style="editorial"] .markdown-body pre code {
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+:root[data-doc-style="editorial"] .markdown-body .code-block {
+  border-radius: 2px;
+}
+
+:root[data-doc-style="editorial"] .markdown-body .code-block-head {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: var(--md-fs-caption);
+}
+
+:root[data-doc-style="editorial"] .markdown-body table {
+  border-top: 2px solid var(--label-primary);
+  border-bottom: 2px solid var(--label-primary);
+}
+
+:root[data-doc-style="editorial"] .markdown-body th {
+  font-family: var(--font-ui);
+  font-size: var(--md-fs-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+  color: var(--label-primary);
+  border-bottom: 1px solid color-mix(in srgb, var(--label-primary) 55%, transparent);
+}
+
+:root[data-doc-style="editorial"] .markdown-body td {
+  border-bottom: 1px solid color-mix(in srgb, var(--label-primary) 10%, transparent);
+}
+
+:root[data-doc-style="editorial"] .markdown-body ul > li::marker {
+  content: "\2014  ";
+  color: var(--accent);
+}
+
+:root[data-doc-style="editorial"] .markdown-body ul ul > li::marker {
+  content: "\00B7  ";
+  color: var(--label-tertiary);
+}
+
+:root[data-doc-style="editorial"] .markdown-body img {
+  border-radius: 2px;
+}
+
+:root[data-doc-style="editorial"] .markdown-body .md-figcaption {
+  font-family: var(--font-ui);
+  letter-spacing: 0.03em;
+}
+
+:root[data-doc-style="editorial"] .markdown-body hr {
+  height: auto;
+  margin: 26px 0;
+  background: transparent;
+  text-align: center;
+  overflow: visible;
+}
+
+:root[data-doc-style="editorial"] .markdown-body hr::after {
+  content: "\2726   \2726   \2726";
+  font-size: var(--md-fs-caption);
+  letter-spacing: 0.3em;
+  color: var(--label-tertiary);
+}
+
+/* ─── Document style: Blueprint (技术蓝图) ────────────────────────────
+ * High-density engineering RFC / architecture specification voice: monospace
+ * numbered § sections with dashed leaders, NOTE callout blockquotes, crisp
+ * 2px corners, and bordered tabular data grids.
+ */
+:root[data-doc-style="blueprint"] {
+  --md-fs-body: 13.5px;
+  --md-lh-body: 21px;
+  --md-fs-h1: 20px;
+  --md-lh-h1: 28px;
+  --md-fs-h2: 14px;
+  --md-lh-h2: 22px;
+  --md-fs-h3: 13px;
+  --md-lh-h3: 20px;
+  --md-fs-h4: 13px;
+  --md-lh-h4: 20px;
+  --md-fs-h5: 12.5px;
+  --md-lh-h5: 19px;
+  --md-fs-code: 12.5px;
+  --md-lh-code: 20px;
+  --md-fs-table: 12.5px;
+  --md-lh-table: 19px;
+  --md-fs-caption: 11.5px;
+  --md-lh-caption: 17px;
+  --md-gap-block: 12px;
+  --md-gap-heading: 10px;
+  --md-gap-tight: 4px;
+  --md-radius: 2px;
+  --md-radius-panel: 2px;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body {
+  counter-reset: md-bp-sec;
+}
+
+:root[data-doc-style="blueprint"] :is(.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6) {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body h1 {
+  margin-top: 26px;
+  margin-bottom: 16px;
+  padding: 8px 14px;
+  border-bottom: 0;
+  border-left: 4px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body h2 {
+  counter-increment: md-bp-sec;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body h2::before {
+  content: "\00A7" counter(md-bp-sec, decimal-leading-zero);
+  font-size: var(--md-fs-caption);
+  line-height: 1.6;
+  padding: 0 6px;
+  border-radius: 2px;
+  background: var(--md-surface);
+  border: 1px solid var(--md-border-strong);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body h2::after {
+  content: "";
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed var(--md-border-strong);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body h3 {
+  margin-top: 18px;
+  color: var(--label-secondary);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body h3::before {
+  content: "// ";
+  color: var(--accent);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body blockquote {
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--md-border-strong));
+  border-left: 3px solid var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  padding: 10px 14px;
+  color: var(--label-primary);
+  font-size: var(--md-fs-code);
+  line-height: var(--md-lh-code);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body blockquote::before {
+  content: "NOTE //";
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  line-height: 1.5;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body code {
+  padding: 0 5px;
+  border: 1px solid var(--md-border-strong);
+  border-radius: 2px;
+  background: var(--md-surface);
+  font-size: 0.86em;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body .code-block {
+  border-radius: 2px;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body table {
+  border: 1px solid var(--md-border-strong);
+  font-family: var(--font-mono);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body th {
+  background: var(--md-surface);
+  color: var(--label-primary);
+  font-size: var(--md-fs-caption);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-right: 1px solid var(--md-border);
+  border-bottom: 1px solid var(--md-border-strong);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body td {
+  border-right: 1px solid var(--md-border);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body :is(th, td):last-child {
+  border-right: 0;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--fill) 32%, transparent);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body ul > li::marker {
+  content: "\203A  ";
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body input[type="checkbox"] {
+  border-radius: 1px;
+}
+
+:root[data-doc-style="blueprint"] .markdown-body img {
+  border-radius: 2px;
+  border: 1px solid var(--md-border-strong);
+}
+
+:root[data-doc-style="blueprint"] .markdown-body hr {
+  height: 0;
+  border-top: 1px dashed var(--md-border-strong);
+  background: transparent;
+}
+
+/* ─── Document style: Zine (杂志手账) ─────────────────────────────────
+ * Expressive indie print / annotated notebook voice: highlighter-swept bold
+ * emphasis, inked badge H2s, hard-offset sticky-note blockquotes, and crisp
+ * 1.5px print frames. All ink & highlight hues derive from semantic tokens.
+ */
+:root[data-doc-style="zine"] {
+  --md-fs-body: 14.5px;
+  --md-lh-body: 24px;
+  --md-fs-h1: 26px;
+  --md-lh-h1: 34px;
+  --md-fs-h2: 18px;
+  --md-lh-h2: 24px;
+  --md-fs-h3: 16px;
+  --md-lh-h3: 23px;
+  --md-fs-h4: 15px;
+  --md-lh-h4: 22px;
+  --md-fs-h5: 14.5px;
+  --md-lh-h5: 22px;
+  --md-fs-code: 13px;
+  --md-lh-code: 21px;
+  --md-fs-table: 13.5px;
+  --md-lh-table: 22px;
+  --md-fs-caption: 12px;
+  --md-lh-caption: 18px;
+  --md-gap-block: 14px;
+  --md-gap-heading: 12px;
+  --md-gap-tight: 5px;
+  --md-radius: 6px;
+  --md-radius-panel: 6px;
+}
+
+:root[data-doc-style="zine"] :is(.markdown-body h1, .markdown-body h2, .markdown-body h3) {
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+:root[data-doc-style="zine"] .markdown-body h1 {
+  margin-top: 28px;
+  padding-bottom: 10px;
+  border-bottom: 3px solid var(--label-primary);
+}
+
+:root[data-doc-style="zine"] .markdown-body h2 {
+  display: inline-block;
+  margin-top: 26px;
+  padding: 3px 10px;
+  border: 1.5px solid var(--label-primary);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--label-primary) 85%, transparent);
+}
+
+:root[data-doc-style="zine"] .markdown-body strong {
+  font-weight: 700;
+  padding: 0 2px;
+  background: linear-gradient(transparent 56%, color-mix(in srgb, var(--accent) 26%, transparent) 56%);
+}
+
+:root[data-doc-style="zine"] .markdown-body blockquote {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border: 1.5px solid var(--label-primary);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--card-bg));
+  color: var(--label-primary);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--label-primary) 82%, transparent);
+}
+
+:root[data-doc-style="zine"] .markdown-body code {
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--label-primary) 28%, transparent);
+  border-radius: 4px;
+  background: var(--md-surface);
+  font-weight: 500;
+}
+
+:root[data-doc-style="zine"] .markdown-body pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 400;
+}
+
+:root[data-doc-style="zine"] .markdown-body .code-block {
+  border: 1.5px solid color-mix(in srgb, var(--label-primary) 78%, transparent);
+  border-radius: 6px;
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--label-primary) 22%, transparent);
+}
+
+:root[data-doc-style="zine"] .markdown-body table {
+  border: 1.5px solid color-mix(in srgb, var(--label-primary) 75%, transparent);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+:root[data-doc-style="zine"] .markdown-body th {
+  background: color-mix(in srgb, var(--label-primary) 7%, transparent);
+  color: var(--label-primary);
+  font-weight: 700;
+  border-bottom: 1.5px solid color-mix(in srgb, var(--label-primary) 75%, transparent);
+}
+
+:root[data-doc-style="zine"] .markdown-body ul > li::marker {
+  content: "\25CF  ";
+  font-size: 0.72em;
+  color: var(--accent);
+}
+
+:root[data-doc-style="zine"] .markdown-body img {
+  border: 1.5px solid color-mix(in srgb, var(--label-primary) 75%, transparent);
+  border-radius: 6px;
+}
+
+:root[data-doc-style="zine"] .markdown-body hr {
+  height: 2px;
+  background: repeating-linear-gradient(90deg, var(--label-primary) 0 6px, transparent 6px 12px);
+  opacity: 0.35;
 }
 
 /* Image viewer. Attached to <body> by `imageLightbox`, so it is never clipped
@@ -19329,6 +19822,15 @@ pre.run-activity-terminal {
   border: 0.5px solid var(--separator);
   border-radius: var(--rounded-sm);
   background: var(--fill);
+}
+
+.appearance-segmented.appearance-segmented-doc {
+  width: fit-content;
+  flex-wrap: wrap;
+}
+
+.appearance-segmented.appearance-segmented-doc button {
+  flex: 0 1 auto;
 }
 
 .appearance-segmented button {
@@ -24031,10 +24533,18 @@ select.provider-input {
   padding: 20px 0 40px;
 }
 
-:where(.skills-settings-dialog) {
+.skills-settings-dialog {
   width: min(640px, calc(100vw - 48px));
   height: auto;
-  max-height: min(84vh, 720px);
+  max-height: min(84vh, calc(100vh - 48px));
+}
+
+.skills-settings-dialog .skills-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 
 .skills-settings-dialog-body {
@@ -24059,6 +24569,13 @@ select.provider-input {
 
 .skills-settings-dialog-body .skills-search-config > summary:hover {
   background: var(--fill);
+}
+
+.skill-search-hint {
+  margin: 0;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: 1.55;
 }
 
 .skills-settings-dialog-body .settings-footbar {
@@ -33368,6 +33885,491 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 
 .artifact-panel .file-panel-footer>.reicon {
   color: var(--artifact-fg-muted);
+}
+
+/* Unified single-flow & wide-split file panel layout */
+.artifact-panel .file-panel-back {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--artifact-fg-muted);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.artifact-panel .file-panel-back:hover {
+  background: var(--artifact-hover);
+  color: var(--artifact-fg);
+}
+
+.artifact-panel .artifact-file-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.artifact-panel .artifact-file-surface.is-wide-split {
+  flex-direction: row;
+}
+
+.artifact-panel .artifact-browser-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.artifact-panel .artifact-browser-column.is-wide-sidebar {
+  flex: 0 0 272px;
+  width: 272px;
+  max-width: 34%;
+  border-right: 1px solid var(--artifact-border);
+}
+
+.artifact-panel .artifact-browser-column > .project-browser {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.artifact-panel .artifact-unified-viewer {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  border-top: 0;
+  background: var(--artifact-surface);
+  animation: motion-artifact-stage-in var(--duration-fast) var(--ease-standard);
+}
+
+@keyframes motion-artifact-stage-in {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.artifact-panel .artifact-latest-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 16px);
+  margin: 4px 8px 6px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--artifact-border));
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--accent) 8%, var(--artifact-surface));
+  color: var(--artifact-fg);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.artifact-panel .artifact-latest-banner:hover {
+  background: color-mix(in srgb, var(--accent) 13%, var(--artifact-surface));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--artifact-border));
+}
+
+.artifact-panel .artifact-latest-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--rounded-full);
+  background: var(--accent);
+}
+
+.artifact-panel .artifact-latest-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-panel .artifact-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 12px 4px;
+  color: var(--artifact-fg-subtle);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.artifact-panel .artifact-section-head.is-latest {
+  color: var(--accent);
+}
+
+.artifact-panel .artifact-section-count {
+  padding: 1px 6px;
+  border-radius: var(--rounded-full);
+  background: var(--fill);
+  color: var(--artifact-fg-muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
+}
+
+.artifact-panel .artifact-disclosure-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 16px);
+  margin: 8px 8px 2px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--artifact-fg-muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.artifact-panel .artifact-disclosure-toggle:hover {
+  background: var(--artifact-hover);
+  color: var(--artifact-fg);
+}
+
+.artifact-panel .artifact-disclosure-toggle > span:nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-panel .artifact-disclosure-caret {
+  flex: none;
+  color: var(--artifact-fg-subtle);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.artifact-panel .artifact-disclosure-caret.is-open {
+  transform: rotate(90deg);
+}
+
+.artifact-panel .artifact-empty-compact {
+  margin: 12px 12px 8px;
+  padding: 14px 10px;
+}
+
+.artifact-panel .artifact-session-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 4px;
+  flex: 0 0 auto;
+}
+
+.artifact-panel .artifact-session-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-h-compact);
+  padding: 0 8px;
+  border: 1px solid var(--artifact-border);
+  border-radius: var(--radius-control);
+  background: var(--artifact-surface);
+  color: var(--artifact-fg-muted);
+}
+
+.artifact-panel .artifact-session-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--artifact-border));
+}
+
+.artifact-panel .artifact-session-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--artifact-fg);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  outline: none;
+}
+
+.artifact-panel .artifact-session-controls .file-filters {
+  position: static;
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+}
+
+.artifact-panel .artifact-session-list {
+  padding: 4px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.artifact-panel .artifact-session-list .project-entry {
+  position: relative;
+}
+
+.artifact-panel .artifact-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--artifact-fg);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.artifact-panel .artifact-file-row.is-featured {
+  background: var(--artifact-surface);
+  border-color: var(--artifact-border-muted);
+}
+
+.artifact-panel .artifact-file-row.is-single-featured {
+  padding: 9px 11px;
+}
+
+.artifact-panel .artifact-file-row.is-single-featured .artifact-file-leading {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-control);
+}
+
+.artifact-panel .artifact-file-row:hover:not(.selected) {
+  background: var(--artifact-hover);
+}
+
+.artifact-panel .artifact-file-row.selected {
+  background: var(--selection-bg);
+  color: var(--on-selection);
+}
+
+.artifact-panel .artifact-file-row.selected .artifact-file-sub,
+.artifact-panel .artifact-file-row.selected .artifact-file-chevron {
+  color: color-mix(in srgb, var(--on-selection) 78%, transparent);
+}
+
+.artifact-panel .artifact-session-list .project-entry:hover .artifact-file-row:not(.is-featured),
+.artifact-panel .artifact-session-list .project-entry:focus-within .artifact-file-row:not(.is-featured) {
+  padding-right: 34px;
+}
+
+.artifact-panel .artifact-session-list .project-entry-action {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  margin: 0;
+  transform: translateY(-50%);
+}
+
+.artifact-panel .artifact-file-leading {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-small);
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.artifact-panel .artifact-file-leading.is-thumb {
+  background: var(--artifact-inset);
+  border: 1px solid var(--artifact-border-muted);
+}
+
+.artifact-panel .artifact-file-leading img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.artifact-panel .artifact-file-meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+}
+
+.artifact-panel .artifact-file-name {
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-panel .artifact-file-sub {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--artifact-fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-panel .artifact-file-chevron {
+  flex: none;
+  color: var(--artifact-fg-subtle);
+}
+
+/* Unified Preview Toolbar: human-readable segmented view switch + concise actions */
+.artifact-panel .artifact-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--artifact-border);
+  background: var(--artifact-canvas);
+}
+
+.artifact-panel .artifact-preview-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.artifact-panel .artifact-preview-title {
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: 600;
+  color: var(--artifact-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-panel .artifact-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--rounded-sm);
+  background: var(--fill);
+  flex: 0 0 auto;
+}
+
+.artifact-panel .artifact-view-switch button {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--artifact-fg-muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.artifact-panel .artifact-view-switch button:hover:not(.active) {
+  color: var(--artifact-fg);
+}
+
+.artifact-panel .artifact-view-switch button.active {
+  background: var(--artifact-surface);
+  color: var(--artifact-fg);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent);
+}
+
+.artifact-panel .artifact-preview-meta {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--artifact-fg-subtle);
+}
+
+.artifact-panel .artifact-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.artifact-panel .artifact-preview-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 10px;
+  border-top: 1px solid var(--artifact-border);
+  background: var(--artifact-canvas);
+}
+
+.artifact-panel .artifact-pager-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--artifact-fg-muted);
+  cursor: pointer;
+}
+
+.artifact-panel .artifact-pager-btn:hover {
+  background: var(--artifact-hover);
+  color: var(--artifact-fg);
+}
+
+.artifact-panel .artifact-pager-index {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--artifact-fg-muted);
+  min-width: 44px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .artifact-panel .artifact-unified-viewer {
+    animation: none;
+  }
+}
+
+:root[data-performance="low"] .artifact-panel .artifact-unified-viewer {
+  animation: none;
 }
 
 @media (max-width: 520px) {

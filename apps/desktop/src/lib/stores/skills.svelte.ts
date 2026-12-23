@@ -42,10 +42,12 @@ export const skillsStore = $state({
   saving: false,
   saved: false,
   error: "",
-  endpoint: "",
-  /** New key typed this session; never hydrated from the server. */
-  apiKeyDraft: ""
+  endpoint: ""
 });
+
+function cloneSearch(search: DesktopSkillSearchConfig): DesktopSkillSearchConfig {
+  return { ...search, decisionModels: search.decisionModels.map((model) => ({ ...model })) };
+}
 
 export async function loadSkills(endpoint: string): Promise<void> {
   skillsStore.endpoint = endpoint;
@@ -54,8 +56,7 @@ export async function loadSkills(endpoint: string): Promise<void> {
   skillsStore.error = "";
   try {
     const search = await loadDesktopSkillSearch(endpoint);
-    skillsStore.apiKeyDraft = "";
-    skillsStore.searchDraft = { ...search, providers: search.providers.map((provider) => ({ ...provider, models: [...provider.models] })) };
+    skillsStore.searchDraft = cloneSearch(search);
     skillsStore.searchPristine = JSON.stringify(skillsStore.searchDraft);
   } catch (cause) {
     skillsStore.endpoint = "";
@@ -76,19 +77,12 @@ export async function saveSkillsSearch(): Promise<void> {
   try {
     const search = await saveDesktopSkillSearch(endpoint, {
       localEnabled: draft.localEnabled,
-      apiEnabled: draft.apiEnabled,
-      apiProvider: draft.apiProvider,
-      apiModel: draft.apiModel,
-      maxTokens: draft.maxTokens,
-      temperature: draft.temperature,
+      decisionEnabled: draft.decisionEnabled,
+      decisionModelId: draft.decisionModelId,
       timeoutMs: draft.timeoutMs,
-      minConfidence: draft.minConfidence,
-      apiBaseUrl: draft.apiBaseUrl,
-      apiPath: draft.apiPath,
-      ...(skillsStore.apiKeyDraft ? { apiKey: skillsStore.apiKeyDraft } : {})
+      minConfidence: draft.minConfidence
     });
-    skillsStore.apiKeyDraft = "";
-    skillsStore.searchDraft = { ...search, providers: search.providers.map((provider) => ({ ...provider, models: [...provider.models] })) };
+    skillsStore.searchDraft = cloneSearch(search);
     skillsStore.searchPristine = JSON.stringify(skillsStore.searchDraft);
     skillsStore.saved = true;
   } catch (cause) {
@@ -101,7 +95,6 @@ export async function saveSkillsSearch(): Promise<void> {
 
 export function discardSkillsSearch(): void {
   if (skillsStore.searchPristine) skillsStore.searchDraft = JSON.parse(skillsStore.searchPristine);
-  skillsStore.apiKeyDraft = "";
   skillsStore.saved = false;
 }
 

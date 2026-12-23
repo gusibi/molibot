@@ -5005,59 +5005,6 @@ export async function backfillDesktopEmbeddings(
   });
 }
 
-export interface DesktopSkillDraftSettings {
-  autoSave: {
-    enabled: boolean;
-    minToolCalls: number;
-    allowRecoveredToolFailures: boolean;
-    allowModelRetries: boolean;
-  };
-  template: { skillPath: string };
-}
-
-type DraftScope = "chat" | "bot" | "global";
-
-export interface DesktopSkillDraft {
-  filePath: string;
-  workspaceDir: string;
-  botId: string;
-  chatId: string;
-  name: string;
-  description: string;
-  content: string;
-}
-
-const skillDraftsRoute = "/api/settings/skill-drafts";
-
-export function loadDesktopSkillDrafts(endpoint: string) {
-  return requestJson<{
-    items: DesktopSkillDraft[];
-    skillDrafts: DesktopSkillDraftSettings;
-    templateSkills: { name: string; filePath: string; scope: DraftScope }[];
-  }>(endpoint, skillDraftsRoute);
-}
-
-export async function saveDesktopSkillDraftSettings(endpoint: string, skillDrafts: DesktopSkillDraftSettings) {
-  return (await requestJson<{ skillDrafts: DesktopSkillDraftSettings }>(endpoint, skillDraftsRoute, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ skillDrafts })
-  })).skillDrafts;
-}
-
-type SkillDraftAction =
-  | { action: "save"; filePath: string; content: string }
-  | { action: "delete"; filePath: string }
-  | { action: "promote"; filePath: string; workspaceDir: string; chatId: string; scope: DraftScope; name: string };
-
-export function runDesktopSkillDraftAction(endpoint: string, action: SkillDraftAction) {
-  return requestJson<{ ok: true }>(endpoint, skillDraftsRoute, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(action)
-  });
-}
-
 export interface DesktopModelError {
   ts: string;
   channel: string;

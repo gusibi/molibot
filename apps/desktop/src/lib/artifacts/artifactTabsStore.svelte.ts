@@ -164,6 +164,8 @@ export class ArtifactTabsStore {
   mode = $state<"files" | "miniapps">("files");
   activeFileTabId = $state("");
   activeMiniAppTabId = $state("");
+  /** Increments on every file/diff open or re-select so single-flow preview always engages. */
+  fileOpenSeq = $state(0);
 
   git = $state<DesktopProjectGitStatus | null>(null);
   gitLoading = $state(false);
@@ -224,6 +226,7 @@ export class ArtifactTabsStore {
     } else {
       this.activeFileTabId = id;
       this.mode = "files";
+      this.fileOpenSeq += 1;
     }
   }
 

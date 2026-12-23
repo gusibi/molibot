@@ -54,7 +54,7 @@ DOM 根节点独立维护 `data-appearance`（用户偏好 `light`/`dark`/`syste
 |---|---|---|
 | `window` | `.chat-layout` | 整窗容器 |
 | `header` | `.chat-header` / `.chat-session-head` | 窗口导航按钮带与会话身份栏。主题只修饰内部按钮色。身份栏默认用 `--separator` 绘制底部分隔线，Agent 首页由核心样式应用 `--desk-cloth` 底色并隐藏分隔线。 |
-| `sidebar` | `.chat-sidebar` | 左侧导航列 |
+| `sidebar` | `.chat-sidebar` / `.settings-sidebar` | 左侧导航列（含设置页导航列） |
 | `session-list` | `.sidebar-channels` | 会话与项目树（行与分区头静息态保持透明，仅 `:hover` / `.active` 可上色） |
 | `chat` | `.chat-content` | 聊天时间线画布 |
 | `composer` | `.composer-wrap` | 底部输入区 |

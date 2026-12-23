@@ -89,7 +89,7 @@ const KEY_LOG_EVENTS = new Set<string>([
   "channel_sending_start",
   "skill_search_start",
   "skill_search_local_result",
-  "skill_search_api_result",
+  "skill_search_decision_result",
   "skill_search_end",
   // third-party pi extensions (startup visibility: what actually loaded)
   "pi_extensions_loaded",

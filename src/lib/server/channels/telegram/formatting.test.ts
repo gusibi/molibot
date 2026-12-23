@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildTelegramLinkPreviewOptions,
+  chunkTelegramText,
+  editTelegramExpandableMessage,
   editTelegramMessage,
   editTelegramText,
+  formatTelegramExpandableBlockquoteHtml,
   formatTelegramText,
   sendTelegramChatAction,
+  sendTelegramDraft,
+  sendTelegramExpandableMessage,
   sendTelegramText,
   sendTelegramTextSafely,
+  setTelegramMessageReaction,
   summarizeTelegramToolProgressText,
   syncTelegramTextMessages
 } from "$lib/server/channels/telegram/formatting.js";
@@ -274,4 +281,118 @@ test("syncTelegramTextMessages retains newly created chunk ids after a partial s
   );
 
   assert.deepEqual(messageIds, [801, 802]);
+});
+
+test("chunkTelegramText closes and reopens fenced code blocks across chunks", () => {
+  const codeLines = Array.from({ length: 60 }, (_, idx) => `const value${idx} = "${"x".repeat(20)}";`).join("\n");
+  const markdown = `Intro\n\n\`\`\`ts\n${codeLines}\n\`\`\`\n\nOutro`;
+  const chunks = chunkTelegramText(markdown, 600);
+
+  assert.ok(chunks.length >= 3);
+  assert.ok(chunks[0].includes("```ts"));
+  assert.ok(chunks[0].endsWith("```"));
+  assert.ok(chunks[1].startsWith("```ts\n"));
+  assert.ok(chunks[1].endsWith("```"));
+  assert.ok(chunks[chunks.length - 1].includes("Outro"));
+});
+
+test("sendTelegramDraft prefers sendRichMessageDraft and falls back to sendMessageDraft", async () => {
+  const richDrafts: Array<Record<string, unknown>> = [];
+  const plainDrafts: Array<Record<string, unknown>> = [];
+  const botRich = {
+    api: {
+      async sendRichMessageDraft(chatId: number, draftId: number, richMessage: unknown): Promise<boolean> {
+        richDrafts.push({ chatId, draftId, richMessage });
+        return true;
+      },
+      async sendMessageDraft(chatId: number, draftId: number, text: string): Promise<boolean> {
+        plainDrafts.push({ chatId, draftId, text });
+        return true;
+      }
+    }
+  };
+
+  assert.equal(await sendTelegramDraft(botRich as never, "12345", 7, "**streaming**"), true);
+  assert.deepEqual(richDrafts, [{ chatId: 12345, draftId: 7, richMessage: { markdown: "**streaming**" } }]);
+  assert.equal(plainDrafts.length, 0);
+
+  // Overlong draft returns false so caller can degrade to chunked messages.
+  assert.equal(await sendTelegramDraft(botRich as never, "12345", 7, "a".repeat(3600)), false);
+
+  const botFallback = {
+    api: {
+      async sendRichMessageDraft(): Promise<boolean> {
+        throw new Error("rich draft unsupported");
+      },
+      async sendMessageDraft(chatId: number, draftId: number, text: string): Promise<boolean> {
+        plainDrafts.push({ chatId, draftId, text });
+        return true;
+      }
+    }
+  };
+  assert.equal(await sendTelegramDraft(botFallback as never, "12345", 8, "hello"), true);
+  assert.deepEqual(plainDrafts, [{ chatId: 12345, draftId: 8, text: "hello" }]);
+});
+
+test("setTelegramMessageReaction sets and clears reactions best-effort", async () => {
+  const calls: unknown[] = [];
+  const bot = {
+    api: {
+      async setMessageReaction(chatId: string, messageId: number, reaction: unknown[]): Promise<boolean> {
+        calls.push({ chatId, messageId, reaction });
+        return true;
+      }
+    }
+  };
+
+  assert.equal(await setTelegramMessageReaction(bot as never, "123", 45, "👀"), true);
+  assert.equal(await setTelegramMessageReaction(bot as never, "123", 45, null), true);
+  assert.deepEqual(calls, [
+    { chatId: "123", messageId: 45, reaction: [{ type: "emoji", emoji: "👀" }] },
+    { chatId: "123", messageId: 45, reaction: [] }
+  ]);
+});
+
+test("expandable blockquote HTML escapes markup and sends with parse_mode HTML", async () => {
+  const html = formatTelegramExpandableBlockquoteHtml("思考过程 <1>", "a < b & c > d");
+  assert.equal(html, "<b>思考过程 &lt;1&gt;</b>\n<blockquote expandable>a &lt; b &amp; c &gt; d</blockquote>");
+
+  const sends: unknown[] = [];
+  const edits: unknown[] = [];
+  const bot = {
+    api: {
+      async sendMessage(chatId: string, text: string, options?: Record<string, unknown>) {
+        sends.push({ chatId, text, options });
+        return { message_id: 901 };
+      },
+      async editMessageText(chatId: string, messageId: number, text: string, options?: Record<string, unknown>) {
+        edits.push({ chatId, messageId, text, options });
+      }
+    }
+  };
+
+  const sent = await sendTelegramExpandableMessage(bot as never, "chat-e", "运行详情", "step 1", { disable_notification: true });
+  assert.equal(sent.message_id, 901);
+  assert.deepEqual(sends, [{
+    chatId: "chat-e",
+    text: "<b>运行详情</b>\n<blockquote expandable>step 1</blockquote>",
+    options: { disable_notification: true, parse_mode: "HTML" }
+  }]);
+
+  await editTelegramExpandableMessage(bot as never, "chat-e", 901, "运行详情", "step 1\nstep 2", { disable_notification: true });
+  assert.deepEqual(edits, [{
+    chatId: "chat-e",
+    messageId: 901,
+    text: "<b>运行详情</b>\n<blockquote expandable>step 1\nstep 2</blockquote>",
+    options: { disable_notification: true, parse_mode: "HTML" }
+  }]);
+});
+
+test("buildTelegramLinkPreviewOptions disables preview when multiple links exist", () => {
+  assert.equal(buildTelegramLinkPreviewOptions("no links here"), undefined);
+  assert.equal(buildTelegramLinkPreviewOptions("check https://example.com"), undefined);
+  assert.deepEqual(
+    buildTelegramLinkPreviewOptions("see https://a.com and https://b.com"),
+    { link_preview_options: { is_disabled: true } }
+  );
 });

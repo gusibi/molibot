@@ -24,23 +24,50 @@ import type { SessionStore } from "$lib/server/sessions/store.js";
 import type { MemoryGateway } from "$lib/server/memory/gateway.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker.js";
-import { describeTelegramError, editTelegramMessage, editTelegramText, sendTelegramChatAction, sendTelegramText, sendTelegramTextSafely, summarizeTelegramToolProgressText, syncTelegramTextMessages } from "$lib/server/channels/telegram/formatting.js";
+import {
+  buildTelegramLinkPreviewOptions,
+  chunkTelegramText,
+  describeTelegramError,
+  editTelegramExpandableMessage,
+  editTelegramMessage,
+  editTelegramText,
+  sendTelegramChatAction,
+  sendTelegramDraft,
+  sendTelegramExpandableMessage,
+  sendTelegramText,
+  sendTelegramTextSafely,
+  setTelegramMessageReaction,
+  summarizeTelegramToolProgressText,
+  supportsTelegramDraft,
+  syncTelegramTextMessages,
+  type TelegramChatAction
+} from "$lib/server/channels/telegram/formatting.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
 import { imageContentFromSavedAttachment, rebuildImageContentsFromAttachments } from "$lib/server/channels/shared/attachmentImageContents.js";
 import { sendVoiceWithFallback } from "$lib/server/channels/shared/audio.js";
 import { InboundTaskCoordinator } from "$lib/server/channels/shared/inboundCoordinator.js";
 import { SqliteOutbox, type OutboxErrorDisposition, type OutboxReceipt } from "$lib/server/channels/shared/outbox.js";
 import type { ParsedRelativeReminder, StatusSession } from "$lib/server/channels/telegram/types.js";
-import { TELEGRAM_MENU_COMMANDS, TELEGRAM_SHARED_COMMANDS } from "$lib/server/channels/telegram/commands.js";
+import {
+  TELEGRAM_GROUP_MENU_COMMANDS,
+  TELEGRAM_MENU_COMMANDS,
+  TELEGRAM_SHARED_COMMANDS
+} from "$lib/server/channels/telegram/commands.js";
 import { isChineseLocale } from "$lib/server/agent/commands/i18n.js";
 import { isTelegramBotMention, stripTelegramBotMention, type TelegramMessageEntityLike } from "$lib/server/channels/telegram/mentions.js";
 import { buildTelegramMemoryReviewKeyboard, parseTelegramMemoryReviewCallback } from "$lib/server/channels/telegram/memoryReview.js";
 import {
-  buildTelegramInputKeyboard,
+  buildTelegramForceReplyMarkup,
   buildTelegramInteractionKeyboard,
   formatTelegramInputPrompt,
-  formatTelegramInteractionView
+  formatTelegramInteractionView,
+  summarizeTelegramCallbackToast
 } from "$lib/server/channels/telegram/interaction.js";
+import { TelegramMediaGroupBuffer, type TelegramMediaGroupEntry } from "$lib/server/channels/telegram/mediaGroup.js";
+import {
+  buildTelegramEnrichedInboundText,
+  extractTelegramRichFallbackText
+} from "$lib/server/channels/telegram/inboundContext.js";
 import { formatMemoryReviewDecision, formatMemoryReviewItem, type MemoryCandidateReview, type MemoryReviewItem } from "$lib/server/memory/review.js";
 
 export interface TelegramConfig {
@@ -75,6 +102,8 @@ export function classifyTelegramOutboxError(error: unknown): OutboxErrorDisposit
 export class TelegramManager extends BaseChannelRuntime {
   private static readonly TELEGRAM_TEXT_SOFT_LIMIT = 3800;
   private static readonly STREAM_RENDER_INTERVAL_MS = 1000;
+  private static readonly DRAFT_RENDER_INTERVAL_MS = 350;
+  private static readonly TYPING_HEARTBEAT_INTERVAL_MS = 4000;
   private static readonly STREAM_EDIT_RETRY_AFTER_CAP_MS = 1500;
   private static readonly STREAM_EDIT_REQUEST_TIMEOUT_MS = 5000;
   private readonly commandService: SharedRuntimeCommandService<TelegramCommandTarget>;
@@ -83,6 +112,8 @@ export class TelegramManager extends BaseChannelRuntime {
   private readonly outbox: SqliteOutbox<TelegramOutboxPayload, { messageId: number }>;
   private readonly memoryReview: MemoryCandidateReview;
   private bot: Bot | undefined;
+  private mediaGroupBuffer: TelegramMediaGroupBuffer<any> | null = null;
+  private nextDraftId = 1;
   private currentToken = "";
   private currentAllowedChatIdsKey = "";
   private botUsername = "";
@@ -93,19 +124,45 @@ export class TelegramManager extends BaseChannelRuntime {
   }>();
   private authDisabled = false;
 
-  private splitTelegramMessageText(text: string, chunkSize = 3500): string[] {
-    const normalized = String(text ?? "").replace(/\r\n?/g, "\n").trim();
-    if (!normalized) return [];
-    const chunks: string[] = [];
-    let remaining = normalized;
-    while (remaining.length > chunkSize) {
-      let splitAt = remaining.lastIndexOf("\n", chunkSize);
-      if (splitAt < Math.floor(chunkSize / 2)) splitAt = chunkSize;
-      chunks.push(remaining.slice(0, splitAt).trim());
-      remaining = remaining.slice(splitAt).trim();
+  private allocateDraftId(): number {
+    const id = this.nextDraftId;
+    this.nextDraftId = this.nextDraftId >= 2_000_000_000 ? 1 : this.nextDraftId + 1;
+    return id;
+  }
+
+  private resolveToolChatAction(toolName?: string | null): TelegramChatAction {
+    const name = String(toolName ?? "").toLowerCase();
+    if (!name) return "typing";
+    if (name.includes("image") || name.includes("photo") || name.includes("screenshot") || name.includes("vision")) {
+      return "upload_photo";
     }
-    if (remaining) chunks.push(remaining);
-    return chunks;
+    if (name.includes("voice") || name.includes("tts") || name.includes("audio") || name.includes("speech")) {
+      return "record_voice";
+    }
+    if (name.includes("video")) {
+      return "upload_video";
+    }
+    if (name.includes("write") || name.includes("document") || name.includes("export") || name.includes("pdf") || name.includes("xlsx") || name.includes("docx")) {
+      return "upload_document";
+    }
+    return "typing";
+  }
+
+  private splitReasoningForExpandable(markdown: string): { header: string; body: string } {
+    const normalized = String(markdown ?? "").replace(/\r\n?/g, "\n").trim();
+    const lines = normalized.split("\n");
+    const firstLine = (lines[0] ?? "").replace(/^\*+|\*+$/g, "").replace(/\*/g, "").trim();
+    const restLines = lines.slice(1).map((line) => line.replace(/^>\s?/, ""));
+    if (restLines.some((line) => line.trim())) {
+      return {
+        header: firstLine || "思考过程",
+        body: restLines.join("\n").trim()
+      };
+    }
+    return {
+      header: "思考过程",
+      body: normalized.replace(/^>\s?/gm, "").trim()
+    };
   }
 
   private buildChatScopeId(chatId: string, messageThreadId?: number | null): string {
@@ -261,7 +318,7 @@ export class TelegramManager extends BaseChannelRuntime {
 
   private async sendTelegramCommandText(target: TelegramCommandTarget, text: string): Promise<void> {
     if (!this.bot) return;
-    const chunks = this.chunkTelegramText(text);
+    const chunks = chunkTelegramText(text);
     const sendOptions = this.buildTelegramSendOptions(target.messageThreadId);
     for (const chunk of chunks) {
       await sendTelegramText(this.bot, target.chatId, chunk, sendOptions);
@@ -360,7 +417,7 @@ export class TelegramManager extends BaseChannelRuntime {
       formatTelegramInputPrompt(input),
       this.mergeTelegramSendOptions(
         this.buildTelegramSendOptions(context.target.messageThreadId),
-        { reply_markup: buildTelegramInputKeyboard(input) }
+        { reply_markup: buildTelegramForceReplyMarkup(input) }
       )
     );
     this.interactionService.bindInputPrompt(input.requestId, sent.message_id);
@@ -479,7 +536,7 @@ export class TelegramManager extends BaseChannelRuntime {
       if (!rawText) {
         return await prev(method, payload, signal);
       }
-      const chunks = this.splitTelegramMessageText(rawText);
+      const chunks = chunkTelegramText(rawText);
       if (chunks.length <= 1) {
         return await prev(method, payload, signal);
       }
@@ -528,19 +585,26 @@ export class TelegramManager extends BaseChannelRuntime {
       const actorId = String(ctx.from?.id ?? "").trim();
       const target: TelegramCommandTarget = { chatId, scopeId, messageThreadId };
       const context: InteractionContext<TelegramCommandTarget> = { chatId, scopeId, actorId, target };
-      try {
-        await ctx.answerCallbackQuery({ text: "Processing…" });
-      } catch {
-        // Telegram may reject an already-answered/expired callback; the action
-        // still has server-side token validation below.
+      if (!chatId || !actorId || (allowed.size > 0 && !allowed.has(chatId))) {
+        try {
+          await ctx.answerCallbackQuery({ text: "Not allowed." });
+        } catch {
+          // ignore
+        }
+        return;
       }
-      if (!chatId || !actorId || (allowed.size > 0 && !allowed.has(chatId))) return;
       const outcome = await this.interactionService.handleToken(ctx.callbackQuery.data.slice(3), {
         actorId,
         chatId,
         scopeId,
         target
       });
+      try {
+        await ctx.answerCallbackQuery({ text: summarizeTelegramCallbackToast(outcome) });
+      } catch {
+        // Telegram may reject an already-answered/expired callback; the action
+        // still has server-side token validation above.
+      }
       if (outcome.kind === "input") {
         await this.sendTelegramInteractionInput(context, outcome.input);
         return;
@@ -715,229 +779,32 @@ export class TelegramManager extends BaseChannelRuntime {
       }
     });
 
+    const mediaGroupBuffer = new TelegramMediaGroupBuffer<any>(450, async (entries) => {
+      await this.handleInboundTelegramBatch(entries, bot, token, allowed);
+    });
+    this.mediaGroupBuffer = mediaGroupBuffer;
+
     bot.on("message", async (ctx) => {
       const chatId = String(ctx.chat.id);
       const messageThreadId = Number.isFinite(ctx.msg?.message_thread_id) ? Number(ctx.msg.message_thread_id) : undefined;
       const scopeId = this.buildChatScopeId(chatId, messageThreadId);
       const userId = String(ctx.msg?.from?.id ?? "unknown");
       const messageId = Number(ctx.msg?.message_id ?? Date.now());
-      const rawText = typeof ctx.msg?.text === "string" ? ctx.msg.text.trim() : "";
-      const initialStatusText = this.buildInboundRecognitionStatus(ctx.msg);
-      let initialStatusMessageId: number | null = null;
-
-      momLog("telegram", "message_received", {
-        chatId,
-        scopeId,
-        userId,
-        messageId,
-        messageThreadId: messageThreadId ?? null,
-        chatType: ctx.chat.type,
-        hasText: Boolean(ctx.msg?.text || ctx.msg?.caption),
-        hasDocument: Boolean(ctx.msg?.document),
-        hasPhoto: Array.isArray(ctx.msg?.photo) && ctx.msg.photo.length > 0
-      });
+      const mediaGroupId = typeof (ctx.msg as { media_group_id?: unknown } | undefined)?.media_group_id === "string"
+        ? String((ctx.msg as { media_group_id?: string }).media_group_id)
+        : "";
 
       if (allowed.size > 0 && !allowed.has(chatId)) {
         momWarn("telegram", "message_blocked_chat", { chatId, userId, messageId });
         return;
       }
 
-      let interactionAgentText: string | null = null;
-      if (rawText) {
-        const interactionContext = this.buildTelegramInteractionContext(ctx);
-        const replyToMessageId = ctx.msg?.reply_to_message?.message_id;
-        if (interactionContext && replyToMessageId) {
-          const inputResult = await this.interactionService.consumeInputReply(
-            interactionContext,
-            replyToMessageId,
-            rawText
-          );
-          if (inputResult.handled) {
-            if (inputResult.terminal) {
-              const settledText = inputResult.message
-                || this.commandService.interactionText("Input completed.", "输入已处理。");
-              try {
-                await editTelegramMessage(bot, chatId, replyToMessageId, settledText, {
-                  ...this.buildTelegramSendOptions(messageThreadId),
-                  reply_markup: undefined
-                });
-              } catch (error) {
-                momWarn("telegram", "interaction_input_prompt_settle_failed", {
-                  chatId,
-                  scopeId,
-                  promptMessageId: replyToMessageId,
-                  error: error instanceof Error ? error.message : String(error)
-                });
-                await sendTelegramText(bot, chatId, settledText, this.buildTelegramSendOptions(messageThreadId));
-              }
-            } else if (inputResult.message) {
-              await sendTelegramText(bot, chatId, inputResult.message, this.buildTelegramSendOptions(messageThreadId));
-            }
-            if (inputResult.agentText) {
-              interactionAgentText = inputResult.agentText;
-            } else {
-              return;
-            }
-          }
-        }
-        if (!interactionAgentText) {
-          const approvalHandled = await this.commandService.handle({
-            chatId,
-            scopeId,
-            text: rawText,
-            target: this.buildTelegramCommandTarget(ctx)
-          });
-          if (approvalHandled) return;
-        }
-      }
-
-      if (initialStatusText) {
-        try {
-          const threadSendOptions = this.buildTelegramSendOptions(messageThreadId);
-          await sendTelegramChatAction(bot, chatId, this.resolveInboundRecognitionAction(ctx.msg), threadSendOptions);
-          const sent = await sendTelegramText(bot, chatId, initialStatusText, threadSendOptions);
-          initialStatusMessageId = sent.message_id;
-          momLog("telegram", "preprocess_status_sent", {
-            chatId,
-            userId,
-            messageId,
-            initialStatusMessageId,
-            initialStatusText
-          });
-        } catch (error) {
-          momWarn("telegram", "preprocess_status_failed", {
-            chatId,
-            userId,
-            messageId,
-            initialStatusText,
-            error: error instanceof Error ? error.message : String(error),
-            errorDetails: describeTelegramError(error)
-          });
-        }
-      }
-
-      const event = await this.toInboundEvent(ctx as any, token);
-      if (event && interactionAgentText) {
-        event.text = interactionAgentText;
-      }
-      if (!event) {
-        if (initialStatusMessageId) {
-          try {
-            await bot.api.deleteMessage(chatId, initialStatusMessageId);
-          } catch {
-            // ignore
-          }
-        }
-        momLog("telegram", "message_ignored_after_parse", { chatId, userId, messageId });
+      if (mediaGroupId) {
+        mediaGroupBuffer.add(`${scopeId}:${mediaGroupId}`, { ctx, messageId });
         return;
       }
 
-      if (initialStatusText) {
-        event.initialStatusText = initialStatusText;
-      }
-      if (initialStatusMessageId) {
-        event.initialStatusMessageId = initialStatusMessageId;
-      }
-
-      const eventScopeId = this.resolveEventScopeId(event);
-      const runId = createRunId(eventScopeId, event.messageId);
-      (event as ChannelInboundMessage & { runId?: string }).runId = runId;
-
-      const logged = this.store.logMessage(eventScopeId, {
-        date: new Date((ctx.msg?.date ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
-        ts: event.ts,
-        messageId: event.messageId,
-        user: event.userId,
-        userName: event.userName,
-        text: event.text,
-        attachments: event.attachments,
-        isBot: false
-      });
-
-      momLog("telegram", "message_logged", {
-        runId,
-        chatId,
-        scopeId: eventScopeId,
-        messageId: event.messageId,
-        dedupeAccepted: logged,
-        textLength: event.text.length,
-        attachmentCount: event.attachments.length,
-        imageCount: event.imageContents.length
-      });
-
-      if (!logged && !event.isEvent) {
-        momWarn("telegram", "message_dedup_skipped", { runId, chatId, scopeId: eventScopeId, messageId: event.messageId });
-        return;
-      }
-
-      try {
-        const activeSessionId = this.store.getActiveSession(eventScopeId);
-        const conv = this.sessions.getOrCreateConversation(
-          "telegram",
-          this.getSessionConversationKey(eventScopeId, activeSessionId)
-        );
-        this.sessions.appendMessage(conv.id, event.isEvent ? "system" : "user", event.text, { platformMessageId: event.platformMessageId });
-        momLog("telegram", "session_user_appended", {
-          runId,
-          chatId,
-          scopeId: eventScopeId,
-          sessionId: activeSessionId,
-          conversationId: conv.id,
-          role: event.isEvent ? "system" : "user"
-        });
-      } catch (error) {
-        momWarn("telegram", "session_user_append_failed", {
-          runId,
-          chatId,
-          scopeId: eventScopeId,
-          error: error instanceof Error ? error.message : String(error)
-        });
-      }
-
-      const lowered = event.text.trim().toLowerCase();
-      if (lowered === "stop" || lowered === "/stop") {
-        const result = this.stopChatWork(eventScopeId);
-        const cancelledQueued = this.inboundTasks.cancelPending(eventScopeId).cleared;
-        momLog("telegram", "stop_text_requested", { runId, chatId, scopeId: eventScopeId, aborted: result.aborted });
-        if (result.aborted) {
-          await ctx.reply(
-            cancelledQueued > 0
-              ? `Stopping... Cleared ${cancelledQueued} queued task(s).`
-              : "Stopping..."
-          );
-        } else if (cancelledQueued > 0) {
-          await ctx.reply(`No active task. Cleared ${cancelledQueued} queued task(s).`);
-        } else {
-          await ctx.reply("Nothing running.");
-        }
-        return;
-      }
-
-      const queueBefore = this.inboundTasks.size(eventScopeId);
-      momLog("telegram", "queue_enqueue", { runId, chatId, scopeId: eventScopeId, queueBefore });
-      const queueId = this.inboundTasks.enqueue(eventScopeId, {
-        ...event,
-        sessionId: this.store.getActiveSession(eventScopeId),
-        imageContents: []
-      }, { preview: event.text });
-      const queueState = this.inboundTasks.peek(eventScopeId, queueId);
-      if (!event.isEvent && queueState.status === "pending") {
-        momLog("telegram", "message_queued_while_busy", {
-          runId,
-          chatId,
-          scopeId: eventScopeId,
-          queueId
-        });
-        const interactionContext = this.buildTelegramInteractionContext(ctx);
-        if (interactionContext) {
-          const view = this.interactionService.queuedControlView(interactionContext, queueId);
-          await ctx.reply(formatTelegramInteractionView(view), {
-            reply_markup: buildTelegramInteractionKeyboard(view)
-          });
-        } else {
-          await ctx.reply(this.buildQueuedBusyNotice(queueId));
-        }
-      }
+      await this.handleInboundTelegramBatch([{ ctx, messageId }], bot, token, allowed);
     });
 
     bot.catch((err) => {
@@ -961,12 +828,19 @@ export class TelegramManager extends BaseChannelRuntime {
         momLog("telegram", "adapter_started", { botUsername: this.botUsername || "unknown" });
         try {
           const useChinese = isChineseLocale(this.getSettings().locale);
-          await bot.api.setMyCommands(
-            TELEGRAM_MENU_COMMANDS.map(({ command, en, zh }) => ({
-              command,
-              description: useChinese ? zh : en
-            }))
-          );
+          const privateCommands = TELEGRAM_MENU_COMMANDS.map(({ command, en, zh }) => ({
+            command,
+            description: useChinese ? zh : en
+          }));
+          const groupCommands = TELEGRAM_GROUP_MENU_COMMANDS.map(({ command, en, zh }) => ({
+            command,
+            description: useChinese ? zh : en
+          }));
+          await bot.api.setMyCommands(privateCommands, { scope: { type: "all_private_chats" } });
+          await bot.api.setMyCommands(groupCommands, { scope: { type: "all_group_chats" } });
+          if (typeof bot.api.setChatMenuButton === "function") {
+            await bot.api.setChatMenuButton({ menu_button: { type: "commands" } });
+          }
         } catch (error) {
           momWarn("telegram", "set_my_commands_failed", {
             botId: this.instanceId,
@@ -1029,7 +903,10 @@ export class TelegramManager extends BaseChannelRuntime {
   }
 
   stop(): void {
-
+    if (this.mediaGroupBuffer) {
+      this.mediaGroupBuffer.dispose();
+      this.mediaGroupBuffer = null;
+    }
 
     if (this.bot) {
       this.bot.stop();
@@ -1038,6 +915,213 @@ export class TelegramManager extends BaseChannelRuntime {
       this.currentAllowedChatIdsKey = "";
       this.botUsername = "";
       momLog("telegram", "adapter_stopped");
+    }
+  }
+
+  private async handleInboundTelegramBatch(
+    entries: TelegramMediaGroupEntry<any>[],
+    bot: Bot,
+    token: string,
+    allowed: Set<string>
+  ): Promise<void> {
+    if (entries.length === 0) return;
+    const primaryEntry = entries.find((entry) => Boolean(entry.ctx?.msg?.text || entry.ctx?.msg?.caption)) ?? entries[0];
+    const ctx = primaryEntry.ctx;
+    const chatId = String(ctx.chat.id);
+    const messageThreadId = Number.isFinite(ctx.msg?.message_thread_id) ? Number(ctx.msg.message_thread_id) : undefined;
+    const scopeId = this.buildChatScopeId(chatId, messageThreadId);
+    const userId = String(ctx.msg?.from?.id ?? "unknown");
+    const messageId = Number(ctx.msg?.message_id ?? Date.now());
+    const rawText = typeof ctx.msg?.text === "string" ? ctx.msg.text.trim() : "";
+
+    momLog("telegram", "message_received", {
+      chatId,
+      scopeId,
+      userId,
+      messageId,
+      messageThreadId: messageThreadId ?? null,
+      chatType: ctx.chat.type,
+      batchSize: entries.length,
+      hasText: Boolean(ctx.msg?.text || ctx.msg?.caption),
+      hasDocument: Boolean(ctx.msg?.document),
+      hasPhoto: Array.isArray(ctx.msg?.photo) && ctx.msg.photo.length > 0
+    });
+
+    if (allowed.size > 0 && !allowed.has(chatId)) {
+      momWarn("telegram", "message_blocked_chat", { chatId, userId, messageId });
+      return;
+    }
+
+    let interactionAgentText: string | null = null;
+    if (rawText && entries.length === 1) {
+      const interactionContext = this.buildTelegramInteractionContext(ctx);
+      const replyToMessageId = ctx.msg?.reply_to_message?.message_id;
+      if (interactionContext && replyToMessageId) {
+        const inputResult = await this.interactionService.consumeInputReply(
+          interactionContext,
+          replyToMessageId,
+          rawText
+        );
+        if (inputResult.handled) {
+          if (inputResult.terminal) {
+            const settledText = inputResult.message
+              || this.commandService.interactionText("Input completed.", "输入已处理。");
+            try {
+              await editTelegramMessage(bot, chatId, replyToMessageId, settledText, {
+                ...this.buildTelegramSendOptions(messageThreadId),
+                reply_markup: undefined
+              });
+            } catch (error) {
+              momWarn("telegram", "interaction_input_prompt_settle_failed", {
+                chatId,
+                scopeId,
+                promptMessageId: replyToMessageId,
+                error: error instanceof Error ? error.message : String(error)
+              });
+              await sendTelegramText(bot, chatId, settledText, this.buildTelegramSendOptions(messageThreadId));
+            }
+          } else if (inputResult.message) {
+            await sendTelegramText(bot, chatId, inputResult.message, this.buildTelegramSendOptions(messageThreadId));
+          }
+          if (inputResult.agentText) {
+            interactionAgentText = inputResult.agentText;
+          } else {
+            return;
+          }
+        }
+      }
+      if (!interactionAgentText) {
+        const approvalHandled = await this.commandService.handle({
+          chatId,
+          scopeId,
+          text: rawText,
+          target: this.buildTelegramCommandTarget(ctx)
+        });
+        if (approvalHandled) return;
+      }
+    }
+
+    const threadSendOptions = this.buildTelegramSendOptions(messageThreadId);
+    const hasRichMedia = entries.some((entry) => this.hasInboundImage(entry.ctx?.msg) || this.hasInboundAudio(entry.ctx?.msg));
+    if (hasRichMedia) {
+      void sendTelegramChatAction(bot, chatId, this.resolveInboundRecognitionAction(ctx.msg), threadSendOptions).catch(() => {});
+    }
+
+    const event = entries.length === 1
+      ? await this.toInboundEvent(ctx as any, token)
+      : await this.toInboundBatchEvent(entries, primaryEntry, token);
+    if (event && interactionAgentText) {
+      event.text = interactionAgentText;
+    }
+    if (!event) {
+      momLog("telegram", "message_ignored_after_parse", { chatId, userId, messageId });
+      return;
+    }
+
+    const eventScopeId = this.resolveEventScopeId(event);
+    const runId = createRunId(eventScopeId, event.messageId);
+    (event as ChannelInboundMessage & { runId?: string }).runId = runId;
+
+    const logged = this.store.logMessage(eventScopeId, {
+      date: new Date((ctx.msg?.date ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+      ts: event.ts,
+      messageId: event.messageId,
+      user: event.userId,
+      userName: event.userName,
+      text: event.text,
+      attachments: event.attachments,
+      isBot: false
+    });
+
+    momLog("telegram", "message_logged", {
+      runId,
+      chatId,
+      scopeId: eventScopeId,
+      messageId: event.messageId,
+      dedupeAccepted: logged,
+      textLength: event.text.length,
+      attachmentCount: event.attachments.length,
+      imageCount: event.imageContents.length
+    });
+
+    if (!logged && !event.isEvent) {
+      momWarn("telegram", "message_dedup_skipped", { runId, chatId, scopeId: eventScopeId, messageId: event.messageId });
+      return;
+    }
+
+    try {
+      const activeSessionId = this.store.getActiveSession(eventScopeId);
+      const conv = this.sessions.getOrCreateConversation(
+        "telegram",
+        this.getSessionConversationKey(eventScopeId, activeSessionId)
+      );
+      this.sessions.appendMessage(conv.id, event.isEvent ? "system" : "user", event.text, { platformMessageId: event.platformMessageId });
+      momLog("telegram", "session_user_appended", {
+        runId,
+        chatId,
+        scopeId: eventScopeId,
+        sessionId: activeSessionId,
+        conversationId: conv.id,
+        role: event.isEvent ? "system" : "user"
+      });
+    } catch (error) {
+      momWarn("telegram", "session_user_append_failed", {
+        runId,
+        chatId,
+        scopeId: eventScopeId,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+
+    const lowered = event.text.trim().toLowerCase();
+    if (lowered === "stop" || lowered === "/stop") {
+      const result = this.stopChatWork(eventScopeId);
+      const cancelledQueued = this.inboundTasks.cancelPending(eventScopeId).cleared;
+      momLog("telegram", "stop_text_requested", { runId, chatId, scopeId: eventScopeId, aborted: result.aborted });
+      if (result.aborted) {
+        await ctx.reply(
+          cancelledQueued > 0
+            ? `Stopping... Cleared ${cancelledQueued} queued task(s).`
+            : "Stopping..."
+        );
+      } else if (cancelledQueued > 0) {
+        await ctx.reply(`No active task. Cleared ${cancelledQueued} queued task(s).`);
+      } else {
+        await ctx.reply("Nothing running.");
+      }
+      return;
+    }
+
+    const queueBefore = this.inboundTasks.size(eventScopeId);
+    momLog("telegram", "queue_enqueue", { runId, chatId, scopeId: eventScopeId, queueBefore });
+    const queueId = this.inboundTasks.enqueue(eventScopeId, {
+      ...event,
+      sessionId: this.store.getActiveSession(eventScopeId),
+      imageContents: []
+    }, { preview: event.text });
+    const queueState = this.inboundTasks.peek(eventScopeId, queueId);
+    if (!event.isEvent) {
+      if (queueState.status === "pending") {
+        void setTelegramMessageReaction(bot, chatId, event.messageId, "⏳");
+        momLog("telegram", "message_queued_while_busy", {
+          runId,
+          chatId,
+          scopeId: eventScopeId,
+          queueId
+        });
+        const interactionContext = this.buildTelegramInteractionContext(ctx);
+        if (interactionContext) {
+          const view = this.interactionService.queuedControlView(interactionContext, queueId);
+          await ctx.reply(formatTelegramInteractionView(view), {
+            reply_markup: buildTelegramInteractionKeyboard(view),
+            disable_notification: true
+          });
+        } else {
+          await ctx.reply(this.buildQueuedBusyNotice(queueId), { disable_notification: true });
+        }
+      } else {
+        void setTelegramMessageReaction(bot, chatId, event.messageId, "👀");
+      }
     }
   }
 
@@ -1281,7 +1365,15 @@ export class TelegramManager extends BaseChannelRuntime {
     const chatId = parsedScope.chatId;
     const messageThreadId = event.messageThreadId ?? parsedScope.messageThreadId;
     const sendOptions = this.buildTelegramSendOptions(messageThreadId);
-    const answerSendOptions = !event.isEvent
+    const silentSendOptions = this.mergeTelegramSendOptions(sendOptions, {
+      disable_notification: true
+    });
+    const shouldReplyToTrigger = !event.isEvent && (
+      event.chatType === "group" ||
+      event.chatType === "supergroup" ||
+      this.inboundTasks.size(scopeId) > 0
+    );
+    const answerSendOptions = shouldReplyToTrigger
       ? this.mergeTelegramSendOptions(sendOptions, {
         reply_parameters: { message_id: event.messageId }
       })
@@ -1376,6 +1468,30 @@ export class TelegramManager extends BaseChannelRuntime {
     let reasoningRenderPending = false;
     let reasoningForceNextRender = false;
     let reasoningRenderInFlight: Promise<void> | null = null;
+    let useNativeDraft = Boolean(
+      streamOutputEnabled &&
+      event.chatType === "private" &&
+      !event.isEvent &&
+      supportsTelegramDraft(bot)
+    );
+    const draftId = useNativeDraft ? this.allocateDraftId() : 0;
+    let currentChatAction: TelegramChatAction = "typing";
+    let typingHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    const stopTypingHeartbeat = (): void => {
+      if (!typingHeartbeatTimer) return;
+      clearInterval(typingHeartbeatTimer);
+      typingHeartbeatTimer = null;
+    };
+    const startTypingHeartbeat = (): void => {
+      if (typingHeartbeatTimer) return;
+      typingHeartbeatTimer = setInterval(() => {
+        if (!status.isWorking && !hasAssistantDelta) return;
+        const runningTool = formatter.tools.find((t) => t.status === "running");
+        currentChatAction = this.resolveToolChatAction(runningTool?.toolName);
+        void sendTelegramChatAction(bot, chatId, currentChatAction, sendOptions).catch(() => {});
+      }, TelegramManager.TYPING_HEARTBEAT_INTERVAL_MS);
+    };
+    startTypingHeartbeat();
 
     const performProgressRender = async (text: string): Promise<void> => {
       const display = (status.isWorking ? `${text} ...` : text).trim();
@@ -1395,7 +1511,7 @@ export class TelegramManager extends BaseChannelRuntime {
           await editTelegramText(bot, chatId, status.statusMessageId, display, {
             maxRetryAfterMs: TelegramManager.STREAM_EDIT_RETRY_AFTER_CAP_MS,
             requestTimeoutMs: TelegramManager.STREAM_EDIT_REQUEST_TIMEOUT_MS
-          }, sendOptions);
+          }, silentSendOptions);
           lastRenderAt = Date.now();
           momLog("telegram", "status_edited", {
             runId,
@@ -1439,7 +1555,7 @@ export class TelegramManager extends BaseChannelRuntime {
         }
       }
 
-      const sent = await sendTelegramText(bot, chatId, display, sendOptions);
+      const sent = await sendTelegramText(bot, chatId, display, silentSendOptions);
       status.statusMessageId = sent.message_id;
       lastRenderAt = Date.now();
       momLog("telegram", "status_sent", {
@@ -1514,7 +1630,33 @@ export class TelegramManager extends BaseChannelRuntime {
     const performAnswerRender = async (text: string): Promise<void> => {
       const normalized = text.trim();
       if (!normalized) return;
+
+      // In private chats, stream via Telegram native draft bubbles while working
+      // so there is no edit flicker; fall back automatically if text exceeds a
+      // single draft or if the endpoint does not accept drafts.
+      if (useNativeDraft && status.isWorking && !status.answerMessageId) {
+        const drafted = await sendTelegramDraft(
+          bot,
+          chatId,
+          draftId,
+          normalized,
+          sendOptions,
+          {
+            maxRetryAfterMs: TelegramManager.STREAM_EDIT_RETRY_AFTER_CAP_MS,
+            requestTimeoutMs: TelegramManager.STREAM_EDIT_REQUEST_TIMEOUT_MS
+          }
+        );
+        if (drafted) {
+          lastAnswerRenderAt = Date.now();
+          return;
+        }
+        useNativeDraft = false;
+      }
+
       const display = status.isWorking ? `${normalized} ...` : normalized;
+      const finalSendOptions = status.isWorking
+        ? answerSendOptions
+        : this.mergeTelegramSendOptions(answerSendOptions, buildTelegramLinkPreviewOptions(display));
       try {
         const synced = await syncTelegramTextMessages(
           bot,
@@ -1525,7 +1667,7 @@ export class TelegramManager extends BaseChannelRuntime {
             maxRetryAfterMs: TelegramManager.STREAM_EDIT_RETRY_AFTER_CAP_MS,
             requestTimeoutMs: TelegramManager.STREAM_EDIT_REQUEST_TIMEOUT_MS
           },
-          answerSendOptions
+          finalSendOptions
         );
         status.answerMessageIds = synced.message_ids;
         status.answerMessageId = synced.message_ids[0] ?? null;
@@ -1554,7 +1696,7 @@ export class TelegramManager extends BaseChannelRuntime {
               maxRetryAfterMs: TelegramManager.STREAM_EDIT_RETRY_AFTER_CAP_MS,
               requestTimeoutMs: TelegramManager.STREAM_EDIT_REQUEST_TIMEOUT_MS
             },
-            answerSendOptions
+            finalSendOptions
           );
           status.answerMessageIds = resent.message_ids;
           status.answerMessageId = resent.message_ids[0] ?? null;
@@ -1569,6 +1711,12 @@ export class TelegramManager extends BaseChannelRuntime {
       answerRenderTimer = null;
     };
 
+    const getAnswerRenderIntervalMs = (): number => (
+      useNativeDraft && status.isWorking && !status.answerMessageId
+        ? TelegramManager.DRAFT_RENDER_INTERVAL_MS
+        : TelegramManager.STREAM_RENDER_INTERVAL_MS
+    );
+
     const flushQueuedAnswerRender = async (): Promise<void> => {
       clearAnswerRenderTimer();
       if (answerRenderInFlight || !answerRenderPending) return;
@@ -1577,8 +1725,8 @@ export class TelegramManager extends BaseChannelRuntime {
       answerForceNextRender = false;
 
       answerRenderInFlight = (async () => {
-        if (!forceRender && status.answerMessageId && lastAnswerRenderAt > 0) {
-          const waitMs = Math.max(0, TelegramManager.STREAM_RENDER_INTERVAL_MS - (Date.now() - lastAnswerRenderAt));
+        if (!forceRender && (status.answerMessageId || useNativeDraft) && lastAnswerRenderAt > 0) {
+          const waitMs = Math.max(0, getAnswerRenderIntervalMs() - (Date.now() - lastAnswerRenderAt));
           if (waitMs > 0) {
             await sleep(waitMs);
           }
@@ -1602,9 +1750,9 @@ export class TelegramManager extends BaseChannelRuntime {
       }
       if (answerRenderInFlight || answerRenderTimer) return;
 
-      const delayMs = answerForceNextRender || !status.answerMessageId || lastAnswerRenderAt === 0
+      const delayMs = answerForceNextRender || (!status.answerMessageId && !useNativeDraft) || lastAnswerRenderAt === 0
         ? 0
-        : Math.max(0, TelegramManager.STREAM_RENDER_INTERVAL_MS - (Date.now() - lastAnswerRenderAt));
+        : Math.max(0, getAnswerRenderIntervalMs() - (Date.now() - lastAnswerRenderAt));
 
       answerRenderTimer = setTimeout(() => {
         answerRenderTimer = null;
@@ -1627,12 +1775,13 @@ export class TelegramManager extends BaseChannelRuntime {
     const performReasoningRender = async (text: string): Promise<void> => {
       const normalized = text.trim();
       if (!normalized) return;
+      const { header, body } = this.splitReasoningForExpandable(normalized);
       if (status.reasoningMessageId) {
         try {
-          await editTelegramText(bot, chatId, status.reasoningMessageId, normalized, {
+          await editTelegramExpandableMessage(bot, chatId, status.reasoningMessageId, header, body, silentSendOptions, {
             maxRetryAfterMs: TelegramManager.STREAM_EDIT_RETRY_AFTER_CAP_MS,
             requestTimeoutMs: TelegramManager.STREAM_EDIT_REQUEST_TIMEOUT_MS
-          }, answerSendOptions);
+          });
           lastReasoningRenderAt = Date.now();
           return;
         } catch (error) {
@@ -1655,7 +1804,7 @@ export class TelegramManager extends BaseChannelRuntime {
         }
       }
 
-      const sent = await sendTelegramText(bot, chatId, normalized, answerSendOptions);
+      const sent = await sendTelegramExpandableMessage(bot, chatId, header, body, silentSendOptions);
       status.reasoningMessageId = sent.message_id;
       lastReasoningRenderAt = Date.now();
     };
@@ -1866,21 +2015,22 @@ export class TelegramManager extends BaseChannelRuntime {
         detailEventCount += 1;
         status.detailsText = status.detailsText ? `${status.detailsText}\n\n${text}` : text;
         const detailsTitle = "运行详情";
-        const display = `${detailsTitle}\n\n${this.truncateTelegramBlock(status.detailsText)}`;
+        const body = this.truncateTelegramBlock(status.detailsText);
         if (status.detailsMessageId) {
-          await editTelegramText(bot, chatId, status.detailsMessageId, display, undefined, sendOptions);
+          await editTelegramExpandableMessage(bot, chatId, status.detailsMessageId, detailsTitle, body, silentSendOptions);
         } else {
           const replyTo = status.statusMessageId ?? status.answerMessageId ?? null;
           const sent = replyTo
-            ? await sendTelegramText(
+            ? await sendTelegramExpandableMessage(
               bot,
               chatId,
-              display,
-              this.mergeTelegramSendOptions(sendOptions, {
+              detailsTitle,
+              body,
+              this.mergeTelegramSendOptions(silentSendOptions, {
                 reply_parameters: { message_id: replyTo }
               })
             )
-            : await sendTelegramText(bot, chatId, display, sendOptions);
+            : await sendTelegramExpandableMessage(bot, chatId, detailsTitle, body, silentSendOptions);
           status.detailsMessageId = sent.message_id;
           status.threadMessageIds.push(sent.message_id);
         }
@@ -2127,6 +2277,8 @@ export class TelegramManager extends BaseChannelRuntime {
 
     try {
       const result = await runner.run(ctx);
+      status.isWorking = false;
+      stopTypingHeartbeat();
       clearAnswerRenderTimer();
       clearReasoningRenderTimer();
       status.reasoningText = formatter.renderReasoningMarkdown(displayConfig);
@@ -2152,6 +2304,15 @@ export class TelegramManager extends BaseChannelRuntime {
         await ctx.replaceMessage(status.accumulatedText.trim());
       }
       if (status.answerMessageId) ctx.recordDeliveredMessage?.(String(status.answerMessageId));
+      if (!event.isEvent) {
+        if (result.stopReason === "error") {
+          void setTelegramMessageReaction(bot, chatId, event.messageId, "👎");
+        } else if (result.stopReason === "stop") {
+          void setTelegramMessageReaction(bot, chatId, event.messageId, status.accumulatedText.trim() ? null : "👍");
+        } else if (result.stopReason === "aborted") {
+          void setTelegramMessageReaction(bot, chatId, event.messageId, null);
+        }
+      }
       momLog("telegram", "process_runner_done", {
         runId,
         chatId,
@@ -2216,6 +2377,9 @@ export class TelegramManager extends BaseChannelRuntime {
         }
       }
     } catch (error) {
+      if (!event.isEvent) {
+        void setTelegramMessageReaction(bot, chatId, event.messageId, "👎");
+      }
       momError("telegram", "process_failed", {
         runId,
         chatId,
@@ -2228,26 +2392,13 @@ export class TelegramManager extends BaseChannelRuntime {
         source: "process_failed"
       });
     } finally {
+      stopTypingHeartbeat();
       clearRenderTimer();
       clearAnswerRenderTimer();
+      clearReasoningRenderTimer();
       this.running.delete(scopeId);
       momLog("telegram", "process_end", { runId, chatId, scopeId });
     }
-  }
-
-  private chunkTelegramText(text: string, chunkSize = 3500): string[] {
-    const normalized = text.trim();
-    if (!normalized) return [];
-    const chunks: string[] = [];
-    let remaining = normalized;
-    while (remaining.length > chunkSize) {
-      let splitAt = remaining.lastIndexOf("\n", chunkSize);
-      if (splitAt < Math.floor(chunkSize / 2)) splitAt = chunkSize;
-      chunks.push(remaining.slice(0, splitAt).trim());
-      remaining = remaining.slice(splitAt).trim();
-    }
-    if (remaining) chunks.push(remaining);
-    return chunks;
   }
 
   private isLikelyTextBuffer(data: Buffer): boolean {
@@ -2486,35 +2637,14 @@ export class TelegramManager extends BaseChannelRuntime {
     }
   }
 
-  private async toInboundEvent(ctx: any, token: string): Promise<ChannelInboundMessage | null> {
-    const msg = ctx.msg;
-    if (!msg) return null;
-
-    const chatId = String(ctx.chat.id);
-    const chatType = (ctx.chat.type || "private") as ChannelInboundMessage["chatType"];
-    const messageThreadId = Number.isFinite(msg.message_thread_id) ? Number(msg.message_thread_id) : undefined;
-    const scopeId = this.buildChatScopeId(chatId, messageThreadId);
-    const rawText = String(msg.text || msg.caption || "");
-    const textEntities = Array.isArray(msg.text ? msg.entities : msg.caption_entities)
-      ? (msg.text ? msg.entities : msg.caption_entities) as TelegramMessageEntityLike[]
-      : [];
-
-    const replyToBot = Boolean(msg.reply_to_message?.from?.is_bot);
-    if ((chatType === "group" || chatType === "supergroup") && !this.shouldTriggerGroupMessage(rawText, textEntities, replyToBot, messageThreadId)) {
-      momLog("telegram", "group_message_ignored_no_mention", { chatId, messageId: msg.message_id });
-      return null;
-    }
-
-    let cleaned = (chatType === "group" || chatType === "supergroup") ? this.stripMention(rawText, textEntities) : rawText.trim();
-    if (!cleaned && !msg.document && !msg.photo && !msg.voice && !msg.audio) {
-      momLog("telegram", "message_ignored_empty", { chatId, messageId: msg.message_id });
-      return null;
-    }
-
-    const ts = `${msg.date}.${String(msg.message_id).padStart(6, "0")}`;
-    const attachments: ChannelInboundMessage["attachments"] = [];
-    const imageContents: ChannelInboundMessage["imageContents"] = [];
-
+  private async collectAttachmentsFromMessage(
+    msg: any,
+    scopeId: string,
+    ts: string,
+    token: string,
+    attachments: ChannelInboundMessage["attachments"],
+    imageContents: ChannelInboundMessage["imageContents"]
+  ): Promise<void> {
     if (msg.document?.file_id) {
       const filename = msg.document.file_name || `${msg.document.file_id}.bin`;
       const data = await this.downloadTelegramFile(token, msg.document.file_id);
@@ -2531,7 +2661,6 @@ export class TelegramManager extends BaseChannelRuntime {
         attachments.push(saved);
         const imageContent = imageContentFromSavedAttachment(saved, data);
         if (imageContent) imageContents.push(imageContent);
-
       }
     }
 
@@ -2578,13 +2707,95 @@ export class TelegramManager extends BaseChannelRuntime {
       }
     }
 
-    if (!cleaned) {
-      if (msg.voice || msg.audio) {
-        cleaned = "(voice message received; transcription unavailable)";
-      } else {
-        cleaned = "(attachment)";
+    if (msg.video?.file_id) {
+      const filename = msg.video.file_name || `${msg.video.file_id}.mp4`;
+      const data = await this.downloadTelegramFile(token, msg.video.file_id);
+      if (data) {
+        const saved = this.store.saveAttachment(scopeId, filename, ts, data, {
+          mediaType: "file",
+          mimeType: msg.video.mime_type || "video/mp4"
+        });
+        attachments.push(saved);
       }
     }
+
+    if (msg.video_note?.file_id) {
+      const filename = `${msg.video_note.file_id}.mp4`;
+      const data = await this.downloadTelegramFile(token, msg.video_note.file_id);
+      if (data) {
+        const saved = this.store.saveAttachment(scopeId, filename, ts, data, {
+          mediaType: "file",
+          mimeType: "video/mp4"
+        });
+        attachments.push(saved);
+      }
+    }
+  }
+
+  private async toInboundBatchEvent(
+    entries: TelegramMediaGroupEntry<any>[],
+    primaryEntry: TelegramMediaGroupEntry<any>,
+    token: string
+  ): Promise<ChannelInboundMessage | null> {
+    const base = await this.toInboundEvent(primaryEntry.ctx, token);
+    if (!base) return null;
+
+    for (const entry of entries) {
+      if (entry === primaryEntry) continue;
+      const msg = entry.ctx?.msg;
+      if (!msg) continue;
+      const ts = `${msg.date}.${String(msg.message_id).padStart(6, "0")}`;
+      await this.collectAttachmentsFromMessage(
+        msg,
+        base.scopeId || base.chatId,
+        ts,
+        token,
+        base.attachments,
+        base.imageContents
+      );
+    }
+    return base;
+  }
+
+  private async toInboundEvent(ctx: any, token: string): Promise<ChannelInboundMessage | null> {
+    const msg = ctx.msg;
+    if (!msg) return null;
+
+    const chatId = String(ctx.chat.id);
+    const chatType = (ctx.chat.type || "private") as ChannelInboundMessage["chatType"];
+    const messageThreadId = Number.isFinite(msg.message_thread_id) ? Number(msg.message_thread_id) : undefined;
+    const scopeId = this.buildChatScopeId(chatId, messageThreadId);
+    const rawText = String(msg.text || msg.caption || "");
+    const textEntities = Array.isArray(msg.text ? msg.entities : msg.caption_entities)
+      ? (msg.text ? msg.entities : msg.caption_entities) as TelegramMessageEntityLike[]
+      : [];
+
+    const replyToBot = Boolean(msg.reply_to_message?.from?.is_bot);
+    if ((chatType === "group" || chatType === "supergroup") && !this.shouldTriggerGroupMessage(rawText, textEntities, replyToBot, messageThreadId)) {
+      momLog("telegram", "group_message_ignored_no_mention", { chatId, messageId: msg.message_id });
+      return null;
+    }
+
+    const hasMedia = Boolean(
+      msg.document || msg.photo || msg.voice || msg.audio || msg.video || msg.video_note || msg.sticker || msg.location
+    );
+    let cleaned = (chatType === "group" || chatType === "supergroup") ? this.stripMention(rawText, textEntities) : rawText.trim();
+    if (!cleaned && !hasMedia) {
+      momLog("telegram", "message_ignored_empty", { chatId, messageId: msg.message_id });
+      return null;
+    }
+
+    const ts = `${msg.date}.${String(msg.message_id).padStart(6, "0")}`;
+    const attachments: ChannelInboundMessage["attachments"] = [];
+    const imageContents: ChannelInboundMessage["imageContents"] = [];
+
+    await this.collectAttachmentsFromMessage(msg, scopeId, ts, token, attachments, imageContents);
+
+    if (!cleaned) {
+      cleaned = extractTelegramRichFallbackText(msg) || "(attachment)";
+    }
+
+    const enrichedText = buildTelegramEnrichedInboundText(cleaned, msg);
 
     return {
       chatId,
@@ -2595,7 +2806,7 @@ export class TelegramManager extends BaseChannelRuntime {
       messageThreadId,
       userId: String(msg.from?.id ?? "unknown"),
       userName: msg.from?.username || msg.from?.first_name,
-      text: cleaned,
+      text: enrichedText,
       ts,
       attachments,
       imageContents

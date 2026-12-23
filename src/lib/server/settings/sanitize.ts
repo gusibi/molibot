@@ -278,24 +278,23 @@ export function sanitizeSkillSearchSettings(
   const local = source.local && typeof source.local === "object"
     ? source.local as Record<string, unknown>
     : {};
-  const api = source.api && typeof source.api === "object"
-    ? source.api as Record<string, unknown>
-    : {};
+  // Legacy `api` search stored its own endpoint, key and model. Decision-model
+  // search replaced it without a compatibility layer: the switch and tuning
+  // carry over, and the dead server-side credentials are dropped on save.
+  const decision = source.decision && typeof source.decision === "object"
+    ? source.decision as Record<string, unknown>
+    : source.api && typeof source.api === "object"
+      ? source.api as Record<string, unknown>
+      : {};
   return {
     local: {
       enabled: local.enabled === undefined ? fallback.local.enabled : Boolean(local.enabled)
     },
-    api: {
-      enabled: api.enabled === undefined ? fallback.api.enabled : Boolean(api.enabled),
-      provider: String(api.provider ?? fallback.api.provider).trim(),
-      baseUrl: String(api.baseUrl ?? fallback.api.baseUrl).trim(),
-      apiKey: String(api.apiKey ?? fallback.api.apiKey).trim(),
-      model: String(api.model ?? fallback.api.model).trim(),
-      path: String(api.path ?? fallback.api.path).trim() || fallback.api.path,
-      maxTokens: clampNumber(api.maxTokens, fallback.api.maxTokens, 128, 4096),
-      temperature: clampNumber(api.temperature, fallback.api.temperature, 0, 1),
-      timeoutMs: clampNumber(api.timeoutMs, fallback.api.timeoutMs, 1000, 60000),
-      minConfidence: clampNumber(api.minConfidence, fallback.api.minConfidence, 0, 1)
+    decision: {
+      enabled: decision.enabled === undefined ? fallback.decision.enabled : Boolean(decision.enabled),
+      decisionModelId: String(decision.decisionModelId ?? fallback.decision.decisionModelId).trim(),
+      timeoutMs: clampNumber(decision.timeoutMs, fallback.decision.timeoutMs, 1000, 60000),
+      minConfidence: clampNumber(decision.minConfidence, fallback.decision.minConfidence, 0, 1)
     }
   };
 }

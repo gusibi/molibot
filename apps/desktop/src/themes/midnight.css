@@ -135,12 +135,6 @@
    Region adaptation — Midnight — deep-blue chrome with the periwinkle accent on the selection.
    Scoped to the documented [data-theme-region] hooks; never changes layout. */
 
-:root[data-theme-family="midnight"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
 :root[data-theme-family="midnight"] [data-theme-region="sidebar"]::before {
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, var(--sidebar-bg)), var(--sidebar-bg));
   backdrop-filter: none;

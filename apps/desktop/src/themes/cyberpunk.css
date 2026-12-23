@@ -154,12 +154,6 @@
    Region adaptation — Cyberpunk — neon chrome: magenta rule and selection over the violet night.
    Scoped to the documented [data-theme-region] hooks; never changes layout. */
 
-:root[data-theme-family="cyberpunk"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
 :root[data-theme-family="cyberpunk"] [data-theme-region="sidebar"]::before {
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, var(--sidebar-bg)), var(--sidebar-bg));
   backdrop-filter: none;

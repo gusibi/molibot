@@ -821,16 +821,18 @@ export async function removeFeishuReaction(
 export async function deleteFeishuMessage(
   client: lark.Client | undefined,
   messageId: string | null | undefined
-): Promise<void> {
-  if (!client || !messageId) return;
+): Promise<boolean> {
+  if (!client || !messageId) return false;
   try {
     await client.im.message.delete({
       path: { message_id: messageId }
     });
+    return true;
   } catch (error) {
     momWarn("feishu", "delete_message_failed", {
       messageId,
       error: String(error)
     });
+    return false;
   }
 }

@@ -138,7 +138,7 @@
 
 <div class="agent-settings-shell">
 <div class="agent-settings-layout">
-<aside class="settings-sidebar agent-settings-sidebar">
+<aside class="settings-sidebar agent-settings-sidebar" data-theme-region="sidebar">
   <button class="settings-back" type="button" disabled={agentsStore.saving || avatarUploading} onclick={onClose}><ArrowLeft size={16} /><span>{backLabel ?? session.text.back}</span></button>
   <nav class="settings-nav-list" aria-label={zh ? "Agent 设置分类" : "Agent settings categories"}>
     {#each sections as item (item.id)}

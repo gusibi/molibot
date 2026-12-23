@@ -286,3 +286,41 @@ test("PersistentTaskQueue quarantines interrupted running work until an explicit
   restarted.close();
   cleanup();
 });
+
+test("PersistentTaskQueue notifies onTasksRemoved for single delete and cancelPending", async () => {
+  const removed: Array<{ scopeId: string; ids: number[]; reason: string }> = [];
+  let releaseCurrent: () => void = () => {};
+  const queue = new PersistentTaskQueue<{ text: string }>({
+    channel: "test",
+    instanceId: "bot-removed-hook",
+    dbFile: ":memory:",
+    onTasksRemoved: (scopeId, ids, reason) => {
+      removed.push({ scopeId, ids, reason });
+    },
+    process: async (payload) => {
+      if (payload.text === "current") {
+        await new Promise<void>((resolve) => {
+          releaseCurrent = resolve;
+        });
+      }
+    }
+  });
+
+  queue.enqueue("chat-1", { text: "current" }, { preview: "current" });
+  const a = queue.enqueue("chat-1", { text: "a" }, { preview: "a" });
+  const b = queue.enqueue("chat-1", { text: "b" }, { preview: "b" });
+  const c = queue.enqueue("chat-1", { text: "c" }, { preview: "c" });
+  await delay(0);
+
+  assert.equal(queue.delete("chat-1", a), "deleted");
+  assert.deepEqual(queue.cancelPending("chat-1"), { cleared: 2, stale: false });
+
+  assert.deepEqual(removed, [
+    { scopeId: "chat-1", ids: [a], reason: "deleted" },
+    { scopeId: "chat-1", ids: [b, c], reason: "cleared" }
+  ]);
+
+  releaseCurrent();
+  await delay(10);
+  queue.close();
+});

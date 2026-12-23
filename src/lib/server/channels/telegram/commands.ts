@@ -43,3 +43,16 @@ export const TELEGRAM_MENU_COMMANDS: ReadonlyArray<{
   { command: "project", en: "Select or exit Project mode", zh: "选择/退出 Project 模式" },
   { command: "help", en: "Show all available commands", zh: "查看全部命令" }
 ] as const;
+
+export const TELEGRAM_GROUP_MENU_COMMANDS: ReadonlyArray<{
+  command: string;
+  en: string;
+  zh: string;
+}> = [
+  { command: "menu", en: "Open control menu", zh: "打开操作菜单" },
+  { command: "new", en: "Start a new topic session", zh: "创建新会话" },
+  { command: "stop", en: "Stop current task", zh: "停止当前任务" },
+  { command: "status", en: "Show runtime status", zh: "查看运行状态" },
+  { command: "models", en: "Show or switch model", zh: "查看/切换模型" },
+  { command: "help", en: "Show available commands", zh: "查看帮助" }
+] as const;

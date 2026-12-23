@@ -1,3 +1,23 @@
+## 2026-12-23 — 文档皮肤扩展、文件面板单流预览与渠道原生交互优化
+
+- **AI 回复新增三套文档皮肤**：在飞书 / Notion 之外增加刊物社论（editorial：衬线长文 × 等宽章节编号 × 拉引 × 三线表）、技术蓝图（blueprint：等宽 `§` 编号 × 虚线分隔 × 批注框 × 网格表）与杂志手账（zine：荧光笔强调 × 描边徽章 H2 × 硬投影便签引用）；五套皮肤共用同一份 `renderMarkdown()` 输出、缓存与 `--md-*` 排版轴，桌面外观设置提供五项选择，Web 仅保留飞书 / Notion。
+- **文件面板改为单流预览**：窄侧栏打开文件即进入整面板预览并提供返回文件列表；最大化宽屏使用列表 + 预览分栏且列表可折叠；会话文件按 web / image / doc / code / media 动态分类并支持文件名过滤（超过 5 个文件才显示筛选），缩略图仅用于 5 MB 以内图片且加载失败回退图标；Git 变更拆分为本会话与会话外改动；预览支持上一个/下一个、源码/预览切换、复制内容与自动预览开关。
+- **右侧工具栏文件徽标**：文件入口置顶并只统计最近一轮助手产出，未查看时高亮、打开文件面板后转为静默，新一轮用户消息立即清空旧徽标；历史入口移到最后，计划入口使用 Tasks 图标；外部渠道只读会话从镜像消息计算最近产出。
+- **Telegram 原生交互**：接入草稿流式输出（rich draft 优先、普通 draft 回退）、消息表情回应（👀 / ⏳ / 👍 / 👎 等状态映射）、富文本与可展开引用，分块在代码块围栏内自动关闭并重开；入站上下文提取回复引用、转发来源、贴纸等信息并对媒体组按 450ms 窗口合并；群组命令菜单、按钮布局优化、回调结果 toast 与 ForceReply 输入提示。
+- **飞书交互卡片生命周期**：旧菜单卡与排队提示在任务开始/完成或空闲时自动删除或降级为结果卡，操作菜单附带按 scope/actor 绑定且 10 分钟过期的关闭按钮；卡片回调对同一消息去重，操作结果以 toast 返回并处理过期卡片，慢操作（如压缩会话）单独分支。
+
+验证：渠道定向 60 项（Telegram formatting / interaction / nativeUx / runtime、Feishu runtime / interaction、共享持久任务队列）、技能搜索与设置 74 项、桌面文件助手单测 10 项、`chat-ui.test.mjs` 341 项通过；桌面 `svelte-check` 4214 文件 0 错误 0 警告；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：真实 Telegram / 飞书账号交互、桌面原生窗口视觉走查、隔离实例冷启动走查、完整 `pnpm verify:feature` / Playwright UI / 原生套件。
+
+## 2026-12-23 — 技能搜索改走决策模型、技能设置滚动修复、主题顶栏与 Raft 重做
+
+- **技能搜索改用决策模型**：技能搜索去掉独立 Chat Completions API 配置（provider/model/baseUrl/path/apiKey/maxTokens/temperature），改为调用 Adaptive Thinking 已配置的决策模型：`skillSearch.decision` 保存开关、可选 `decisionModelId`（空值跟随 Auto 所选模型）、超时与最低置信度；技能列表压缩为 `none` + `s0..sN` 选择项，用户意图作为状态，置信度不足、选择 none、未知 choice、超时或未选择可用模型均返回诊断而不猜测。旧持久化中的 `api` 段只迁移开关与超时/置信度，已失效的端点与密钥不再保留；设置清洗与保存拒绝未启用或不存在的决策模型。`skillSearch` 工具与 momLog 事件（`skill_search_decision_result`）、`/api/desktop/skills/search` 契约与桌面技能搜索表单同步更新。
+- **技能设置弹窗可滚动**：修复 `.skills-settings-dialog` 被零特异性 base 覆盖且 `.skills-form` 高度链断裂导致矮屏裁切的问题；对话框按视口最大高度约束，表单作为收缩 flex 子项，内容区独立滚动并保留固定保存栏。
+- **删除技能设置中的「技能草稿」面板**：移除设置弹窗中的 `SkillDraftsSection` 与对应桌面 API 包装；服务端技能草稿（记忆候选、自动保存与提升）保留。
+- **主题正文顶栏不再全透明**：移除全部主题 family 的 `[data-theme-region="header"]::before` 透明覆盖，普通主题继承共享半透明玻璃；Material / Messenger 配方使用更明确的高不透明度模糊玻璃，Retro 与平面海报家族（brutalism / blueprint / terminal / win98 / system6 / raft）改为按 `--header-bg` 不透明绘制；新增 `chat-ui.test.mjs` 守卫禁止透明顶栏。
+- **Raft 主题按 Raft Workshop 重做**：奶油底、亮黄顶栏（深色为墨色顶栏配黄色分隔线）、墨色粗边框、硬偏移阴影与方角；新增 `recipes/editorial.css`（Raft 作用域）统一主按钮粉底黑框硬阴影、次按钮白底黑框、卡片/对话框/输入框/字段标签与 hover/press 物理位移；聊天消息改为助手无气泡纯文本、用户消息白色硬边框卡片，侧栏选中行保留粉色选中态。
+
+验证：`searchSettings.test.ts`（含旧 `api` 迁移与模型校验）、`store.test.ts` 全量 30 项（含技能搜索设置 save → 新 store load 整对象 round-trip）、`sanitize.test.ts`、`adaptiveThinking.test.ts` 与新增 `skillSearch.test.ts` 共 74 项通过；桌面 `svelte-check` 0 错误 0 警告；`chat-ui.test.mjs` 339 项通过（含新增弹窗滚动与顶栏透明度守卫）；`settings-navigation.test.mjs` 通过，`api-transport-guard.test.mjs` 仅剩既有 `A2uiAudioCard.svelte` 直接 fetch 失败；`pnpm check` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。通过静态隔离页面用 Chrome 截图核对了 Raft 亮色聊天主界面、对话框/按钮/输入框以及 480px 高度下技能设置弹窗的滚动与固定底栏。未验证：真实桌面原生应用内全主题逐一切换与隔离服务冷启动走查（未重启运行中的服务），完整 `pnpm verify:feature` / Playwright UI / 原生套件未执行。
+
 ## 2026-12-23 — 跨渠道通知直达会话、右侧工具栏与桌面界面细节修订
 
 - **跨渠道通知直达具体会话**：`buildCrossChannel` 按 `channel|botId|chatId|sessionId` 分组统计回复数与最新时间，按最新回复倒序最多输出 8 个会话；handover 接口通过 `resolveExternalSession` 解析外部渠道会话的桌面不透明会话 id、标题与摘要，写入 `DesktopHandoverCrossChannel.sessions` 并由通知写入器同步到 `cross-channel` 通知 payload（无会话时保持旧聚合结构）。桌面端 `crossChannelSessions` 解析 payload，首页卡片、通知中心与 A2UI 表面在单会话时显示摘要并直接「查看对话」，多会话时逐条展示会话按钮（卡片最多 4 个、通知页最多 6 个，超出提供「全部历史」），打开后跳转对应外部会话并按需标记已读。

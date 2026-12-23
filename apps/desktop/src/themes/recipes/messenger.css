@@ -8,9 +8,9 @@
 }
 
 :root[data-theme-recipe="messenger"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: color-mix(in srgb, var(--header-bg) 84%, transparent);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
   box-shadow: none;
 }
 :root[data-theme-recipe="messenger"] [data-theme-region="header"] .icon-button {

@@ -8,7 +8,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 // file without rewriting every assertion; the guard test below also pins the
 // split itself (every family has a file, every file is imported).
 const THEME_FAMILIES = ["macos", "copilotkit", "rose-pine", "catppuccin", "midnight", "win98", "terminal", "brutalism", "raft", "blueprint", "system6", "cyberpunk", "ios", "android", "office", "wps", "whatsapp", "wechat", "telegram", "discord", "qq", "candy", "cartoon", "facebook", "google", "feishu"];
-const THEME_RECIPES = ["material", "messenger", "retro"];
+const THEME_RECIPES = ["material", "messenger", "retro", "editorial"];
 const baseStyles = read("./styles.css");
 const themeStyles = THEME_FAMILIES.map((family) => read(`./themes/${family}.css`)).join("\n");
 const recipeStyles = THEME_RECIPES.map((recipe) => read(`./themes/recipes/${recipe}.css`)).join("\n");
@@ -363,6 +363,20 @@ test("the dialog base defaults stay zero-specificity so contentClass variants wi
   assert.match(baseStyles, /\.confirm-dialog\s*\{[^}]*width:\s*min\(360px/);
 });
 
+test("the skill settings dialog constrains height and scrolls its body on short windows", () => {
+  // The zero-specificity dialog base sits after this variant, so a :where()
+  // wrapper lets the base max-height win. The flex form must also be a real
+  // flex child (min-height: 0, height: auto) or the body cannot scroll.
+  assert.match(styles, /(?:^|\n)\.skills-settings-dialog\s*\{/);
+  assert.doesNotMatch(styles, /:where\(\.skills-settings-dialog\)/);
+  assert.match(styles, /\.skills-settings-dialog \.skills-form\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*height:\s*auto;/s);
+  const skillsFormBody = styles.match(/\.skills-form-body\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(skillsFormBody, /overflow-y:\s*auto/);
+  assert.match(skillsFormBody, /min-height:\s*0/);
+  // The unused Skill drafts panel is gone from the settings dialog.
+  assert.doesNotMatch(settingsSkills, /SkillDraftsSection|skill-drafts/);
+});
+
 test("Skill search configuration is a collapsed disclosure until the user opens it", () => {
   assert.match(settingsSkills, /<details class="skills-search-config settings-card">/);
   assert.match(settingsSkills, /<summary[^>]*>[\s\S]*skillsSearchConfig[\s\S]*<\/summary>/);
@@ -546,6 +560,7 @@ test("theme visual recipes decouple component grammar from family palettes", () 
   assert.match(recipeStyles, /data-theme-recipe="material"[\s\S]*message-row\.assistant \.message-bubble/);
   assert.match(recipeStyles, /data-theme-recipe="messenger"[\s\S]*background-image:\s*radial-gradient/);
   assert.match(recipeStyles, /data-theme-recipe="retro"[\s\S]*border-radius:\s*0/);
+  assert.match(recipeStyles, /data-theme-recipe="editorial"[\s\S]*box-shadow:\s*3px 3px 0 0 var\(--separator\)/);
   assert.doesNotMatch(recipeStyles, /font-family:/, "visual recipes must not pull typography into the component-grammar layer");
 });
 
@@ -1434,11 +1449,10 @@ test("a reply keeps at most one head row and carries its information under the b
     assert.match(styles, new RegExp(`\\n${selector} \\{[^}]*font-size: var\\(--fs-label\\);\\s*line-height: var\\(--lh-label\\);`), `${selector} takes the label size`);
   }
   assert.doesNotMatch(styles, /(^|\n)\.message-meta \{[^}]*opacity:/);
-  // The user's note takes the system surface with a folded corner, never a warm tint.
+  // User bubbles stay clean across themes with no warm tint or decorative corner fold.
   for (const sheet of [styles, macosSheet]) {
-    assert.doesNotMatch(sheet, /desk-note-bg|desk-note-text|desk-note-border|desk-note-fold/);
+    assert.doesNotMatch(sheet, /desk-note-bg|desk-note-text|desk-note-border|desk-note-fold|desk-note-corner|desk-user-note/);
   }
-  assert.match(styles, /\.message-row\.mine \.desk-user-note \{[^}]*border-start-end-radius: var\(--desk-note-corner/s);
 });
 
 test("Desktop Chat keeps structural sidebars separate from one unified workspace surface", () => {
@@ -1869,6 +1883,17 @@ test("settings entry uses the filled settings2 glyph; mini apps and plans live o
   assert.doesNotMatch(chatSidebar, /key: "plans"|key: "miniapps"/);
   assert.doesNotMatch(chatSidebar, /TuningSquare2/);
   assert.doesNotMatch(projectDetail, /TuningSquare2/);
+});
+
+test("right utility rail orders files first and history last, with the Tasks glyph for plans", () => {
+  const rail = read("./lib/chat/RightUtilityRail.svelte");
+  const order = ['onSelect("files")', 'onSelect("plan")', 'onSelect("activity")', 'onSelect("miniapps")', 'onSelect("history")'];
+  const positions = order.map((needle) => rail.indexOf(needle));
+  assert.ok(positions.every((pos) => pos >= 0), "every rail panel must stay reachable");
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+  assert.match(rail, /import Tasks from "reicon-svelte\/icons\/Tasks"/);
+  assert.match(rail, /<Tasks size=\{16\} aria-hidden="true" \/>/);
+  assert.doesNotMatch(rail, /icons\/Layers/);
 });
 
 // The Project store drops any command without a body or with a name that slugs
@@ -2449,6 +2474,7 @@ test("theme families adapt existing chrome only through the documented region ho
   assert.match(chatView, /class="chat-content" data-theme-region="chat"/);
   assert.match(chatView, /class="chat-header window-header"[\s\S]{0,120}data-theme-region="header"/);
   assert.match(chatSidebar, /class="chat-sidebar"[\s\S]{0,60}data-theme-region="sidebar"/);
+  assert.match(read("./App.svelte"), /<aside class="settings-sidebar" data-theme-region="sidebar">/);
   assert.match(sidebarLists, /class="sidebar-channels"[\s\S]{0,80}data-theme-region="session-list"/);
   assert.match(chatInputArea, /class="composer-wrap"[\s\S]{0,80}data-theme-region="composer"/);
   const artifactPanel = read("./lib/artifacts/ArtifactPanel.svelte");
@@ -3178,15 +3204,30 @@ test("answer style is one orthogonal skin axis, not a second renderer or theme",
   assert.match(app, /function changeDocStyle\(/);
   assert.match(app, /if \(event\.key === DOC_STYLE_STORAGE_KEY\)/);
   assert.match(app, /DOC_STYLE_OPTIONS/);
-  // Notion is a delta on the same --md-* axis in the shared sheet. It must
-  // never become a per-theme fork or a second .markdown-body implementation.
-  assert.match(baseStyles, /:root\[data-doc-style="notion"\] \{/);
+  // All doc skins are deltas on the same --md-* axis in the shared sheet. They
+  // must never become per-theme forks or a second .markdown-body implementation.
+  for (const style of ["notion", "editorial", "blueprint", "zine"]) {
+    assert.match(baseStyles, new RegExp(`:root\\[data-doc-style="${style}"\\] \\{`), style);
+  }
+  // Notion inline code must derive its foreground from theme text/danger tokens,
+  // never `--syntax-code-string` (which targets dark fenced code blocks).
+  const notionInlineCode = baseStyles.match(/:root\[data-doc-style="notion"\] \.markdown-body code\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(notionInlineCode, /--syntax-code-string/);
+  assert.match(notionInlineCode, /var\(--danger\)/);
   assert.doesNotMatch(themeStyles, /data-doc-style/);
   assert.doesNotMatch(recipeStyles, /data-doc-style/);
   assert.equal((baseStyles.match(/\.markdown-body \{\s*min-width:\s*0;/g) ?? []).length, 1);
   // The renderer itself knows nothing about which skin is active.
   assert.doesNotMatch(markdown, /docStyle|data-doc-style/);
-  for (const key of ["docStyle:", "docStyleDescription:", "docStyleFeishu:", "docStyleNotion:"]) {
+  for (const key of [
+    "docStyle:",
+    "docStyleDescription:",
+    "docStyleFeishu:",
+    "docStyleNotion:",
+    "docStyleEditorial:",
+    "docStyleBlueprint:",
+    "docStyleZine:"
+  ]) {
     assert.equal((i18n.match(new RegExp(`^\\s*${key}`, "gm")) ?? []).length, 2, key);
   }
 });
@@ -3216,7 +3257,8 @@ test("completed turns and the Artifact Panel share one flat final-file list", ()
   assert.match(turnFileList, /turnFileCreated/);
   assert.match(turnFileList, /turnFileModified/);
   assert.doesNotMatch(turnFileList, /createdFiles|modifiedFiles|section/);
-  assert.match(projectFilePanel, /tab === "turn"[\s\S]*<TurnFileList/);
+  assert.match(projectFilePanel, /effectiveTurnFiles\.length > 0/);
+  assert.match(projectFilePanel, /selectTurnFile\(file\)/);
   assert.match(styles, /\.turn-file-action\.created/);
   // Once outputs are represented by the completed-turn card, the legacy
   // attachment strip must not render the same assistant files underneath it.
@@ -3580,14 +3622,13 @@ test("project file panel exposes live files, Git changes, and session attachment
   assert.match(filesStore, /loadDesktopProjectGitStatus/);
   assert.match(desktopApi, /additions: number \| null/);
   assert.match(desktopApi, /deletions: number \| null/);
-  assert.match(projectFilePanel, /class="project-change-stats"/);
+  assert.match(projectFilePanel, /class="project-change-stats tnum"/);
   assert.match(projectFilePanel, /project-change-additions/);
   assert.match(projectFilePanel, /project-change-deletions/);
   // A Project session belongs to the personal profile, a plain conversation to
   // the bot that owns it; reading the wrong profile returns an empty list with
   // no error, which is indistinguishable from "this session has no files".
   assert.match(projectFilePanel, /listDesktopSessionFiles\(request\.endpoint, request\.profileId \|\| "personal", request\.sessionId, request\.projectId\)/);
-  assert.match(projectFilePanel, /projectReadOnlyHint/);
   assert.match(styles, /\.project-file-tabs/);
   // A change row stays on ONE line. With `flex-wrap: wrap` the line broke on
   // the path button's hypothetical (content) size — which a long path already
@@ -3787,10 +3828,11 @@ test("a session tab's path means the same thing every file action reads it", () 
 });
 
 test("Session file tabs carry the same actions as Project tabs, minus the @ insertion", () => {
-  const sessionActions = projectFilePanel.slice(
-    projectFilePanel.indexOf("Same file actions as a Project tab, minus"),
-    projectFilePanel.indexOf("</div>", projectFilePanel.indexOf("Same file actions as a Project tab, minus"))
-  );
+  const actionsWrap = projectFilePanel.indexOf('<div class="artifact-preview-actions">');
+  const actionsStart = projectFilePanel.indexOf('{#if activeTab.scope === "project"}', actionsWrap);
+  const sessionBranch = projectFilePanel.indexOf("{:else}", actionsStart);
+  const actionsEnd = projectFilePanel.indexOf("{/if}\n            </div>", sessionBranch);
+  const sessionActions = projectFilePanel.slice(sessionBranch, actionsEnd);
   for (const action of ["projectCopyPath", "artifactDownload", "projectRevealInFinder", "projectOpenExternally"]) {
     assert.match(sessionActions, new RegExp(action), `${action} missing from the Session action bar`);
   }
@@ -3811,9 +3853,9 @@ test("every viewer serves both scopes through one tab-scope-keyed body", () => {
   for (const component of ["HtmlPreview", "CsvTable", "SpreadsheetTable", "DocxPreview", "PptxPreview", "MarkdownPreview", "JsonTree", "SvgViewer", "SystemOpenCard"]) {
     assert.match(projectFilePanel, new RegExp(`<${component}\\b`), `${component} missing from the merged viewer`);
   }
-  assert.equal(projectFilePanel.match(/<section class="project-viewer"/g)?.length, 1, "the viewer body must not fork per scope again");
+  assert.equal(projectFilePanel.match(/class="project-viewer artifact-unified-viewer"/g)?.length, 1, "the viewer body must not fork per scope again");
   // The scope the body serves is the tab's, not the panel's.
-  assert.match(projectFilePanel, /class:artifact-session-viewer=\{activeTab\?\.scope === "session"\}/);
+  assert.match(projectFilePanel, /class:artifact-session-viewer=\{activeTab\.scope === "session"\}/);
   assert.match(projectFilePanel, /const activeMediaSrc = \$derived\(activeTab\?\.scope === "project" \? rawUrl : sessionStreamUrl\)/);
 });
 
@@ -3884,7 +3926,8 @@ test("the source toggle is a registry fact and is offered in both scopes", () =>
   assert.match(projectFilePanel, /hasSourceToggle\(viewer\)/);
   // One merged toolbar reads the same derived flag and the same shared state.
   assert.equal(projectFilePanel.match(/sourceToggleAvailable && activeTab\.kind === "file"/g)?.length, 1);
-  assert.match(projectFilePanel, /artifactShowSource/);
+  assert.match(projectFilePanel, /filePanelViewPreview/);
+  assert.match(projectFilePanel, /filePanelViewSource/);
   // The toggle resets per tab; a sticky source view would carry into the next file.
   assert.match(projectFilePanel, /store\.activeTabId;[\s\S]*?sourceOverride = null/);
 });
@@ -4140,9 +4183,9 @@ test("agent-written files are marked in the tree and scope the Changes tab", () 
   assert.match(view, /touches=\{projectPaneActive \? \$sessionFileTouches : EMPTY_TOUCHES\}/);
   assert.match(treeNode, /class:touched=\{touchedPaths\.has\(entry\.path\)\}/);
   assert.doesNotMatch(treeNode, /file-tree-touched/);
-  assert.match(projectFilePanel, /touches\.written\.has\(entry\.path\)/);
-  assert.match(projectFilePanel, /changeScope === "session" \? sessionEntries : gitEntries/);
-  assert.match(styles, /\.project-change-scope/);
+  assert.match(projectFilePanel, /splitProjectGitEntries\(gitEntries, touches\.written\)/);
+  assert.match(projectFilePanel, /otherChangesExpanded/);
+  assert.match(styles, /\.artifact-disclosure-toggle/);
   assert.match(styles, /\.file-tree-row\.touched \.file-tree-name \{\s*color:\s*var\(--warning-text\)/);
   assert.match(styles, /\.file-tree-size \{[^}]*white-space: nowrap/);
 });
@@ -4378,7 +4421,8 @@ test("settings navigation keeps shared resources and uses a dedicated Agent sett
   const agentSettings = read("./lib/settings/AgentSettingsPage.svelte");
   assert.match(app, /activeSection === "agents" && agentsStore.agentEdit/);
   assert.match(app, /<AgentSettingsPage SwitchControl=\{SettingsSwitch\} backLabel=\{locale === "zh-CN" \? "返回 Agent 列表" : "Back to Agent list"\}/);
-  assert.match(app, /<WindowDragMask \/>\s*<aside class="settings-sidebar">/);
+  assert.match(app, /<WindowDragMask \/>\s*<aside class="settings-sidebar" data-theme-region="sidebar">/);
+  assert.match(agentSettings, /<aside class="settings-sidebar agent-settings-sidebar" data-theme-region="sidebar">/);
   assert.doesNotMatch(styles, /\.settings-layout\.agent-editor\s*\{[^}]*grid-template-columns/);
   assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>\s*\{#if agentSettingsActive\}/);
   assert.match(view, /<AgentSettingsPage\s*onClose=\{closeAgentSettings\}/);
@@ -5130,7 +5174,7 @@ test("a Mini App survives a session switch, and Session scope always has a Files
   // the whole Session surface whenever no file tab happened to be open.
   assert.doesNotMatch(projectFilePanel, /artifactEmpty/);
   assert.match(projectFilePanel, /class="project-browser artifact-session-browser"/);
-  assert.match(projectFilePanel, /filterDesktopFiles\(attachments, sessionFilter\)/);
+  assert.match(projectFilePanel, /filterSessionFiles\(attachments, sessionCategory, sessionQuery\)/);
   assert.match(projectFilePanel, /store\.openSessionFile\(file\)/);
   // Closing the last file tab falls back to that list; it must not close the
   // panel out from under a Mini App the user still has open.
@@ -5217,9 +5261,8 @@ test("the artifact inspector is transplanted on a conversation switch, not carri
   assert.match(transplant, /projectsViewSnapshot\.selectedProjectId/);
   assert.match(transplant, /projectsViewSnapshot\.selectedSessionId/);
   assert.match(view, /\$: projectsViewSnapshot = \$projectsViewStore;/);
-  // A transplant empties the turn-file list; a panel left on the "turn" tab
-  // must fall back to the file tree instead of rendering a blank body.
-  assert.match(projectFilePanel, /if \(empty && tab === "turn"\) tab = "files";/);
+  // A conversation switch resets transient filters and falls back from empty attachments.
+  assert.match(projectFilePanel, /if \(empty && tab === "attachments"\) tab = "files";/);
 });
 
 test("a protected Project root offers same-directory reauthorization", () => {
@@ -5230,16 +5273,31 @@ test("a protected Project root offers same-directory reauthorization", () => {
   assert.match(projectFilePanel, /copy\.projectDirectoryAccessDenied/);
 });
 
-test("artifact panel supports focused full-container preview, maximize fullscreen, and auto-preview on turn completion", () => {
-  // Focused preview mode when opened from AI replies / chat links
-  assert.match(projectFilePanel, /let focusedMode = \$state\(false\);/);
-  assert.match(projectFilePanel, /openPathNonce[\s\S]*?focusedMode = true;/);
-  assert.match(projectFilePanel, /turnFilesNonce[\s\S]*?if \(selected\) \{[\s\S]*?focusedMode = true;/);
-  assert.match(projectFilePanel, /class:focused-mode=\{focusedMode && fileTabs\.length > 0\}/);
-  assert.match(projectFilePanel, /\{#if !miniAppActive && !projectSearchActive && \(!focusedMode \|\| fileTabs\.length === 0\)\}/);
+test("artifact panel supports single-flow full-panel preview, wide-split fullscreen, and latest-turn badge semantics", () => {
+  // Single-flow preview mode on narrow side panel + wide split in fullscreen
+  assert.match(projectFilePanel, /let previewOpen = \$state\(false\);/);
+  assert.match(projectFilePanel, /openPathNonce[\s\S]*?previewOpen = true;/);
+  assert.match(projectFilePanel, /turnFilesNonce[\s\S]*?if \(selected\) \{[\s\S]*?previewOpen = true;/);
+  assert.match(projectFilePanel, /class:is-single-preview=\{singleFlowPreview\}/);
+  assert.match(projectFilePanel, /class:is-wide-split=\{wideSplitActive\}/);
+  assert.match(projectFilePanel, /class="file-panel-back"/);
+  assert.doesNotMatch(projectFilePanel, /Crosshairs/);
 
-  // Exiting focused mode to show file list
-  assert.match(projectFilePanel, /\{#if focusedMode && fileTabs\.length > 0\}[\s\S]*?copy\.projectShowFileList[\s\S]*?focusedMode = false;\s*browserCollapsed = false;/);
+  // Right rail files badge tracks latest turn only with unread -> muted transition
+  // and reads externalTranscript messages for read-only channels (e.g. WeChat).
+  const rail = read("./lib/chat/RightUtilityRail.svelte");
+  assert.match(view, /collectLatestTurnFiles/);
+  assert.match(view, /viewMode === "external" \? \(externalTranscript\?\.messages \?\? \[\]\) : messages/);
+  assert.match(view, /resolveFilesBadgeState/);
+  assert.match(view, /filesCount=\{filesBadgeState\.count\}/);
+  assert.match(view, /filesUnread=\{filesBadgeState\.unread\}/);
+  assert.match(rail, /class="right-rail-badge tnum" class:muted=\{!filesUnread\}/);
+
+  // One-click copy content + same-file diff->source preservation + wide-split filename
+  assert.match(projectFilePanel, /async function copyActiveContent/);
+  assert.match(projectFilePanel, /fileIdentity !== lastSourceFileIdentity/);
+  assert.match(projectFilePanel, /class="artifact-preview-identity"/);
+  assert.match(projectFilePanel, /copy\.filePanelSwitchMiniApp/);
 
   // Fullscreen / maximize toggle in panel head and ChatView
   assert.match(projectFilePanel, /class="file-panel-close file-panel-maximize"/);
@@ -5250,8 +5308,7 @@ test("artifact panel supports focused full-container preview, maximize fullscree
   assert.match(view, /class="workspace-inspector" class:is-maximized=\{inspectorMaximized\}/);
   assert.match(view, /isMaximized=\{inspectorMaximized\}/);
   assert.match(styles, /\.workspace-inspector\.is-maximized\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;[^}]*z-index:\s*60;/);
-  assert.match(styles, /\.project-panel-body\.focused-mode \.artifact-file-surface>\.project-browser/);
-  assert.match(styles, /\.project-panel-body\.focused-mode \.artifact-file-surface>\.project-viewer/);
+  assert.match(styles, /\.artifact-panel \.artifact-file-surface\.is-wide-split\s*\{\s*flex-direction:\s*row;/);
 
   // Auto-preview on assistant turn completion
   assert.match(view, /function observeAutoPreview\(/);
@@ -5263,7 +5320,7 @@ test("artifact panel supports focused full-container preview, maximize fullscree
 test("files and Mini Apps are separate surfaces, never one mixed tab strip", () => {
   // Reported after using the co-hosted build: one strip listing `AGENTS.md`
   // beside a running expense tracker made "read a file" and "leave my app" the
-  // same gesture. Each side now owns its tab strip and its own selection.
+  // same gesture. Each side now owns its surface and its own selection.
   const filesStore = read("./lib/artifacts/artifactTabsStore.svelte.ts");
   assert.match(filesStore, /mode = \$state<"files" \| "miniapps">/);
   assert.match(filesStore, /get fileTabs\(\): ArtifactTab\[\][\s\S]*?tab\.kind !== "miniapp"/);
@@ -5274,7 +5331,6 @@ test("files and Mini Apps are separate surfaces, never one mixed tab strip", () 
 
   // No strip in the panel may iterate the mixed list.
   assert.doesNotMatch(projectFilePanel, /\{#each store\.tabs as /);
-  assert.match(projectFilePanel, /\{#each fileTabs as openTab /);
   assert.match(projectFilePanel, /\{#each miniAppTabs as appTab /);
   // The switch drives the mode without disturbing either selection.
   assert.match(projectFilePanel, /store\.setMode\("files"\)/);
@@ -6396,6 +6452,42 @@ test("window chrome shares one material behind independent content cards", () =>
   assert.match(styles, /\.chat-header \{[^}]*grid-row: 1;[^}]*grid-column: 1;/s);
   assert.match(styles, /html\[data-reduced-transparency="true"\] \.window-material,[^}]*background: var\(--sidebar-material-bg\);[^}]*backdrop-filter: none;/s);
   assert.doesNotMatch(styles, /sidebar-collapsed \.chat-header\s*\{[^}]*padding-left: 102px/);
+});
+
+test("theme headers are never fully transparent; flat families paint an opaque bar", () => {
+  const flatFamilies = ["brutalism", "blueprint", "terminal", "win98", "system6", "raft"];
+  for (const file of [
+    ...THEME_FAMILIES.map((family) => `./themes/${family}.css`),
+    ...THEME_RECIPES.map((recipe) => `./themes/recipes/${recipe}.css`)
+  ]) {
+    const source = read(file).replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const match of source.matchAll(/\[data-theme-region="header"\]::before\s*\{([^}]*)\}/g)) {
+      assert.doesNotMatch(match[1], /background:\s*transparent/, `${file} must not make the header fully transparent`);
+    }
+  }
+  for (const family of flatFamilies) {
+    const source = read(`./themes/${family}.css`);
+    const rule = source.match(/\[data-theme-region="header"\]::before\s*\{([^}]*)\}/)?.[1] ?? "";
+    assert.match(rule, /background:\s*var\(--(?:raft-)?header-bg\)/, `${family}.css must paint an opaque header bar`);
+    assert.match(rule, /backdrop-filter:\s*none/, `${family}.css must not blur its opaque header`);
+  }
+  const retro = read("./themes/recipes/retro.css");
+  assert.match(retro, /\[data-theme-region="header"\]::before\s*\{[^}]*background:\s*var\(--header-bg\)/);
+  for (const recipe of ["material", "messenger"]) {
+    const source = read(`./themes/recipes/${recipe}.css`);
+    const rule = source.match(/\[data-theme-region="header"\]::before\s*\{([^}]*)\}/)?.[1] ?? "";
+    assert.match(rule, /color-mix\(in srgb, var\(--header-bg\)/, `${recipe}.css header must stay translucent tinted glass`);
+    assert.match(rule, /backdrop-filter:\s*blur\(/, `${recipe}.css header must keep its blur`);
+  }
+});
+
+test("every theme family scopes its [data-theme-region] selectors so rules never leak across themes", () => {
+  for (const family of THEME_FAMILIES) {
+    const source = read(`./themes/${family}.css`).replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const match of source.matchAll(/(?:^|\n)\[data-theme-region=[^\n{]+/g)) {
+      assert.fail(`./themes/${family}.css has unscoped region selector: ${match[0].trim()}`);
+    }
+  }
 });
 
 test("theme header shares the sidebar material instead of its own background", () => {

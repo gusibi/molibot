@@ -5,6 +5,18 @@ import { momWarn } from "$lib/server/agent/common/log.js";
 const SEND_RETRY_DELAYS_MS = [0, 500, 1500, 3000, 5000, 8000, 12000] as const;
 const TELEGRAM_TEXT_SOFT_LIMIT = 3500;
 const TELEGRAM_API_ATTEMPT_TIMEOUT_MS = 12000;
+const URL_PATTERN = /https?:\/\/[^\s<>()]+/gi;
+
+export type TelegramChatAction =
+  | "typing"
+  | "upload_photo"
+  | "record_video"
+  | "upload_video"
+  | "record_voice"
+  | "upload_voice"
+  | "upload_document";
+
+export type TelegramReactionEmoji = "👀" | "🤔" | "⏳" | "👍" | "👎" | "⚡" | "🔥" | "🎉";
 
 interface TelegramRetryPolicy {
   failOnRateLimit?: boolean;
@@ -22,18 +34,82 @@ export interface TelegramTextMessages {
   message_ids: number[];
 }
 
-function chunkTelegramText(text: string, chunkSize = TELEGRAM_TEXT_SOFT_LIMIT): string[] {
+interface FenceState {
+  marker: string;
+  opener: string;
+}
+
+function updateFenceState(state: FenceState | null, line: string): FenceState | null {
+  const match = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+  if (!match) return state;
+  const marker = match[1];
+  if (!state) {
+    return { marker, opener: line.trimEnd() };
+  }
+  if (marker[0] === state.marker[0] && marker.length >= state.marker.length && match[2].trim() === "") {
+    return null;
+  }
+  return state;
+}
+
+export function chunkTelegramText(text: string, chunkSize = TELEGRAM_TEXT_SOFT_LIMIT): string[] {
   const normalized = String(text ?? "").replace(/\r\n?/g, "\n").trim();
   if (!normalized) return [];
+  if (normalized.length <= chunkSize) return [normalized];
+
   const chunks: string[] = [];
-  let remaining = normalized;
-  while (remaining.length > chunkSize) {
-    let splitAt = remaining.lastIndexOf("\n", chunkSize);
-    if (splitAt < Math.floor(chunkSize / 2)) splitAt = chunkSize;
-    chunks.push(remaining.slice(0, splitAt).trim());
-    remaining = remaining.slice(splitAt).trim();
+  const lines = normalized.split("\n");
+  let currentLines: string[] = [];
+  let currentLength = 0;
+  let openFence: FenceState | null = null;
+
+  const flushCurrent = (reopenFence: FenceState | null): void => {
+    if (currentLines.length === 0) return;
+    let block = currentLines.join("\n");
+    if (reopenFence) {
+      block = `${block}\n${reopenFence.marker}`;
+    }
+    const trimmed = block.trim();
+    if (trimmed) chunks.push(trimmed);
+    currentLines = reopenFence ? [reopenFence.opener] : [];
+    currentLength = reopenFence ? reopenFence.opener.length : 0;
+  };
+
+  for (const line of lines) {
+    const reserveForClose = openFence ? openFence.marker.length + 1 : 0;
+    const maxLineSpace = Math.max(64, chunkSize - reserveForClose);
+
+    if (line.length > maxLineSpace) {
+      if (currentLines.length > 0 && !(openFence && currentLines.length === 1 && currentLines[0] === openFence.opener)) {
+        flushCurrent(openFence);
+      }
+      let remaining = line;
+      while (remaining.length > maxLineSpace) {
+        const piece = remaining.slice(0, maxLineSpace);
+        currentLines.push(piece);
+        currentLength += (currentLines.length > 1 ? 1 : 0) + piece.length;
+        flushCurrent(openFence);
+        remaining = remaining.slice(maxLineSpace);
+      }
+      if (remaining) {
+        currentLines.push(remaining);
+        currentLength += (currentLines.length > 1 ? 1 : 0) + remaining.length;
+      }
+      openFence = updateFenceState(openFence, line);
+      continue;
+    }
+
+    const addedLength = currentLines.length > 0 ? line.length + 1 : line.length;
+    if (currentLines.length > 0 && currentLength + addedLength + reserveForClose > chunkSize) {
+      flushCurrent(openFence);
+    }
+
+    currentLines.push(line);
+    currentLength += (currentLines.length > 1 ? 1 : 0) + line.length;
+    openFence = updateFenceState(openFence, line);
   }
-  if (remaining) chunks.push(remaining);
+
+  flushCurrent(null);
   return chunks;
 }
 
@@ -523,7 +599,7 @@ export async function editTelegramMessage(
 export async function sendTelegramChatAction(
   bot: Bot,
   chatId: string,
-  action: "typing" | "upload_photo" | "record_voice",
+  action: TelegramChatAction,
   options?: Record<string, unknown>
 ): Promise<void> {
   await retryTelegramApiCall(
@@ -533,4 +609,211 @@ export async function sendTelegramChatAction(
       await bot.api.sendChatAction(chatId, action, options as never);
     }
   );
+}
+
+export function supportsTelegramDraft(bot: Bot): boolean {
+  const api = bot.api as unknown as Record<string, unknown>;
+  return typeof api.sendRichMessageDraft === "function" || typeof api.sendMessageDraft === "function";
+}
+
+export async function sendTelegramDraft(
+  bot: Bot,
+  chatId: string,
+  draftId: number,
+  text: string,
+  options?: Record<string, unknown>,
+  retryPolicy?: TelegramRetryPolicy
+): Promise<boolean> {
+  const numericChatId = Number(chatId);
+  const normalized = String(text ?? "").replace(/\r\n?/g, "\n").trim();
+  if (!Number.isSafeInteger(numericChatId) || !Number.isInteger(draftId) || draftId <= 0 || !normalized) {
+    return false;
+  }
+  if (normalized.length > TELEGRAM_TEXT_SOFT_LIMIT) {
+    return false;
+  }
+
+  const api = bot.api as unknown as Record<string, unknown>;
+  const draftOptions = options?.message_thread_id
+    ? { message_thread_id: options.message_thread_id }
+    : undefined;
+
+  if (typeof api.sendRichMessageDraft === "function") {
+    try {
+      await retryTelegramApiCall(
+        "send_rich_draft_retry_scheduled",
+        { chatId, draftId, mode: "rich_draft" },
+        async () => {
+          await (api.sendRichMessageDraft as (
+            chat_id: number,
+            draft_id: number,
+            rich_message: { markdown: string },
+            other?: Record<string, unknown>
+          ) => Promise<unknown>)(numericChatId, draftId, { markdown: normalized }, draftOptions);
+        },
+        retryPolicy
+      );
+      return true;
+    } catch (error) {
+      if (isTelegramRateLimitError(error)) {
+        return true;
+      }
+      momWarn("telegram", "send_rich_draft_fallback_plain_draft", {
+        chatId,
+        draftId,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  if (typeof api.sendMessageDraft === "function") {
+    try {
+      await retryTelegramApiCall(
+        "send_draft_retry_scheduled",
+        { chatId, draftId, mode: "plain_draft" },
+        async () => {
+          await (api.sendMessageDraft as (
+            chat_id: number,
+            draft_id: number,
+            text: string,
+            other?: Record<string, unknown>
+          ) => Promise<unknown>)(numericChatId, draftId, normalized, draftOptions);
+        },
+        retryPolicy
+      );
+      return true;
+    } catch (error) {
+      if (isTelegramRateLimitError(error)) {
+        return true;
+      }
+      momWarn("telegram", "send_message_draft_failed", {
+        chatId,
+        draftId,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  return false;
+}
+
+export async function setTelegramMessageReaction(
+  bot: Bot,
+  chatId: string,
+  messageId: number,
+  emoji: TelegramReactionEmoji | null
+): Promise<boolean> {
+  if (!Number.isInteger(messageId) || messageId <= 0) return false;
+  const api = bot.api as unknown as Record<string, unknown>;
+  if (typeof api.setMessageReaction !== "function") return false;
+  try {
+    await (api.setMessageReaction as (
+      chat_id: string,
+      message_id: number,
+      reaction: Array<{ type: "emoji"; emoji: string }>
+    ) => Promise<unknown>)(chatId, messageId, emoji ? [{ type: "emoji", emoji }] : []);
+    return true;
+  } catch (error) {
+    momWarn("telegram", "set_message_reaction_failed", {
+      chatId,
+      messageId,
+      emoji,
+      error: error instanceof Error ? error.message : String(error)
+    });
+    return false;
+  }
+}
+
+function escapeTelegramHtml(text: string): string {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function formatTelegramExpandableBlockquoteHtml(
+  header: string,
+  body: string,
+  maxBodyLen = 3200
+): string {
+  const normalizedBody = String(body ?? "").replace(/\r\n?/g, "\n").trim();
+  const clippedBody = normalizedBody.length <= maxBodyLen
+    ? normalizedBody
+    : `${normalizedBody.slice(0, Math.max(0, maxBodyLen - 1)).trimEnd()}…`;
+  const escapedHeader = escapeTelegramHtml(header.trim());
+  const escapedBody = escapeTelegramHtml(clippedBody);
+  return escapedHeader
+    ? `<b>${escapedHeader}</b>\n<blockquote expandable>${escapedBody}</blockquote>`
+    : `<blockquote expandable>${escapedBody}</blockquote>`;
+}
+
+export async function sendTelegramExpandableMessage(
+  bot: Bot,
+  chatId: string,
+  header: string,
+  body: string,
+  options?: Record<string, unknown>
+): Promise<{ message_id: number }> {
+  const html = formatTelegramExpandableBlockquoteHtml(header, body);
+  try {
+    return await retryTelegramApiCall(
+      "send_expandable_retry_scheduled",
+      { chatId, mode: "html_expandable" },
+      async () => (await bot.api.sendMessage(chatId, html, {
+        ...(options ?? {}),
+        parse_mode: "HTML"
+      } as never)) as { message_id: number }
+    );
+  } catch (error) {
+    momWarn("telegram", "send_expandable_fallback_text", {
+      chatId,
+      error: error instanceof Error ? error.message : String(error)
+    });
+    const fallback = header ? `${header}\n\n${body}` : body;
+    return await sendTelegramText(bot, chatId, fallback, options);
+  }
+}
+
+export async function editTelegramExpandableMessage(
+  bot: Bot,
+  chatId: string,
+  messageId: number,
+  header: string,
+  body: string,
+  options?: Record<string, unknown>,
+  retryPolicy?: TelegramRetryPolicy
+): Promise<void> {
+  const html = formatTelegramExpandableBlockquoteHtml(header, body);
+  try {
+    await retryTelegramApiCall(
+      "edit_expandable_retry_scheduled",
+      { chatId, messageId, mode: "html_expandable" },
+      async () => {
+        await bot.api.editMessageText(chatId, messageId, html, {
+          ...(options ?? {}),
+          parse_mode: "HTML"
+        } as never);
+      },
+      retryPolicy
+    );
+  } catch (error) {
+    if (isTelegramRateLimitError(error) && (retryPolicy?.failOnRateLimit || Number.isFinite(retryPolicy?.maxRetryAfterMs))) {
+      throw error;
+    }
+    momWarn("telegram", "edit_expandable_fallback_text", {
+      chatId,
+      messageId,
+      error: error instanceof Error ? error.message : String(error)
+    });
+    const fallback = header ? `${header}\n\n${body}` : body;
+    await editTelegramText(bot, chatId, messageId, fallback, retryPolicy, options);
+  }
+}
+
+export function buildTelegramLinkPreviewOptions(text: string): Record<string, unknown> | undefined {
+  const matches = String(text ?? "").match(URL_PATTERN);
+  if (matches && matches.length >= 2) {
+    return { link_preview_options: { is_disabled: true } };
+  }
+  return undefined;
 }

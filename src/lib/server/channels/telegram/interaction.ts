@@ -1,5 +1,10 @@
 import { InlineKeyboard } from "grammy";
-import type { InteractionInputPrompt, InteractionView } from "$lib/server/agent/interactions/types.js";
+import type {
+  InteractionButton,
+  InteractionInputPrompt,
+  InteractionOutcome,
+  InteractionView
+} from "$lib/server/agent/interactions/types.js";
 
 function compact(value: string, max = 120): string {
   const normalized = String(value ?? "").replace(/\s+/g, " ").trim();
@@ -23,13 +28,26 @@ export function formatTelegramInteractionView(view: InteractionView): string {
   return blocks.join("\n\n");
 }
 
-function addButtons(keyboard: InlineKeyboard, buttons: NonNullable<InteractionView["actions"]>): void {
+function formatButtonLabel(button: InteractionButton, selected = false): string {
+  const base = button.label.trim();
+  if (selected && !base.startsWith("✓")) {
+    return `✓ ${base}`;
+  }
+  if (button.style === "danger" && !/^[🗑⚠✕✖❌🛑]/.test(base)) {
+    return `⚠ ${base}`;
+  }
+  return base;
+}
+
+function addButtons(keyboard: InlineKeyboard, buttons: InteractionButton[], maxPerRow = 2): void {
+  const enabled = buttons.filter((button) => Boolean(button.token && !button.disabledReason));
+  if (enabled.length === 0) return;
+
   let column = 0;
-  for (const button of buttons) {
-    if (!button.token || button.disabledReason) continue;
+  for (const button of enabled) {
     keyboard.text(button.label, `ix:${button.token}`);
     column += 1;
-    if (column >= 2) {
+    if (column >= maxPerRow) {
       keyboard.row();
       column = 0;
     }
@@ -42,21 +60,66 @@ export function buildTelegramInteractionKeyboard(view: InteractionView): InlineK
   for (const section of view.sections ?? []) {
     for (const row of section.rows ?? []) {
       if (!row.actions?.length) continue;
-      addButtons(keyboard, row.actions.map((action) => ({
-        ...action,
-        label: row.actions?.length === 1 ? `${action.label}: ${compact(row.label, 36)}` : action.label
-      })));
+      addButtons(
+        keyboard,
+        row.actions.map((action) => ({
+          ...action,
+          label: formatButtonLabel(
+            {
+              ...action,
+              label: row.actions?.length === 1 ? `${action.label}: ${compact(row.label, 34)}` : action.label
+            },
+            Boolean(row.selected && row.actions?.length === 1)
+          )
+        })),
+        row.actions.length === 1 ? 1 : 2
+      );
     }
-    if (section.actions?.length) addButtons(keyboard, section.actions);
+    if (section.actions?.length) {
+      addButtons(
+        keyboard,
+        section.actions.map((action) => ({ ...action, label: formatButtonLabel(action) })),
+        2
+      );
+    }
   }
-  if (view.actions?.length) addButtons(keyboard, view.actions);
+  if (view.actions?.length) {
+    // Bottom navigation/global actions look cleaner in compact rows of up to 3.
+    addButtons(
+      keyboard,
+      view.actions.map((action) => ({ ...action, label: formatButtonLabel(action) })),
+      view.actions.length <= 3 ? 3 : 2
+    );
+  }
   return keyboard;
 }
 
 export function formatTelegramInputPrompt(input: InteractionInputPrompt): string {
-  return `*${input.title}*\n\n${input.body}`;
+  return `*${input.title}*\n\n${input.body}\n\n_Reply directly to submit, or send /cancel to abort._`;
 }
 
 export function buildTelegramInputKeyboard(input: InteractionInputPrompt): InlineKeyboard {
   return new InlineKeyboard().text("Cancel / 取消", `ix:${input.cancelToken}`);
+}
+
+export function buildTelegramForceReplyMarkup(input: InteractionInputPrompt): {
+  force_reply: true;
+  selective: true;
+  input_field_placeholder: string;
+} {
+  return {
+    force_reply: true,
+    selective: true,
+    input_field_placeholder: compact(input.title, 64)
+  };
+}
+
+export function summarizeTelegramCallbackToast(outcome: InteractionOutcome): string {
+  if (outcome.kind === "notice") {
+    return compact(outcome.message, 180);
+  }
+  if (outcome.kind === "input") {
+    return compact(outcome.input.title, 180);
+  }
+  return compact(outcome.view.title, 180);
 }

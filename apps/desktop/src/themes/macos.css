@@ -246,7 +246,6 @@
    styles.css. Structure (stage, greeting, notes, stamps) is shared. */
 :root[data-theme-family="macos"] {
   --desk-paper: #fffdf9;
-  --desk-note-corner: 2px;
   --desk-cloth: color-mix(in srgb, #ffe8c4 18%, var(--header-bg));
   --desk-edge: rgb(255 255 255 / 60%);
   --desk-shadow: 0 1px 2px rgb(60 42 12 / 6%), 0 10px 30px -18px rgb(60 42 12 / 34%);

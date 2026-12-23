@@ -8,6 +8,7 @@ import {
   normalizeFeishuWsCardActionEvent
 } from "$lib/server/channels/feishu/cardAction.js";
 import { FeishuManager, resolveFeishuUploadFilename } from "$lib/server/channels/feishu/runtime.js";
+import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import { SessionStore } from "$lib/server/sessions/store.js";
 
 function createHookManagerMock() {
@@ -32,6 +33,7 @@ function createFeishuManagerTestHarness(
   const replyCalls: any[] = [];
   const createCalls: any[] = [];
   const patchCalls: any[] = [];
+  const deleteCalls: any[] = [];
 
   const client = {
     cardkit: {
@@ -60,25 +62,30 @@ function createFeishuManagerTestHarness(
         patch: async (payload: any) => {
           patchCalls.push(payload);
           return { data: { message_id: "om_updated" } };
+        },
+        delete: async (payload: any) => {
+          deleteCalls.push(payload);
+          return { code: 0, data: {} };
         }
       },
       chat: { get: async (): Promise<{ code: number; msg?: string; data?: { chat_type: string } }> => ({ code: 0, data: { chat_type: "p2p" } }) }
     }
   };
 
+  const baseSettings = structuredClone(defaultRuntimeSettings);
+  baseSettings.channels.feishu.instances = [{
+    id: "test-bot",
+    name: "Test Bot",
+    enabled: true,
+    agentId: baseSettings.agents[0]?.id ?? "default",
+    credentials: { streamOutput: "true" },
+    allowedChatIds: [],
+    display: { toolProgress: "all", showReasoning: "off", gatewayNotifyInterval: 0 }
+  } as any];
+  baseSettings.display = { toolProgress: "all", showReasoning: "off", gatewayNotifyInterval: 0 } as any;
+
   const manager = new FeishuManager(
-    () => ({
-      channels: {
-        feishu: {
-          instances: [{
-            id: "test-bot",
-            credentials: { streamOutput: "true" },
-            display: { toolProgress: "all", showReasoning: "off", gatewayNotifyInterval: 0 }
-          }]
-        }
-      },
-      display: { toolProgress: "all", showReasoning: "off", gatewayNotifyInterval: 0 }
-    }) as any,
+    () => baseSettings,
     undefined,
     new SessionStore(),
     {
@@ -95,7 +102,7 @@ function createFeishuManagerTestHarness(
   );
 
   if (connectClient) (manager as any).client = client;
-  return { manager, replyCalls, createCalls, patchCalls, client };
+  return { manager, replyCalls, createCalls, patchCalls, deleteCalls, client };
 }
 
 test("feishu reminder delivery fails closed while the client is offline", async () => {
@@ -453,5 +460,164 @@ test("Feishu restores memory review buttons when a decision fails", async () => 
   const restored = JSON.parse(patchCalls[0].data.content);
   assert.equal(restored.elements.at(-1).tag, "action");
   assert.equal(restored.elements.at(-1).actions.length, 2);
+});
+
+test("Feishu deletes queued notice card when the queued task starts running or is cancelled", async () => {
+  const { manager, replyCalls, deleteCalls } = createFeishuManagerTestHarness();
+  (manager as any).wsClient = {};
+  (manager as any).botIdentityResolved = true;
+
+  let releaseFirst!: () => void;
+  let startedTexts: string[] = [];
+  (manager as any).processEvent = async (event: any) => {
+    startedTexts.push(event.text);
+    if (event.text === "first task") {
+      await new Promise<void>((resolve) => { releaseFirst = resolve; });
+    }
+  };
+
+  const makeInbound = (id: string, text: string) => ({
+    chat_id: "oc_chat",
+    chat_type: "p2p",
+    message_id: id,
+    message_type: "text",
+    content: JSON.stringify({ text }),
+    create_time: String(Date.now()),
+    mentions: []
+  });
+  const sender = { sender_id: { open_id: "ou_user", union_id: "on_user" } };
+
+  await (manager as any).handleIncomingMessage(makeInbound("om_1", "first task"), sender, new Set());
+  await (manager as any).handleIncomingMessage(makeInbound("om_2", "second task"), sender, new Set());
+  await (manager as any).handleIncomingMessage(makeInbound("om_3", "third task"), sender, new Set());
+
+  assert.equal(replyCalls.length, 2, "expected two queued control cards for the 2nd and 3rd messages");
+  const secondCardMessageId = "om_reply_1";
+  const thirdCardMessageId = "om_reply_2";
+
+  // Cancel the 3rd task while still pending -> its queued card should be deleted immediately.
+  const queueItems = (manager as any).inboundTasks.list("oc_chat");
+  const thirdTask = queueItems.find((item: any) => item.preview === "third task");
+  assert.ok(thirdTask);
+  assert.equal((manager as any).inboundTasks.delete("oc_chat", thirdTask.id), "deleted");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(deleteCalls.some((call) => call.path?.message_id === thirdCardMessageId));
+
+  // Release the 1st task -> 2nd task starts running and its queued card is deleted.
+  releaseFirst();
+  for (let i = 0; i < 40 && !startedTexts.includes("second task"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(startedTexts.includes("second task"));
+  assert.ok(deleteCalls.some((call) => call.path?.message_id === secondCardMessageId));
+
+  manager.stop();
+});
+
+test("Feishu terminal menu actions return toast immediately and dismiss the card, with fallback patch on delete failure", async () => {
+  const { manager, deleteCalls, patchCalls, client } = createFeishuManagerTestHarness();
+  (manager as any).wsClient = {};
+  const service = (manager as any).interactionService;
+  const context = {
+    chatId: "oc_chat",
+    scopeId: "oc_chat",
+    actorId: "ou_user",
+    target: "oc_chat"
+  };
+
+  // Terminal action: thinking.select -> immediate toast, no card body rewrite, scheduled delete.
+  const thinkingView = await service.open("thinking", context);
+  const defaultButton = thinkingView.actions.find((button: any) => button.label === "Default" || button.label === "恢复默认");
+  assert.ok(defaultButton?.token);
+
+  const wsResp = await (manager as any).handleWsCardAction({
+    schema: "2.0",
+    event_type: "card.action.trigger",
+    operator: { open_id: "ou_user" },
+    action: { value: { kind: "interaction", token: defaultButton.token }, tag: "button" },
+    context: { open_message_id: "om_thinking_card", open_chat_id: "oc_chat" }
+  }, new Set(["oc_chat"]));
+
+  assert.equal(wsResp?.toast?.type, "success");
+  assert.equal(wsResp?.card, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.ok(deleteCalls.some((call) => call.path?.message_id === "om_thinking_card"));
+
+  // Fallback when delete fails: card is patched into a buttonless result card.
+  client.im.message.delete = async () => { throw new Error("delete not permitted"); };
+  const thinkingView2 = await service.open("thinking", context);
+  const defaultButton2 = thinkingView2.actions.find((button: any) => button.label === "Default" || button.label === "恢复默认");
+  assert.ok(defaultButton2?.token);
+
+  const wsResp2 = await (manager as any).handleWsCardAction({
+    schema: "2.0",
+    event_type: "card.action.trigger",
+    operator: { open_id: "ou_user" },
+    action: { value: { kind: "interaction", token: defaultButton2.token }, tag: "button" },
+    context: { open_message_id: "om_thinking_fallback", open_chat_id: "oc_chat" }
+  }, new Set(["oc_chat"]));
+
+  assert.equal(wsResp2?.toast?.type, "success");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.ok(patchCalls.some((call) => call.path?.message_id === "om_thinking_fallback"));
+
+  manager.stop();
+});
+
+test("Feishu menu close button, reopening /menu, and normal messages clean up old menu cards", async () => {
+  const { manager, replyCalls, deleteCalls } = createFeishuManagerTestHarness();
+  (manager as any).wsClient = {};
+  (manager as any).botIdentityResolved = true;
+  (manager as any).processEvent = async () => {};
+
+  const sender = { sender_id: { open_id: "ou_user", union_id: "on_user" } };
+  const makeMsg = (id: string, text: string) => ({
+    chat_id: "oc_chat",
+    chat_type: "p2p",
+    message_id: id,
+    message_type: "text",
+    content: JSON.stringify({ text }),
+    create_time: String(Date.now()),
+    mentions: []
+  });
+
+  // Open first /menu -> om_reply_1
+  await (manager as any).handleIncomingMessage(makeMsg("om_m1", "/menu"), sender, new Set());
+  assert.equal(replyCalls.length, 1);
+
+  // Open /status -> automatically deletes previous menu om_reply_1, sends om_reply_2
+  await (manager as any).handleIncomingMessage(makeMsg("om_m2", "/status"), sender, new Set());
+  assert.equal(replyCalls.length, 2);
+  assert.ok(deleteCalls.some((call) => call.path?.message_id === "om_reply_1"));
+
+  // Click Close button on om_reply_2
+  const statusCard = JSON.parse(replyCalls[1].data.content);
+  const closeAction = statusCard.elements
+    .filter((el: any) => el.tag === "action")
+    .flatMap((el: any) => el.actions ?? [])
+    .find((btn: any) => btn.value?.kind === "interaction_close");
+  assert.ok(closeAction?.value?.token);
+
+  const closeResp = await (manager as any).handleWsCardAction({
+    schema: "2.0",
+    event_type: "card.action.trigger",
+    operator: { open_id: "ou_user" },
+    action: { value: closeAction.value, tag: "button" },
+    context: { open_message_id: "om_reply_2", open_chat_id: "oc_chat" }
+  }, new Set(["oc_chat"]));
+
+  assert.equal(closeResp?.toast?.type, "info");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.ok(deleteCalls.some((call) => call.path?.message_id === "om_reply_2"));
+
+  // Open /menu again (om_reply_3), then send a normal message -> om_reply_3 is cleaned up automatically
+  await (manager as any).handleIncomingMessage(makeMsg("om_m3", "/menu"), sender, new Set());
+  assert.equal(replyCalls.length, 3);
+  await (manager as any).handleIncomingMessage(makeMsg("om_chat_1", "hello world"), sender, new Set());
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.ok(deleteCalls.some((call) => call.path?.message_id === "om_reply_3"));
+
+  manager.stop();
 });
 

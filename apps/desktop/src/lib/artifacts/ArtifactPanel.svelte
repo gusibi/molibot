@@ -1,19 +1,17 @@
 <script lang="ts">
   import AngleDown from "reicon-svelte/icons/AngleDown";
+  import AngleLeft from "reicon-svelte/icons/AngleLeft";
+  import AngleRight from "reicon-svelte/icons/AngleRight";
   import At from "reicon-svelte/icons/At";
   import BranchUp from "reicon-svelte/icons/BranchUp";
   import CaretRight from "reicon-svelte/icons/CaretRight";
   import Check from "reicon-svelte/icons/Check";
-  import Cloud from "reicon-svelte/icons/Cloud";
-  import Code from "reicon-svelte/icons/Code";
   import CodeFile from "reicon-svelte/icons/CodeFile";
   import Compress from "reicon-svelte/icons/Compress";
   import Copy from "reicon-svelte/icons/Copy";
-  import Crosshairs from "reicon-svelte/icons/Crosshairs";
   import Download from "reicon-svelte/icons/Download";
   import ExitFullscreen from "reicon-svelte/icons/ExitFullscreen";
   import Expand from "reicon-svelte/icons/Expand";
-  import Eye from "reicon-svelte/icons/Eye";
   import Folder from "reicon-svelte/icons/Folder";
   import FolderOpen from "reicon-svelte/icons/FolderOpen";
   import FileUp from "reicon-svelte/icons/FileUp";
@@ -26,13 +24,12 @@
   import RowVertical from "reicon-svelte/icons/RowVertical";
   import SquareArrowUp from "reicon-svelte/icons/SquareArrowUp";
   import X from "reicon-svelte/icons/X";
-  import XCircle from "reicon-svelte/icons/XCircle";
   import type { DesktopSessionFile } from "@molibot/desktop-contract";
   import { onDestroy, untrack } from "svelte";
   import type { Translation } from "../i18n";
   import { tablist } from "../a11y/tablist";
   import { rawPreviewKindFromName } from "@molibot/shared/filePreview";
-  import { desktopFileContentUrl, fetchDesktopFileBlob, fetchDesktopProjectRawBlob, filterDesktopFiles, isTauriRuntime, listDesktopSessionFiles, artifactPreviewUrl, sessionArtifactToken, revealDesktopSessionFile, type DesktopFileFilter } from "../api";
+  import { desktopFileContentUrl, fetchDesktopFileBlob, fetchDesktopProjectRawBlob, isTauriRuntime, listDesktopSessionFiles, artifactPreviewUrl, sessionArtifactToken, revealDesktopSessionFile } from "../api";
   import { saveBlobAsFile } from "../saveFile";
   import { html as renderDiffHtml } from "diff2html";
   import CodeViewer from "../projects/CodeViewer.svelte";
@@ -60,6 +57,14 @@
   import { shouldOpenArtifactAsDiff } from "./artifactOpenMode";
   import { matchViewer, hasSourceToggle, isTemplateDocument, type ArtifactScope } from "./viewerRegistry";
   import { resolveRelativeResourcePath } from "./markdownImages";
+  import {
+    availableSessionCategories,
+    classifySessionFileCategory,
+    filterSessionFiles,
+    isImageThumbnailCandidate,
+    splitProjectGitEntries,
+    type SessionFileCategory
+  } from "./filePanelHelpers";
   import HtmlPreview from "./HtmlPreview.svelte";
   import CsvTable from "./CsvTable.svelte";
   import SpreadsheetTable from "./SpreadsheetTable.svelte";
@@ -69,7 +74,6 @@
   import JsonTree from "./JsonTree.svelte";
   import SvgViewer from "./SvgViewer.svelte";
   import SystemOpenCard from "./SystemOpenCard.svelte";
-  import TurnFileList from "../chat/TurnFileList.svelte";
   import { matchesSessionOutputPath, type TurnFileItem } from "../chat/turnFiles";
 
   /**
@@ -110,6 +114,8 @@
     turnFiles = [],
     turnFilesNonce = 0,
     turnFileKey = "",
+    latestTurnFiles = [],
+    readOnly = false,
     locale,
     theme,
     copy,
@@ -151,6 +157,10 @@
     turnFiles?: TurnFileItem[];
     turnFilesNonce?: number;
     turnFileKey?: string;
+    /** Files produced by the most recent assistant turn (always kept current). */
+    latestTurnFiles?: TurnFileItem[];
+    /** True for read-only external channel views (hides auto-preview toggle). */
+    readOnly?: boolean;
     locale: string;
     theme: "light" | "dark";
     copy: Translation;
@@ -163,32 +173,32 @@
 
   const store = new ArtifactTabsStore();
 
-  let focusedMode = $state(false);
+  /** Single-flow state: false shows the file list/tree, true shows full-panel preview. */
+  let previewOpen = $state(false);
+  /** In maximized wide mode, lets the user collapse/expand the left list column. */
+  let wideSidebarCollapsed = $state(false);
+  let lastObservedFileOpenSeq = 0;
 
-  let tab = $state<"files" | "turn" | "changes" | "attachments">("files");
+  let tab = $state<"files" | "changes" | "attachments">("files");
   let attachments = $state<DesktopSessionFile[]>([]);
   let attachmentsLoading = $state(false);
   let attachmentsError = $state("");
-  let attachmentUrl = $state("");
-  let attachmentPreview = $state<DesktopSessionFile | null>(null);
-  let expandedAttachment = $state("");
   let copiedPath = $state("");
+  let copiedContentId = $state("");
   let attachmentGeneration = 0;
-  /** Media-type filter for the Session artifact list (the old right-hand aside). */
-  let sessionFilter = $state<DesktopFileFilter>("all");
+  /** Dynamic category filter + filename query for the Session file list (shown only when > 5 files). */
+  let sessionCategory = $state<SessionFileCategory>("all");
+  let sessionQuery = $state("");
+  /** Tracks thumbnails that failed to load so they fall back cleanly to file icons. */
+  let brokenThumbIds = $state<Record<string, boolean>>({});
+  /** Whether unrelated repository Git changes (outside this session) are expanded. */
+  let otherChangesExpanded = $state(false);
 
-  /** Split position between the browser and the viewer, as a percentage of panel height. */
-  const SPLIT_KEY = "molibot-desktop-file-split";
-  const COLLAPSE_KEY = "molibot-desktop-file-browser-collapsed";
   const FOLLOW_KEY = "molibot-desktop-file-follow";
-  let splitPercent = $state(clampSplit(Number(localStorage.getItem(SPLIT_KEY) || 0) || 52));
-  let splitting = $state(false);
   let panelElement = $state<HTMLElement | null>(null);
   let browserElement = $state<HTMLElement | null>(null);
 
-  /** Hides the browser so the viewer owns the whole panel - the panel is only ~380px wide. */
-  let browserCollapsed = $state(localStorage.getItem(COLLAPSE_KEY) === "1");
-  /** Opens the diff of whatever the agent just wrote, the way a pair would follow along. */
+  /** Auto-preview newly written files when the agent finishes or edits in real time. */
   let followAgentWrites = $state(localStorage.getItem(FOLLOW_KEY) !== "0");
   let lastFollowedPath = $state("");
   let followSession = $state("");
@@ -211,15 +221,15 @@
   let reauthorizingProject = $state(false);
   let appliedTurnFilesNonce = $state(0);
 
-  /** Changes tab scope: everything Git reports, or only what this session wrote. */
-  let changeScope = $state<"session" | "all">("session");
-
   const activeTab = $derived(store.activeTab);
   const treeRows = $derived(flattenTree(store.dirs, store.expanded));
   const gitEntries = $derived(store.git?.status === "ok" ? store.git.entries : []);
   const dirtyPaths = $derived(new Set(gitEntries.map((entry) => entry.path)));
-  const sessionEntries = $derived(gitEntries.filter((entry) => touches.written.has(entry.path)));
-  const visibleEntries = $derived(changeScope === "session" ? sessionEntries : gitEntries);
+  const splitGit = $derived(splitProjectGitEntries(gitEntries, touches.written));
+  const sessionEntries = $derived(splitGit.sessionEntries);
+  const otherEntries = $derived(splitGit.otherEntries);
+  const effectiveTurnFiles = $derived(turnFiles.length ? turnFiles : latestTurnFiles);
+  const hasExpandedDirs = $derived(Object.values(store.expanded).some(Boolean));
   const diffHtml = $derived(
     activeTab?.kind === "diff" && activeTab.diff?.status === "diff" && activeTab.diff.content
       ? renderDiffHtml(activeTab.diff.content, {
@@ -328,14 +338,6 @@
     return activeTab.version ? `${url}&v=${encodeURIComponent(String(activeTab.version))}` : url;
   });
 
-  function inlineAttachmentMediaSrc(file: DesktopSessionFile, kind: ReturnType<typeof rawPreviewKindFromName>, fallbackUrl: string): string {
-    if (kind === "pdf" && isTauriRuntime() && sessionId && file.local) {
-      const token = sessionArtifactToken({ profileId, sessionId, projectId: projectId || undefined });
-      return artifactPreviewUrl("session", token, file.local, locale, theme);
-    }
-    return fallbackUrl;
-  }
-
   /**
    * Rewrites a markdown preview's relative image references to loadable URLs.
    *
@@ -386,23 +388,103 @@
    * Files side of the panel showing nothing at all.
    */
   const panelTitle = $derived(scope === "project" ? copy.projectFilesPanel : copy.files);
-  const filteredAttachments = $derived(filterDesktopFiles(attachments, sessionFilter));
-  const attachmentsTotalSize = $derived(attachments.reduce((sum, file) => sum + file.size, 0));
-  const sessionFilters: [DesktopFileFilter, string][] = $derived([
-    ["all", copy.fileFilterAll],
-    ["image", copy.fileFilterImage],
-    ["video", copy.fileFilterVideo],
-    ["audio", copy.fileFilterAudio],
-    ["file", copy.fileFilterFile]
-  ]);
+  const sessionCategories = $derived(availableSessionCategories(attachments));
+  const showSessionControls = $derived(attachments.length > 5);
+  const filteredAttachments = $derived(filterSessionFiles(attachments, sessionCategory, sessionQuery));
+
+  /** Session-scope files from the latest turn, deduplicated against the main list below. */
+  const latestTurnSessionIds = $derived(
+    new Set(
+      effectiveTurnFiles
+        .filter((item) => item.source === "session")
+        .map((item) => item.fileId || item.path)
+    )
+  );
+  const restSessionAttachments = $derived(
+    sessionQuery.trim() || sessionCategory !== "all"
+      ? filteredAttachments
+      : filteredAttachments.filter(
+          (file) => !latestTurnSessionIds.has(file.id) && !latestTurnSessionIds.has(file.local)
+        )
+  );
+
   /** True while the panel is showing its Mini App surface rather than files. */
   const miniAppActive = $derived(store.mode === "miniapps");
   const projectSearchActive = $derived(scope === "project" && store.searchOpen && !miniAppActive);
-  $effect(() => {
-    if (projectSearchActive) browserCollapsed = false;
-  });
   const miniAppTabs = $derived(store.miniAppTabs);
   const fileTabs = $derived(store.fileTabs);
+  /** Narrow side-panel single-flow preview mode (replaces vertical split). */
+  const singleFlowPreview = $derived(
+    !miniAppActive && !projectSearchActive && !isMaximized && previewOpen && Boolean(activeTab)
+  );
+  /** Maximized wide-canvas split mode (left list/tree + right full viewer). */
+  const wideSplitActive = $derived(!miniAppActive && isMaximized && Boolean(activeTab));
+  /** Whether the viewer pane is currently visible. */
+  const viewerVisible = $derived(!miniAppActive && Boolean(activeTab) && (previewOpen || isMaximized));
+  /** Whether the browser/list pane is currently visible. */
+  const browserVisible = $derived(!miniAppActive && !singleFlowPreview && (!wideSplitActive || !wideSidebarCollapsed));
+  /** Whether the currently previewed project file has Git changes (enables Diff | Full switch). */
+  const activeTabHasDiff = $derived(
+    Boolean(activeTab && activeTab.scope === "project" && dirtyPaths.has(activeTab.path))
+  );
+  /** Stable per-file identity across `file` and `diff` tabs of the same file. */
+  const activeFileIdentity = $derived(
+    activeTab ? `${activeTab.scope}:${activeTab.path || activeTab.fileId}` : ""
+  );
+  let lastSourceFileIdentity = "";
+  /** Viewer type for the active tab even when currently viewing its diff. */
+  const activeFileViewer = $derived(
+    activeTab
+      ? matchViewer({
+          name: activeTab.name,
+          mimeType: activeTab.mimeType,
+          mediaType: activeTab.mediaType,
+          scope: activeTab.scope
+        })
+      : null
+  );
+  const activeCanPreviewRendered = $derived(Boolean(activeFileViewer && hasSourceToggle(activeFileViewer)));
+
+  /** Ordered list of sibling items for quick ‹ 1 / N › stepping while previewing. */
+  interface NavigableItem {
+    key: string;
+    open: () => void;
+  }
+  const navigableItems = $derived.by<NavigableItem[]>(() => {
+    if (scope === "session") {
+      return filteredAttachments.map((file) => ({
+        key: `session:${file.id}`,
+        open: () => void store.openSessionFile(file)
+      }));
+    }
+    if (tab === "changes") {
+      const list = otherChangesExpanded || sessionEntries.length === 0
+        ? [...sessionEntries, ...otherEntries]
+        : sessionEntries;
+      return list.map((entry) => ({
+        key: `project:${entry.path}`,
+        open: () => void store.openDiff(entry.path)
+      }));
+    }
+    if (tab === "attachments") {
+      return attachments.map((file) => ({
+        key: `session:${file.id}`,
+        open: () => void store.openSessionFile(file)
+      }));
+    }
+    return [];
+  });
+  const activeNavKey = $derived(
+    !activeTab
+      ? ""
+      : activeTab.scope === "session"
+        ? `session:${activeTab.fileId}`
+        : `project:${activeTab.path}`
+  );
+  const activeNavIndex = $derived(
+    activeNavKey ? navigableItems.findIndex((item) => item.key === activeNavKey) : -1
+  );
+
   /** Mini App catalog entry for the visible app's head. */
   const miniAppEntry = $derived(
     store.activeMiniAppTab
@@ -415,19 +497,48 @@
     return miniAppsStore.items.find((item) => item.id === appId) ?? null;
   }
 
-  function clampSplit(value: number): number {
-    return Math.min(80, Math.max(20, Math.round(value)));
+  function categoryLabel(category: SessionFileCategory): string {
+    if (category === "all") return copy.fileFilterAll;
+    if (category === "web") return copy.filePanelCatWeb;
+    if (category === "image") return copy.filePanelCatImage;
+    if (category === "doc") return copy.filePanelCatDoc;
+    if (category === "media") return copy.filePanelCatMedia;
+    return copy.filePanelCatCode;
   }
 
-  function toggleBrowser(): void {
-    if (focusedMode) {
-      focusedMode = false;
-      browserCollapsed = false;
-      localStorage.setItem(COLLAPSE_KEY, "0");
-    } else {
-      browserCollapsed = !browserCollapsed;
-      localStorage.setItem(COLLAPSE_KEY, browserCollapsed ? "1" : "0");
+  function originLabel(origin: DesktopSessionFile["origin"]): string {
+    if (origin === "generated") return copy.filePanelOriginGenerated;
+    if (origin === "uploaded") return copy.filePanelOriginUploaded;
+    return "";
+  }
+
+  function sessionThumbSrc(file: DesktopSessionFile): string {
+    return desktopFileContentUrl(endpoint, profileId || "personal", sessionId, file.id, false, projectId || undefined);
+  }
+
+  function exitPreviewToList(): void {
+    previewOpen = false;
+  }
+
+  function stepPreview(delta: -1 | 1): void {
+    if (activeNavIndex < 0 || navigableItems.length < 2) return;
+    const nextIndex = (activeNavIndex + delta + navigableItems.length) % navigableItems.length;
+    navigableItems[nextIndex]?.open();
+  }
+
+  function switchActiveToDiff(): void {
+    if (!activeTab || activeTab.scope !== "project" || !activeTab.path) return;
+    void store.openDiff(activeTab.path);
+  }
+
+  function switchActiveToFile(asSource: boolean): void {
+    if (!activeTab) return;
+    if (activeTab.kind === "diff" && activeTab.scope === "project" && activeTab.path) {
+      sourceOverride = asSource;
+      void store.openFile(activeTab.path);
+      return;
     }
+    sourceOverride = asSource;
   }
 
   function toggleFollow(): void {
@@ -629,6 +740,16 @@
     } catch { /* clipboard unavailable */ }
   }
 
+  async function copyActiveContent(): Promise<void> {
+    if (!activeTab || !activeText) return;
+    try {
+      await navigator.clipboard.writeText(activeText);
+      const id = activeTab.id;
+      copiedContentId = id;
+      setTimeout(() => { if (copiedContentId === id) copiedContentId = ""; }, 1200);
+    } catch { /* clipboard unavailable */ }
+  }
+
   async function loadAttachments(): Promise<DesktopSessionFile[]> {
     const current = ++attachmentGeneration;
     const request = { endpoint, profileId, sessionId, projectId };
@@ -709,24 +830,6 @@
     void openTurnFile(file);
   }
 
-  function closeAttachmentPreview(): void {
-    attachmentUrl = "";
-    attachmentPreview = null;
-    expandedAttachment = "";
-  }
-
-  /**
-   * Points the media element straight at the streaming endpoint. Buffering the
-   * whole file into a Blob first put a large video entirely on the heap and left
-   * the player unable to seek, because a Blob URL carries no Range support.
-   */
-  function openAttachment(file: DesktopSessionFile): void {
-    if (expandedAttachment === file.id) { closeAttachmentPreview(); return; }
-    expandedAttachment = file.id;
-    attachmentUrl = desktopFileContentUrl(endpoint, "personal", sessionId, file.id, false, projectId, Date.now());
-    attachmentPreview = file;
-  }
-
   async function downloadAttachment(file: DesktopSessionFile): Promise<void> {
     try {
       const blob = await fetchDesktopFileBlob(endpoint, profileId || "personal", sessionId, file.id, true, projectId);
@@ -736,50 +839,56 @@
     }
   }
 
-  function startSplit(event: PointerEvent): void {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    splitting = true;
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  }
-
-  function moveSplit(event: PointerEvent): void {
-    if (!splitting || !panelElement) return;
-    const bounds = panelElement.getBoundingClientRect();
-    splitPercent = clampSplit(((event.clientY - bounds.top) / bounds.height) * 100);
-  }
-
-  function stopSplit(event: PointerEvent): void {
-    if (!splitting) return;
-    splitting = false;
-    (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
-    localStorage.setItem(SPLIT_KEY, String(splitPercent));
-  }
-
-  function onSplitKeydown(event: KeyboardEvent): void {
-    const delta = event.key === "ArrowUp" ? -4 : event.key === "ArrowDown" ? 4 : 0;
-    if (!delta) return;
-    event.preventDefault();
-    splitPercent = clampSplit(splitPercent + delta);
-    localStorage.setItem(SPLIT_KEY, String(splitPercent));
+  function isTypingTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
   }
 
   function onPanelKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape" && isMaximized) {
-      event.preventDefault();
-      onToggleMaximize?.();
-      return;
+    if (event.key === "Escape") {
+      if (projectSearchActive) {
+        event.preventDefault();
+        store.closeSearch();
+        return;
+      }
+      if (isMaximized) {
+        event.preventDefault();
+        onToggleMaximize?.();
+        return;
+      }
+      if (singleFlowPreview) {
+        event.preventDefault();
+        exitPreviewToList();
+        return;
+      }
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
-      event.preventDefault();
-      store.searchOpen = true;
-      store.setSearchMode("name");
+      if (scope === "project") {
+        event.preventDefault();
+        store.searchOpen = true;
+        store.setSearchMode("name");
+      }
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "f") {
-      event.preventDefault();
-      store.searchOpen = true;
-      store.setSearchMode("content");
+      if (scope === "project") {
+        event.preventDefault();
+        store.searchOpen = true;
+        store.setSearchMode("content");
+      }
+      return;
+    }
+    if (viewerVisible && !isTypingTarget(event.target) && navigableItems.length > 1) {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        stepPreview(-1);
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        stepPreview(1);
+      }
     }
   }
 
@@ -807,6 +916,19 @@
     untrack(() => store.connect(nextEndpoint, nextProjectId, nextScope, nextProfileId, nextSessionId));
   });
 
+  // Any file or diff open (tree click, list click, search result, external jump)
+  // enters the unified full-panel preview immediately.
+  $effect(() => {
+    const seq = store.fileOpenSeq;
+    untrack(() => {
+      if (seq > lastObservedFileOpenSeq && store.activeFileTabId) {
+        lastObservedFileOpenSeq = seq;
+        previewOpen = true;
+        if (projectSearchActive) store.closeSearch();
+      }
+    });
+  });
+
   // A live "open Mini App" request from the host: open it as a tab. The nonce
   // bumps even when the id repeats so a second click on an already-open app
   // re-activates its tab. Runs after `connect` so the tab lands in the right scope.
@@ -832,7 +954,7 @@
     untrack(() => {
       nonce;
       store.setMode("files");
-      focusedMode = true;
+      previewOpen = true;
       void (asDiff ? store.openDiff(path) : store.openFile(path));
       void store.revealPath(path);
       store.cursorPath = path;
@@ -846,17 +968,40 @@
     if (!file) return;
     untrack(() => {
       nonce;
-      focusedMode = true;
+      previewOpen = true;
       void store.openSessionFile(file);
     });
   });
 
-  // Markdown and SVG always open rendered, HTML opens rendered unless the
-  // document is a template; the explicit toggle is per file, not sticky across
-  // tabs.
+  // Reset rendered/source override only when switching to a DIFFERENT file,
+  // preserving an explicit Source pick when stepping from Diff → File on the same file.
   $effect(() => {
+    const fileIdentity = activeFileIdentity;
     store.activeTabId;
-    untrack(() => { sourceOverride = null; });
+    untrack(() => {
+      if (fileIdentity !== lastSourceFileIdentity) {
+        lastSourceFileIdentity = fileIdentity;
+        sourceOverride = null;
+      }
+    });
+  });
+
+  // When entering fullscreen without an open file, auto-open the most relevant
+  // file so the right-hand canvas is immediately useful instead of a stretched list.
+  $effect(() => {
+    const maximized = isMaximized;
+    untrack(() => {
+      if (!maximized || miniAppActive || activeTab) return;
+      if (effectiveTurnFiles.length > 0) {
+        void openTurnFile(effectiveTurnFiles[0]);
+      } else if (scope === "session" && filteredAttachments.length > 0) {
+        void store.openSessionFile(filteredAttachments[0]);
+      } else if (scope === "project" && sessionEntries.length > 0) {
+        void store.openDiff(sessionEntries[0].path);
+      } else if (scope === "project" && gitEntries.length > 0) {
+        void store.openDiff(gitEntries[0].path);
+      }
+    });
   });
 
   // Follow-the-agent for HTML: when the watcher reloads the active HTML tab's
@@ -876,41 +1021,45 @@
       if (!nonce || nonce === appliedTurnFilesNonce || !turnFiles.length) return;
       appliedTurnFilesNonce = nonce;
       store.setMode("files");
-      tab = "turn";
       if (selected) {
-        focusedMode = true;
+        previewOpen = true;
         void openTurnFile(selected);
       } else if (turnFiles.length === 1) {
-        focusedMode = true;
+        previewOpen = true;
         void openTurnFile(turnFiles[0]);
       } else {
-        focusedMode = false;
+        previewOpen = false;
+        if (scope === "project") tab = "changes";
       }
     });
   });
 
   $effect(() => {
-    if (fileTabs.length === 0 && focusedMode) {
-      focusedMode = false;
+    if (fileTabs.length === 0 && previewOpen) {
+      previewOpen = false;
     }
   });
 
-  // A context transplant (the host resetting file requests on a conversation
-  // switch) empties the turn-file list; a "turn" tab pointing at nothing would
-  // render a blank panel body, so fall back to the file tree.
-  $effect(() => {
-    const empty = turnFiles.length === 0;
-    untrack(() => {
-      if (empty && tab === "turn") tab = "files";
-    });
-  });
-
+  // Reset filters and return to list when switching conversations/projects.
   $effect(() => {
     const identity = `${endpoint}:${projectId}:${profileId}:${sessionId}`;
     untrack(() => {
       identity;
-      closeAttachmentPreview();
+      previewOpen = false;
+      sessionCategory = "all";
+      sessionQuery = "";
+      brokenThumbIds = {};
+      otherChangesExpanded = false;
+      if (tab === "attachments") tab = "files";
       void loadAttachments();
+    });
+  });
+
+  // If attachments become empty while viewing the dynamic Attachments tab, return to Files.
+  $effect(() => {
+    const empty = attachments.length === 0;
+    untrack(() => {
+      if (empty && tab === "attachments") tab = "files";
     });
   });
 
@@ -922,7 +1071,7 @@
     const key = `${projectId}:${sessionId}`;
     const written = [...touches.written];
     const latest = written[written.length - 1] ?? "";
-    const shouldFollow = followAgentWrites;
+    const shouldFollow = followAgentWrites && !readOnly;
     untrack(() => {
       if (followSession !== key) {
         followSession = key;
@@ -941,7 +1090,6 @@
 
   onDestroy(() => {
     store.dispose();
-    closeAttachmentPreview();
   });
 </script>
 
@@ -980,30 +1128,28 @@
   class:motion-closing={motionClosing}
   data-theme-region="file-panel"
   class:miniapp-active={miniAppActive}
-  class:splitting
+  class:is-single-preview={singleFlowPreview}
+  class:is-wide-split={wideSplitActive}
   aria-label={panelTitle}
   bind:this={panelElement}
-  style={`--file-split:${splitPercent}%`}
   onkeydown={onPanelKeydown}
   onanimationend={onMotionEnd}
 >
-  <!--
-    One head for both surfaces. The Files/Mini Apps switch lives here rather
-    than on a row of its own: the panel is ~380px wide and vertical space is the
-    scarce axis, so a third full-width row pushed the actual content down while
-    repeating the app name the tab strip already shows.
-
-    With no Mini App open there is nothing to switch between, so the head keeps
-    its plain title.
-  -->
   <div class="file-panel-head" data-tauri-drag-region>
-    {#if miniAppTabs.length}
-      <!--
-        A menu, not a segmented control: switching surfaces is rare next to the
-        reading you do inside one, so the affordance should name what you are
-        looking at and stay out of the way. It reuses OverflowMenu, which
-        already owns dismiss / Escape / arrow-key behaviour.
-      -->
+    {#if singleFlowPreview && activeTab}
+      <button
+        type="button"
+        class="file-panel-back"
+        aria-label={copy.filePanelBack}
+        title={`${copy.filePanelBack} (Esc)`}
+        onclick={exitPreviewToList}
+      >
+        <AngleLeft size={16} aria-hidden="true" />
+      </button>
+      {@const HeadIcon = FILE_KIND_ICONS[fileIconKind(activeTab.name, "file")]}
+      <HeadIcon class="file-panel-icon" size={16} style={fileIconStyle(activeTab.name, "file")} aria-hidden="true" />
+      <strong data-tauri-drag-region title={activeTab.path || activeTab.name}>{activeTab.name}</strong>
+    {:else if miniAppTabs.length}
       <OverflowMenu variant="inline" label={copy.artifactModeSwitch}>
         <span class="artifact-mode-trigger" slot="trigger">
           {#if miniAppActive}<Grid size={16} aria-hidden="true" />{:else}<Folder size={16} aria-hidden="true" />{/if}
@@ -1034,10 +1180,17 @@
     {/if}
 
     {#if !miniAppActive}
-      <!-- Search and follow-the-agent read the Project tree and its Git status,
-           so they exist only in Project scope. The tree and its Git badges are
-           live-watched (the footer states it), so there is no refresh button:
-           the tree keeps itself current. -->
+      {#if singleFlowPreview && miniAppTabs.length > 0}
+        <button
+          type="button"
+          class="project-panel-refresh"
+          aria-label={copy.filePanelSwitchMiniApp}
+          title={copy.filePanelSwitchMiniApp}
+          onclick={() => store.setMode("miniapps")}
+        >
+          <Grid size={15} aria-hidden="true" />
+        </button>
+      {/if}
       {#if scope === "project"}
         <button
           type="button"
@@ -1050,27 +1203,31 @@
           <Magnifier size={16} aria-hidden="true" />
         </button>
       {/if}
-      <button
-        type="button"
-        class="project-panel-refresh"
-        class:active={followAgentWrites}
-        aria-pressed={followAgentWrites}
-        aria-label={copy.projectFollowAgent}
-        title={followAgentWrites ? copy.projectFollowAgentOn : copy.projectFollowAgent}
-        onclick={toggleFollow}
-      >
-        <Crosshairs size={16} aria-hidden="true" />
-      </button>
-      {#if focusedMode && fileTabs.length > 0}
-        <button
-          type="button"
-          class="project-panel-refresh"
-          aria-label={copy.projectShowFileList}
-          title={copy.projectShowFileList}
-          onclick={() => { focusedMode = false; browserCollapsed = false; }}
-        >
-          <Folder size={16} aria-hidden="true" />
-        </button>
+      {#if !singleFlowPreview && (!readOnly || scope === "project" || wideSplitActive)}
+        <OverflowMenu label={copy.filePanelMoreActions}>
+          {#if !readOnly}
+            <button role="menuitemcheckbox" aria-checked={followAgentWrites} type="button" onclick={toggleFollow}>
+              <span>{copy.filePanelAutoPreview}</span>
+              {#if followAgentWrites}<Check class="artifact-mode-tick" size={12} aria-hidden="true" />{/if}
+            </button>
+          {/if}
+          {#if scope === "project"}
+            <button role="menuitem" type="button" disabled={!hasExpandedDirs} onclick={() => store.collapseAllDirs()}>
+              <Compress size={14} aria-hidden="true" />
+              <span>{copy.projectCollapseAll}</span>
+            </button>
+            <button role="menuitem" type="button" onclick={() => void store.loadGit()}>
+              <Refresh size={14} aria-hidden="true" />
+              <span>{copy.artifactRefresh}</span>
+            </button>
+          {/if}
+          {#if wideSplitActive}
+            <button role="menuitem" type="button" onclick={() => (wideSidebarCollapsed = !wideSidebarCollapsed)}>
+              <Folder size={14} aria-hidden="true" />
+              <span>{wideSidebarCollapsed ? copy.projectExpandBrowser : copy.projectCollapseBrowser}</span>
+            </button>
+          {/if}
+        </OverflowMenu>
       {/if}
     {/if}
     <button
@@ -1092,352 +1249,454 @@
     </button>
   </div>
 
-  {#if !miniAppActive && !projectSearchActive && (!focusedMode || fileTabs.length === 0)}
-    <div class="project-file-tabs" role="tablist" aria-label={copy.projectFilesPanel} use:tablist>
-      {#if scope === "project"}
-        <button type="button" role="tab" id="project-file-tab-files" aria-selected={tab === "files"} aria-controls="project-file-panel" class:active={tab === "files"} onclick={() => { tab = "files"; focusedMode = false; }}>{copy.projectFilesTab}</button>
-        {#if turnFiles.length}<button type="button" role="tab" id="project-file-tab-turn" aria-selected={tab === "turn"} aria-controls="project-file-panel" class:active={tab === "turn"} onclick={() => { tab = "turn"; focusedMode = false; }}>{copy.turnFilesTitle}<span class="project-tab-badge is-session">{turnFiles.length}</span></button>{/if}
-        <button type="button" role="tab" id="project-file-tab-changes" aria-selected={tab === "changes"} aria-controls="project-file-panel" class:active={tab === "changes"} onclick={() => { tab = "changes"; focusedMode = false; }}>
-          {copy.projectChangesTab}
-          {#if sessionEntries.length}
-            <span class="project-tab-badge is-session">{sessionEntries.length}</span>
-          {:else if dirtyPaths.size}
-            <span class="project-tab-badge">{dirtyPaths.size}</span>
-          {/if}
-        </button>
-        <button type="button" role="tab" id="project-file-tab-attachments" aria-selected={tab === "attachments"} aria-controls="project-file-panel" class:active={tab === "attachments"} onclick={() => { tab = "attachments"; focusedMode = false; }}>{copy.projectAttachmentsTab}</button>
-      {:else}
-        {#if turnFiles.length}<button type="button" role="tab" id="project-file-tab-turn" aria-selected={tab === "turn"} aria-controls="project-file-panel" class:active={tab === "turn"} onclick={() => { tab = "turn"; focusedMode = false; }}>{copy.turnFilesTitle}<span class="project-tab-badge is-session">{turnFiles.length}</span></button>{/if}
-        <button type="button" role="tab" id="project-file-tab-files" aria-selected={tab === "files"} aria-controls="project-file-panel" class:active={tab === "files"} onclick={() => { tab = "files"; focusedMode = false; }}>{copy.files}</button>
-      {/if}
-    </div>
-  {/if}
+  <div
+    id="project-file-panel"
+    class="project-panel-body"
+    class:is-wide-split={wideSplitActive}
+    class:is-single-preview={singleFlowPreview}
+  >
+    {#if actionError}
+      <div class="project-panel-error" role="alert">{actionError}</div>
+    {/if}
 
-  <div id="project-file-panel" class="project-panel-body" role="tabpanel" aria-label={projectSearchActive ? copy.projectSearch : undefined} aria-labelledby={projectSearchActive ? undefined : `project-file-tab-${tab}`} class:browser-collapsed={(browserCollapsed && fileTabs.length) || miniAppActive} class:focused-mode={focusedMode && fileTabs.length > 0}>
-      {#if actionError}
-        <div class="project-panel-error" role="alert">{actionError}</div>
-      {/if}
-
-      <!--
-        The Mini App surface stays mounted whenever any app is open, and is
-        hidden with CSS rather than removed. `display: none` keeps an iframe's
-        document alive; an `{#if}` destroys it, which is what used to reload
-        every app the moment the user clicked a file (the app came back to its
-        start screen with any in-progress input gone).
-      -->
-      {#if miniAppTabs.length}
-        <section
-          class="project-viewer artifact-miniapp-viewer"
-          class:is-hidden={!miniAppActive}
-          aria-hidden={!miniAppActive}
-          aria-label={miniAppEntry?.name ?? store.activeMiniAppTab?.appId ?? ""}
-        >
-          {#if !isMaximized}
-            {@render miniAppTabStrip(false)}
-          {/if}
-          <div id="miniapp-viewer-panel" class="project-viewer-body miniapp-viewer-body" role="tabpanel" aria-labelledby={store.activeMiniAppTabId ? `miniapp-tab-${store.activeMiniAppTabId}` : undefined}>
-            {#each miniAppTabs as appTab (appTab.id)}
-              <div class="artifact-miniapp-slot" class:is-hidden={appTab.id !== store.activeMiniAppTabId}>
-                <MiniAppPanel
-                  appId={appTab.appId}
-                  {locale}
-                  {theme}
-                  {copy}
-                  deepLinkPath={appTab.deepLinkPath}
-                  onComposerInsert={(text, mode) => requestMiniAppComposerInsertion(text, mode, scope)}
-                  onComposerAttach={(path, name) => requestMiniAppComposerAttachment(appTab.appId, path, name, scope)}
-                  onOpenSession={(sessionId, target) => requestMiniAppSessionOpen(sessionId, scope, target)}
-                />
-              </div>
-            {/each}
-          </div>
-        </section>
-      {/if}
-
-      <div class="artifact-file-surface" class:is-hidden={miniAppActive}>
-      {#if projectSearchActive}
-        <div class="project-browser" bind:this={browserElement}>
-          <FileSearchPanel {store} {copy} />
-        </div>
-      {:else if scope === "project"}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div
-          class="project-browser"
-          bind:this={browserElement}
-          aria-busy={store.dirs[""]?.loading || store.gitLoading}
-          onkeydown={(event) => { if (tab === "files") onTreeKeydown(event); }}
-          role={tab === "files" ? "tree" : "group"}
-          aria-label={copy.projectFilesTab}
-          tabindex="-1"
-        >
-          {#if tab === "turn"}
-            <TurnFileList files={turnFiles} {copy} onOpen={selectTurnFile} />
-          {:else if tab === "files"}
-            <div class="project-browser-actions">
-              <button type="button" onclick={() => store.collapseAllDirs()}>
-                <Compress size={16} aria-hidden="true" />{copy.projectCollapseAll}
-              </button>
+    {#if miniAppTabs.length}
+      <section
+        class="project-viewer artifact-miniapp-viewer"
+        class:is-hidden={!miniAppActive}
+        aria-hidden={!miniAppActive}
+        aria-label={miniAppEntry?.name ?? store.activeMiniAppTab?.appId ?? ""}
+      >
+        {#if !isMaximized}
+          {@render miniAppTabStrip(false)}
+        {/if}
+        <div id="miniapp-viewer-panel" class="project-viewer-body miniapp-viewer-body" role="tabpanel" aria-labelledby={store.activeMiniAppTabId ? `miniapp-tab-${store.activeMiniAppTabId}` : undefined}>
+          {#each miniAppTabs as appTab (appTab.id)}
+            <div class="artifact-miniapp-slot" class:is-hidden={appTab.id !== store.activeMiniAppTabId}>
+              <MiniAppPanel
+                appId={appTab.appId}
+                {locale}
+                {theme}
+                {copy}
+                deepLinkPath={appTab.deepLinkPath}
+                onComposerInsert={(text, mode) => requestMiniAppComposerInsertion(text, mode, scope)}
+                onComposerAttach={(path, name) => requestMiniAppComposerAttachment(appTab.appId, path, name, scope)}
+                onOpenSession={(sessionId, target) => requestMiniAppSessionOpen(sessionId, scope, target)}
+              />
             </div>
-            {#if isProjectDirectoryAccessError(store.dirs[""]?.error)}
-              <div class="project-panel-error project-directory-access-error" role="alert">
-                <span>{copy.projectDirectoryAccessDenied}</span>
-                <button class="secondary-button" type="button" disabled={reauthorizingProject} onclick={() => void reauthorizeProjectDirectory()}>
-                  {reauthorizingProject ? copy.loading : copy.projectReauthorizeDirectory}
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    <div class="artifact-file-surface" class:is-hidden={miniAppActive} class:is-wide-split={wideSplitActive}>
+      {#if browserVisible}
+        <div class="artifact-browser-column" class:is-wide-sidebar={wideSplitActive}>
+          {#if scope === "project" && !projectSearchActive}
+            <div class="project-file-tabs" role="tablist" aria-label={copy.projectFilesPanel} use:tablist>
+              <button
+                type="button"
+                role="tab"
+                id="project-file-tab-files"
+                aria-selected={tab === "files"}
+                aria-controls="project-file-panel"
+                class:active={tab === "files"}
+                onclick={() => (tab = "files")}
+              >{copy.filePanelAllTab}</button>
+              <button
+                type="button"
+                role="tab"
+                id="project-file-tab-changes"
+                aria-selected={tab === "changes"}
+                aria-controls="project-file-panel"
+                class:active={tab === "changes"}
+                onclick={() => (tab = "changes")}
+              >
+                {copy.filePanelChangesTab}
+                {#if sessionEntries.length}
+                  <span class="project-tab-badge is-session tnum">{sessionEntries.length}</span>
+                {:else if dirtyPaths.size}
+                  <span class="project-tab-badge tnum">{dirtyPaths.size}</span>
+                {/if}
+              </button>
+              {#if attachments.length > 0}
+                <button
+                  type="button"
+                  role="tab"
+                  id="project-file-tab-attachments"
+                  aria-selected={tab === "attachments"}
+                  aria-controls="project-file-panel"
+                  class:active={tab === "attachments"}
+                  onclick={() => (tab = "attachments")}
+                >
+                  {copy.projectAttachmentsTab}
+                  <span class="project-tab-badge tnum">{attachments.length}</span>
                 </button>
-              </div>
-            {:else if store.dirs[""]?.error}
-              <div class="project-panel-error" role="alert">{store.dirs[""].error}</div>
-            {/if}
-            <FileTreeNode
-              {store}
-              dirPath=""
-              {copy}
-              {dirtyPaths}
-              touchedPaths={touches.written}
-              onCopyPath={(path) => void copyPath(path)}
-              onMention={(path) => mentionInChat(path)}
-              onContextMenu={openContextMenu}
-              {copiedPath}
-            />
-          {:else if tab === "changes"}
-            {#if store.gitError}
-              <div class="project-panel-error" role="alert">{store.gitError}</div>
-            {:else if store.git?.status === "unavailable"}
-              <p class="file-empty"><BranchUp size={20} aria-hidden="true" /><span>{copy.projectGitUnavailable}</span><small>{store.git.reason}</small></p>
-            {:else if gitEntries.length}
-              <div class="project-change-scope" role="tablist" aria-label={copy.projectChangesTab} use:tablist>
-                <button
-                  type="button"
-                  role="tab"
-                  id="project-change-scope-session"
-                  aria-selected={changeScope === "session"}
-                  class:active={changeScope === "session"}
-                  onclick={() => (changeScope = "session")}
-                >{copy.projectChangesThisSession} ({sessionEntries.length})</button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="project-change-scope-all"
-                  aria-selected={changeScope === "all"}
-                  class:active={changeScope === "all"}
-                  onclick={() => (changeScope = "all")}
-                >{copy.projectChangesAll} ({gitEntries.length})</button>
-              </div>
-              {#if store.git?.status === "ok" && store.git.truncated}<p class="project-truncated-note">{copy.projectInspectionTruncated}</p>{/if}
-              {#if visibleEntries.length}
-                <ul class="project-entry-list project-change-list">
-                  {#each visibleEntries as entry (entry.path)}
-                    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-                    <li class="project-entry" oncontextmenu={(event) => openContextMenu(event, entry.path, "file")} onkeydown={(event) => openContextMenuForKeyboard(event, entry.path, "file")}>
+              {/if}
+            </div>
+          {/if}
+
+          {#if projectSearchActive}
+            <div class="project-browser" bind:this={browserElement}>
+              <FileSearchPanel {store} {copy} />
+            </div>
+          {:else if scope === "project"}
+            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+            <div
+              class="project-browser"
+              bind:this={browserElement}
+              aria-busy={store.dirs[""]?.loading || store.gitLoading}
+              onkeydown={(event) => { if (tab === "files") onTreeKeydown(event); }}
+              role={tab === "files" ? "tree" : "group"}
+              aria-label={copy.projectFilesTab}
+              tabindex="-1"
+            >
+              {#if tab === "files"}
+                {#if effectiveTurnFiles.length > 0}
+                  <button
+                    type="button"
+                    class="artifact-latest-banner"
+                    onclick={() => {
+                      if (effectiveTurnFiles.length === 1) {
+                        selectTurnFile(effectiveTurnFiles[0]);
+                      } else {
+                        tab = "changes";
+                      }
+                    }}
+                  >
+                    <span class="artifact-latest-dot" aria-hidden="true"></span>
+                    <span class="artifact-latest-banner-text">
+                      {copy.filePanelLatestChanged} · <span class="tnum">{effectiveTurnFiles.length}</span>
+                    </span>
+                    <AngleRight size={14} aria-hidden="true" />
+                  </button>
+                {/if}
+                {#if isProjectDirectoryAccessError(store.dirs[""]?.error)}
+                  <div class="project-panel-error project-directory-access-error" role="alert">
+                    <span>{copy.projectDirectoryAccessDenied}</span>
+                    <button class="secondary-button" type="button" disabled={reauthorizingProject} onclick={() => void reauthorizeProjectDirectory()}>
+                      {reauthorizingProject ? copy.loading : copy.projectReauthorizeDirectory}
+                    </button>
+                  </div>
+                {:else if store.dirs[""]?.error}
+                  <div class="project-panel-error" role="alert">{store.dirs[""].error}</div>
+                {/if}
+                <FileTreeNode
+                  {store}
+                  dirPath=""
+                  {copy}
+                  {dirtyPaths}
+                  touchedPaths={touches.written}
+                  onCopyPath={(path) => void copyPath(path)}
+                  onMention={(path) => mentionInChat(path)}
+                  onContextMenu={openContextMenu}
+                  {copiedPath}
+                />
+              {:else if tab === "changes"}
+                {#if store.gitError}
+                  <div class="project-panel-error" role="alert">{store.gitError}</div>
+                {:else if store.git?.status === "unavailable"}
+                  <p class="file-empty"><BranchUp size={20} aria-hidden="true" /><span>{copy.projectGitUnavailable}</span><small>{store.git.reason}</small></p>
+                {:else if gitEntries.length}
+                  {#if store.git?.status === "ok" && store.git.truncated}
+                    <p class="project-truncated-note">{copy.projectInspectionTruncated}</p>
+                  {/if}
+
+                  {#if sessionEntries.length > 0}
+                    <div class="artifact-section-head">
+                      <span>{copy.filePanelLatestChanged}</span>
+                      <span class="artifact-section-count tnum">{sessionEntries.length}</span>
+                    </div>
+                    <ul class="project-entry-list project-change-list">
+                      {#each sessionEntries as entry (entry.path)}
+                        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                        <li class="project-entry" oncontextmenu={(event) => openContextMenu(event, entry.path, "file")} onkeydown={(event) => openContextMenuForKeyboard(event, entry.path, "file")}>
+                          <button
+                            type="button"
+                            class="project-entry-button"
+                            class:selected={activeTab?.path === entry.path}
+                            onclick={() => void store.openDiff(entry.path)}
+                          >
+                            <span class={`project-change-status status-${statusType(entry)}`}>{statusLabel(entry)}</span>
+                            <span title={entry.path}>{entry.path}</span>
+                            <small class="project-change-stats tnum" title={changeStatsLabel(entry)}>
+                              {#if entry.binary}
+                                {copy.projectDiffBinary}
+                              {:else}
+                                <span class="project-change-additions">+{entry.additions === null ? "—" : entry.additions}</span>
+                                <span class="project-change-deletions">−{entry.deletions === null ? "—" : entry.deletions}</span>
+                              {/if}
+                            </small>
+                          </button>
+                          <button
+                            type="button"
+                            class="project-entry-action"
+                            aria-label={copy.projectMentionInChat}
+                            title={copy.projectMentionInChat}
+                            onclick={() => mentionInChat(entry.path)}
+                          ><At size={16} aria-hidden="true" /></button>
+                        </li>
+                      {/each}
+                    </ul>
+                  {:else}
+                    <p class="file-empty artifact-empty-compact"><CodeFile size={20} aria-hidden="true" /><span>{copy.projectChangesSessionEmpty}</span><small>{copy.projectChangesSessionHint}</small></p>
+                  {/if}
+
+                  {#if otherEntries.length > 0}
+                    <button
+                      type="button"
+                      class="artifact-disclosure-toggle"
+                      aria-expanded={otherChangesExpanded || sessionEntries.length === 0}
+                      onclick={() => (otherChangesExpanded = !otherChangesExpanded)}
+                    >
+                      <CaretRight
+                        class={`artifact-disclosure-caret ${(otherChangesExpanded || sessionEntries.length === 0) ? "is-open" : ""}`}
+                        size={12}
+                        aria-hidden="true"
+                      />
+                      <span>{copy.filePanelOtherRepoChanges}</span>
+                      <span class="artifact-section-count tnum">{otherEntries.length}</span>
+                    </button>
+                    {#if otherChangesExpanded || sessionEntries.length === 0}
+                      <ul class="project-entry-list project-change-list">
+                        {#each otherEntries as entry (entry.path)}
+                          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                          <li class="project-entry" oncontextmenu={(event) => openContextMenu(event, entry.path, "file")} onkeydown={(event) => openContextMenuForKeyboard(event, entry.path, "file")}>
+                            <button
+                              type="button"
+                              class="project-entry-button"
+                              class:selected={activeTab?.path === entry.path}
+                              onclick={() => void store.openDiff(entry.path)}
+                            >
+                              <span class={`project-change-status status-${statusType(entry)}`}>{statusLabel(entry)}</span>
+                              <span title={entry.path}>{entry.path}</span>
+                              <small class="project-change-stats tnum" title={changeStatsLabel(entry)}>
+                                {#if entry.binary}
+                                  {copy.projectDiffBinary}
+                                {:else}
+                                  <span class="project-change-additions">+{entry.additions === null ? "—" : entry.additions}</span>
+                                  <span class="project-change-deletions">−{entry.deletions === null ? "—" : entry.deletions}</span>
+                                {/if}
+                              </small>
+                            </button>
+                            <button
+                              type="button"
+                              class="project-entry-action"
+                              aria-label={copy.projectMentionInChat}
+                              title={copy.projectMentionInChat}
+                              onclick={() => mentionInChat(entry.path)}
+                            ><At size={16} aria-hidden="true" /></button>
+                          </li>
+                        {/each}
+                      </ul>
+                    {/if}
+                  {/if}
+                {:else if !store.gitLoading}
+                  <p class="file-empty"><CodeFile size={20} aria-hidden="true" /><span>{copy.projectChangesEmpty}</span><small>{copy.projectChangesHint}</small></p>
+                {/if}
+              {:else}
+                {#if attachmentsError}<div class="project-panel-error" role="alert">{attachmentsError}</div>{/if}
+                {#if attachments.length}
+                  <ul class="project-entry-list artifact-session-list">
+                    {#each attachments as file (file.id)}
+                      {@const FileIcon = FILE_KIND_ICONS[fileIconKind(file.original, "file")]}
+                      {@const showThumb = isImageThumbnailCandidate(file) && !brokenThumbIds[file.id]}
+                      {@const cat = classifySessionFileCategory(file)}
+                      {@const origin = originLabel(file.origin)}
+                      <li class="project-entry">
+                        <button
+                          type="button"
+                          class="artifact-file-row"
+                          class:selected={activeTab?.fileId === file.id}
+                          title={file.original}
+                          onclick={() => void store.openSessionFile(file)}
+                        >
+                          <span class="artifact-file-leading" class:is-thumb={showThumb}>
+                            {#if showThumb}
+                              <img
+                                src={sessionThumbSrc(file)}
+                                alt=""
+                                loading="lazy"
+                                onerror={() => (brokenThumbIds = { ...brokenThumbIds, [file.id]: true })}
+                              />
+                            {:else}
+                              <FileIcon size={16} style={fileIconStyle(file.original, "file")} aria-hidden="true" />
+                            {/if}
+                          </span>
+                          <span class="artifact-file-meta">
+                            <span class="artifact-file-name">{file.original}</span>
+                            <small class="artifact-file-sub tnum">
+                              {categoryLabel(cat)} · {formatSize(file.size)}{#if origin} · {origin}{/if}
+                            </small>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          class="project-entry-action"
+                          aria-label={copy.download}
+                          title={copy.download}
+                          onclick={() => void downloadAttachment(file)}
+                        ><Download size={14} aria-hidden="true" /></button>
+                      </li>
+                    {/each}
+                  </ul>
+                {:else if !attachmentsLoading}
+                  <p class="file-empty"><Paperclip size={20} aria-hidden="true" /><span>{copy.projectAttachmentsEmpty}</span><small>{copy.projectAttachmentsHint}</small></p>
+                {/if}
+              {/if}
+            </div>
+
+          {:else}
+            <!-- Unified Session File List: zero fake tabs, zero empty filter pills -->
+            <div class="project-browser artifact-session-browser" aria-busy={attachmentsLoading}>
+              {#if showSessionControls}
+                <div class="artifact-session-controls">
+                  <div class="artifact-session-search">
+                    <Magnifier size={14} aria-hidden="true" />
+                    <input
+                      type="search"
+                      bind:value={sessionQuery}
+                      placeholder={copy.filePanelSearchPlaceholder}
+                      aria-label={copy.filePanelSearchPlaceholder}
+                    />
+                  </div>
+                  {#if sessionCategories.length > 0}
+                    <div class="file-filters">
+                      {#each sessionCategories as cat (cat)}
+                        <button
+                          type="button"
+                          class:active={sessionCategory === cat}
+                          aria-pressed={sessionCategory === cat}
+                          onclick={() => (sessionCategory = cat)}
+                        >{categoryLabel(cat)}</button>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+
+              {#if attachmentsError}
+                <div class="project-panel-error" role="alert">{attachmentsError}</div>
+              {/if}
+
+              {#if effectiveTurnFiles.length > 0 && !sessionQuery.trim() && sessionCategory === "all"}
+                <div class="artifact-section-head is-latest">
+                  <span>{copy.filePanelLatestGenerated}</span>
+                  <span class="artifact-section-count tnum">{effectiveTurnFiles.length}</span>
+                </div>
+                <ul class="project-entry-list artifact-session-list is-latest">
+                  {#each effectiveTurnFiles as file (file.key)}
+                    {@const matched = attachments.find((candidate) => (file.fileId && candidate.id === file.fileId) || matchesSessionOutputPath(candidate.local, file.path))}
+                    {@const FileIcon = FILE_KIND_ICONS[fileIconKind(file.name, "file")]}
+                    {@const showThumb = Boolean(matched && isImageThumbnailCandidate(matched) && !brokenThumbIds[matched.id])}
+                    <li class="project-entry">
                       <button
                         type="button"
-                        class="project-entry-button"
-                        class:selected={activeTab?.kind === "diff" && activeTab.path === entry.path}
-                        onclick={() => void store.openDiff(entry.path)}
+                        class="artifact-file-row is-featured"
+                        class:is-single-featured={effectiveTurnFiles.length === 1}
+                        class:selected={Boolean(matched && activeTab?.fileId === matched.id)}
+                        title={file.name}
+                        onclick={() => selectTurnFile(file)}
                       >
-                        <span class={`project-change-status status-${statusType(entry)}`}>{statusLabel(entry)}</span>
-                        <span title={entry.path}>{entry.path}</span>
-                        <small class="project-change-stats" title={changeStatsLabel(entry)}>
-                          {#if entry.binary}
-                            {copy.projectDiffBinary}
+                        <span class="artifact-file-leading" class:is-thumb={showThumb}>
+                          {#if showThumb && matched}
+                            <img
+                              src={sessionThumbSrc(matched)}
+                              alt=""
+                              loading="lazy"
+                              onerror={() => (brokenThumbIds = { ...brokenThumbIds, [matched.id]: true })}
+                            />
                           {:else}
-                            <span class="project-change-additions">+{entry.additions === null ? "—" : entry.additions}</span>
-                            <span class="project-change-deletions">−{entry.deletions === null ? "—" : entry.deletions}</span>
+                            <FileIcon size={16} style={fileIconStyle(file.name, "file")} aria-hidden="true" />
                           {/if}
-                        </small>
+                        </span>
+                        <span class="artifact-file-meta">
+                          <span class="artifact-file-name">{file.name}</span>
+                          <small class="artifact-file-sub tnum">
+                            {file.action === "created" ? copy.turnFileCreated : copy.turnFileModified}{#if matched} · {categoryLabel(classifySessionFileCategory(matched))} · {formatSize(matched.size)}{/if}
+                          </small>
+                        </span>
+                        <AngleRight class="artifact-file-chevron" size={14} aria-hidden="true" />
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+
+              {#if attachmentsLoading && attachments.length === 0 && effectiveTurnFiles.length === 0}
+                <p class="file-empty"><span>{copy.filesLoading}</span></p>
+              {:else if filteredAttachments.length === 0 && effectiveTurnFiles.length === 0}
+                <p class="file-empty"><Paperclip size={20} aria-hidden="true" /><span>{copy.noFiles}</span><small>{copy.filePanelEmptyHint}</small></p>
+              {:else if restSessionAttachments.length > 0}
+                {#if effectiveTurnFiles.length > 0 || showSessionControls}
+                  <div class="artifact-section-head">
+                    <span>{copy.filePanelSessionFiles}</span>
+                    <span class="artifact-section-count tnum">{restSessionAttachments.length}</span>
+                  </div>
+                {/if}
+                <ul class="project-entry-list artifact-session-list">
+                  {#each restSessionAttachments as file (file.id)}
+                    {@const FileIcon = FILE_KIND_ICONS[fileIconKind(file.original, "file")]}
+                    {@const showThumb = isImageThumbnailCandidate(file) && !brokenThumbIds[file.id]}
+                    {@const cat = classifySessionFileCategory(file)}
+                    {@const origin = originLabel(file.origin)}
+                    <li class="project-entry">
+                      <button
+                        type="button"
+                        class="artifact-file-row"
+                        class:selected={activeTab?.fileId === file.id}
+                        title={file.original}
+                        onclick={() => void store.openSessionFile(file)}
+                      >
+                        <span class="artifact-file-leading" class:is-thumb={showThumb}>
+                          {#if showThumb}
+                            <img
+                              src={sessionThumbSrc(file)}
+                              alt=""
+                              loading="lazy"
+                              onerror={() => (brokenThumbIds = { ...brokenThumbIds, [file.id]: true })}
+                            />
+                          {:else}
+                            <FileIcon size={16} style={fileIconStyle(file.original, "file")} aria-hidden="true" />
+                          {/if}
+                        </span>
+                        <span class="artifact-file-meta">
+                          <span class="artifact-file-name">{file.original}</span>
+                          <small class="artifact-file-sub tnum">
+                            {categoryLabel(cat)} · {formatSize(file.size)}{#if origin} · {origin}{/if}
+                          </small>
+                        </span>
                       </button>
                       <button
                         type="button"
                         class="project-entry-action"
-                        aria-label={copy.projectMentionInChat}
-                        title={copy.projectMentionInChat}
-                        onclick={() => mentionInChat(entry.path)}
-                      ><At size={16} aria-hidden="true" /></button>
+                        aria-label={copy.download}
+                        title={copy.download}
+                        onclick={() => void downloadAttachment(file)}
+                      ><Download size={14} aria-hidden="true" /></button>
                     </li>
                   {/each}
                 </ul>
-              {:else}
-                <p class="file-empty"><CodeFile size={20} aria-hidden="true" /><span>{copy.projectChangesSessionEmpty}</span><small>{copy.projectChangesSessionHint}</small></p>
               {/if}
-            {:else if !store.gitLoading}
-                <p class="file-empty"><CodeFile size={20} aria-hidden="true" /><span>{copy.projectChangesEmpty}</span><small>{copy.projectChangesHint}</small></p>
-            {/if}
-          {:else}
-            {#if attachmentsError}<div class="project-panel-error" role="alert">{attachmentsError}</div>{/if}
-            {#if attachments.length}
-              <ul class="project-entry-list project-attachment-list">
-                {#each attachments as file (file.id)}
-                  <li class="project-entry">
-                    <div class="project-attachment-row">
-                      <Paperclip size={16} aria-hidden="true" />
-                      <span title={file.original}>{file.original}<small>{formatSize(file.size)}</small></span>
-                      <button type="button" aria-label={copy.preview} title={copy.preview} onclick={() => openAttachment(file)}><Eye size={14} aria-hidden="true" /></button>
-                      <button type="button" aria-label={copy.download} title={copy.download} onclick={() => void downloadAttachment(file)}><Download size={14} aria-hidden="true" /></button>
-                    </div>
-                    {#if expandedAttachment === file.id && attachmentPreview && attachmentUrl}
-                      {@const attachmentKind = rawPreviewKindFromName(attachmentPreview.original)}
-                      <div class="project-inline-preview">
-                        {#if attachmentKind === "file"}
-                          <p>{copy.projectAttachmentReady}</p>
-                        {:else}
-                          <MediaViewer
-                            kind={attachmentKind}
-                            src={inlineAttachmentMediaSrc(attachmentPreview, attachmentKind, attachmentUrl)}
-                            name={attachmentPreview.original}
-                            sizeBytes={attachmentPreview.size}
-                            {copy}
-                          />
-                        {/if}
-                      </div>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-            {:else if !attachmentsLoading}
-              <p class="file-empty"><Paperclip size={20} aria-hidden="true" /><span>{copy.projectAttachmentsEmpty}</span><small>{copy.projectAttachmentsHint}</small></p>
-            {/if}
+            </div>
           {/if}
         </div>
-
-      {:else}
-        <!--
-          The Session artifact list. This is the Files surface of a conversation
-          - the peer of the Project tree - so it lives inside the panel rather
-          than in a second aside the host renders instead of this one: with a
-          Mini App open the host had no way to show that aside, and switching
-          the panel back to Files landed on an empty surface.
-        -->
-        <div class="project-browser artifact-session-browser" aria-busy={attachmentsLoading}>
-          {#if tab === "turn"}
-            <TurnFileList files={turnFiles} {copy} onOpen={selectTurnFile} />
-          {:else}
-            <div class="file-filters">
-              {#each sessionFilters as [value, label] (value)}
-                <button
-                  type="button"
-                  class:active={sessionFilter === value}
-                  aria-pressed={sessionFilter === value}
-                  onclick={() => (sessionFilter = value)}
-                >{label}</button>
-              {/each}
-            </div>
-            {#if attachmentsError}
-              <div class="project-panel-error" role="alert">{attachmentsError}</div>
-            {/if}
-            {#if attachmentsLoading && attachments.length === 0}
-              <p class="file-empty"><span>{copy.filesLoading}</span></p>
-            {:else if filteredAttachments.length === 0}
-              <p class="file-empty"><Paperclip size={20} aria-hidden="true" /><span>{copy.noFiles}</span></p>
-            {:else}
-              <ul class="project-entry-list project-session-file-list">
-                {#each filteredAttachments as file (file.id)}
-                  {@const FileIcon = FILE_KIND_ICONS[fileIconKind(file.original, "file")]}
-                  <li class="project-entry">
-                    <button
-                      type="button"
-                      class="project-entry-button"
-                      class:selected={activeTab?.fileId === file.id}
-                      title={file.original}
-                      onclick={() => void store.openSessionFile(file)}
-                    >
-                      <FileIcon size={16} style={fileIconStyle(file.original, "file")} aria-hidden="true" />
-                      <span>{file.original}</span>
-                      <small class="project-entry-size">{formatSize(file.size)}</small>
-                    </button>
-                    <button
-                      type="button"
-                      class="project-entry-action"
-                      aria-label={copy.download}
-                      title={copy.download}
-                      onclick={() => void downloadAttachment(file)}
-                    ><Download size={14} aria-hidden="true" /></button>
-                  </li>
-                {/each}
-              </ul>
-             {/if}
-           {/if}
-         </div>
       {/if}
 
-      {#if fileTabs.length}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      {#if viewerVisible && activeTab}
+        <section
+          class="project-viewer artifact-unified-viewer"
+          class:artifact-session-viewer={activeTab.scope === "session"}
+          aria-label={copy.projectViewer}
+        >
           <div
-            class="project-split-handle"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label={copy.projectResizeViewer}
-            aria-valuenow={splitPercent}
-            aria-valuemin={20}
-            aria-valuemax={80}
-            tabindex="0"
-            onpointerdown={startSplit}
-            onpointermove={moveSplit}
-            onpointerup={stopSplit}
-            onpointercancel={stopSplit}
-            onlostpointercapture={() => (splitting = false)}
-            onkeydown={onSplitKeydown}
-          ></div>
-
-          <!--
-            One viewer for both scopes, keyed on the open tab's own scope. A
-            Project conversation can hold session tabs (a scratch image from the
-            turn-files list), and they render through the session transports
-            here without re-scoping the panel - the browser beside this viewer
-            stays on whatever surface the user was reading.
-          -->
-          <section class="project-viewer" class:artifact-session-viewer={activeTab?.scope === "session"} aria-label={copy.projectViewer}>
-            <div class="project-viewer-tabs" role="tablist" aria-label={copy.projectViewer} use:tablist>
-              {#each fileTabs as openTab (openTab.id)}
-                <div class="project-viewer-tab" class:active={openTab.id === store.activeFileTabId}>
-                  <button
-                    type="button"
-                    role="tab"
-                    id={`project-viewer-tab-${openTab.id}`}
-                    aria-selected={openTab.id === store.activeFileTabId}
-                    aria-controls={`project-viewer-panel-${openTab.id}`}
-                    title={openTab.path || openTab.name}
-                    onclick={() => store.selectTab(openTab.id, openTab.kind)}
-                  >
-                    {#if openTab.kind === "diff"}
-                      <CodeFile class="project-viewer-tab-icon-diff" size={14} aria-hidden="true" />
-                    {:else}
-                      {@const TabIcon = FILE_KIND_ICONS[fileIconKind(openTab.name, "file")]}<TabIcon size={14} style={fileIconStyle(openTab.name, "file")} aria-hidden="true" />
-                    {/if}
-                    <span>{openTab.name}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="project-viewer-tab-close"
-                    aria-label={copy.closeTab}
-                    title={copy.closeTab}
-                    onclick={() => handleCloseTab(openTab.id)}
-                  ><X size={14} aria-hidden="true" /></button>
-                </div>
-              {/each}
-              <button
-                type="button"
-                class="project-viewer-tab-clear"
-                aria-label={(browserCollapsed || focusedMode) ? copy.projectExpandBrowser : copy.projectCollapseBrowser}
-                title={(browserCollapsed || focusedMode) ? copy.projectExpandBrowser : copy.projectCollapseBrowser}
-                onclick={toggleBrowser}
-              >
-                {#if browserCollapsed || focusedMode}<Expand size={16} aria-hidden="true" />{:else}<Compress size={16} aria-hidden="true" />{/if}
-              </button>
-              <button type="button" class="project-viewer-tab-clear" aria-label={copy.closeAllTabs} title={copy.closeAllTabs} onclick={() => store.closeAllTabs()}>
-                <XCircle size={16} aria-hidden="true" />
-              </button>
-            </div>
-
-            {#if activeTab}
-              <div
-                class="project-viewer-path"
-                class:artifact-session-path={activeTab.scope === "session"}
-                role="toolbar"
-                tabindex={activeTab.scope === "project" ? -1 : undefined}
-                aria-label={copy.projectViewer}
-                oncontextmenu={activeTab.scope === "project" ? (event) => openContextMenu(event, activeTab.path, "file") : undefined}
-              >
+            class="project-viewer-path artifact-preview-bar"
+            role="toolbar"
+            tabindex={activeTab.scope === "project" ? -1 : undefined}
+            aria-label={copy.projectViewer}
+            oncontextmenu={activeTab.scope === "project" ? (event) => openContextMenu(event, activeTab.path, "file") : undefined}
+          >
+            {#if wideSplitActive}
+              <div class="artifact-preview-identity">
                 {#if activeTab.scope === "project"}
                   <nav class="project-breadcrumb" aria-label={copy.projectPath}>
                     <button
@@ -1445,12 +1704,16 @@
                       class="project-breadcrumb-crumb"
                       title={copy.projectBreadcrumbRoot}
                       aria-label={copy.projectBreadcrumbRoot}
-                      onclick={() => { tab = "files"; focusedMode = false; browserCollapsed = false; store.collapseAllDirs(); }}
+                      onclick={() => {
+                        tab = "files";
+                        wideSidebarCollapsed = false;
+                        store.collapseAllDirs();
+                      }}
                     >
-                      <Home size={16} aria-hidden="true" />
+                      <Home size={14} aria-hidden="true" />
                     </button>
                     {#each breadcrumb as crumb (crumb.path)}
-                      <CaretRight class="project-breadcrumb-sep" size={14} aria-hidden="true" />
+                      <CaretRight class="project-breadcrumb-sep" size={12} aria-hidden="true" />
                       <button
                         type="button"
                         class="project-breadcrumb-crumb"
@@ -1458,8 +1721,7 @@
                         title={crumb.path}
                         onclick={async () => {
                           tab = "files";
-                          focusedMode = false;
-                          browserCollapsed = false;
+                          wideSidebarCollapsed = false;
                           if (!crumb.isLast) await store.expandDir(crumb.path);
                           focusTreeRow(crumb.path);
                         }}
@@ -1467,227 +1729,361 @@
                     {/each}
                   </nav>
                 {:else}
-                  <strong class="artifact-session-name" title={activeTab.name}>{activeTab.name}</strong>
-                {/if}
-                {#if activeTab.kind === "diff"}
-                  <button
-                    type="button"
-                    class="code-viewer-toggle"
-                    class:active={diffLayout === "side-by-side"}
-                    aria-pressed={diffLayout === "side-by-side"}
-                    title={copy.projectDiffSideBySide}
-                    aria-label={copy.projectDiffSideBySide}
-                    onclick={() => (diffLayout = diffLayout === "side-by-side" ? "line-by-line" : "side-by-side")}
-                  ><RowVertical size={16} aria-hidden="true" /></button>
-                {/if}
-                {#if sourceToggleAvailable && activeTab.kind === "file"}
-                  <button
-                    type="button"
-                    class="code-viewer-toggle"
-                    class:active={showSource}
-                    aria-pressed={showSource}
-                    title={copy.artifactShowSource}
-                    aria-label={copy.artifactShowSource}
-                    onclick={() => (sourceOverride = !showSource)}
-                  ><Code size={16} aria-hidden="true" /></button>
-                {/if}
-                {#if viewer === "html"}
-                  <button
-                    type="button"
-                    class="code-viewer-toggle"
-                    aria-label={copy.artifactRefresh}
-                    title={copy.artifactRefresh}
-                    onclick={() => (htmlRefreshKey += 1)}
-                  ><Refresh size={16} aria-hidden="true" /></button>
-                {/if}
-                {#if activeTab.scope === "project"}
-                  <button type="button" class="code-viewer-toggle" aria-label={copy.projectMentionInChat} title={copy.projectMentionInChat} onclick={() => mentionInChat(activeTab.path)}>
-                    <At size={16} aria-hidden="true" />
-                  </button>
-                  <button type="button" class="code-viewer-toggle" class:motion-success={copiedPath === activeTab.path} aria-label={copy.projectCopyPath} title={copy.projectCopyPath} onclick={() => void copyPath(activeTab.path)}>
-                    {#if copiedPath === activeTab.path}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}
-                  </button>
-                  <button type="button" class="code-viewer-toggle" aria-label={copy.artifactDownload} title={copy.artifactDownload} onclick={() => void downloadProjectFile(activeTab.path)}>
-                    <Download size={14} aria-hidden="true" />
-                  </button>
-                  <button type="button" class="code-viewer-toggle" aria-label={copy.projectRevealInFinder} title={copy.projectRevealInFinder} onclick={() => void revealInFinder(activeTab.path, "reveal")}>
-                    <FolderOpen size={14} aria-hidden="true" />
-                  </button>
-                  <button type="button" class="code-viewer-toggle" aria-label={copy.projectOpenExternally} title={copy.projectOpenExternally} onclick={() => void revealInFinder(activeTab.path, "open")}>
-                    <SquareArrowUp size={14} aria-hidden="true" />
-                  </button>
-                {:else}
-                  <!-- Same file actions as a Project tab, minus the `@` insertion:
-                       an ordinary Session has no Project root for the Runtime to
-                       validate a file reference against (PRD §3.35). -->
-                  {#if activeTab.path}
-                    <button type="button" class="code-viewer-toggle" class:motion-success={copiedPath === activeTab.path} aria-label={copy.projectCopyPath} title={copy.projectCopyPath} onclick={() => void copyPath(activeTab.path)}>
-                      {#if copiedPath === activeTab.path}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}
-                    </button>
-                  {/if}
-                  <button type="button" class="code-viewer-toggle" aria-label={copy.artifactDownload} title={copy.artifactDownload} onclick={() => void downloadSessionFile(activeTab)}>
-                    <Download size={14} aria-hidden="true" />
-                  </button>
-                  {#if activeTab.path}
-                    <button type="button" class="code-viewer-toggle" aria-label={copy.projectRevealInFinder} title={copy.projectRevealInFinder} onclick={() => void revealSessionFile(activeTab.path, "reveal")}>
-                      <FolderOpen size={14} aria-hidden="true" />
-                    </button>
-                    <button type="button" class="code-viewer-toggle" aria-label={copy.projectOpenExternally} title={copy.projectOpenExternally} onclick={() => void revealSessionFile(activeTab.path, "open")}>
-                      <SquareArrowUp size={14} aria-hidden="true" />
-                    </button>
-                  {/if}
-                {/if}
-              </div>
-
-              <div id={`project-viewer-panel-${activeTab.id}`} class="project-viewer-body" role="tabpanel" aria-labelledby={`project-viewer-tab-${activeTab.id}`}>
-                {#if activeTab.loading}
-                  <div class="project-panel-loading"><Loader size={18} aria-hidden="true" />{copy.loading}</div>
-                {:else if activeTab.error}
-                  <div class="project-panel-error" role="alert">{activeTab.error}</div>
-                {:else if activeTab.kind === "diff" && activeTab.diff}
-                  {#if activeTab.diff.status === "diff"}
-                    {#if activeTab.diff.truncated}<p class="project-truncated-note">{copy.projectInspectionTruncated}</p>{/if}
-                    <div class="project-diff-preview">{@html diffHtml}</div>
-                  {:else if activeTab.diff.status === "untracked" && activeTab.diff.preview.status === "text"}
-                    <p class="project-preview-label">{copy.projectFileUntracked}</p>
-                    <CodeViewer content={activeTab.diff.preview.content} filePath={activeTab.path} {copy} />
-                  {:else if activeTab.diff.status !== "unavailable" && rawKind !== "file"}
-                    <!-- A newly added image or video has no text diff; show the file itself. -->
-                    <p class="project-preview-label">{copy.projectFileUntracked}</p>
-                    <MediaViewer kind={rawKind} src={rawKind === "pdf" ? (pdfPreviewSrc || rawUrl) : rawUrl} name={activeTab.name} {copy} />
-                  {:else}
-                    <p class="project-viewer-note">{activeTab.diff.status === "unavailable" ? activeTab.diff.reason : copy.projectBinaryFile}</p>
-                  {/if}
-                {:else if activeTab.kind === "file"}
-                  {#if viewer === "html" && showSource && activeText}
-                    <!-- A template document opens as source: the rendered frame
-                         would print the directives as stray text. -->
-                    <CodeViewer content={activeText} filePath={activeTab.path || activeTab.name} {copy} />
-                  {:else if viewer === "html" && (htmlPreviewSrc || activeTab.blobUrl)}
-                    <!-- Route URL first: a blob has no path, so relative assets
-                         would not resolve. The blob is the external-transcript
-                         fallback, where the route declines to serve. -->
-                    <HtmlPreview src={htmlPreviewSrc || activeTab.blobUrl} refreshKey={htmlRefreshKey} />
-                  {:else if viewer === "spreadsheet"}
-                    <SpreadsheetTable
-                      name={activeTab.name}
-                      {copy}
-                      sourceKey={activeTab.id}
-                      version={activeTab.version}
-                      loadBytes={loadActiveBinaryBytes}
-                    />
-                  {:else if viewer === "docx"}
-                    <DocxPreview
-                      name={activeTab.name}
-                      {copy}
-                      {theme}
-                      sourceKey={activeTab.id}
-                      version={activeTab.version}
-                      loadBytes={loadActiveBinaryBytes}
-                    />
-                  {:else if viewer === "pptx"}
-                    <PptxPreview
-                      name={activeTab.name}
-                      {copy}
-                      {theme}
-                      sourceKey={activeTab.id}
-                      version={activeTab.version}
-                      loadBytes={loadActiveBinaryBytes}
-                    />
-                  {:else if viewer === "svg" && activeMediaSrc}
-                    <SvgViewer src={activeMediaSrc} source={activeText} name={activeTab.name} {showSource} {copy} />
-                  {:else if viewer === "csv" && activeText}
-                    <CsvTable content={activeText} name={activeTab.name} {copy} />
-                  {:else if viewer === "markdown" && activeText}
-                    <MarkdownPreview content={activeText} name={activeTab.name} {copy} {theme} {showSource} {endpoint} resolveImage={markdownImageResolver} />
-                  {:else if viewer === "json" && activeText}
-                    {#if activeTab.scope === "project" && activeTab.preview?.status === "text"}
-                      <JsonTree
-                        content={activeTab.preview.content}
-                        name={activeTab.name}
-                        {copy}
-                        hasMoreBytes={activeTab.preview.truncated}
-                        loadingMore={activeTab.loadingMore}
-                        loadedBytes={activeTab.loadedBytes}
-                        sizeBytes={activeTab.preview.sizeBytes}
-                        onLoadMoreBytes={() => void store.loadMoreBytes(activeTab.id)}
-                      />
-                    {:else if activeTab.scope === "session"}
-                      <JsonTree content={activeTab.textContent} name={activeTab.name} sizeBytes={activeTab.size} {copy} />
-                    {/if}
-                  {:else if viewer === "media" && (rawKind === "pdf" ? (pdfPreviewSrc || activeMediaSrc) : activeMediaSrc)}
-                    <!-- Streamed raw bytes: works for any size, and lets video seek. -->
-                    <MediaViewer
-                      kind={rawKind}
-                      src={rawKind === "pdf" ? (pdfPreviewSrc || activeMediaSrc) : activeMediaSrc}
-                      name={activeTab.name}
-                      sizeBytes={activeTab.scope === "project" ? (activeTab.preview?.sizeBytes ?? 0) : activeTab.size}
-                      {copy}
-                    />
-                  {:else if viewer === "code" && activeText}
-                    {#if activeTab.scope === "project" && activeTab.preview?.status === "text"}
-                      <CodeViewer
-                        content={activeTab.preview.content}
-                        filePath={activeTab.path}
-                        {copy}
-                        revealLine={activeTab.revealLine}
-                        onRevealed={() => store.clearReveal(activeTab.id)}
-                        hasMoreBytes={activeTab.preview.truncated}
-                        loadingMore={activeTab.loadingMore}
-                        loadedBytes={activeTab.loadedBytes}
-                        sizeBytes={activeTab.preview.sizeBytes}
-                        onLoadMoreBytes={() => void store.loadMoreBytes(activeTab.id)}
-                      />
-                    {:else if activeTab.scope === "session"}
-                      <CodeViewer content={activeTab.textContent} filePath={activeTab.name} {copy} />
-                    {/if}
-                  {:else if activeTab.scope === "project" && activeTab.preview}
-                    <!-- No inline renderer: never a dead end, always a way out. -->
-                    <SystemOpenCard
-                      name={activeTab.name}
-                      sizeBytes={activeTab.preview.sizeBytes}
-                      reason={activeTab.preview.status === "binary"
-                        ? (viewer === "system" ? copy.artifactUnsupportedFormat : copy.projectBinaryFile)
-                        : copy.projectOversizedFile}
-                      {copy}
-                      onDownload={() => void downloadProjectFile(activeTab.path)}
-                      onReveal={() => void revealInFinder(activeTab.path, "reveal")}
-                      onOpenExternally={() => void revealInFinder(activeTab.path, "open")}
-                    />
-                  {:else if activeTab.scope === "session"}
-                    <!-- An attachment does live in the Session workspace, so an
-                         unsupported binary gets the system app here too, not only download. -->
-                    <SystemOpenCard
-                      name={activeTab.name}
-                      sizeBytes={activeTab.size}
-                      reason={viewer === "system" ? copy.artifactUnsupportedFormat : copy.projectBinaryFile}
-                      {copy}
-                      onDownload={() => void downloadSessionFile(activeTab)}
-                      onReveal={activeTab.path ? () => void revealSessionFile(activeTab.path, "reveal") : undefined}
-                      onOpenExternally={activeTab.path ? () => void revealSessionFile(activeTab.path, "open") : undefined}
-                    />
+                  <strong class="artifact-preview-title" title={activeTab.name}>{activeTab.name}</strong>
+                  {#if activeTab.size > 0}
+                    <span class="artifact-preview-meta tnum">{formatSize(activeTab.size)}</span>
                   {/if}
                 {/if}
               </div>
             {/if}
-          </section>
-        {/if}
-      </div>
-    </div>
 
-  {#if !miniAppActive}
-    {#if scope === "project"}
-      <div class="file-panel-footer">
-        <Eye size={14} aria-hidden="true" />
-        <span>{store.watching ? copy.projectReadOnlyLiveHint : copy.projectReadOnlyHint}</span>
-      </div>
-    {:else}
-      <div class="file-panel-footer">
-        <Cloud size={20} aria-hidden="true" />
-        <span>{attachments.length} {copy.files} · {formatSize(attachmentsTotalSize)}</span>
-      </div>
-    {/if}
-  {/if}
+            {#if activeCanPreviewRendered && activeTabHasDiff}
+              <div class="artifact-view-switch" role="tablist" aria-label={copy.projectViewer}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab.kind === "file" && !showSource}
+                  class:active={activeTab.kind === "file" && !showSource}
+                  onclick={() => switchActiveToFile(false)}
+                >{copy.filePanelViewPreview}</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab.kind === "diff"}
+                  class:active={activeTab.kind === "diff"}
+                  onclick={switchActiveToDiff}
+                >{copy.filePanelViewDiff}</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab.kind === "file" && showSource}
+                  class:active={activeTab.kind === "file" && showSource}
+                  onclick={() => switchActiveToFile(true)}
+                >{copy.filePanelViewSource}</button>
+              </div>
+            {:else if activeTabHasDiff}
+              <div class="artifact-view-switch" role="tablist" aria-label={copy.projectViewer}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab.kind === "diff"}
+                  class:active={activeTab.kind === "diff"}
+                  onclick={switchActiveToDiff}
+                >{copy.filePanelViewDiff}</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab.kind === "file"}
+                  class:active={activeTab.kind === "file"}
+                  onclick={() => switchActiveToFile(false)}
+                >{copy.filePanelViewFull}</button>
+              </div>
+            {:else if sourceToggleAvailable && activeTab.kind === "file"}
+              <div class="artifact-view-switch" role="tablist" aria-label={copy.projectViewer}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showSource}
+                  class:active={!showSource}
+                  onclick={() => (sourceOverride = false)}
+                >{copy.filePanelViewPreview}</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showSource}
+                  class:active={showSource}
+                  onclick={() => (sourceOverride = true)}
+                >{copy.filePanelViewSource}</button>
+              </div>
+            {:else if !wideSplitActive && activeTab.scope === "project"}
+              <nav class="project-breadcrumb" aria-label={copy.projectPath}>
+                <button
+                  type="button"
+                  class="project-breadcrumb-crumb"
+                  title={copy.projectBreadcrumbRoot}
+                  aria-label={copy.projectBreadcrumbRoot}
+                  onclick={() => {
+                    tab = "files";
+                    previewOpen = false;
+                    wideSidebarCollapsed = false;
+                    store.collapseAllDirs();
+                  }}
+                >
+                  <Home size={14} aria-hidden="true" />
+                </button>
+                {#each breadcrumb as crumb (crumb.path)}
+                  <CaretRight class="project-breadcrumb-sep" size={12} aria-hidden="true" />
+                  <button
+                    type="button"
+                    class="project-breadcrumb-crumb"
+                    class:is-last={crumb.isLast}
+                    title={crumb.path}
+                    onclick={async () => {
+                      tab = "files";
+                      previewOpen = false;
+                      wideSidebarCollapsed = false;
+                      if (!crumb.isLast) await store.expandDir(crumb.path);
+                      focusTreeRow(crumb.path);
+                    }}
+                  >{crumb.name}</button>
+                {/each}
+              </nav>
+            {:else if !wideSplitActive}
+              <span class="artifact-preview-meta tnum">
+                {formatSize(activeTab.size)}
+              </span>
+            {/if}
+
+            <div class="artifact-preview-actions">
+              {#if activeTab.kind === "diff"}
+                <button
+                  type="button"
+                  class="code-viewer-toggle"
+                  class:active={diffLayout === "side-by-side"}
+                  aria-pressed={diffLayout === "side-by-side"}
+                  title={copy.projectDiffSideBySide}
+                  aria-label={copy.projectDiffSideBySide}
+                  onclick={() => (diffLayout = diffLayout === "side-by-side" ? "line-by-line" : "side-by-side")}
+                ><RowVertical size={15} aria-hidden="true" /></button>
+              {/if}
+
+              {#if activeTab.kind === "file" && activeText}
+                <button
+                  type="button"
+                  class="code-viewer-toggle"
+                  class:motion-success={copiedContentId === activeTab.id}
+                  aria-label={copy.filePanelCopyContent}
+                  title={copy.filePanelCopyContent}
+                  onclick={() => void copyActiveContent()}
+                >
+                  {#if copiedContentId === activeTab.id}
+                    <Check size={14} aria-hidden="true" />
+                  {:else}
+                    <Copy size={14} aria-hidden="true" />
+                  {/if}
+                </button>
+              {/if}
+
+              {#if activeTab.scope === "project"}
+                <button
+                  type="button"
+                  class="code-viewer-toggle"
+                  aria-label={copy.projectMentionInChat}
+                  title={copy.projectMentionInChat}
+                  onclick={() => mentionInChat(activeTab.path)}
+                ><At size={15} aria-hidden="true" /></button>
+                <button
+                  type="button"
+                  class="code-viewer-toggle"
+                  aria-label={copy.projectOpenExternally}
+                  title={copy.projectOpenExternally}
+                  onclick={() => void revealInFinder(activeTab.path, "open")}
+                ><SquareArrowUp size={14} aria-hidden="true" /></button>
+                <OverflowMenu label={copy.filePanelMoreActions}>
+                  {#if viewer === "html"}
+                    <button role="menuitem" type="button" onclick={() => (htmlRefreshKey += 1)}>
+                      <Refresh size={14} aria-hidden="true" />
+                      <span>{copy.artifactRefresh}</span>
+                    </button>
+                  {/if}
+                  <button role="menuitem" type="button" class:motion-success={copiedPath === activeTab.path} onclick={() => void copyPath(activeTab.path)}>
+                    {#if copiedPath === activeTab.path}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}
+                    <span>{copy.projectCopyPath}</span>
+                  </button>
+                  <button role="menuitem" type="button" onclick={() => void downloadProjectFile(activeTab.path)}>
+                    <Download size={14} aria-hidden="true" />
+                    <span>{copy.artifactDownload}</span>
+                  </button>
+                  <button role="menuitem" type="button" onclick={() => void revealInFinder(activeTab.path, "reveal")}>
+                    <FolderOpen size={14} aria-hidden="true" />
+                    <span>{copy.projectRevealInFinder}</span>
+                  </button>
+                </OverflowMenu>
+              {:else}
+                <button
+                  type="button"
+                  class="code-viewer-toggle"
+                  aria-label={copy.artifactDownload}
+                  title={copy.artifactDownload}
+                  onclick={() => void downloadSessionFile(activeTab)}
+                ><Download size={14} aria-hidden="true" /></button>
+                {#if activeTab.path}
+                  <button
+                    type="button"
+                    class="code-viewer-toggle"
+                    aria-label={copy.projectOpenExternally}
+                    title={copy.projectOpenExternally}
+                    onclick={() => void revealSessionFile(activeTab.path, "open")}
+                  ><SquareArrowUp size={14} aria-hidden="true" /></button>
+                  <OverflowMenu label={copy.filePanelMoreActions}>
+                    {#if viewer === "html"}
+                      <button role="menuitem" type="button" onclick={() => (htmlRefreshKey += 1)}>
+                        <Refresh size={14} aria-hidden="true" />
+                        <span>{copy.artifactRefresh}</span>
+                      </button>
+                    {/if}
+                    <button role="menuitem" type="button" class:motion-success={copiedPath === activeTab.path} onclick={() => void copyPath(activeTab.path)}>
+                      {#if copiedPath === activeTab.path}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}
+                      <span>{copy.projectCopyPath}</span>
+                    </button>
+                    <button role="menuitem" type="button" onclick={() => void revealSessionFile(activeTab.path, "reveal")}>
+                      <FolderOpen size={14} aria-hidden="true" />
+                      <span>{copy.projectRevealInFinder}</span>
+                    </button>
+                  </OverflowMenu>
+                {/if}
+              {/if}
+            </div>
+          </div>
+
+          <div id={`project-viewer-panel-${activeTab.id}`} class="project-viewer-body" role="tabpanel">
+            {#if activeTab.loading}
+              <div class="project-panel-loading"><Loader size={18} aria-hidden="true" />{copy.loading}</div>
+            {:else if activeTab.error}
+              <div class="project-panel-error" role="alert">{activeTab.error}</div>
+            {:else if activeTab.kind === "diff" && activeTab.diff}
+              {#if activeTab.diff.status === "diff"}
+                {#if activeTab.diff.truncated}<p class="project-truncated-note">{copy.projectInspectionTruncated}</p>{/if}
+                <div class="project-diff-preview">{@html diffHtml}</div>
+              {:else if activeTab.diff.status === "untracked" && activeTab.diff.preview.status === "text"}
+                <p class="project-preview-label">{copy.projectFileUntracked}</p>
+                <CodeViewer content={activeTab.diff.preview.content} filePath={activeTab.path} {copy} />
+              {:else if activeTab.diff.status !== "unavailable" && rawKind !== "file"}
+                <p class="project-preview-label">{copy.projectFileUntracked}</p>
+                <MediaViewer kind={rawKind} src={rawKind === "pdf" ? (pdfPreviewSrc || rawUrl) : rawUrl} name={activeTab.name} {copy} />
+              {:else}
+                <p class="project-viewer-note">{activeTab.diff.status === "unavailable" ? activeTab.diff.reason : copy.projectBinaryFile}</p>
+              {/if}
+            {:else if activeTab.kind === "file"}
+              {#if viewer === "html" && showSource && activeText}
+                <CodeViewer content={activeText} filePath={activeTab.path || activeTab.name} {copy} />
+              {:else if viewer === "html" && (htmlPreviewSrc || activeTab.blobUrl)}
+                <HtmlPreview src={htmlPreviewSrc || activeTab.blobUrl} refreshKey={htmlRefreshKey} />
+              {:else if viewer === "spreadsheet"}
+                <SpreadsheetTable
+                  name={activeTab.name}
+                  {copy}
+                  sourceKey={activeTab.id}
+                  version={activeTab.version}
+                  loadBytes={loadActiveBinaryBytes}
+                />
+              {:else if viewer === "docx"}
+                <DocxPreview
+                  name={activeTab.name}
+                  {copy}
+                  {theme}
+                  sourceKey={activeTab.id}
+                  version={activeTab.version}
+                  loadBytes={loadActiveBinaryBytes}
+                />
+              {:else if viewer === "pptx"}
+                <PptxPreview
+                  name={activeTab.name}
+                  {copy}
+                  {theme}
+                  sourceKey={activeTab.id}
+                  version={activeTab.version}
+                  loadBytes={loadActiveBinaryBytes}
+                />
+              {:else if viewer === "svg" && activeMediaSrc}
+                <SvgViewer src={activeMediaSrc} source={activeText} name={activeTab.name} {showSource} {copy} />
+              {:else if viewer === "csv" && activeText}
+                <CsvTable content={activeText} name={activeTab.name} {copy} />
+              {:else if viewer === "markdown" && activeText}
+                <MarkdownPreview content={activeText} name={activeTab.name} {copy} {theme} {showSource} {endpoint} resolveImage={markdownImageResolver} />
+              {:else if viewer === "json" && activeText}
+                {#if activeTab.scope === "project" && activeTab.preview?.status === "text"}
+                  <JsonTree
+                    content={activeTab.preview.content}
+                    name={activeTab.name}
+                    {copy}
+                    hasMoreBytes={activeTab.preview.truncated}
+                    loadingMore={activeTab.loadingMore}
+                    loadedBytes={activeTab.loadedBytes}
+                    sizeBytes={activeTab.preview.sizeBytes}
+                    onLoadMoreBytes={() => void store.loadMoreBytes(activeTab.id)}
+                  />
+                {:else if activeTab.scope === "session"}
+                  <JsonTree content={activeTab.textContent} name={activeTab.name} sizeBytes={activeTab.size} {copy} />
+                {/if}
+              {:else if viewer === "media" && (rawKind === "pdf" ? (pdfPreviewSrc || activeMediaSrc) : activeMediaSrc)}
+                <MediaViewer
+                  kind={rawKind}
+                  src={rawKind === "pdf" ? (pdfPreviewSrc || activeMediaSrc) : activeMediaSrc}
+                  name={activeTab.name}
+                  sizeBytes={activeTab.scope === "project" ? (activeTab.preview?.sizeBytes ?? 0) : activeTab.size}
+                  {copy}
+                />
+              {:else if viewer === "code" && activeText}
+                {#if activeTab.scope === "project" && activeTab.preview?.status === "text"}
+                  <CodeViewer
+                    content={activeTab.preview.content}
+                    filePath={activeTab.path}
+                    {copy}
+                    revealLine={activeTab.revealLine}
+                    onRevealed={() => store.clearReveal(activeTab.id)}
+                    hasMoreBytes={activeTab.preview.truncated}
+                    loadingMore={activeTab.loadingMore}
+                    loadedBytes={activeTab.loadedBytes}
+                    sizeBytes={activeTab.preview.sizeBytes}
+                    onLoadMoreBytes={() => void store.loadMoreBytes(activeTab.id)}
+                  />
+                {:else if activeTab.scope === "session"}
+                  <CodeViewer content={activeTab.textContent} filePath={activeTab.name} {copy} />
+                {/if}
+              {:else if activeTab.scope === "project" && activeTab.preview}
+                <SystemOpenCard
+                  name={activeTab.name}
+                  sizeBytes={activeTab.preview.sizeBytes}
+                  reason={activeTab.preview.status === "binary"
+                    ? (viewer === "system" ? copy.artifactUnsupportedFormat : copy.projectBinaryFile)
+                    : copy.projectOversizedFile}
+                  {copy}
+                  onDownload={() => void downloadProjectFile(activeTab.path)}
+                  onReveal={() => void revealInFinder(activeTab.path, "reveal")}
+                  onOpenExternally={() => void revealInFinder(activeTab.path, "open")}
+                />
+              {:else if activeTab.scope === "session"}
+                <SystemOpenCard
+                  name={activeTab.name}
+                  sizeBytes={activeTab.size}
+                  reason={viewer === "system" ? copy.artifactUnsupportedFormat : copy.projectBinaryFile}
+                  {copy}
+                  onDownload={() => void downloadSessionFile(activeTab)}
+                  onReveal={activeTab.path ? () => void revealSessionFile(activeTab.path, "reveal") : undefined}
+                  onOpenExternally={activeTab.path ? () => void revealSessionFile(activeTab.path, "open") : undefined}
+                />
+              {/if}
+            {/if}
+          </div>
+
+          {#if navigableItems.length > 1 && activeNavIndex >= 0}
+            <div class="artifact-preview-pager" role="navigation" aria-label={copy.files}>
+              <button
+                type="button"
+                class="artifact-pager-btn"
+                aria-label={copy.filePanelPrevFile}
+                title={`${copy.filePanelPrevFile} (←)`}
+                onclick={() => stepPreview(-1)}
+              >
+                <AngleLeft size={14} aria-hidden="true" />
+              </button>
+              <span class="artifact-pager-index tnum">{activeNavIndex + 1} / {navigableItems.length}</span>
+              <button
+                type="button"
+                class="artifact-pager-btn"
+                aria-label={copy.filePanelNextFile}
+                title={`${copy.filePanelNextFile} (→)`}
+                onclick={() => stepPreview(1)}
+              >
+                <AngleRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          {/if}
+        </section>
+      {/if}
+    </div>
+  </div>
 
   {#if menu}
     <FileContextMenu

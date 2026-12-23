@@ -1,0 +1,156 @@
+/* Editorial recipe — pasted-paper surfaces, ink rules, hard offset shadows
+ * and a single hot-pink action. Raft is the family that adopts this grammar:
+ * cream stock, square corners, bold uppercase field labels and physical
+ * buttons that step down when pressed. Scoped to the raft family so the other
+ * editorial family keeps its own palette and chrome. Tokens stay family-owned;
+ * this file never packages a font. */
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] {
+  --editorial-border: 2px solid var(--control-border-strong);
+  --editorial-press: translate(2px, 2px);
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .primary-button:not(.danger-action) {
+  border: var(--editorial-border);
+  border-radius: 0;
+  background: var(--selection-bg);
+  color: var(--on-selection);
+  box-shadow: 3px 3px 0 0 var(--separator);
+  font-weight: 700;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .primary-button:not(.danger-action):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--selection-bg) 88%, var(--label-primary));
+  box-shadow: 4px 4px 0 0 var(--separator);
+  transform: translate(-1px, -1px);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .primary-button:not(.danger-action):active:not(:disabled) {
+  box-shadow: 1px 1px 0 0 var(--separator);
+  transform: var(--editorial-press);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .primary-button:disabled {
+  box-shadow: none;
+  opacity: 0.45;
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .secondary-button {
+  border: var(--editorial-border);
+  border-radius: 0;
+  background: var(--card-bg);
+  color: var(--label-primary);
+  box-shadow: 2px 2px 0 0 var(--separator);
+  font-weight: 700;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .secondary-button:hover:not(:disabled) {
+  border-color: var(--control-border-strong);
+  background: color-mix(in srgb, var(--accent) 42%, var(--card-bg));
+  box-shadow: 3px 3px 0 0 var(--separator);
+  transform: translate(-1px, -1px);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .secondary-button:active:not(:disabled) {
+  box-shadow: 1px 1px 0 0 var(--separator);
+  transform: var(--editorial-press);
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-card,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .modal-card {
+  border: var(--editorial-border);
+  border-radius: 0;
+  background: var(--card-bg);
+  box-shadow: 3px 3px 0 0 var(--separator);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-card .settings-row + .settings-row {
+  border-top: 1.5px solid var(--separator);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-row strong {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .skills-search-config > summary {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-field {
+  color: var(--label-primary);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-field > span {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-field input,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-field textarea,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .select-control-trigger,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .row-input {
+  border: var(--editorial-border);
+  border-radius: 0;
+  background: var(--control-bg);
+  color: var(--label-primary);
+  box-shadow: none;
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-field input:focus-visible,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-field textarea:focus-visible,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .select-control-trigger:focus-visible,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .row-input:focus-visible {
+  outline: none;
+  border-color: var(--control-border-strong);
+  box-shadow: 3px 3px 0 0 var(--selection-bg);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .select-control-trigger:hover:not(:disabled) {
+  border-color: var(--control-border-strong);
+  background: color-mix(in srgb, var(--accent) 35%, var(--control-bg));
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] input[type="checkbox"],
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] input[type="radio"] {
+  accent-color: var(--selection-bg);
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .settings-footbar {
+  border-top: var(--editorial-border);
+  background: var(--card-bg);
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .desktop-dialog-content {
+  border: var(--editorial-border);
+  border-radius: 0;
+  background: var(--card-bg);
+  box-shadow: 6px 6px 0 0 var(--separator);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .desktop-dialog-content h2,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .modal-card h2 {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .desktop-dialog-content .icon-button {
+  border: var(--editorial-border);
+  border-radius: 0;
+  background: var(--card-bg);
+  color: var(--label-primary);
+  box-shadow: 2px 2px 0 0 var(--separator);
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .desktop-dialog-content .icon-button:hover {
+  background: var(--accent);
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .skills-search-config > summary {
+  border-bottom: 0;
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] .skills-search-config[open] > summary {
+  border-bottom: var(--editorial-border);
+}
+
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] [data-theme-region="chat"] .messages {
+  font-weight: 400;
+}
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] [data-theme-region="chat"] .message-row .message-meta,
+:root[data-theme-recipe="editorial"][data-theme-family="raft"] [data-theme-region="chat"] .message-row .message-author {
+  font-weight: 800;
+}

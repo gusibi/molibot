@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import * as lark from "@larksuiteoapi/node-sdk";
@@ -9,7 +10,7 @@ import { createRunId, momError, momLog, momWarn } from "$lib/server/agent/common
 import { SharedRuntimeCommandService } from "$lib/server/agent/commands/channelCommands.js";
 import { SharedInteractionService } from "$lib/server/agent/interactions/service.js";
 import { SqliteInteractionPromptStore } from "$lib/server/agent/interactions/promptStore.js";
-import type { InteractionContext, InteractionOutcome, InteractionView } from "$lib/server/agent/interactions/types.js";
+import type { InteractionAction, InteractionContext, InteractionOutcome, InteractionView } from "$lib/server/agent/interactions/types.js";
 import { getTurnOrchestrator } from "$lib/server/agent/core/turnOrchestrator.js";
 import { formatRunArchiveNotice } from "$lib/server/agent/session/runDetail.js";
 import type { ChannelInboundMessage, MomContext, RunResult } from "$lib/server/agent/core/types.js";
@@ -54,10 +55,16 @@ export interface FeishuConfig {
     allowedChatIds: string[];
 }
 
+interface FeishuCardToast {
+    type: "info" | "success" | "error" | "warning";
+    content: string;
+}
+
 interface FeishuCardActionOutcome {
     chatId: string;
     message: string;
-    card: lark.InteractiveCard;
+    card?: lark.InteractiveCard;
+    toast?: FeishuCardToast;
 }
 
 /**
@@ -68,7 +75,7 @@ interface FeishuCardActionOutcome {
  * the click appears to do nothing.
  */
 interface FeishuCardActionResponse {
-    toast?: { type: "info" | "success" | "error" | "warning"; content: string };
+    toast?: FeishuCardToast;
     card?: { type: "raw"; data: lark.InteractiveCard };
 }
 
@@ -78,6 +85,38 @@ interface FeishuApprovalActionResult {
 }
 
 const FEISHU_CARD_ACTION_BACKGROUND_DELAY_MS = 1000;
+const FEISHU_CARD_DISMISS_DELAY_MS = 300;
+const FEISHU_MENU_CLOSE_TOKEN_TTL_MS = 10 * 60 * 1000;
+
+function isFeishuSlowInteractionAction(action: InteractionAction): boolean {
+    return action.type === "session.compact";
+}
+
+function isFeishuDismissibleAction(action: InteractionAction | null, outcome: InteractionOutcome): boolean {
+    if (outcome.kind === "input") return true;
+    if (!action) return false;
+    if (action.type === "input.cancel") return true;
+    if (outcome.kind !== "notice") return false;
+    switch (action.type) {
+        case "model.select":
+        case "model.reset":
+        case "session.new":
+        case "session.switch":
+        case "session.delete.confirm":
+        case "project.select":
+        case "project.exit":
+        case "thinking.select":
+        case "queued.steer":
+        case "run.stop":
+        case "run.stop.current":
+        case "run.stop.confirm":
+        case "queue.clear.confirm":
+        case "session.compact":
+            return true;
+        default:
+            return false;
+    }
+}
 
 function waitForFeishuCardCallbackResponse(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, FEISHU_CARD_ACTION_BACKGROUND_DELAY_MS));
@@ -104,6 +143,11 @@ export class FeishuManager extends BaseChannelRuntime {
     private readonly memoryReview: MemoryCandidateReview;
     private readonly cardActions = new FeishuCardActionCoordinator<FeishuCardActionOutcome | undefined>();
     private readonly threadRegistry: FeishuThreadRegistry;
+    private readonly queuedNoticeMessages = new Map<number, { messageId: string; chatId: string; scopeId: string }>();
+    private readonly activeMenuMessages = new Map<string, { messageId: string; chatId: string }>();
+    private readonly menuCloseTokens = new Map<string, { actorId: string; chatId: string; scopeId: string; expiresAt: number }>();
+    private readonly inFlightCallbackMessageIds = new Set<string>();
+    private readonly pendingDismissTimers = new Set<ReturnType<typeof setTimeout>>();
 
     private client: lark.Client | undefined;
     private wsClient: lark.WSClient | undefined;
@@ -150,7 +194,13 @@ export class FeishuManager extends BaseChannelRuntime {
             instanceId: this.instanceId,
             dbFile: options?.queueDbFile,
             prepareAdmission: (scopeId, payload, retry) => this.snapshotInboundThinkingPolicy(scopeId, payload, retry),
-            process: async (payload) => {
+            onTasksRemoved: (_scopeId, ids) => {
+                for (const id of ids) {
+                    void this.dismissQueuedNotice(id);
+                }
+            },
+            process: async (payload, record) => {
+                void this.dismissQueuedNotice(record.id);
                 momLog("feishu", "queue_job_starting", { payload });
                 try {
                     const event = this.rehydrateQueuedEvent(payload);
@@ -378,6 +428,14 @@ export class FeishuManager extends BaseChannelRuntime {
         this.currentBotOpenId = "";
         this.botIdentityResolved = false;
         this.botIdentityReady = Promise.resolve();
+        for (const timer of this.pendingDismissTimers) {
+            clearTimeout(timer);
+        }
+        this.pendingDismissTimers.clear();
+        this.queuedNoticeMessages.clear();
+        this.activeMenuMessages.clear();
+        this.menuCloseTokens.clear();
+        this.inFlightCallbackMessageIds.clear();
     }
 
     private async resolveBotOpenId(appId: string): Promise<void> {
@@ -508,17 +566,115 @@ export class FeishuManager extends BaseChannelRuntime {
         };
     }
 
+    private menuKey(scopeId: string, actorId: string): string {
+        return `${scopeId}:${actorId}`;
+    }
+
+    private registerMenuCloseToken(context: Pick<InteractionContext<string>, "actorId" | "chatId" | "scopeId">): string {
+        const now = Date.now();
+        for (const [token, entry] of this.menuCloseTokens) {
+            if (entry.expiresAt <= now) this.menuCloseTokens.delete(token);
+        }
+        const token = randomBytes(12).toString("base64url");
+        this.menuCloseTokens.set(token, {
+            actorId: context.actorId,
+            chatId: context.chatId,
+            scopeId: context.scopeId,
+            expiresAt: now + FEISHU_MENU_CLOSE_TOKEN_TTL_MS
+        });
+        while (this.menuCloseTokens.size > 512) {
+            const oldest = this.menuCloseTokens.keys().next().value;
+            if (!oldest) break;
+            this.menuCloseTokens.delete(oldest);
+        }
+        return token;
+    }
+
+    private buildFeishuMenuCard(
+        context: Pick<InteractionContext<string>, "actorId" | "chatId" | "scopeId">,
+        view: InteractionView
+    ): lark.InteractiveCard {
+        const closeToken = this.registerMenuCloseToken(context);
+        return buildFeishuInteractionCard(view, {
+            closeButton: {
+                label: this.commandService.interactionText("Close", "关闭"),
+                token: closeToken
+            }
+        });
+    }
+
+    private untrackCardMessage(messageId: string): void {
+        for (const [queueId, entry] of this.queuedNoticeMessages) {
+            if (entry.messageId === messageId) this.queuedNoticeMessages.delete(queueId);
+        }
+        for (const [key, entry] of this.activeMenuMessages) {
+            if (entry.messageId === messageId) this.activeMenuMessages.delete(key);
+        }
+    }
+
+    private async dismissCardNow(
+        messageId: string | null | undefined,
+        fallbackCard?: lark.InteractiveCard
+    ): Promise<"deleted" | "edited" | "failed"> {
+        const normalized = String(messageId ?? "").trim();
+        if (!normalized) return "failed";
+        this.untrackCardMessage(normalized);
+        const deleted = await deleteFeishuMessage(this.client, normalized);
+        if (deleted) return "deleted";
+        if (fallbackCard) {
+            const edited = await editFeishuCard(this.client, normalized, fallbackCard);
+            if (edited) return "edited";
+        }
+        return "failed";
+    }
+
+    private scheduleCardDismiss(messageId: string | null | undefined, fallbackCard?: lark.InteractiveCard): void {
+        const normalized = String(messageId ?? "").trim();
+        if (!normalized) return;
+        this.untrackCardMessage(normalized);
+        const timer = setTimeout(() => {
+            this.pendingDismissTimers.delete(timer);
+            void this.dismissCardNow(normalized, fallbackCard);
+        }, FEISHU_CARD_DISMISS_DELAY_MS);
+        timer.unref?.();
+        this.pendingDismissTimers.add(timer);
+    }
+
+    private async dismissQueuedNotice(queueId: number): Promise<void> {
+        const entry = this.queuedNoticeMessages.get(queueId);
+        if (!entry) return;
+        this.queuedNoticeMessages.delete(queueId);
+        if (this.inFlightCallbackMessageIds.has(entry.messageId)) return;
+        await deleteFeishuMessage(this.client, entry.messageId);
+    }
+
+    private async dismissActiveMenu(scopeId: string, actorId: string, exceptMessageId?: string): Promise<void> {
+        const key = this.menuKey(scopeId, actorId);
+        const entry = this.activeMenuMessages.get(key);
+        if (!entry) return;
+        if (exceptMessageId && entry.messageId === exceptMessageId) return;
+        this.activeMenuMessages.delete(key);
+        await deleteFeishuMessage(this.client, entry.messageId);
+    }
+
     private async sendFeishuInteractionView(
         context: InteractionContext<string>,
         view: InteractionView,
         event?: ChannelInboundMessage
     ): Promise<string | null> {
+        await this.dismissActiveMenu(context.scopeId, context.actorId);
         const sent = await sendFeishuCard(
             this.client,
             context.chatId,
-            buildFeishuInteractionCard(view),
+            this.buildFeishuMenuCard(context, view),
             event ? this.replyOptionsForEvent(event) : {}
         );
+        if (sent?.message_id) {
+            this.activeMenuMessages.set(this.menuKey(context.scopeId, context.actorId), {
+                messageId: sent.message_id,
+                chatId: context.chatId
+            });
+        }
         return sent?.message_id ?? null;
     }
 
@@ -553,6 +709,7 @@ export class FeishuManager extends BaseChannelRuntime {
     private async materializeFeishuInteractionOutcome(
         context: InteractionContext<string>,
         outcome: InteractionOutcome,
+        action: InteractionAction | null,
         sourceMessageId?: string
     ): Promise<FeishuCardActionOutcome> {
         if (outcome.kind === "input") {
@@ -560,16 +717,52 @@ export class FeishuManager extends BaseChannelRuntime {
             const message = messageId
                 ? this.commandService.interactionText("Input requested. Reply directly to the new prompt.", "已发送输入提示，请直接回复新提示消息。")
                 : this.commandService.interactionText("Could not send the input prompt. Try again.", "未能发送输入提示，请重试。");
+            const fallbackCard = buildFeishuInteractionCard({
+                surface: "result",
+                title: this.commandService.interactionText("Input requested", "等待输入"),
+                body: message
+            });
+            if (messageId && sourceMessageId) {
+                this.scheduleCardDismiss(sourceMessageId, fallbackCard);
+                return {
+                    chatId: context.chatId,
+                    message,
+                    toast: { type: "info", content: message }
+                };
+            }
             return {
                 chatId: context.chatId,
                 message,
-                card: buildFeishuInteractionCard({
-                    surface: "result",
-                    title: this.commandService.interactionText("Input requested", "等待输入"),
-                    body: message
-                })
+                card: fallbackCard,
+                toast: { type: messageId ? "info" : "error", content: message }
             };
         }
+
+        if (isFeishuDismissibleAction(action, outcome)) {
+            const message = outcome.kind === "notice"
+                ? outcome.message
+                : outcome.view.body || outcome.view.title;
+            const fallbackCard = buildFeishuInteractionCard({
+                surface: "result",
+                title: this.commandService.interactionText("Done", "已完成"),
+                body: message
+            });
+            if (sourceMessageId) {
+                this.scheduleCardDismiss(sourceMessageId, fallbackCard);
+                return {
+                    chatId: context.chatId,
+                    message,
+                    toast: { type: "success", content: message }
+                };
+            }
+            return {
+                chatId: context.chatId,
+                message,
+                card: fallbackCard,
+                toast: { type: "success", content: message }
+            };
+        }
+
         if (outcome.kind === "notice" && !outcome.view) {
             return {
                 chatId: context.chatId,
@@ -578,16 +771,30 @@ export class FeishuManager extends BaseChannelRuntime {
                     surface: "result",
                     title: this.commandService.interactionText("Result", "操作结果"),
                     body: outcome.message
-                })
+                }),
+                toast: { type: "info", content: outcome.message }
             };
         }
         const view = outcome.kind === "view"
             ? outcome.view
             : this.interactionViewWithNotice(outcome.view!, outcome.message);
+        if (sourceMessageId) {
+            for (const [queueId, entry] of this.queuedNoticeMessages) {
+                if (entry.messageId === sourceMessageId) {
+                    this.queuedNoticeMessages.delete(queueId);
+                    this.activeMenuMessages.set(this.menuKey(context.scopeId, context.actorId), {
+                        messageId: sourceMessageId,
+                        chatId: context.chatId
+                    });
+                    break;
+                }
+            }
+        }
         return {
             chatId: context.chatId,
             message: outcome.kind === "notice" ? outcome.message : view.title,
-            card: buildFeishuInteractionCard(view)
+            card: this.buildFeishuMenuCard(context, view),
+            ...(outcome.kind === "notice" ? { toast: { type: "info", content: outcome.message } } : {})
         };
     }
 
@@ -639,7 +846,10 @@ export class FeishuManager extends BaseChannelRuntime {
 
         const outcome = await this.resolveCardAction(normalized.event, normalized.chatId);
         if (!outcome) return undefined;
-        return { card: { type: "raw", data: outcome.card } };
+        const response: FeishuCardActionResponse = {};
+        if (outcome.toast) response.toast = outcome.toast;
+        if (outcome.card) response.card = { type: "raw", data: outcome.card };
+        return Object.keys(response).length > 0 ? response : undefined;
     }
 
     private resolveGenericApprovalAction(requestId: string, action: string): FeishuApprovalActionResult {
@@ -719,56 +929,118 @@ export class FeishuManager extends BaseChannelRuntime {
     private async resolveCardAction(event: lark.InteractiveCardActionEvent, verifiedChatId?: string): Promise<FeishuCardActionOutcome | undefined> {
         const rawValue = event.action?.value;
         const value = rawValue && typeof rawValue === "object" ? rawValue as Record<string, unknown> : {};
+        if (String(value.kind ?? "").trim() === "interaction_close") {
+            const token = String(value.token ?? "").trim();
+            const actorId = String(event.open_id ?? "").trim();
+            const sourceMessageId = String(event.open_message_id ?? "").trim();
+            const record = this.menuCloseTokens.get(token);
+            if (!record || record.expiresAt <= Date.now()) {
+                this.menuCloseTokens.delete(token);
+                const message = this.commandService.interactionText("Menu closed.", "菜单已关闭。");
+                if (sourceMessageId) this.scheduleCardDismiss(sourceMessageId);
+                return {
+                    chatId: verifiedChatId ?? "",
+                    message,
+                    toast: { type: "info", content: message }
+                };
+            }
+            if (record.actorId !== actorId) {
+                const message = this.commandService.interactionText("This panel belongs to another user.", "这个面板属于其他用户。");
+                return {
+                    chatId: verifiedChatId ?? record.chatId,
+                    message,
+                    toast: { type: "warning", content: message }
+                };
+            }
+            if (verifiedChatId && record.chatId !== verifiedChatId) return undefined;
+            this.menuCloseTokens.delete(token);
+            const message = this.commandService.interactionText("Menu closed.", "菜单已关闭。");
+            if (sourceMessageId) this.scheduleCardDismiss(sourceMessageId);
+            return {
+                chatId: record.chatId,
+                message,
+                toast: { type: "info", content: message }
+            };
+        }
         if (String(value.kind ?? "").trim() === "interaction") {
             const token = String(value.token ?? "").trim();
             const actorId = String(event.open_id ?? "").trim();
+            const sourceMessageId = String(event.open_message_id ?? "").trim();
             if (!token || !actorId) return undefined;
             const tokenContext = this.interactionService.resolveTokenContext(token, actorId);
             const oneShot = this.interactionService.tokenIsOneShot(token, actorId);
+            const action = this.interactionService.resolveTokenAction(token, actorId);
             if (!tokenContext || oneShot === null) {
+                const expiredMessage = this.commandService.interactionText(
+                    "This button is no longer available. Open /menu again.",
+                    "这个按钮已失效，请重新打开 /menu。"
+                );
+                const expiredCard = buildFeishuInteractionCard({
+                    surface: "result",
+                    title: this.commandService.interactionText("Interaction expired", "操作已失效"),
+                    body: expiredMessage
+                });
+                if (sourceMessageId) {
+                    this.scheduleCardDismiss(sourceMessageId, expiredCard);
+                    return {
+                        chatId: verifiedChatId ?? "",
+                        message: expiredMessage,
+                        toast: { type: "warning", content: expiredMessage }
+                    };
+                }
                 return {
                     chatId: verifiedChatId ?? "",
-                    message: this.commandService.interactionText("This button is no longer available. Open /menu again.", "这个按钮已失效，请重新打开 /menu。"),
-                    card: buildFeishuInteractionCard({
-                        surface: "result",
-                        title: this.commandService.interactionText("Interaction expired", "操作已失效"),
-                        body: this.commandService.interactionText("This button is no longer available. Open /menu again.", "这个按钮已失效，请重新打开 /menu。")
-                    })
+                    message: expiredMessage,
+                    card: expiredCard,
+                    toast: { type: "warning", content: expiredMessage }
                 };
             }
             if (verifiedChatId && tokenContext.chatId !== verifiedChatId) return undefined;
 
             const execute = async (): Promise<FeishuCardActionOutcome> => {
-                const outcome = await this.interactionService.handleToken(token, {
-                    actorId,
-                    chatId: verifiedChatId,
-                    target: verifiedChatId || undefined
-                });
-                return this.materializeFeishuInteractionOutcome(
-                    tokenContext,
-                    outcome,
-                    String(event.open_message_id ?? "").trim() || undefined
-                );
+                if (sourceMessageId) this.inFlightCallbackMessageIds.add(sourceMessageId);
+                try {
+                    const outcome = await this.interactionService.handleToken(token, {
+                        actorId,
+                        chatId: verifiedChatId,
+                        target: verifiedChatId || undefined
+                    });
+                    return await this.materializeFeishuInteractionOutcome(
+                        tokenContext,
+                        outcome,
+                        action,
+                        sourceMessageId || undefined
+                    );
+                } finally {
+                    if (sourceMessageId) this.inFlightCallbackMessageIds.delete(sourceMessageId);
+                }
             };
 
-            // Read-only navigation/refresh actions are deliberately reusable and
-            // cheap, so return their next card directly. One-shot actions may
-            // mutate state or create an input prompt; acknowledge those
-            // immediately and finish exactly once in the background.
-            if (!oneShot) return execute();
+            // Fast navigation and local state mutations finish well within
+            // Feishu's callback window, so settle them inline with toast/card
+            // and avoid the jarring "Processing" flash. Only slow actions like
+            // LLM session compaction acknowledge first and finish in background.
+            if (!oneShot || !action || !isFeishuSlowInteractionAction(action)) {
+                return execute();
+            }
 
-            const sourceMessageId = String(event.open_message_id ?? "").trim();
             const key = `interaction:${sourceMessageId || tokenContext.chatId}:${token}`;
             const state = this.cardActions.start(key, async () => {
                 const outcome = await execute();
                 await waitForFeishuCardCallbackResponse();
                 if (sourceMessageId) {
-                    const edited = await editFeishuCard(this.client, sourceMessageId, outcome.card);
-                    if (!edited) {
-                        await sendFeishuCard(this.client, tokenContext.chatId, outcome.card);
+                    if (outcome.card) {
+                        const edited = await editFeishuCard(this.client, sourceMessageId, outcome.card);
+                        if (!edited) {
+                            await sendFeishuCard(this.client, tokenContext.chatId, outcome.card);
+                        }
+                    } else {
+                        await this.sendText(tokenContext.chatId, outcome.message);
                     }
-                } else {
+                } else if (outcome.card) {
                     await sendFeishuCard(this.client, tokenContext.chatId, outcome.card);
+                } else {
+                    await this.sendText(tokenContext.chatId, outcome.message);
                 }
                 return outcome;
             });
@@ -896,7 +1168,7 @@ export class FeishuManager extends BaseChannelRuntime {
                         card
                     };
                 }
-                if (event.open_message_id) {
+                if (event.open_message_id && outcome.card) {
                     const edited = await editFeishuCard(this.client, event.open_message_id, outcome.card);
                     if (edited) {
                         momLog("feishu", "approval_card_updated", { chatId, messageId: edited, requestId });
@@ -1019,10 +1291,16 @@ export class FeishuManager extends BaseChannelRuntime {
                     title: this.commandService.interactionText("Input completed", "输入已处理"),
                     body: settledText
                 });
-                const edited = promptMessageId
-                    ? await editFeishuCard(this.client, promptMessageId, settledCard)
-                    : null;
-                if (!edited) await this.sendText(chatId, settledText);
+                const settled = promptMessageId
+                    ? await this.dismissCardNow(promptMessageId, settledCard)
+                    : "failed";
+                if (settled === "deleted") {
+                    if (!inputResult.agentText) {
+                        await this.sendText(chatId, settledText);
+                    }
+                } else if (settled === "failed") {
+                    await this.sendText(chatId, settledText);
+                }
             } else if (inputResult.message) {
                 await this.sendText(chatId, inputResult.message);
             }
@@ -1042,6 +1320,8 @@ export class FeishuManager extends BaseChannelRuntime {
             await this.sendFeishuInteractionView(interactionContext, view, event);
             return;
         }
+
+        void this.dismissActiveMenu(scopeId, userId);
 
         const isCommand = await this.handleCommand(scopeId, chatId, commandText);
         if (isCommand) {
@@ -1084,12 +1364,23 @@ export class FeishuManager extends BaseChannelRuntime {
                 target: chatId
             };
             const view = this.interactionService.queuedControlView(interactionContext, queueId);
-            await sendFeishuCard(
+            const sent = await sendFeishuCard(
                 this.client,
                 chatId,
                 buildFeishuInteractionCard(view),
                 this.replyOptionsForEvent(event)
             );
+            if (sent?.message_id) {
+                if (this.inboundTasks.peek(scopeId, queueId).status === "pending") {
+                    this.queuedNoticeMessages.set(queueId, {
+                        messageId: sent.message_id,
+                        chatId,
+                        scopeId
+                    });
+                } else {
+                    void deleteFeishuMessage(this.client, sent.message_id);
+                }
+            }
         }
     }
 

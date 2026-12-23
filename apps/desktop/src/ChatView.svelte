@@ -241,10 +241,15 @@
     artifactTurnOpenRequest,
   } from "./lib/projects/composerBridge";
   import { collectTurnFiles, type TurnFileItem } from "./lib/chat/turnFiles";
+  import {
+    collectLatestTurnFiles,
+    resolveFilesBadgeState,
+  } from "./lib/chat/latestTurnFiles";
   import { parseMiniAppDeepLink } from "@molibot/shared/miniappDeepLink";
   import { mimeFromFilename } from "@molibot/shared/filePreview";
   // Files the active Project session has touched, projected for the file panel.
   const sessionFileTouches = projectChatStore.sessionFiles;
+  const projectChatState = projectChatStore.state;
   import type { SessionFileTouches } from "./lib/projects/sessionFileTouches";
   const EMPTY_TOUCHES: SessionFileTouches = {
     written: new Set(),
@@ -2305,6 +2310,40 @@
   });
   $: showOnboarding = serviceState === "ready" && !onboardingDismissed;
   $: fileByLocal = new Map(sessionFiles.map((file) => [file.local, file]));
+  let seenFilesTurnKeys = new Set<string>();
+  $: latestTurnSnapshot = !rightRailChatContext || roomPaneActive
+    ? { turnId: "", files: [] as TurnFileItem[] }
+    : projectPaneActive
+      ? collectLatestTurnFiles($projectChatState.messages)
+      : collectLatestTurnFiles(
+          viewMode === "external" ? (externalTranscript?.messages ?? []) : messages,
+          fileByLocal,
+        );
+  $: filesBadgeScopeKey = projectPaneActive
+    ? `project:${projectsViewSnapshot.selectedProjectId ?? ""}:${projectsViewSnapshot.selectedSessionId ?? ""}`
+    : `chat:${inspectorProfileId}:${inspectorSessionId}`;
+  $: filesBadgeSeenKey = resolveFilesBadgeState(
+    filesBadgeScopeKey,
+    latestTurnSnapshot,
+    seenFilesTurnKeys,
+  ).seenKey;
+  function markFilesTurnSeen(key: string): void {
+    if (!key || seenFilesTurnKeys.has(key)) return;
+    seenFilesTurnKeys = new Set([...seenFilesTurnKeys, key]);
+  }
+  $: if (
+    inspector?.kind === "artifact" &&
+    !inspector.miniApp &&
+    !inspectorClosing &&
+    filesBadgeSeenKey
+  ) {
+    markFilesTurnSeen(filesBadgeSeenKey);
+  }
+  $: filesBadgeState = resolveFilesBadgeState(
+    filesBadgeScopeKey,
+    latestTurnSnapshot,
+    seenFilesTurnKeys,
+  );
   // The inspector reads a conversation's artifacts through the same identity the
   // transcript's own preview/download actions use — a read-only external
   // transcript belongs to the bot that owns it, not to the active web profile.
@@ -7171,6 +7210,8 @@
           turnFileKey={inspector?.kind === "artifact"
             ? (inspector.turnFileKey ?? "")
             : ""}
+          latestTurnFiles={latestTurnSnapshot.files}
+          readOnly={!projectPaneActive && viewMode === "external"}
           {locale}
           theme={resolvedTheme}
           {copy}
@@ -7336,7 +7377,8 @@
       showMiniApps={true}
       planActiveCount={durableActiveCount + ($sessionPlanInspector ? 1 : 0)}
       activityActiveCount={$backgroundJobsHeader.activeCount}
-      filesCount={rightRailChatContext && !projectPaneActive ? sessionFiles.length : 0}
+      filesCount={filesBadgeState.count}
+      filesUnread={filesBadgeState.unread}
       {locale}
       {copy}
       onSelect={selectRightRailPanel}

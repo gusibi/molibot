@@ -75,3 +75,18 @@ test("feishu input card binds cancellation with an interaction token", () => {
   assert.deepEqual(actionValues(card), [{ kind: "interaction", token: "cancel-token" }]);
   assert.doesNotMatch(JSON.stringify(actionValues(card)), /server-request/);
 });
+
+test("feishu interaction card appends an opaque close button when requested", () => {
+  const view: InteractionView = {
+    surface: "menu",
+    title: "MoliBot",
+    actions: [{ label: "Refresh", token: "refresh-tok" }]
+  };
+  const card = buildFeishuInteractionCard(view, {
+    closeButton: { label: "Close", token: "close-tok" }
+  }) as any;
+  assert.deepEqual(actionValues(card), [
+    { kind: "interaction", token: "refresh-tok" },
+    { kind: "interaction_close", token: "close-tok" }
+  ]);
+});

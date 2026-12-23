@@ -129,12 +129,6 @@
    Region adaptation — iOS — the grouped grey canvas with a lifted header and blue selection.
    Scoped to the documented [data-theme-region] hooks; never changes layout. */
 
-:root[data-theme-family="ios"] [data-theme-region="header"]::before {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
 :root[data-theme-family="ios"] [data-theme-region="sidebar"]::before {
   background: linear-gradient(180deg, color-mix(in srgb, var(--card-bg) 40%, var(--sidebar-bg)), var(--sidebar-bg));
   backdrop-filter: none;

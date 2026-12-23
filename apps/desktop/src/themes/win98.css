@@ -213,7 +213,7 @@
    Scoped to the documented [data-theme-region] hooks; never changes layout. */
 
 :root[data-theme-family="win98"] [data-theme-region="header"]::before {
-  background: transparent;
+  background: var(--header-bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;

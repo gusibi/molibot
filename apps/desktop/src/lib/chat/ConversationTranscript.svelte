@@ -266,7 +266,7 @@
             userMessage
             {invocation}
             onOpenMiniApp={messageActions?.onOpenMiniApp}
-            className={`message-bubble markdown-body user-message-content${deskAgent ? " desk-user-note" : ""}${isLongUserMessage && !isExpanded ? " collapsed" : ""}`}
+            className={`message-bubble markdown-body user-message-content${isLongUserMessage && !isExpanded ? " collapsed" : ""}`}
             onContextMenu={(event) => openSelectionMenu(event, message)}
           />
           {#if isLongUserMessage}

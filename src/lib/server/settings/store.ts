@@ -256,46 +256,36 @@ function sanitizeSkillSearchSettings(input: unknown): RuntimeSettings["skillSear
   const local = source.local && typeof source.local === "object"
     ? source.local as Record<string, unknown>
     : {};
-  const api = source.api && typeof source.api === "object"
-    ? source.api as Record<string, unknown>
-    : {};
+  // Older files kept an external API endpoint/key under `api`. Migrate the
+  // switch and tuning to decision-model search; the retired credentials are
+  // intentionally not carried forward.
+  const decision = source.decision && typeof source.decision === "object"
+    ? source.decision as Record<string, unknown>
+    : source.api && typeof source.api === "object"
+      ? source.api as Record<string, unknown>
+      : {};
   return {
     local: {
       enabled: local.enabled === undefined
         ? defaultRuntimeSettings.skillSearch.local.enabled
         : Boolean(local.enabled)
     },
-    api: {
-      enabled: api.enabled === undefined
-        ? defaultRuntimeSettings.skillSearch.api.enabled
-        : Boolean(api.enabled),
-      provider: String(api.provider ?? defaultRuntimeSettings.skillSearch.api.provider).trim(),
-      baseUrl: String(api.baseUrl ?? defaultRuntimeSettings.skillSearch.api.baseUrl).trim(),
-      apiKey: String(api.apiKey ?? defaultRuntimeSettings.skillSearch.api.apiKey).trim(),
-      model: String(api.model ?? defaultRuntimeSettings.skillSearch.api.model).trim(),
-      path: String(api.path ?? defaultRuntimeSettings.skillSearch.api.path).trim()
-        || defaultRuntimeSettings.skillSearch.api.path,
-      maxTokens: clampNumber(
-        api.maxTokens,
-        defaultRuntimeSettings.skillSearch.api.maxTokens,
-        128,
-        4096
-      ),
-      temperature: clampNumber(
-        api.temperature,
-        defaultRuntimeSettings.skillSearch.api.temperature,
-        0,
-        1
-      ),
+    decision: {
+      enabled: decision.enabled === undefined
+        ? defaultRuntimeSettings.skillSearch.decision.enabled
+        : Boolean(decision.enabled),
+      decisionModelId: String(
+        decision.decisionModelId ?? defaultRuntimeSettings.skillSearch.decision.decisionModelId
+      ).trim(),
       timeoutMs: clampNumber(
-        api.timeoutMs,
-        defaultRuntimeSettings.skillSearch.api.timeoutMs,
+        decision.timeoutMs,
+        defaultRuntimeSettings.skillSearch.decision.timeoutMs,
         1000,
         60000
       ),
       minConfidence: clampNumber(
-        api.minConfidence,
-        defaultRuntimeSettings.skillSearch.api.minConfidence,
+        decision.minConfidence,
+        defaultRuntimeSettings.skillSearch.decision.minConfidence,
         0,
         1
       )

@@ -34,6 +34,8 @@
   --blue-700: #ffd440; --blue-800: #f0c422;
   --accent: #ffd440; --accent-hover: #f0c422; --accent-soft: rgb(255 212 64 / 18%);
   --on-accent: #141111;
+  --primary-action-bg: #fe7da8; --primary-action-fg: #141111;
+  --raft-header-bg: #fffaef; --raft-header-rule: #141111;
   --selection-bg: #fe7da8; --on-selection: #141111;
   --online: #17a34a; --danger: #ef5340; --warning: #f8a16f; --warning-text: #9a4b12;
   --agent-city-sky: var(--header-bg);
@@ -46,8 +48,8 @@
   --separator: #141111; --hairline: #141111;
   --glass-border: #141111; --glass-border-dark: #141111; --glass-border-light: #141111;
   --fill: rgb(20 17 17 / 6%); --fill-hover: rgb(20 17 17 / 10%);
-  --panel-bg: #fffaef; --sidebar-bg: #fffaef;
-  --sidebar-surface: rgb(20 17 17 / 5%); --sidebar-surface-hover: rgb(255 212 64 / 32%);
+  --panel-bg: #f8f2e2; --sidebar-bg: #f8f2e2;
+  --sidebar-surface: rgb(20 17 17 / 5%); --sidebar-surface-hover: rgb(255 212 64 / 36%);
   --content-bg: #ffffff; --header-bg: #ffffff; --card-bg: #ffffff;
   --surface-secondary: #f7f0dc; --bubble-bg: #ffffff; --composer-bg: #ffffff;
   --footbar-bg: #fffaef; --window-bg: #fffaef;
@@ -110,6 +112,8 @@
   --blue-700: #ffd440; --blue-800: #ffdd66;
   --accent: #ffd440; --accent-hover: #ffdd66; --accent-soft: rgb(255 212 64 / 16%);
   --on-accent: #161311;
+  --primary-action-bg: #fe7da8; --primary-action-fg: #141111;
+  --raft-header-bg: #1c1916; --raft-header-rule: #3a352c;
   --selection-bg: #fe7da8; --on-selection: #161311;
   --online: #4ade80; --danger: #ff6b5c; --warning: #f8a16f; --warning-text: #f8a16f;
   --agent-city-sky: var(--header-bg);
@@ -161,35 +165,66 @@
    never changes layout. */
 
 :root[data-theme-family="raft"] [data-theme-region="header"]::before {
-  background: transparent;
+  background: var(--raft-header-bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  box-shadow: none;
+  box-shadow: inset 0 -1.5px 0 0 var(--raft-header-rule);
 }
 :root[data-theme-family="raft"] [data-theme-region="sidebar"]::before {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--card-bg) 18%, var(--sidebar-bg)), var(--sidebar-bg));
+  background: var(--sidebar-bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--separator) 18%, transparent);
 }
-/* The active nav item is the view you are in: the primary hue, not a wash —
-   mirroring the site where yellow marks the primary action and pink the
-   selection. It lifts off the cream stock with the same pasted-slip edge as the
-   composer (ink offset + hairline ring) so "selected" reads as a physical slip,
-   and the unread badge inverts so it stays visible on the yellow row. */
+/* Active navigation & agent rows carry the signal-yellow paper slip so the
+   sidebar has one clear focal anchor against the warm cream stock. */
 :root[data-theme-family="raft"] [data-theme-region="sidebar"] .nav-item.active {
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: 2px 2px 0 0 var(--control-border-strong), inset 0 0 0 1px var(--on-accent);
 }
-:root[data-theme-family="raft"] [data-theme-region="sidebar"] .nav-item.active svg {
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .agent-navigation .conv-group-head.active,
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .rooms-tree .conv-group-head.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 2px 2px 0 0 var(--control-border-strong), inset 0 0 0 1px var(--on-accent);
+}
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .nav-item.active svg,
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .agent-navigation .conv-group-head.active .conv-group-label,
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .agent-navigation .conv-group-head.active svg,
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .rooms-tree .conv-group-head.active .conv-group-label,
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .rooms-tree .conv-group-head.active svg {
   color: var(--on-accent);
 }
 :root[data-theme-family="raft"] [data-theme-region="sidebar"] .nav-item.active .nav-notification {
   background: var(--on-accent);
   color: var(--accent);
 }
-/* The toolbar controls carry the signal hue instead of hiding it: solid yellow
-   chips with the ink rule, pressed inverting to an ink chip with yellow glyph. */
+/* Settings navigation active row wears the same signal-yellow slip: the
+   generic accent-soft wash + yellow text vanishes on cream stock. */
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .settings-nav.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 2px 2px 0 0 var(--control-border-strong), inset 0 0 0 1px var(--on-accent);
+}
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .settings-nav.active .nav-tile,
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .settings-nav.active .nav-tile .reicon {
+  color: var(--on-accent);
+}
+
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .settings-mode-toggle.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 2px 2px 0 0 var(--control-border-strong), inset 0 0 0 1px var(--on-accent);
+}
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .settings-mode-toggle.active .settings-mode-pill.active {
+  background: var(--on-accent);
+  color: var(--accent);
+}
+
+/* Over the quiet cream header and sidebar, the toolbar controls carry Raft's
+   signal-yellow pasted-slip chips; pressed controls invert to ink with yellow
+   glyphs so the focal hue reads cleanly without flooding the header bar. */
 :root[data-theme-family="raft"] [data-theme-region="header"] .icon-button,
 :root[data-theme-family="raft"] [data-theme-region="sidebar"] .sidebar-titlebar-btn {
   background: var(--accent);
@@ -208,25 +243,18 @@
   box-shadow: 2px 2px 0 0 var(--control-border-strong), inset 0 0 0 1px var(--accent);
 }
 
-/* The accent chip paints on the same `box-shadow` the shared focus ring uses, so
-   focus would silently vanish on the control the keyboard user is actually on.
-   Focus keeps the app's own ring — a canvas gap then an accent ring — plus the
-   chip's hairline. The conversation row itself is not focusable (its inner
-   button is), so it needs no override. */
 :root[data-theme-family="raft"] :is(
   [data-theme-region="header"] .icon-button,
   [data-theme-region="sidebar"] .sidebar-titlebar-btn,
-  [data-theme-region="sidebar"] .nav-item.active
+  [data-theme-region="sidebar"] .nav-item.active,
+  [data-theme-region="sidebar"] .settings-nav.active
 ):focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--card-bg), 0 0 0 4px var(--accent), 2px 2px 0 0 var(--control-border-strong), inset 0 0 0 1px var(--on-accent);
 }
 
-/* The footer's settings gear wears the same accent chip as the titlebar buttons,
-   so the sidebar carries the family hue at both ends. The chip is drawn at the
-   titlebar's 28px size around the 16px glyph, and the negative margin keeps the
-   chip's layout footprint at 16px so the footer text does not move — a family
-   may repaint form, never re-flow the shared tree. */
+/* Footer settings gear wears the same accent chip as the titlebar buttons so
+   the sidebar balances both ends without re-flowing the 16px layout box. */
 :root[data-theme-family="raft"] [data-theme-region="sidebar"] .sidebar-footer-gear {
   box-sizing: border-box;
   width: 28px;
@@ -237,16 +265,11 @@
   color: var(--on-accent);
   box-shadow: 2px 2px 0 0 var(--control-border-strong), inset 0 0 0 1px var(--on-accent);
 }
-:root[data-theme-family="raft"] [data-theme-region="sidebar"] .sidebar-footer:hover .sidebar-footer-gear {
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .sidebar-footer:hover .sidebar-footer-gear,
+:root[data-theme-family="raft"] [data-theme-region="sidebar"] .rail-settings:hover .sidebar-footer-gear {
   background: var(--accent-hover);
 }
 
-/* The count badge is a separate object sitting on the toolbar chip, so it always
-   takes the chip's opposite tone instead of filling itself with the same colour
-   and merging into the chip it rides on — the same inversion the nav's unread
-   badge uses. Both chip states are covered: the resting accent chip gets an ink
-   badge, and the pressed chip (which is ink) gets an accent badge, so the pair
-   can never converge. */
 :root[data-theme-family="raft"] [data-theme-region="header"] .icon-button .icon-badge {
   background: var(--on-accent);
   color: var(--accent);
@@ -267,10 +290,29 @@
   color: color-mix(in srgb, var(--on-selection) 78%, transparent);
 }
 :root[data-theme-family="raft"] [data-theme-region="chat"] .messages {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--card-bg) 24%, transparent) 0%, transparent 40%);
+  background: var(--content-bg);
+}
+:root[data-theme-family="raft"] [data-theme-region="chat"] .message-row.assistant .message-bubble {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+:root[data-theme-family="raft"] [data-theme-region="chat"] .message-row.mine .message-bubble {
+  border: 1.5px solid var(--control-border-strong);
+  border-radius: 0;
+  background: var(--surface-secondary);
+  box-shadow: var(--soft-shadow);
+}
+:root[data-theme-family="raft"] [data-theme-region="chat"] .message-row.mine .message-bubble .user-message-content {
+  border-radius: 0;
 }
 :root[data-theme-family="raft"] [data-theme-region="composer"] .composer {
   border-color: var(--control-border-strong);
+  border-radius: 0;
+  background: var(--composer-bg);
 }
 /* The composer's own 1px border is painted over by its opaque ::before (it sits
    at inset:-1px, exactly over the border ring), so the ring is drawn on that
@@ -281,8 +323,8 @@
 }
 
 
-.theme-swatch[data-theme-family-preview="raft"][data-theme-preview-appearance="light"] .tp-side { background: #f7f0dc; }
-.theme-swatch[data-theme-family-preview="raft"][data-theme-preview-appearance="light"] .tp-body { background: linear-gradient(135deg, #ffffff, #fffaef); }
+.theme-swatch[data-theme-family-preview="raft"][data-theme-preview-appearance="light"] .tp-side { background: #f8f2e2; }
+.theme-swatch[data-theme-family-preview="raft"][data-theme-preview-appearance="light"] .tp-body { background: linear-gradient(135deg, #ffffff 0 50%, #fffaef 50% 62%, #ffd440 62% 72%, #ffffff 72%); }
 .theme-swatch[data-theme-family-preview="raft"][data-theme-preview-appearance="dark"] .tp-side { background: #1b1816; }
 .theme-swatch[data-theme-family-preview="raft"][data-theme-preview-appearance="dark"] .tp-body { background: linear-gradient(135deg, #211d1a, #161311); }
 .theme-swatch[data-theme-family-preview="raft"][data-theme-preview-appearance="system"] .tp-side { background: linear-gradient(135deg, #f7f0dc 0 50%, #1b1816 50%); }

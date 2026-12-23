@@ -24,7 +24,8 @@ export class InboundTaskCoordinator<TPayload, TTarget> {
       channel: options.channel,
       instanceId: options.instanceId,
       dbFile: options.dbFile,
-      process: options.process
+      process: options.process,
+      onTasksRemoved: options.onTasksRemoved
     });
     this.prepareAdmission = options.prepareAdmission;
     this.enqueueFrontFromCommandFn = options.enqueueFrontFromCommand;

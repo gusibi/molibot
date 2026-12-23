@@ -165,9 +165,11 @@
   const DOC_STYLE_STORAGE_KEY = "molibot-desktop-doc-style";
   /** Document typography skin. Orthogonal to the theme family: a theme owns
       colour and surfaces, a doc style owns Markdown reading rhythm. */
-  type DocStyle = "feishu" | "notion";
+  type DocStyle = "feishu" | "notion" | "editorial" | "blueprint" | "zine";
   function normalizeDocStyle(value: string | null): DocStyle {
-    return value === "notion" ? "notion" : "feishu";
+    return value === "notion" || value === "editorial" || value === "blueprint" || value === "zine"
+      ? value
+      : "feishu";
   }
   const runningInTauri = "__TAURI_INTERNALS__" in window;
   let appearance: DesktopAppearance = normalizeAppearance(localStorage.getItem(APPEARANCE_STORAGE_KEY));
@@ -438,9 +440,15 @@
   // Geist owns a single accent (blue-700), defined as --accent / --accent-soft
   // in styles.css per theme. No user-selectable accent palette.
 
-  const DOC_STYLE_OPTIONS: { value: DocStyle; labelKey: "docStyleFeishu" | "docStyleNotion" }[] = [
+  const DOC_STYLE_OPTIONS: {
+    value: DocStyle;
+    labelKey: "docStyleFeishu" | "docStyleNotion" | "docStyleEditorial" | "docStyleBlueprint" | "docStyleZine";
+  }[] = [
     { value: "feishu", labelKey: "docStyleFeishu" },
-    { value: "notion", labelKey: "docStyleNotion" }
+    { value: "notion", labelKey: "docStyleNotion" },
+    { value: "editorial", labelKey: "docStyleEditorial" },
+    { value: "blueprint", labelKey: "docStyleBlueprint" },
+    { value: "zine", labelKey: "docStyleZine" }
   ];
   const APPEARANCE_OPTIONS: { value: DesktopAppearance; labelKey: "appearanceLight" | "appearanceDark" | "appearanceSystem" }[] = [
     { value: "light", labelKey: "appearanceLight" },
@@ -1201,7 +1209,7 @@
   <div class="settings-overlay" class:closing={settingsClosing} role="dialog" aria-modal="true" aria-label={text.settings}>
   <main class="settings-layout" class:agent-editor={activeSection === "agents" && Boolean(agentsStore.agentEdit)} class:closing={settingsClosing} onanimationend={finishSettingsClose}>
     <WindowDragMask />
-    <aside class="settings-sidebar">
+    <aside class="settings-sidebar" data-theme-region="sidebar">
       <div class="settings-titlebar-space" data-tauri-drag-region aria-hidden="true"></div>
       <button class="settings-back" type="button" onclick={closeSettings}>
         <ArrowLeft size={16} aria-hidden="true" />
@@ -1375,7 +1383,7 @@
             <p class="appearance-label">{text.docStyle}</p>
             <p class="appearance-description">{text.docStyleDescription}</p>
             <SegmentedControl
-              class="appearance-segmented"
+              class="appearance-segmented appearance-segmented-doc"
               ariaLabel={text.docStyle}
               value={docStyle}
               options={DOC_STYLE_OPTIONS.map((option) => ({ value: option.value, label: text[option.labelKey] }))}

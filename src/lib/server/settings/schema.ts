@@ -549,22 +549,17 @@ export interface SkillSearchLocalSettings {
   enabled: boolean;
 }
 
-export interface SkillSearchApiSettings {
+export interface SkillSearchDecisionSettings {
   enabled: boolean;
-  provider: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  path: string;
-  maxTokens: number;
-  temperature: number;
+  /** Empty follows `adaptiveThinking.selectedDecisionModelId`. */
+  decisionModelId: string;
   timeoutMs: number;
   minConfidence: number;
 }
 
 export interface SkillSearchSettings {
   local: SkillSearchLocalSettings;
-  api: SkillSearchApiSettings;
+  decision: SkillSearchDecisionSettings;
 }
 
 export interface SkillDraftAutoSaveSettings {
