@@ -1,6 +1,6 @@
 [package]
 name = "molibot-desktop"
-version = "0.9.94"
+version = "0.9.95"
 description = "Molibot macOS desktop host"
 authors = ["EZTOOLAB"]
 edition = "2021"
