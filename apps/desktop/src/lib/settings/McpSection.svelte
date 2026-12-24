@@ -174,7 +174,20 @@
               <p>{session.text.mcpHttp} · {session.text.mcpUrl}: {server.url || session.text.unavailable} · {session.text.mcpHeaders}: {server.headerCount}</p>
             {/if}
             {#if server.toolNamePrefix}<p>{session.text.mcpPrefix}: {server.toolNamePrefix}</p>{/if}
-            {#if server.connectionState === "connected"}<p>{session.text.mcpLoadedTools}: {server.toolCount}</p>{/if}
+            {#if server.connectionState === "connected"}
+              {#if (server.toolNames?.length ?? 0) > 0}
+                <details class="mcp-tools-detail">
+                  <summary>{session.text.mcpLoadedTools}: {server.toolCount}</summary>
+                  <ul class="mcp-tool-list">
+                    {#each server.toolNames ?? [] as toolName (toolName)}
+                      <li class="mcp-tool-name">{toolName}</li>
+                    {/each}
+                  </ul>
+                </details>
+              {:else}
+                <p>{session.text.mcpLoadedTools}: {server.toolCount}</p>
+              {/if}
+            {/if}
             {#if server.authMode === "oauth"}<p>{session.text.mcpAuthTitle}: {authLabel(server.authState)}</p>{/if}
             {#if server.lastError}<p class="settings-error-copy">{server.lastError}</p>{/if}
             {#if server.authMode === "oauth" && server.authError}<p class="settings-error-copy">{server.authError}</p>{/if}

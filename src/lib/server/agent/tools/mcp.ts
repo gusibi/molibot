@@ -38,6 +38,8 @@ export interface McpServerStatus {
   serverId: string;
   state: McpConnectionState;
   toolCount: number;
+  /** Model-facing tool names exposed by this server while connected. */
+  toolNames?: string[];
   lastError?: string;
   lastAttemptAt?: string;
   connectedAt?: string;
@@ -625,10 +627,12 @@ export class McpToolRegistry {
   getStatuses(servers: McpServerConfig[], workspaceDir: string): McpServerStatus[] {
     return servers.map((server) => {
       const entry = this.servers.get(this.serverKey(workspaceDir, server.id));
+      const connected = entry?.state === "connected";
       return {
         serverId: server.id,
         state: server.enabled ? entry?.state ?? "disconnected" : "disabled",
-        toolCount: entry?.state === "connected" ? entry.tools.length : 0,
+        toolCount: connected ? entry.tools.length : 0,
+        ...(connected ? { toolNames: entry.tools.map((tool) => tool.name) } : {}),
         ...(entry?.lastError ? { lastError: entry.lastError } : {}),
         ...(entry?.lastAttemptAt ? { lastAttemptAt: entry.lastAttemptAt } : {}),
         ...(entry?.connectedAt ? { connectedAt: entry.connectedAt } : {}),

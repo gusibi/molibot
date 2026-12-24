@@ -10,6 +10,7 @@
     type RunStatusPhase
   } from "./runStatus";
   import { formatDuration } from "../presentation";
+  import { statusRowIn, statusRowOut } from "../motion/surfaceMotion";
 
   /**
    * The pinned "what is the turn doing" row inside the composer card.
@@ -118,7 +119,7 @@
 </script>
 
 {#if sending}
-  <div class="run-status" data-phase={phase} title={title}>
+  <div class="run-status" data-phase={phase} title={title} in:statusRowIn out:statusRowOut>
     {#if phase === "answering"}
       <span class="run-status-caret" aria-hidden="true"></span>
     {:else}
@@ -128,7 +129,9 @@
         <span class="timeline-wave-bar"></span>
       </span>
     {/if}
-    <span class="run-status-label" role="status">{label}</span>
+    {#key phase}
+      <span class="run-status-label" role="status">{label}</span>
+    {/key}
     <span class="run-status-meta" aria-hidden="true">
       <span class="run-status-elapsed">{elapsedLabel}</span>
       {#if tokens > 0}<span class="run-status-tokens">{tokensLabel}</span>{/if}

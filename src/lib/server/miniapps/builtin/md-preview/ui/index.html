@@ -185,7 +185,7 @@
               </button>
             </div>
             <div class="empty-features">
-              <div class="feature-tag">✦ 暖米 · 极简 · 马卡龙主题</div>
+              <div class="feature-tag">✦ 11 套主题 · 常规与大胆风格</div>
               <div class="feature-tag">✦ 一键全内联复制</div>
               <div class="feature-tag">✦ Cloudflare R2 自动替换</div>
             </div>
@@ -301,7 +301,7 @@
       <!-- Floating Theme Action Button (bottom right) -->
       <div class="floating-theme-wrap" id="theme-dropdown-wrap">
         <button class="floating-theme-btn" id="theme-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="切换排版主题">
-          <span class="theme-swatch momo-swatch" id="theme-swatch" aria-hidden="true"></span>
+          <span class="theme-swatch momo-paper-swatch" id="theme-swatch" aria-hidden="true"></span>
           <span class="theme-trigger-label" id="theme-trigger-label">暖米书卷</span>
           <svg class="theme-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"></path>
@@ -315,11 +315,42 @@
         <!-- Theme Menu Popup (Upward) -->
         <div class="menu-popover theme-menu theme-menu-upward" id="theme-menu" hidden role="menu">
           <div class="menu-header" data-i18n="themeMenu">预览主题</div>
+          <div class="theme-menu-group" data-i18n="themeGroupWechat">公众号常用</div>
           <button class="menu-item theme-choice selected" type="button" role="menuitem" data-theme="momo-paper">
-            <span class="theme-swatch momo-swatch" aria-hidden="true"></span>
+            <span class="theme-swatch momo-paper-swatch" aria-hidden="true"></span>
             <span class="menu-item-text">
               <span class="menu-item-title">Momo Paper · 暖米书卷</span>
               <span class="menu-item-desc">衬线标题，暖米底色，适合长文观点</span>
+            </span>
+            <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button class="menu-item theme-choice" type="button" role="menuitem" data-theme="wechat-green">
+            <span class="theme-swatch wechat-green-swatch" aria-hidden="true"></span>
+            <span class="menu-item-text">
+              <span class="menu-item-title">WeChat Green · 微信原生绿</span>
+              <span class="menu-item-desc">微信原生绿，清爽留白，日常推文首选</span>
+            </span>
+            <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button class="menu-item theme-choice" type="button" role="menuitem" data-theme="editorial-red">
+            <span class="theme-swatch editorial-red-swatch" aria-hidden="true"></span>
+            <span class="menu-item-text">
+              <span class="menu-item-title">Editorial Red · 红刊社论</span>
+              <span class="menu-item-desc">报刊红黑衬线，社论与观点文章</span>
+            </span>
+            <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button class="menu-item theme-choice" type="button" role="menuitem" data-theme="ocean-blue">
+            <span class="theme-swatch ocean-blue-swatch" aria-hidden="true"></span>
+            <span class="menu-item-text">
+              <span class="menu-item-title">Marine Brief · 深蓝简报</span>
+              <span class="menu-item-desc">深蓝商务蓝调，行业分析与报告</span>
             </span>
             <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="20 6 9 17 4 12"></polyline>
@@ -360,6 +391,38 @@
             <span class="menu-item-text">
               <span class="menu-item-title">Warm Amber · 暖橙知秋</span>
               <span class="menu-item-desc">温暖柔和琥珀橙，衬线标题与雅致阅读感</span>
+            </span>
+            <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <div class="menu-divider" role="separator"></div>
+          <div class="theme-menu-group" data-i18n="themeGroupBold">大胆风格</div>
+          <button class="menu-item theme-choice" type="button" role="menuitem" data-theme="brutalist">
+            <span class="theme-swatch brutalist-swatch" aria-hidden="true"></span>
+            <span class="menu-item-text">
+              <span class="menu-item-title">Brutalist · 粗野黄黑</span>
+              <span class="menu-item-desc">黄黑粗野主义，硬边框与错位投影</span>
+            </span>
+            <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button class="menu-item theme-choice" type="button" role="menuitem" data-theme="neon-ink">
+            <span class="theme-swatch neon-ink-swatch" aria-hidden="true"></span>
+            <span class="menu-item-text">
+              <span class="menu-item-title">Neon Ink · 霓虹墨夜</span>
+              <span class="menu-item-desc">深色墨夜与霓虹双色，适合 AI 与开发者长文</span>
+            </span>
+            <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button class="menu-item theme-choice" type="button" role="menuitem" data-theme="riso-pop">
+            <span class="theme-swatch riso-pop-swatch" aria-hidden="true"></span>
+            <span class="menu-item-text">
+              <span class="menu-item-title">Riso Pop · 孔版波普</span>
+              <span class="menu-item-desc">孔版双色波普，荧光粉蓝对撞的杂志感</span>
             </span>
             <svg class="menu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="20 6 9 17 4 12"></polyline>

@@ -63,9 +63,9 @@ test('CopilotKit theme family switches in appearance settings, applies light and
   });
   expect(darkTokens.accent).toBe('#3fbcf0');
   expect(darkTokens.primaryActionBg).toBe('#f5f5f7');
-  expect(darkTokens.contentBg).toBe('#0e0e11');
-  expect(darkTokens.sidebarBg).toBe('#111114');
-  expect(darkTokens.cardBg).toBe('#141418');
+  expect(darkTokens.contentBg).toBe('#1c1c23');
+  expect(darkTokens.sidebarBg).toBe('#0c0c0f');
+  expect(darkTokens.cardBg).toBe('#24242c');
   expect(darkTokens.glassEdge).toContain('inset 0 1px 0');
 
   // Cold reload must restore the saved CopilotKit family and product recipe.

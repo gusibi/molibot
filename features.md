@@ -1,3 +1,34 @@
+## 2026-12-25 — 桌面端动效系统升级：滑动分段指示与流式跟随调校
+
+- **分段控件滑动胶囊指示器**：`SegmentedControl` 与设置页标签使用共享 `slidingIndicator` action，通过 `clip-path: inset()` 过渡一个覆盖轨道内框的 `.segmented-indicator`（带 `--seg-radius`），支持 `.active` / `aria-selected` / `aria-checked` / `aria-pressed` 选中态，MutationObserver 监听库组件标记变化，挂载与窗口缩放时即时对齐，reduced-motion / 低性能模式下关闭过渡。
+- **利落退场与浮层过渡**：新增 `--duration-exit: 130ms` 与 `--ease-exit` 退场 token（面板关闭、记忆追踪抽屉/遮罩、会话历史抽屉/遮罩、Inspector 退场）；新增 `surfaceMotion`（`dockIn/Out`、`toastIn/Out`、`statusRowIn/Out`）驱动转录浮层、Mini App toast 与运行状态条；复制成功显示绿色确认态，运行阶段标签按 phase 重挂载淡入，上下文占用环改用 `stroke-dashoffset` 平滑过渡。
+- **跟随滚动与直接操控**：`stickToBottom` 改为解析解临界阻尼跟随（`RESPONSE_SECONDS = 0.2`），每帧从当前位置与速度求解，流式增长可连续重定向且无回弹，后台标签页长帧间隔被钳制；拖动中的输入框档位条与沙箱滑块禁用过渡；开关与悬停显隐按钮改用 `scale` / `opacity` 动效。
+- **MCP 已加载工具列表**：`McpServerStatus` / `DesktopMcpItem` 新增 `toolNames`（仅连接成功时暴露），设置页把「已加载工具: N」改为 `<details>` 可展开工具名标签列表，样式与 reduced-motion / 低性能守卫同步。
+
+验证：`apps/desktop/src/motion-system.test.mjs` 与 `chat-ui.test.mjs` 共 350 项通过；桌面定向 `stickToBottom.test.ts`、`mcp.test.ts` 13 项通过；服务端定向 `mcp.test.ts`、`desktopMcp.test.ts`、`mdPreview.test.ts` 42 项通过。未验证：真实桌面窗口动效与设置页展开视觉走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件。
+
+## 2026-12-25 — MD Preview 新增 6 套公众号与大胆风格主题
+
+- **主题从 5 套扩充到 11 套**：新增 3 套适合公众号的 `wechat-green`（微信原生绿）、`editorial-red`（红刊社论）、`ocean-blue`（深蓝简报），以及 3 套更大胆的 `brutalist`（粗野黄黑）、`neon-ink`（霓虹墨夜）、`riso-pop`（孔版波普）；全部保持公众号兼容的全内联样式，不依赖 `<style>`、class 或自定义字体。
+- **主题菜单分组与滚动**：主题下拉分为「公众号常用」与「大胆风格」两组，11 项超出矮窗口时在弹层内滚动，主题触发按钮同步显示对应文字标签与色板（`.momo-paper-swatch` 等 11 个 `<id>-swatch` 类）。
+- **装饰规则数据化**：`themes.js` 通过可选字段 `h1Bar` / `h2Inner` / `codeWindow` 定义标题色条、章节描边与 macOS 风格代码窗口（圆点、顶部栏、标签如 CODE / TERMINAL / BRIEF / ZINE），`render.js` 按字段是否存在套用，非装饰主题保持纯排版。
+- **版本**：内置小程序 `md-preview` 1.2.2 → 1.3.0。
+
+验证：`mdPreview.test.ts` 9 项（覆盖 11 主题 settings 回读及菜单 `data-theme`/色板类名）、`uiDesignBaseline.test.ts` 9 项、`bootstrap.test.ts` 17 项、`chat-ui.test.mjs` 343 项通过；用源码独立 WebKit 渲染 harness 逐一截图核对 6 套新主题的正文/代码块/表格/列表、菜单分组与 11 个触发标签/色板，均无横向溢出与页面错误。未验证：真实桌面应用中的新版小程序——运行中的 `tauri dev` 服务使用 21:58 的旧 `build/index.js`，为避免中断用户服务未执行 `pnpm build`/重启；需重新构建并重启服务后才会加载新主题。
+
+## 2026-12-25 — 文件面板宽屏分栏、预览路径与内联翻页
+
+- **文件面板宽屏分栏与内联翻页**：普通面板宽度 ≥ 480px 时打开文件直接保留列表并在右侧分栏预览，窄侧栏仍为单流预览；单流头部与分栏工具栏始终显示相对路径（长路径保留尾部并用悬浮提示给出完整路径），预览工具栏内联「上一个 / 下一个」及序号，支持 ←/→ 键翻页，覆盖项目「全部」树按可见行顺序、会话附件按列表视觉顺序与改动/搜索结果；返回列表时恢复滚动位置与选中行焦点；预览容器与工具栏聚焦不绘制多余焦点环。
+- **右侧工具栏切回文件**：打开小程序后点击右侧工具栏「文件」会退出小程序模式并显示项目文件/预览，不再停留在小程序页面。
+
+验证：`apps/desktop/src/chat-ui.test.mjs` 343 项通过（含新增分栏/路径/翻页结构与样式守卫）；桌面 `svelte-check` 4216 文件 0 错误 0 警告；新增 `tests/ui/artifact-preview-navigation.spec.ts` 隔离实例 WebKit 3 项通过（宽面板分栏路径/树内翻页、窄侧栏路径/不卸载列表的滚动恢复、打开小程序后点击文件按钮切回项目文件）。未验证：`tests/ui/project-file-search.spec.ts` 2 项既有用例失败在本次未改动的逻辑/样式（卡片间距 right 44 与打开文件时既有 `store.closeSearch()` 关闭搜索），未执行完整 Playwright UI、`pnpm verify:feature`、原生重建与真实 Tauri 窗口走查。
+
+## 2026-12-24 — CopilotKit 暗色主题导航与内容分区对比增强
+
+- **CopilotKit 暗色主题分区更清晰**：侧栏与导航底色改为 `#0c0c0f`，内容画布为 `#1c1c23`（卡片 `#24242c`、输入区 `#26262f`、弹层 `#282831`），并联动调整 Secondary/Tertiary 文字、代码块、分组表面与主题预览色块；暗色下导航与内容区通过明确色调差直接区分。
+
+验证：`apps/desktop/src/chat-ui.test.mjs` 342 项通过（新增导航/内容 L* 对比测试）；桌面 `svelte-check` 4216 文件 0 错误 0 警告；`tests/ui/copilotkit-theme-local-check.spec.ts` 已同步暗色 token 期望值但未运行。未验证：桌面原生窗口视觉走查、隔离实例冷启动走查、完整 `pnpm verify:feature` / Playwright UI / 原生套件。
+
 ## 2026-12-23 — 文档皮肤扩展、文件面板单流预览与渠道原生交互优化
 
 - **AI 回复新增三套文档皮肤**：在飞书 / Notion 之外增加刊物社论（editorial：衬线长文 × 等宽章节编号 × 拉引 × 三线表）、技术蓝图（blueprint：等宽 `§` 编号 × 虚线分隔 × 批注框 × 网格表）与杂志手账（zine：荧光笔强调 × 描边徽章 H2 × 硬投影便签引用）；五套皮肤共用同一份 `renderMarkdown()` 输出、缓存与 `--md-*` 排版轴，桌面外观设置提供五项选择，Web 仅保留飞书 / Notion。

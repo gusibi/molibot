@@ -38,7 +38,7 @@
 DOM 根节点独立维护 `data-appearance`（用户偏好 `light`/`dark`/`system`）、`data-resolved-appearance`（实际解析出的 `light`/`dark`）、`data-theme-family`（主题族）与 `data-theme-recipe`（组件语法配方）。所有明暗规则以 `data-resolved-appearance` 为准；切换亮度同步更新 WebView token 与原生 Tauri 窗口外观。
 
 - **产品主题族 (Product families)**：`Minimal (macOS)`（默认，无区域修饰）、`CopilotKit`、`Rosé Pine`、`Catppuccin`、`Midnight`、`iOS`、`Office`、`WPS`、`WhatsApp`、`WeChat`、`Telegram`、`Facebook`、`Feishu`。共享 macOS 控件几何尺度。
-- **CopilotKit** 通过「设置 → 外观」启用（`data-theme-family="copilotkit"`，`data-theme-recipe="product"`）。明暗配色取自 CopilotKit [A2UI Playground](https://a2ui.open.bot/components) 的清爽中性色阶，采用极简黑白高对比主操作与清透海蓝（`#0085bc` / `#3fbcf0`）点缀，映射至 Molibot 的共享控件、不透明表面、柔和海蓝选中态、暗色卡片顶边微光与代码高亮；使用 Geist 字体与 14px 卡片圆角。
+- **CopilotKit** 通过「设置 → 外观」启用（`data-theme-family="copilotkit"`，`data-theme-recipe="product"`）。明暗配色取自 CopilotKit [A2UI Playground](https://a2ui.open.bot/components) 的清爽中性色阶，采用极简黑白高对比主操作与清透海蓝（`#0085bc` / `#3fbcf0`）点缀，映射至 Molibot 的共享控件、不透明表面、柔和海蓝选中态、暗色卡片顶边微光与代码高亮；暗色下导航底色深于内容画布（`#0c0c0f` vs `#1c1c23`）以明确分区；使用 Geist 字体与 14px 卡片圆角。
 - **鲜明主题族 (Bold families)**：`Windows 98`、`Terminal`、`Brutalism`、`Raft`、`Blueprint`、`System 6`、`Cyberpunk`、`Android`、`Discord`、`QQ`、`Candy`、`Cartoon`、`Google`。可通过 token 重定义字体栈、圆角、阴影高程与不透明材质（不透明鲜明主题在 `.composer::before` 上通过 `inset 0 0 0 1px var(--control-border-strong)` 绘制边框）。
 - **主题视觉配方 (`data-theme-recipe`)**：将可复用的组件形态（气泡几何、状态层、控件形状、选中语言）与调色板解耦，但不改变侧栏/聊天/Inspector 的产品布局与字号体系：
   - `material`（Android、Google）：色调状态层、大圆角控件、填充气泡与 Material 输入区。

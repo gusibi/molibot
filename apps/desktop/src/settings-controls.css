@@ -9,6 +9,13 @@
   border-radius: var(--radius-full);
   background: var(--gray-300);
   cursor: pointer;
+  transition:
+    background var(--settings-control-motion, var(--duration-fast)) var(--ease-standard),
+    scale var(--duration-instant) var(--ease-standard);
+}
+
+.settings-switch:active:not(:disabled) {
+  scale: .975;
 }
 
 .settings-switch[data-state="checked"] {
@@ -24,7 +31,13 @@
   background: white;
   box-shadow: 0 1px 3px rgb(0 0 0 / 24%);
   pointer-events: none;
-  transition: transform var(--settings-control-motion, var(--duration-fast)) var(--ease-spring);
+  transition:
+    transform var(--settings-control-motion, var(--duration-fast)) var(--ease-spring),
+    scale var(--duration-instant) var(--ease-standard);
+}
+
+.settings-switch:active:not(:disabled) .settings-switch-thumb {
+  scale: 1.08 .94;
 }
 
 .settings-switch[data-state="checked"] .settings-switch-thumb {
@@ -54,6 +67,7 @@
 
 :root[data-theme-family="macos"] .settings-segments {
   border-radius: var(--radius-full);
+  --seg-radius: var(--radius-full);
 }
 
 :root[data-theme-family="macos"] .settings-segments .segmented-item {
@@ -80,9 +94,23 @@
 @media (prefers-reduced-motion: reduce) {
   .settings-switch {
     --settings-control-motion: 0ms;
+    transition: none;
+    scale: 1;
+  }
+
+  .settings-switch:active:not(:disabled),
+  .settings-switch:active:not(:disabled) .settings-switch-thumb {
+    scale: 1;
   }
 }
 
 :root[data-performance="low"] .settings-switch {
   --settings-control-motion: 0ms;
+  transition: none;
+  scale: 1;
+}
+
+:root[data-performance="low"] .settings-switch:active:not(:disabled),
+:root[data-performance="low"] .settings-switch:active:not(:disabled) .settings-switch-thumb {
+  scale: 1;
 }

@@ -186,10 +186,12 @@
   --automation-col: min(1240px, calc(100% - 48px));
   --message-content-width: 720px;
   --duration-instant: 100ms;
+  --duration-exit: 130ms;
   --duration-fast: 160ms;
   --duration-normal: 240ms;
   --duration-panel: 300ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.1);
   --tracking-tight: -0.02em;
   --tracking-normal: 0;
@@ -1045,7 +1047,7 @@ a:focus-visible {
   background: transparent;
   color: var(--label-secondary);
   cursor: pointer;
-  transition: background var(--duration-fast, 150ms) var(--ease-standard), color var(--duration-fast, 150ms) var(--ease-standard);
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 
 .sidebar-titlebar-btn:hover {
@@ -1832,15 +1834,17 @@ textarea:disabled {
 .conv-group-action {
   width: 0;
   overflow: hidden;
+  scale: 0.92;
   opacity: 0;
   pointer-events: none;
-  transition: width var(--duration-fast) var(--ease-standard), opacity var(--duration-instant) var(--ease-standard), background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: opacity var(--duration-instant) var(--ease-standard), scale var(--duration-instant) var(--ease-standard), background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 
 .conv-group-head:hover .conv-group-action,
 .conv-group-head:focus-within .conv-group-action {
   width: 26px;
   opacity: 1;
+  scale: 1;
   pointer-events: auto;
 }
 
@@ -3915,7 +3919,6 @@ button.chat-session-head-agent:hover {
   color: var(--label-primary);
   font-size: var(--fs-label);
   line-height: var(--lh-label);
-  animation: popover-in var(--duration-fast) var(--ease-spring);
 }
 
 /* A card is read, not glanced at, so it gets room to breathe. */
@@ -9967,6 +9970,13 @@ button.chat-session-head-agent:hover {
   white-space: nowrap;
 }
 
+/* A path is only useful when its tail (the folder and filename) stays visible. */
+.artifact-panel .file-panel-head>strong.artifact-head-path,
+.artifact-panel .artifact-preview-path-text {
+  direction: rtl;
+  text-align: left;
+}
+
 .file-panel-close {
   display: flex;
   align-items: center;
@@ -12210,7 +12220,6 @@ button.chat-session-head-agent:hover {
   font-size: var(--fs-label);
   line-height: var(--lh-label);
   transform: translateX(-50%);
-  animation: transcript-dock-in var(--duration-fast) var(--ease-standard);
 }
 
 .transcript-dock .reicon {
@@ -13110,6 +13119,19 @@ button.chat-session-head-agent:hover {
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+  animation: motion-phase-swap var(--duration-fast) var(--ease-standard) both;
+}
+
+@keyframes motion-phase-swap {
+  from {
+    opacity: 0.45;
+    translate: 0 2px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
 }
 
 .run-status-meta {
@@ -16719,6 +16741,11 @@ pre.run-activity-terminal {
 .composer-context-ring-fill {
   stroke: var(--accent);
   stroke-linecap: round;
+  transition: stroke-dashoffset var(--duration-normal) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), stroke var(--duration-fast) var(--ease-standard);
+}
+
+.composer-context-ring-fill.empty {
+  opacity: 0;
 }
 
 .composer-context-trigger:hover,
@@ -17940,6 +17967,11 @@ pre.run-activity-terminal {
   transform: translate(-50%, -50%);
   transition: left var(--duration-fast) var(--ease-standard);
   pointer-events: none;
+}
+
+.composer-level-track.dragging .composer-level-fill,
+.composer-level-track.dragging .composer-level-knob {
+  transition: none;
 }
 
 /* Positioning lives on the standalone `translate` property, never `transform`:
@@ -19164,7 +19196,7 @@ pre.run-activity-terminal {
   font-size: var(--fs-meta);
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 
 .settings-mode-toggle:hover {
@@ -24413,15 +24445,38 @@ select.provider-input {
 /* ── AI provider editor refresh — segmented mode, searchable model combobox,
    IosSwitch rows, and a collapsible Advanced section (macOS-consistent). ── */
 .segmented {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
   border: 0.5px solid var(--separator);
   border-radius: var(--rounded-sm);
+  --seg-radius: calc(var(--rounded-sm) - 2px);
   background: var(--fill);
   box-sizing: border-box;
   max-width: 100%;
+}
+
+.segmented-indicator {
+  position: absolute;
+  inset: 3px;
+  z-index: 0;
+  border-radius: var(--seg-radius);
+  background: var(--card-bg);
+  box-shadow: var(--soft-shadow);
+  pointer-events: none;
+  opacity: 0;
+  clip-path: inset(0px var(--seg-right, 100%) 0px var(--seg-left, 0px) round var(--seg-radius));
+  transition: clip-path var(--duration-fast) var(--ease-standard), opacity var(--duration-instant) var(--ease-standard);
+}
+
+.segmented[data-indicator-ready="true"] > .segmented-indicator {
+  opacity: 1;
+}
+
+.segmented[data-indicator-snap="true"] > .segmented-indicator {
+  transition: none;
 }
 
 .segmented.segmented-full {
@@ -24435,6 +24490,8 @@ select.provider-input {
 }
 
 .segmented-item {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -24463,6 +24520,12 @@ select.provider-input {
   background: var(--card-bg);
   color: var(--label-primary);
   box-shadow: var(--soft-shadow);
+}
+
+.segmented[data-indicator-ready="true"] > .segmented-item.active {
+  background: transparent;
+  box-shadow: none;
+  animation: none;
 }
 
 .segmented-item:disabled {
@@ -24947,6 +25010,10 @@ select.provider-input {
   right: auto;
   background: var(--slider-accent);
   transition: width var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
+}
+
+.sandbox-slider:has(.sandbox-slider-input:active) .sandbox-slider-fill {
+  transition: none;
 }
 
 .sandbox-slider-input {
@@ -28631,7 +28698,7 @@ select.provider-input {
   color: var(--label-primary);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-fast, 120ms) ease, background var(--dur-fast, 120ms) ease;
+  transition: border-color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
 }
 
 .onboarding-preset-card:hover {
@@ -28908,7 +28975,7 @@ select.provider-input {
   color: var(--label-primary);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-fast, 120ms) ease, background var(--dur-fast, 120ms) ease;
+  transition: border-color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
 }
 
 .onboarding-starter-card:hover:not(:disabled) {
@@ -29320,8 +29387,8 @@ select.provider-input {
   .memory-detail-form,
   .memory-trace-drawer {
     transform: none !important;
-    animation-duration: 150ms !important;
-    animation-timing-function: linear !important;
+    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -30635,7 +30702,7 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 }
 
 .memory-trace-backdrop.closing {
-  animation: backdrop-out var(--duration-fast) var(--ease-standard) forwards;
+  animation: backdrop-out var(--duration-exit) var(--ease-exit) forwards;
 }
 
 .memory-trace-drawer {
@@ -30682,7 +30749,7 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 }
 
 .memory-trace-backdrop.closing .memory-trace-drawer {
-  animation: drawer-out var(--duration-fast) var(--ease-standard) forwards;
+  animation: drawer-out var(--duration-exit) var(--ease-exit) forwards;
 }
 
 @keyframes backdrop-in {
@@ -33918,6 +33985,14 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   overflow: hidden;
 }
 
+/* Same specificity as the shared `.artifact-file-surface.is-hidden` rule
+   earlier in this file, so this later `display: flex` would win and keep the
+   hidden file surface on screen beside the Mini App (both flex items share
+   the panel height, leaving the lower half blank). */
+.artifact-panel .artifact-file-surface.is-hidden {
+  display: none;
+}
+
 .artifact-panel .artifact-file-surface.is-wide-split {
   flex-direction: row;
 }
@@ -33929,6 +34004,13 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+/* Hidden, not unmounted: the list keeps its scroll position for the return
+   from a single-flow preview (`display: none` preserves the scroll container,
+   the same mechanism the file surface uses across Mini App switches). */
+.artifact-panel .artifact-browser-column.is-hidden {
+  display: none;
 }
 
 .artifact-panel .artifact-browser-column.is-wide-sidebar {
@@ -33952,6 +34034,14 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   border-top: 0;
   background: var(--artifact-surface);
   animation: motion-artifact-stage-in var(--duration-fast) var(--ease-standard);
+}
+
+/* Programmatic focus targets for arrow-key paging (the viewer and its
+   toolbar are containers, not controls), so they must not paint a focus ring
+   around the whole canvas/toolbar; keyboard users still see rings on buttons. */
+.artifact-panel .artifact-unified-viewer:focus,
+.artifact-panel .artifact-preview-bar:focus {
+  outline: none;
 }
 
 @keyframes motion-artifact-stage-in {
@@ -34247,20 +34337,24 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 /* Unified Preview Toolbar: human-readable segmented view switch + concise actions */
 .artifact-panel .artifact-preview-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   min-height: 36px;
   padding: 4px 10px;
   border-bottom: 1px solid var(--artifact-border);
   background: var(--artifact-canvas);
 }
 
+/* The identity keeps a real flex basis so a long path or a narrow split
+   viewer wraps the controls to the next row rather than crushing the path to
+   zero; `min-width: 0` still lets it truncate once the row is full. */
 .artifact-panel .artifact-preview-identity {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 auto;
+  flex: 1 1 160px;
   min-width: 0;
   overflow: hidden;
 }
@@ -34325,22 +34419,20 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 }
 
 .artifact-panel .artifact-preview-pager {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 2px;
   flex: 0 0 auto;
-  height: 32px;
-  padding: 0 10px;
-  border-top: 1px solid var(--artifact-border);
-  background: var(--artifact-canvas);
+  margin-right: 2px;
+  padding-right: 4px;
+  border-right: 1px solid var(--artifact-border);
 }
 
 .artifact-panel .artifact-pager-btn {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-small);
@@ -34358,8 +34450,9 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
   color: var(--artifact-fg-muted);
-  min-width: 44px;
+  min-width: 28px;
   text-align: center;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -34912,12 +35005,12 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 }
 
 .settings-overlay.closing {
-  animation: motion-scrim-out var(--duration-normal) var(--ease-standard) both;
+  animation: motion-scrim-out var(--duration-exit) var(--ease-exit) both;
   pointer-events: none;
 }
 
 .settings-layout.closing {
-  animation: motion-settings-shell-out var(--duration-normal) var(--ease-standard) both;
+  animation: motion-settings-shell-out var(--duration-exit) var(--ease-exit) both;
 }
 
 .settings-motion-stage,
@@ -34990,7 +35083,7 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 }
 
 :where([data-motion="dialog-scrim"][data-state="closed"]) {
-  animation: motion-scrim-out var(--duration-fast) var(--ease-standard) both;
+  animation: motion-scrim-out var(--duration-exit) var(--ease-exit) both;
 }
 
 :where([data-motion="dialog-sheet"][data-state="open"]) {
@@ -34998,7 +35091,7 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 }
 
 :where([data-motion="dialog-sheet"][data-state="closed"]) {
-  animation: motion-dialog-out var(--duration-fast) var(--ease-standard) both;
+  animation: motion-dialog-out var(--duration-exit) var(--ease-exit) both;
 }
 
 /* Right-side inspectors share one spatial language: they arrive from the edge
@@ -35018,7 +35111,7 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 .session-activity-inspector.motion-closing,
 .session-history-inspector.motion-closing,
 .miniapps-inspector.motion-closing {
-  animation: motion-inspector-out var(--duration-fast) var(--ease-standard) both;
+  animation: motion-inspector-out var(--duration-exit) var(--ease-exit) both;
   pointer-events: none;
 }
 
@@ -35445,6 +35538,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   animation: motion-success-pulse var(--duration-fast) var(--ease-spring) both;
 }
 
+.message-action[data-copied="true"] {
+  color: var(--online);
+}
+
 @keyframes motion-success-pulse {
   0% {
     opacity: .82;
@@ -35559,7 +35656,11 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   .momo-zzz span,
   .agent-home-stamp,
   .desk-turn-stamp--arrived,
-  .prompt-navigation-line {
+  .prompt-navigation-line,
+  .segmented-indicator,
+  .run-status-label,
+  .composer-context-ring-fill,
+  .mcp-tools-detail > summary::after {
     animation: none !important;
     transition: none !important;
     translate: 0 0 !important;
@@ -35621,6 +35722,7 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   .agent-home-stamp,
   .desk-turn-stamp--arrived,
   .prompt-navigation-line,
+  .run-status-label,
   .installed-skills-grid,
   .skills-detail,
   .automation-workspace-layout) {
@@ -35631,6 +35733,9 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 
 :root[data-performance="low"] .ios-switch-track,
 :root[data-performance="low"] .ios-switch-track::before,
+:root[data-performance="low"] .segmented-indicator,
+:root[data-performance="low"] .composer-context-ring-fill,
+:root[data-performance="low"] .mcp-tools-detail > summary::after,
 :root[data-performance="low"] .status-badge,
 :root[data-performance="low"] .status-symbol,
 :root[data-performance="low"] .motion-success {
@@ -42151,7 +42256,7 @@ button.agent-home-work-title:disabled {
 }
 
 .session-history-backdrop[data-state="closed"] {
-  animation: backdrop-out var(--duration-fast) var(--ease-standard) forwards;
+  animation: backdrop-out var(--duration-exit) var(--ease-exit) forwards;
 }
 
 .session-history-drawer {
@@ -42176,7 +42281,7 @@ button.agent-home-work-title:disabled {
 }
 
 .session-history-drawer[data-state="closed"] {
-  animation: drawer-out var(--duration-fast) var(--ease-standard) forwards;
+  animation: drawer-out var(--duration-exit) var(--ease-exit) forwards;
 }
 
 .session-history-list {
@@ -43233,6 +43338,69 @@ button.agent-home-work-title:disabled {
   white-space: nowrap;
   color: var(--label-tertiary);
   font-family: var(--font-mono);
+}
+
+/* MCP loaded tools disclosure: the count line expands into the tool names. */
+.mcp-tools-detail {
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.mcp-tools-detail > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  list-style: none;
+  border-radius: var(--rounded-sm);
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: 1.6;
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--duration-instant) var(--ease-standard);
+}
+
+.mcp-tools-detail > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mcp-tools-detail > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: .65;
+  transform: rotate(45deg) translateY(-1px);
+  transition: transform var(--duration-instant) var(--ease-standard);
+}
+
+.mcp-tools-detail[open] > summary::after {
+  transform: rotate(-135deg) translateY(-1px);
+}
+
+.mcp-tools-detail > summary:hover {
+  color: var(--label-primary);
+}
+
+.mcp-tool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mcp-tool-name {
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--rounded-sm);
+  background: var(--fill);
+  color: var(--label-secondary);
+  font: var(--fs-meta)/var(--lh-meta) var(--font-mono);
+  overflow-wrap: anywhere;
 }
 
 /* Computer Use transcript details + desktop HUD ============================= */

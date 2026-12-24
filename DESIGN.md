@@ -124,7 +124,7 @@
 
 - **用途与即时路径**：动效仅用于解释结构变化或状态转换（`< 300ms`），绝不作装饰。唯一的例外是角色在场动效：Momo 的呼吸、思考气泡与 Zzz 表达 Agent 的持续状态（空闲 / 运行 / 休息），属于状态表达而非装饰；它们与入场、切换表情、盖章一样只动 `transform` 与 `opacity`。直接输入、高频悬停、键盘列表导航、实时筛选与流式文本输出必须在同一帧立即响应（`0ms`）。有疑问时不加动画。
 - **共享 Token 与属性白名单**：
-  - 统一使用 `apps/desktop/src/styles.css` 中的时长（`--duration-instant: 100ms` 微交互、`--duration-fast: 160ms` 菜单/状态、`--duration-normal: 240ms` 页面/面板/弹窗、`--duration-panel: 300ms` 侧边 Inspector）与缓动 token（`--ease-standard`、`--ease-spring`），禁止手写 120ms/150ms 等一次性数值。
+  - 统一使用 `apps/desktop/src/styles.css` 中的时长（`--duration-instant: 100ms` 微交互、`--duration-exit: 130ms` 利落退场、`--duration-fast: 160ms` 菜单/状态、`--duration-normal: 240ms` 页面/面板/弹窗、`--duration-panel: 300ms` 侧边 Inspector）与缓动 token（`--ease-standard`、`--ease-exit`、`--ease-spring`），禁止手写 120ms/150ms 等一次性数值。
   - **只允许动画 `opacity` 与 `transform`**（唯一例外：毛玻璃表面入场可伴随 `filter: blur(6px) -> blur(0)`，且结束帧严禁保留 `forwards` 滤镜）；严禁动画 `width`、`height` 或网格轨道。
 - **连续性与无障碍降级**：
   - 时间线底部跟随采用可随时被用户上滚打断的 rAF 弹簧滚动（`stickToBottom.ts`）；流式回复切换为持久化消息时同帧重绑 key 并抑制入场淡入（`settleEntrances.ts`），避免回答闪烁重播。

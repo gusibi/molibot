@@ -37,6 +37,7 @@
 - **#76** 行级键盘操作只处理行本身的事件，不拦截子按钮与复选框。
 - **#80** 搜索结果替换文件浏览区，与下方预览并存；打开文件不退出搜索。
 - **#90** 新增选择器前先查遗留同名规则；氛围层用显式元素贴工作区列定位，不用负层级伪元素、不外扩出可滚动溢出。
+- **#95** 隐藏类（`.is-hidden`）的规则会被后置同专用度的作用域规则覆盖；作用域里重新声明基础 `display` 时，要在同区块后置补一条对应 `.is-hidden` 规则。
 
 **复用与渲染**
 
@@ -604,3 +605,16 @@ Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观�
 - 重启协调先核对 PID 身份（进程启动时间）：匹配的宿主进程才接管，缺失/不匹配标记未知并保持进程存活；沙箱进程不能跨服务存活，必须回收。会话过期清理与显式删除都要删掉任务行与日志。
 
 守卫：`src/lib/server/agent/tools/bashTimeout.test.ts`（结构化超时、准备先于 intent、取消传播与恢复语义）、`src/lib/server/agent/backgroundJobs/backgroundJobs.test.ts`（启动/日志/去重/终止/忙碌延后/答复重试/重启接管与身份核对/会话清理/Bash 后台工具面）、`src/lib/server/app/sessionMaintenance.test.ts`（回收站清理端口）与既有 `bash-output` / `hostBashExec` / `executionBackend` / `preparedTool` / `bashApprovalWait` / `toolRuntime` 回归。
+
+## 95. 隐藏类规则被后置同专用度的作用域规则覆盖
+
+（2026-12-25，用户反馈右侧小程序里的 MD Preview 只显示上半屏，下方约三成是黑块。）切换小程序时 `.artifact-file-surface` 已带上 `class:is-hidden={miniAppActive}`，但面板内联样式 `.artifact-panel .artifact-file-surface { display: flex }` 与全表共享的 `.artifact-file-surface.is-hidden { display: none }` 专用度相同（都是 0,2,0），前者在样式表里更靠后，赢了层叠：文件表面仍作为纵向 flex 项参与分配，和小程序视图（`flex: 1 1 auto`）一起瓜分 `.project-panel-body` 的高度，下方空文件表面渲染为空白黑块；小程序自身的 `position: fixed` 主题按钮也被压到 iframe 视口底部而非面板底部。
+
+根因：给作用域区块补写基础布局规则时，没有同时检查该元素在别处已有的状态类规则（`display: none`）会被同专用度后置规则覆盖。守卫只匹配了共享 `.artifact-file-surface.is-hidden` 规则存在，没约束作用域基础规则不得覆盖它。
+
+规则：
+- 在 `.artifact-panel` 等作用域区块重新声明元素的基础 `display` 时，凡该元素还有 `.is-hidden` / `.hidden` 状态类，必须在该区块内后置补一条同专用度的 `.作用域 .元素.is-hidden { display: none }`（参照 `.artifact-panel .artifact-browser-column.is-hidden`）。
+- 仅靠全局共享的隐藏规则不够：同专用度、后出现的作用域规则就会赢。
+- 布局问题先量真实 DOM 盒模型（各 flex 项的 `display` 与 rect），不要只看类名已挂上。
+
+守卫：`apps/desktop/src/chat-ui.test.mjs` 的 Mini App 面板用例新增断言 `.artifact-panel .artifact-file-surface.is-hidden { display: none }`；`tests/ui/miniapp-panel-fill.spec.ts` 验证打开 MD Preview 后文件表面 `display: none`、高度为 0，iframe 底边与面板 body 底边对齐。

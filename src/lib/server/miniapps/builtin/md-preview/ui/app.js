@@ -16,6 +16,9 @@ const STRINGS = {
     noDocument: "未打开文档",
     loading: "加载中…",
     theme: "主题",
+    themeMenu: "预览主题",
+    themeGroupWechat: "公众号常用",
+    themeGroupBold: "大胆风格",
     upload: "上传图片",
     copy: "复制",
     copyWechat: "复制到微信公众号",
@@ -63,6 +66,9 @@ const STRINGS = {
     noDocument: "No document",
     loading: "Loading…",
     theme: "Theme",
+    themeMenu: "Preview themes",
+    themeGroupWechat: "Everyday WeChat layouts",
+    themeGroupBold: "Bold styles",
     upload: "Upload",
     copy: "Copy",
     copyWechat: "Copy for WeChat Official Account",
@@ -122,7 +128,13 @@ const THEME_TRIGGER_LABELS = {
   vercel: locale === "zh" ? "极简黑白" : "Vercel Geist",
   macaron: locale === "zh" ? "甜彩微排" : "Macaron",
   "geek-mint": locale === "zh" ? "极客薄荷" : "Geek Mint",
-  "warm-amber": locale === "zh" ? "暖橙知秋" : "Warm Amber"
+  "warm-amber": locale === "zh" ? "暖橙知秋" : "Warm Amber",
+  "wechat-green": locale === "zh" ? "微信原生绿" : "WeChat Green",
+  "editorial-red": locale === "zh" ? "红刊社论" : "Editorial Red",
+  "ocean-blue": locale === "zh" ? "深蓝简报" : "Marine Brief",
+  brutalist: locale === "zh" ? "粗野黄黑" : "Brutalist",
+  "neon-ink": locale === "zh" ? "霓虹墨夜" : "Neon Ink",
+  "riso-pop": locale === "zh" ? "孔版波普" : "Riso Pop"
 };
 
 // - State -
@@ -392,11 +404,7 @@ function renderChrome() {
   el.copyBtn.disabled = !hasDoc;
 
   // Active theme: trigger label + swatch, and the selected menu entry
-  el.themeSwatch.classList.toggle("momo-swatch", state.themeId === "momo-paper");
-  el.themeSwatch.classList.toggle("vercel-swatch", state.themeId === "vercel");
-  el.themeSwatch.classList.toggle("macaron-swatch", state.themeId === "macaron");
-  el.themeSwatch.classList.toggle("geek-mint-swatch", state.themeId === "geek-mint");
-  el.themeSwatch.classList.toggle("warm-amber-swatch", state.themeId === "warm-amber");
+  el.themeSwatch.className = `theme-swatch ${state.themeId}-swatch`;
   el.themeLabel.textContent = THEME_TRIGGER_LABELS[state.themeId] ?? state.themeId;
   for (const choice of el.themeChoices) {
     choice.classList.toggle("selected", choice.dataset.theme === state.themeId);
@@ -818,7 +826,7 @@ const SAMPLE_MARKDOWN = `# 甜彩微排：公众号全功能排版示例
 ### 多级列表与步骤
 
 1. 在 Molibot 中让 Agent 生成或导入 Markdown 文章
-2. 自由切换暖米书卷、极简黑白或马卡龙甜彩主题
+2. 自由切换 11 套主题：暖米书卷、微信原生绿、红刊社论、深蓝简报、粗野黄黑、霓虹墨夜、孔版波普等
 3. 点击右上角「复制」，直接在微信公众号后台 Cmd/Ctrl + V 粘贴
 
 - 支持嵌套列表结构：

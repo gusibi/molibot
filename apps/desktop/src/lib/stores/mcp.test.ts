@@ -23,6 +23,7 @@ const summary = (connectionState: string, lastError = "") => ({
       timeoutMs: 8000,
       connectionState,
       toolCount: connectionState === "connected" ? 1 : 0,
+      toolNames: connectionState === "connected" ? ["mcp__srv__ping"] : [],
       lastError,
       lastAttemptAt: "",
       connectedAt: "",

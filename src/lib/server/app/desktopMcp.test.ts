@@ -109,6 +109,26 @@ test("saveDesktopMcpServer creates HTTP servers and delete removes exactly one",
   assert.throws(() => deleteDesktopMcpServer({ mcpServers: created } as RuntimeSettings, "missing"), /Unknown MCP server/);
 });
 
+test("buildDesktopMcpItem exposes connected tool names and hides them when not connected", () => {
+  const connected = buildDesktopMcpItem(stdioServer(), {
+    serverId: "fs",
+    state: "connected",
+    toolCount: 2,
+    toolNames: ["mcp__fs___read", "mcp__fs___write"]
+  });
+  assert.equal(connected.toolCount, 2);
+  assert.deepEqual(connected.toolNames, ["mcp__fs___read", "mcp__fs___write"]);
+
+  const disconnected = buildDesktopMcpItem(stdioServer(), {
+    serverId: "fs",
+    state: "error",
+    toolCount: 0,
+    toolNames: ["mcp__fs___read"],
+    lastError: "Connection refused"
+  });
+  assert.deepEqual(disconnected.toolNames, []);
+});
+
 test("buildDesktopMcpSummary counts total/enabled and by transport without leaking secrets", () => {
   const summary = buildDesktopMcpSummary({
     ...defaultRuntimeSettings,

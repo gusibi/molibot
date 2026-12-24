@@ -411,7 +411,7 @@ body {
   flex: none;
 }
 
-.momo-swatch {
+.momo-paper-swatch {
   background: #FAF8F4;
   border-color: #B65C3A;
 }
@@ -437,6 +437,42 @@ body {
   background: #FFFCF8;
   border-color: #BF360C;
   box-shadow: inset 0 0 0 2px #FF9800;
+}
+
+.wechat-green-swatch {
+  background: #F2FBF6;
+  border-color: #07C160;
+  box-shadow: inset 0 0 0 2px #07C160;
+}
+
+.editorial-red-swatch {
+  background: #FFFFFF;
+  border-color: #C8102E;
+  box-shadow: inset 0 0 0 2px #111111;
+}
+
+.ocean-blue-swatch {
+  background: #FFFFFF;
+  border-color: #0B3B70;
+  box-shadow: inset 0 0 0 2px #1D4ED8;
+}
+
+.brutalist-swatch {
+  background: #FFE600;
+  border-color: #0A0A0A;
+  box-shadow: inset 0 0 0 2px #0A0A0A;
+}
+
+.neon-ink-swatch {
+  background: #0B1020;
+  border-color: #22D3EE;
+  box-shadow: inset 0 0 0 2px #F472B6;
+}
+
+.riso-pop-swatch {
+  background: #FF4D6D;
+  border-color: #141414;
+  box-shadow: inset 0 0 0 2px #2547F4;
 }
 
 /* - Buttons - */
@@ -713,7 +749,24 @@ body {
   left: auto;
   top: auto;
   bottom: calc(100% + 10px);
+  /* Eleven themes plus group labels exceed a short desktop window: cap the
+     popover to the viewport and scroll inside it instead of losing the top. */
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
   animation: menuInUp var(--md-dur-short) var(--md-ease-emphasized);
+}
+
+.theme-menu-group {
+  padding: 8px 10px 2px;
+  font-size: var(--md-label-sm-size);
+  line-height: var(--md-label-sm-lh);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--md-on-surface-variant);
+}
+
+.theme-menu-group:first-of-type {
+  padding-top: 4px;
 }
 
 @keyframes menuInUp {

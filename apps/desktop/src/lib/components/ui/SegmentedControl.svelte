@@ -11,6 +11,7 @@
 
 <script lang="ts" generics="T extends string">
   import { tablist } from "../../a11y/tablist";
+  import { slidingIndicator } from "../../motion/slidingIndicator";
 
   let {
     options,
@@ -40,7 +41,9 @@
   {role}
   aria-label={ariaLabel}
   use:tablist={itemSelector}
+  use:slidingIndicator={value}
 >
+  <span class="segmented-indicator" aria-hidden="true"></span>
   {#each options as option (option.value)}
     {@const active = value === option.value}
     <button

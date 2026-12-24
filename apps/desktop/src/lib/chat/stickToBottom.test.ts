@@ -254,3 +254,167 @@ test("touch scrolling interrupts follow even while tool layout changes", () => {
     assert.deepEqual(events, [false]);
   } finally { action.destroy?.(); }
 });
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("live output glides over multiple frames with a decelerating ease-out and lands at the bottom", async () => {
+  const node = new MockNode();
+  node.scrollHeight = 1000;
+  node.clientHeight = 600;
+  node.scrollTop = 400;
+  const action = stickToBottom(node as unknown as HTMLElement, { key: "glide", live: true });
+  const origRaf = globalThis.requestAnimationFrame;
+  const positions: number[] = [];
+  globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+    origRaf((time: number) => {
+      cb(time);
+      positions.push(node.scrollTop);
+    })) as typeof requestAnimationFrame;
+  try {
+    // Let initial positioning finish so we only observe the live growth glide.
+    await wait(50);
+    positions.length = 0;
+    node.scrollHeight = 1060; // one wrapped streamed line (+60px)
+    const observerInstance = (globalThis.ResizeObserver as any).instances?.at(-1);
+    observerInstance.callback([]);
+    await wait(340);
+    assert.equal(node.scrollTop, 460);
+
+    const moves: number[] = [];
+    for (let i = 1; i < positions.length; i++) {
+      const delta = positions[i] - positions[i - 1];
+      if (delta > 0) moves.push(delta);
+    }
+    assert.ok(moves.length >= 5, `expected a multi-frame glide, got ${moves.length} steps`);
+    assert.ok(moves[0] < 20, `first frame must not jump to the target (got ${moves[0]})`);
+    const peak = Math.max(...moves);
+    const peakIndex = moves.indexOf(peak);
+    // The final frame snaps the invisible sub-pixel remainder (< 0.5px), so
+    // assert the decelerating tail on the frames before that snap.
+    const tail = moves.slice(peakIndex + 1, -1);
+    assert.ok(tail.length >= 3, `expected a decelerating tail, got ${JSON.stringify(moves)}`);
+    for (let i = 1; i < tail.length; i++) {
+      assert.ok(
+        tail[i] <= tail[i - 1] + 1e-6,
+        `expected deceleration after peak: ${moves.map((n) => n.toFixed(2)).join(", ")}`
+      );
+    }
+    assert.ok(moves.at(-1)! < 1.5, `final snap should be sub-pixel, got ${moves.at(-1)}`);
+  } finally {
+    globalThis.requestAnimationFrame = origRaf;
+    action.destroy?.();
+  }
+});
+
+test("continuous output retargets from the current position without restarting or moving backwards", async () => {
+  const node = new MockNode();
+  node.scrollHeight = 1000;
+  node.clientHeight = 600;
+  node.scrollTop = 400;
+  const action = stickToBottom(node as unknown as HTMLElement, { key: "stream", live: true });
+  const origRaf = globalThis.requestAnimationFrame;
+  const samples: Array<{ top: number; target: number }> = [];
+  globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+    origRaf((time: number) => {
+      cb(time);
+      samples.push({ top: node.scrollTop, target: Math.max(0, node.scrollHeight - node.clientHeight) });
+    })) as typeof requestAnimationFrame;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  try {
+    await wait(50);
+    samples.length = 0;
+    let growth = 0;
+    timer = setInterval(() => {
+      node.scrollHeight += 6; // fast multi-line token output
+      growth += 6;
+      const observerInstance = (globalThis.ResizeObserver as any).instances?.at(-1);
+      observerInstance.callback([]);
+    }, 16);
+    await wait(220);
+    clearInterval(timer);
+    timer = undefined;
+    await wait(320);
+
+    assert.equal(node.scrollTop, 400 + growth, "should settle at the final bottom");
+    assert.ok(samples.length >= 10, `expected live frames, got ${samples.length}`);
+    const tops = samples.map((s) => s.top);
+    for (let i = 1; i < tops.length; i++) {
+      assert.ok(tops[i] >= tops[i - 1] - 1e-6, `scroll moved backwards: ${tops[i - 1]} -> ${tops[i]}`);
+      assert.ok(tops[i] - tops[i - 1] <= 30, `single-frame jump too large: ${tops[i] - tops[i - 1]}`);
+    }
+    const maxLag = Math.max(...samples.map((s) => s.target - s.top));
+    assert.ok(maxLag <= 48, `follow lag drifted too far behind output: ${maxLag}px`);
+  } finally {
+    if (timer) clearInterval(timer);
+    globalThis.requestAnimationFrame = origRaf;
+    action.destroy?.();
+  }
+});
+
+test("upward reader scroll pauses the glide and returning to the bottom resumes following", async () => {
+  const node = new MockNode();
+  node.scrollHeight = 1000;
+  node.clientHeight = 600;
+  node.scrollTop = 400;
+  const events: boolean[] = [];
+  node.addEventListener(SCROLL_PINNED_EVENT, (event) => {
+    events.push((event as CustomEvent<{ pinned: boolean }>).detail.pinned);
+  });
+  const action = stickToBottom(node as unknown as HTMLElement, { key: "interrupt", live: true });
+  try {
+    await wait(50);
+    node.scrollHeight = 1200; // +200px burst
+    const observerInstance = (globalThis.ResizeObserver as any).instances?.at(-1);
+    observerInstance.callback([]);
+    await wait(48);
+    const during = node.scrollTop;
+    assert.ok(during > 400 && during < 600, `expected a mid-glide position, got ${during}`);
+
+    // Reader flicks upward mid-glide: the wheel gesture releases ownership immediately.
+    const wheel = new Event("wheel");
+    Object.defineProperty(wheel, "deltaY", { value: -40 });
+    node.dispatchEvent(wheel);
+    node.scrollTop = during - 40;
+    node.dispatchEvent(new Event("scroll"));
+    assert.deepEqual(events, [false]);
+    const held = node.scrollTop;
+    await wait(180);
+    assert.equal(node.scrollTop, held, "paused follow must not chase output");
+
+    // New output while unpinned leaves the reader where they are.
+    node.scrollHeight += 80;
+    observerInstance.callback([]);
+    await wait(60);
+    assert.equal(node.scrollTop, held);
+
+    // Reader returns to the bottom: following re-arms and new output glides again.
+    node.scrollTop = node.scrollHeight - node.clientHeight;
+    node.dispatchEvent(new Event("scroll"));
+    assert.equal(events.at(-1), true);
+    node.scrollHeight += 60;
+    observerInstance.callback([]);
+    await wait(320);
+    assert.equal(node.scrollTop, node.scrollHeight - node.clientHeight);
+  } finally {
+    action.destroy?.();
+  }
+});
+
+test("low-performance and reduced-motion modes jump instantly instead of gliding", () => {
+  const dataset = (globalThis.document as unknown as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset;
+  dataset.performance = "low";
+  const node = new MockNode();
+  node.scrollHeight = 1000;
+  node.clientHeight = 600;
+  node.scrollTop = 400;
+  const action = stickToBottom(node as unknown as HTMLElement, { key: "instant", live: true });
+  try {
+    node.scrollHeight = 1120;
+    const observerInstance = (globalThis.ResizeObserver as any).instances?.at(-1);
+    observerInstance.callback([]);
+    assert.equal(node.scrollTop, 520);
+  } finally {
+    delete dataset.performance;
+    action.destroy?.();
+  }
+});

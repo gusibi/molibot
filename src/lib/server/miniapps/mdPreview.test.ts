@@ -316,9 +316,13 @@ test("proxy-image refuses anything that is not an http(s) URL", async () => {
   });
 });
 
-test("macaron, geek-mint, and warm-amber themes save in settings and are exported in themes definition", async () => {
+test("all eleven themes save in settings and are listed in the UI menu", async () => {
+  const themeIds = [
+    "momo-paper", "wechat-green", "editorial-red", "ocean-blue", "vercel",
+    "macaron", "geek-mint", "warm-amber", "brutalist", "neon-ink", "riso-pop"
+  ];
   await withApp(async (app) => {
-    for (const theme of ["macaron", "geek-mint", "warm-amber"]) {
+    for (const theme of themeIds) {
       await app.handleHttp(request("/settings", {
         method: "PUT",
         body: { theme }
@@ -327,11 +331,11 @@ test("macaron, geek-mint, and warm-amber themes save in settings and are exporte
       assert.equal(settingsBody(res).theme, theme);
     }
   });
-});
 
-test("UI index.html contains word stats and new theme choices", () => {
   const html = readFileSync(new URL("./builtin/md-preview/ui/index.html", import.meta.url), "utf8");
   assert.match(html, /id="doc-stats"/);
-  assert.match(html, /data-theme="geek-mint"/);
-  assert.match(html, /data-theme="warm-amber"/);
+  for (const theme of themeIds) {
+    assert.match(html, new RegExp(`data-theme="${theme}"`), `menu has ${theme}`);
+    assert.match(html, new RegExp(`${theme}-swatch`), `swatch class for ${theme}`);
+  }
 });

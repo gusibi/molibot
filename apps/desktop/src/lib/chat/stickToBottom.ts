@@ -69,18 +69,24 @@ export function stickToBottom(node: HTMLElement, options: StickToBottomOptions):
   // A few px of slack so sub-pixel rounding and momentum scrolling still count
   // as "at the bottom".
   const THRESHOLD = 48;
-  // Spring tuning (semi-implicit integration, values normalized to 60fps
-  // frames). Responsive and critically damped: keeps up with fast multi-line
-  // token streams as one continuous upward glide without staircase pauses.
-  const DAMPING = 0.78;
-  const STIFFNESS = 0.14;
-  const MASS = 1.0;
-  const MIN_GLIDE_VELOCITY = 0.85;
+  // Critically damped follower tuned to an ~200ms "smooth" ease-out (the same
+  // response curve as Apple's critically-damped springs): growth of 20–60px
+  // reaches 95% in ~150ms and settles by ~250ms, decelerating into rest instead
+  // of snapping to the bottom at full speed. Critically damped means no
+  // overshoot or bounce, and because each frame is solved analytically from the
+  // current position+velocity, a moving target (streaming tokens) is retargeted
+  // without restarting or breaking velocity continuity.
+  const RESPONSE_SECONDS = 0.2;
+  const OMEGA = (2 * Math.PI) / RESPONSE_SECONDS;
   const FRAME_MS = 1000 / 60;
+  // Clamp long rAF gaps (background tab) so returning to the window does not
+  // fling the viewport; 4 frames at 60fps.
+  const MAX_FRAME_SECONDS = (4 * FRAME_MS) / 1000;
+  // Snap threshold for the glide tail (invisible sub-pixel finish).
+  const GLIDE_SETTLE_DISTANCE = 0.5;
   // Sub-pixel tolerance for determining if the scroll container has settled at the bottom.
   // On high-DPI (Retina) displays, fractional pixel rounding often leaves a 0.5 - 2px gap.
   const SETTLE_DISTANCE = 1.5;
-  const SETTLE_VELOCITY = 0.15;
 
   let pinned = true;
   let currentKey = options.key;
@@ -136,30 +142,37 @@ export function stickToBottom(node: HTMLElement, options: StickToBottomOptions):
       stopSpring();
       return;
     }
-    const distance = maxTop - node.scrollTop;
-    if (!Number.isFinite(distance) || (Math.abs(distance) < SETTLE_DISTANCE && Math.abs(velocity) < SETTLE_VELOCITY)) {
-      node.scrollTop = maxTop;
+    const now = performance.now();
+    // Frame-rate independent step in seconds; clamped because rAF pauses in
+    // background tabs.
+    const dtSeconds = Math.min(lastFrameTime ? (now - lastFrameTime) / 1000 : 1 / 60, MAX_FRAME_SECONDS);
+    lastFrameTime = now;
+    if (!(dtSeconds > 0)) {
+      springFrame = requestAnimationFrame(springStep);
+      return;
+    }
+    // Current float position includes the sub-pixel remainder the DOM rounded
+    // away, so slow glides never stall on integer-quantized scrollTop.
+    const current = node.scrollTop + subpixelCarry;
+    // Analytic critically damped solution: x(t) = target + (A + B·t)·e^(-ωt)
+    // with A = x0 - target, B = v0 + ω·A. Solving in closed form means the
+    // velocity stays continuous across retargets (no restart kick) and remains
+    // correct at 120Hz.
+    const offset = current - maxTop;
+    const b = velocity + OMEGA * offset;
+    const decay = Math.exp(-OMEGA * dtSeconds);
+    const next = maxTop + (offset + b * dtSeconds) * decay;
+    const nextVelocity = (b - OMEGA * (offset + b * dtSeconds)) * decay;
+    const desiredTop = Math.min(maxTop, Math.max(0, next));
+    if (!Number.isFinite(desiredTop) || !Number.isFinite(nextVelocity)) {
+      instantToBottom();
       stopSpring();
       return;
     }
-    const now = performance.now();
-    // dt in 60fps frames, so a 120Hz display does not double the spring rate;
-    // clamped because rAF pauses in background tabs and a multi-second dt
-    // would otherwise fling the viewport on the first frame back.
-    const dt = Math.min(lastFrameTime ? (now - lastFrameTime) / FRAME_MS : 1, 4);
-    lastFrameTime = now;
-    velocity = (DAMPING * velocity + STIFFNESS * distance) / MASS;
-    if (live && distance > SETTLE_DISTANCE) {
-      velocity = Math.max(velocity, Math.min(distance * 0.25, MIN_GLIDE_VELOCITY));
-    }
-    const beforeTop = node.scrollTop;
-    const desiredTop = Math.min(maxTop, beforeTop + subpixelCarry + velocity * dt);
-    node.scrollTop += velocity * dt;
-    if (node.scrollTop !== desiredTop) {
-      node.scrollTop = desiredTop;
-    }
+    node.scrollTop = desiredTop;
     subpixelCarry = desiredTop - node.scrollTop;
-    if (maxTop - node.scrollTop < SETTLE_DISTANCE && desiredTop >= maxTop - 0.5) {
+    velocity = nextVelocity;
+    if (Math.abs(maxTop - desiredTop) < GLIDE_SETTLE_DISTANCE) {
       node.scrollTop = maxTop;
       stopSpring();
       return;

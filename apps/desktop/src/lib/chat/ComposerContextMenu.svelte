@@ -105,14 +105,14 @@
   >
     <svg class="composer-context-ring" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
       <circle class="composer-context-ring-track" cx="10" cy="10" r={RING_RADIUS}></circle>
-      {#if ringFrac > 0}
-        <circle
-          class="composer-context-ring-fill"
-          cx="10" cy="10" r={RING_RADIUS}
-          stroke-dasharray={`${ringFrac * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
-          transform="rotate(-90 10 10)"
-        ></circle>
-      {/if}
+      <circle
+        class="composer-context-ring-fill"
+        class:empty={ringFrac <= 0}
+        cx="10" cy="10" r={RING_RADIUS}
+        stroke-dasharray={RING_CIRCUMFERENCE}
+        stroke-dashoffset={(1 - ringFrac) * RING_CIRCUMFERENCE}
+        transform="rotate(-90 10 10)"
+      ></circle>
     </svg>
   </summary>
 

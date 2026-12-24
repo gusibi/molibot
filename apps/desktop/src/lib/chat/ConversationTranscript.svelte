@@ -281,6 +281,8 @@
               <button
                 type="button"
                 class="message-action"
+                class:motion-success={isCopied}
+                data-copied={isCopied ? "true" : undefined}
                 aria-label={copy.copyMessage}
                 title={copy.copyMessage}
                 onclick={() => messageActions.onCopy(message)}
@@ -447,6 +449,8 @@
                       <button
                         type="button"
                         class="message-action"
+                        class:motion-success={isCopied}
+                        data-copied={isCopied ? "true" : undefined}
                         aria-label={copy.copyMessage}
                         title={copy.copyMessage}
                         onclick={() => messageActions.onCopy(message)}

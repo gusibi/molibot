@@ -23,6 +23,7 @@
   import Hand from "reicon-svelte/icons/Hand";
   import { onDestroy } from "svelte";
   import { SCROLL_PINNED_EVENT, resumeStickToBottom } from "./stickToBottom";
+  import { dockIn, dockOut } from "../motion/surfaceMotion";
   import BeamRing from "./BeamRing.svelte";
 
   let {
@@ -99,13 +100,13 @@
 {#if showAttention}
   <!-- `assertive`: the run is blocked on this, so it must interrupt rather than
        wait for the reader to finish whatever they were being told. -->
-  <div class="transcript-dock transcript-dock-attention" role="alert" aria-live="assertive">
+  <div class="transcript-dock transcript-dock-attention" role="alert" aria-live="assertive" in:dockIn out:dockOut>
     <Hand size={14} aria-hidden="true" />
     <span class="transcript-dock-text">{attentionLabel}</span>
     <button type="button" class="transcript-dock-action" onclick={scrollToAttention}>{attentionAction}</button>
   </div>
 {:else if showJump}
-  <button type="button" class="transcript-dock transcript-dock-jump" class:beam={running} aria-label={label} title={label} onclick={scrollToLatest}>
+  <button type="button" class="transcript-dock transcript-dock-jump" class:beam={running} aria-label={label} title={label} onclick={scrollToLatest} in:dockIn out:dockOut>
     {#if running}<BeamRing />{/if}
     <ArrowDown size={14} aria-hidden="true" />
     <span class="transcript-dock-text">{label}</span>

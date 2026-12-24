@@ -1,3 +1,43 @@
+## 2026-12-25 — 桌面端动效系统升级：滑动分段指示、利落退场与流式跟随调校
+
+- **分段控件滑动胶囊指示器**：共享分段控件与设置页标签新增由 `slidingIndicator` 驱动的 GPU 合成胶囊（`clip-path: inset()` 过渡），通过 action 与 MutationObserver 跟随选中项，首次布局与尺寸变化即时对齐，拖动或点击中途换项不跳动。
+- **利落退场与浮层过渡**：新增 `--duration-exit` / `--ease-exit` 退场 token 并统一用于面板、记忆追踪与会话历史抽屉/遮罩关闭；「跳到最新/需要注意力」浮层、Mini App 操作 toast 与运行状态条接入 `surfaceMotion` 入场/退场过渡，复制成功动作着色、运行阶段标签切换与上下文占用环改为平滑过渡。
+- **流式回复底部跟随重调**：底部跟随改为解析解的临界阻尼跟随（约 200ms 响应），流式增长过程中连续重定向且不重置速度、无回弹，后台标签页长帧间隔被钳制；拖动中的滑块与输入框档位条禁用过渡以保持直接操控响应；reduced-motion 与低性能模式覆盖全部新增动效。
+
+验证：`apps/desktop/src/motion-system.test.mjs` 与 `chat-ui.test.mjs` 共 350 项通过；桌面定向 `stickToBottom.test.ts`、`mcp.test.ts` 13 项通过。未验证：真实桌面窗口动效走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件。
+
+## 2026-12-25 — MCP 设置页可展开查看已加载工具名称
+
+- **已加载工具列表**：已连接的 MCP 服务在设置页把「已加载工具: N」变为可展开摘要，展开后列出该服务向模型暴露的工具名；服务状态新增 `toolNames`，仅连接成功时附带，断开、失败或禁用时清空，设置页以等宽标签流式展示并提供 reduced-motion / 低性能降级。
+
+验证：服务端定向 `mcp.test.ts`、`desktopMcp.test.ts`、`mdPreview.test.ts` 共 42 项通过（含新增 `toolNames` 断言）；桌面 `chat-ui.test.mjs` 与定向 `mcp.test.ts` 通过。未验证：真实 MCP 服务在设置页的展开交互视觉走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件。
+
+## 2026-12-25 — MD Preview 新增公众号与大胆风格主题（11 套）
+
+- **新增 6 套排版主题**：适合公众号的「微信原生绿」「红刊社论」「深蓝简报」，以及更大胆的「粗野黄黑」「霓虹墨夜」「孔版波普」；与原有 5 套合计 11 套，全部保持公众号可直接粘贴的全内联样式。
+- **主题菜单按用途分组**：分为「公众号常用」与「大胆风格」，菜单支持内部滚动；标题色条、章节描边与带圆点/标签的代码窗口由主题字段驱动。
+
+验证：`mdPreview.test.ts`、`uiDesignBaseline.test.ts`、`bootstrap.test.ts`、`chat-ui.test.mjs` 定向用例通过；独立 WebKit 源码渲染逐主题截图核对。未验证：真实桌面应用内加载（运行中服务仍为旧构建，需重新构建并重启服务）。
+
+## 2026-12-25 — 修复小程序面板下方留黑
+
+- **MD Preview 等 Mini App 在小程序面板中铺满整栏**：修复文件表面隐藏规则被后置同专用度的 `.artifact-panel .artifact-file-surface` 基础规则覆盖的问题。此前隐藏的文件表面仍参与纵向 flex 分配，与小应用视图各占一部分高度，小应用下方约三成面板显示为空白黑块。
+
+验证：隔离 WebKit 实例复现面板测量（修复前 iframe 585/804 高、文件表面占 219px；修复后 iframe 804/804、文件表面 `display:none`），新增 `tests/ui/miniapp-panel-fill.spec.ts` 通过，`chat-ui.test.mjs` 样式守卫新增断言通过。未验证：真实桌面窗口走查；桌面应用需重新构建或热更新以加载新样式。
+
+## 2026-12-25 — 文件面板宽屏分栏与预览翻页优化
+
+- **文件面板预览交互优化**：普通面板宽度足够（≥ 480px）时自动左右分栏保留文件列表，窄侧栏单流预览头部显示相对路径；所有文件来源共享预览工具栏内联上一个/下一个（含序号，支持 ←/→），不再需要先退出预览；返回列表恢复滚动位置与焦点，并移除预览容器/工具栏的意外焦点描边。
+- **修复小程序打开时文件按钮不切换**：右侧工具栏的文件按钮在面板处于小程序模式时会切回文件视图，不再只是改变高亮而内容仍停留在小程序。
+
+验证：`chat-ui.test.mjs` 343 项通过、桌面 `svelte-check` 0 错误 0 警告、新增 WebKit 隔离实例 `artifact-preview-navigation.spec.ts` 3 项通过。既有 `project-file-search.spec.ts` 2 项失败位于本次未改动逻辑/样式（与本次无关）。未验证：完整 Playwright UI、`pnpm verify:feature`、原生重建与真实 Tauri 窗口走查。
+
+## 2026-12-24 — CopilotKit 暗色主题导航与内容分区对比增强
+
+- **CopilotKit 暗色主题分区更清晰**：把侧栏与导航底色压深至 `#0c0c0f`、内容画布抬升至 `#1c1c23`（卡片 `#24242c`、输入区 `#26262f`、弹层 `#282831`），同步调整 Secondary/Tertiary 文字、代码块、分组表面与主题预览色块，并加强内容卡片边缘；导航栏与内容区在暗色下可由色调直接区分，不再依赖几乎不可见的阴影。
+
+验证：`apps/desktop/src/chat-ui.test.mjs` 342 项通过（含新增导航/内容 L* 对比守卫）；桌面 `svelte-check` 4216 文件 0 错误 0 警告；`tests/ui/copilotkit-theme-local-check.spec.ts` 期望已同步。未验证：真实桌面窗口视觉走查、Playwright UI 用例、完整 `pnpm verify:feature`。
+
 ## 2026-12-23 — 文档皮肤扩展、文件面板单流预览与渠道原生交互优化
 
 - **新增三套 Markdown 文档皮肤**：在飞书 / Notion 之外增加刊物社论（editorial）、技术蓝图（blueprint）与杂志手账（zine）；五套皮肤共用同一份渲染输出与 `--md-*` 排版轴，外观设置的分段控件扩展为五项（Web 维持飞书 / Notion 两套）。

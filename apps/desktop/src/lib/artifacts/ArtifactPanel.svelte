@@ -173,9 +173,15 @@
 
   const store = new ArtifactTabsStore();
 
-  /** Single-flow state: false shows the file list/tree, true shows full-panel preview. */
+  /** Single-flow state: false shows the file list/tree, true shows the preview. */
   let previewOpen = $state(false);
-  /** In maximized wide mode, lets the user collapse/expand the left list column. */
+  /** Measured panel width; a wide normal panel splits list + preview without fullscreen. */
+  let panelWidth = $state(0);
+  /** Below this the panel is too narrow for a tree beside a viewer. */
+  const WIDE_SPLIT_MIN_WIDTH = 480;
+  /** Remembered list scroll position across preview/mode hides (imperative, not reactive). */
+  let browserScrollTop = 0;
+  /** In wide mode, lets the user collapse/expand the left list column. */
   let wideSidebarCollapsed = $state(false);
   let lastObservedFileOpenSeq = 0;
 
@@ -197,6 +203,7 @@
   const FOLLOW_KEY = "molibot-desktop-file-follow";
   let panelElement = $state<HTMLElement | null>(null);
   let browserElement = $state<HTMLElement | null>(null);
+  let viewerElement = $state<HTMLElement | null>(null);
 
   /** Auto-preview newly written files when the agent finishes or edits in real time. */
   let followAgentWrites = $state(localStorage.getItem(FOLLOW_KEY) !== "0");
@@ -413,15 +420,25 @@
   const projectSearchActive = $derived(scope === "project" && store.searchOpen && !miniAppActive);
   const miniAppTabs = $derived(store.miniAppTabs);
   const fileTabs = $derived(store.fileTabs);
+  /**
+   * A normal (non-fullscreen) panel wide enough to keep the tree/list beside
+   * the preview gets the same split as fullscreen. Search keeps its stacked
+   * results-above-viewer layout (pitfall #80), so it stays out of this mode.
+   */
+  const adaptiveSplitActive = $derived(
+    !miniAppActive && !projectSearchActive && !isMaximized && previewOpen
+      && Boolean(activeTab) && panelWidth >= WIDE_SPLIT_MIN_WIDTH
+  );
   /** Narrow side-panel single-flow preview mode (replaces vertical split). */
   const singleFlowPreview = $derived(
-    !miniAppActive && !projectSearchActive && !isMaximized && previewOpen && Boolean(activeTab)
+    !miniAppActive && !projectSearchActive && !isMaximized && previewOpen
+      && Boolean(activeTab) && !adaptiveSplitActive
   );
-  /** Maximized wide-canvas split mode (left list/tree + right full viewer). */
-  const wideSplitActive = $derived(!miniAppActive && isMaximized && Boolean(activeTab));
+  /** Wide split mode (left list/tree + right viewer): fullscreen or a wide panel. */
+  const wideSplitActive = $derived(!miniAppActive && Boolean(activeTab) && (isMaximized || adaptiveSplitActive));
   /** Whether the viewer pane is currently visible. */
   const viewerVisible = $derived(!miniAppActive && Boolean(activeTab) && (previewOpen || isMaximized));
-  /** Whether the browser/list pane is currently visible. */
+  /** Whether the browser/list pane is currently visible (kept mounted, hidden by CSS). */
   const browserVisible = $derived(!miniAppActive && !singleFlowPreview && (!wideSplitActive || !wideSidebarCollapsed));
   /** Whether the currently previewed project file has Git changes (enables Diff | Full switch). */
   const activeTabHasDiff = $derived(
@@ -445,6 +462,34 @@
   );
   const activeCanPreviewRendered = $derived(Boolean(activeFileViewer && hasSourceToggle(activeFileViewer)));
 
+  /**
+   * Session attachments in the order the list renders them: the current turn's
+   * generated group first (when unfiltered), then the rest of the visible list.
+   * Stepping must follow what the user sees, not the raw newest-first array.
+   */
+  const navigableSessionFiles = $derived.by<DesktopSessionFile[]>(() => {
+    const showFeatured = effectiveTurnFiles.length > 0 && !sessionQuery.trim() && sessionCategory === "all";
+    if (!showFeatured) return filteredAttachments;
+    const ordered: DesktopSessionFile[] = [];
+    const seen = new Set<string>();
+    for (const file of effectiveTurnFiles) {
+      const matched = attachments.find((candidate) =>
+        (file.fileId && candidate.id === file.fileId) || matchesSessionOutputPath(candidate.local, file.path)
+      );
+      if (matched && !seen.has(matched.id)) {
+        seen.add(matched.id);
+        ordered.push(matched);
+      }
+    }
+    for (const file of restSessionAttachments) {
+      if (!seen.has(file.id)) {
+        seen.add(file.id);
+        ordered.push(file);
+      }
+    }
+    return ordered;
+  });
+
   /** Ordered list of sibling items for quick ‹ 1 / N › stepping while previewing. */
   interface NavigableItem {
     key: string;
@@ -452,7 +497,7 @@
   }
   const navigableItems = $derived.by<NavigableItem[]>(() => {
     if (scope === "session") {
-      return filteredAttachments.map((file) => ({
+      return navigableSessionFiles.map((file) => ({
         key: `session:${file.id}`,
         open: () => void store.openSessionFile(file)
       }));
@@ -472,7 +517,13 @@
         open: () => void store.openSessionFile(file)
       }));
     }
-    return [];
+    // "全部" tree: the visible file rows in tree order, so stepping matches the list.
+    return treeRows
+      .filter((row) => row.kind === "file")
+      .map((row) => ({
+        key: `project:${row.path}`,
+        open: () => void store.openFile(row.path)
+      }));
   });
   const activeNavKey = $derived(
     !activeTab
@@ -518,6 +569,24 @@
 
   function exitPreviewToList(): void {
     previewOpen = false;
+    queueMicrotask(() => {
+      if (scope === "project" && tab === "files") {
+        const path = store.activeTab?.scope === "project" ? store.activeTab.path : "";
+        if (path) focusTreeRow(path);
+        return;
+      }
+      browserElement?.querySelector<HTMLElement>(".project-entry-button.selected, .artifact-file-row.selected")?.focus();
+    });
+  }
+
+  /**
+   * Remembers the list scroll as the user scrolls, because the browser column
+   * is hidden (not unmounted) while a preview or Mini App is on screen and has
+   * to return to the same row when shown again.
+   */
+  function rememberBrowserScroll(event: Event): void {
+    if (!browserVisible) return;
+    browserScrollTop = (event.currentTarget as HTMLElement).scrollTop;
   }
 
   function stepPreview(delta: -1 | 1): void {
@@ -879,6 +948,9 @@
       }
       return;
     }
+    // A child that owns arrow keys (tree navigation, zoomed image panning)
+    // prevents default before the event bubbles here; don't also step files.
+    if (event.defaultPrevented) return;
     if (viewerVisible && !isTypingTarget(event.target) && navigableItems.length > 1) {
       if (event.key === "ArrowLeft") {
         event.preventDefault();
@@ -932,11 +1004,19 @@
   // A live "open Mini App" request from the host: open it as a tab. The nonce
   // bumps even when the id repeats so a second click on an already-open app
   // re-activates its tab. Runs after `connect` so the tab lands in the right scope.
+  // A host request with no Mini App (e.g. selecting Files on the right rail while
+  // the panel is mounted) is the matching request to return to the file surface.
   $effect(() => {
     const nonce = miniAppNonce;
     const appId = miniApp;
     const deepLinkPath = miniAppDeepLinkPath;
-    if (!appId) return;
+    if (!appId) {
+      untrack(() => {
+        nonce;
+        if (store.mode !== "files") store.setMode("files");
+      });
+      return;
+    }
     untrack(() => {
       nonce;
       store.openMiniApp(appId, deepLinkPath);
@@ -1004,6 +1084,31 @@
     });
   });
 
+  /**
+   * In single-flow preview the list that held focus is hidden, so arrow-key
+   * paging and Escape would have no keydown target inside the panel. Move
+   * focus to the viewer when the user opened it while working inside the
+   * panel, but never steal typing focus from the composer (auto-preview).
+   */
+  let wasSingleFlowPreview = false;
+  $effect(() => {
+    const single = singleFlowPreview;
+    untrack(() => {
+      if (single && !wasSingleFlowPreview) {
+        wasSingleFlowPreview = true;
+        const active = document.activeElement;
+        const insidePanel = active === document.body || (panelElement?.contains(active) ?? false);
+        if (insidePanel) {
+          queueMicrotask(() => {
+            if (singleFlowPreview) viewerElement?.focus({ preventScroll: true });
+          });
+        }
+      } else if (!single) {
+        wasSingleFlowPreview = false;
+      }
+    });
+  });
+
   // Follow-the-agent for HTML: when the watcher reloads the active HTML tab's
   // preview (the agent rewrote the file), reload the iframe so the user sees the
   // new version without clicking. `preview` is reassigned on every reload.
@@ -1046,12 +1151,24 @@
     untrack(() => {
       identity;
       previewOpen = false;
+      browserScrollTop = 0;
+      if (browserElement) browserElement.scrollTop = 0;
       sessionCategory = "all";
       sessionQuery = "";
       brokenThumbIds = {};
       otherChangesExpanded = false;
       if (tab === "attachments") tab = "files";
       void loadAttachments();
+    });
+  });
+
+  // Restore the list scroll when the browser column becomes visible again
+  // (back from preview, sidebar uncollapsed, Mini App closed).
+  $effect(() => {
+    if (!browserVisible) return;
+    const top = browserScrollTop;
+    queueMicrotask(() => {
+      if (browserElement && browserVisible) browserElement.scrollTop = top;
     });
   });
 
@@ -1132,6 +1249,7 @@
   class:is-wide-split={wideSplitActive}
   aria-label={panelTitle}
   bind:this={panelElement}
+  bind:clientWidth={panelWidth}
   onkeydown={onPanelKeydown}
   onanimationend={onMotionEnd}
 >
@@ -1148,7 +1266,7 @@
       </button>
       {@const HeadIcon = FILE_KIND_ICONS[fileIconKind(activeTab.name, "file")]}
       <HeadIcon class="file-panel-icon" size={16} style={fileIconStyle(activeTab.name, "file")} aria-hidden="true" />
-      <strong data-tauri-drag-region title={activeTab.path || activeTab.name}>{activeTab.name}</strong>
+      <strong class="artifact-head-path" data-tauri-drag-region title={activeTab.path || activeTab.name}>{activeTab.path || activeTab.name}</strong>
     {:else if miniAppTabs.length}
       <OverflowMenu variant="inline" label={copy.artifactModeSwitch}>
         <span class="artifact-mode-trigger" slot="trigger">
@@ -1289,8 +1407,7 @@
     {/if}
 
     <div class="artifact-file-surface" class:is-hidden={miniAppActive} class:is-wide-split={wideSplitActive}>
-      {#if browserVisible}
-        <div class="artifact-browser-column" class:is-wide-sidebar={wideSplitActive}>
+        <div class="artifact-browser-column" class:is-hidden={!browserVisible} class:is-wide-sidebar={wideSplitActive}>
           {#if scope === "project" && !projectSearchActive}
             <div class="project-file-tabs" role="tablist" aria-label={copy.projectFilesPanel} use:tablist>
               <button
@@ -1336,7 +1453,7 @@
           {/if}
 
           {#if projectSearchActive}
-            <div class="project-browser" bind:this={browserElement}>
+            <div class="project-browser" bind:this={browserElement} onscroll={rememberBrowserScroll}>
               <FileSearchPanel {store} {copy} />
             </div>
           {:else if scope === "project"}
@@ -1344,6 +1461,7 @@
             <div
               class="project-browser"
               bind:this={browserElement}
+              onscroll={rememberBrowserScroll}
               aria-busy={store.dirs[""]?.loading || store.gitLoading}
               onkeydown={(event) => { if (tab === "files") onTreeKeydown(event); }}
               role={tab === "files" ? "tree" : "group"}
@@ -1547,7 +1665,7 @@
 
           {:else}
             <!-- Unified Session File List: zero fake tabs, zero empty filter pills -->
-            <div class="project-browser artifact-session-browser" aria-busy={attachmentsLoading}>
+            <div class="project-browser artifact-session-browser" bind:this={browserElement} onscroll={rememberBrowserScroll} aria-busy={attachmentsLoading}>
               {#if showSessionControls}
                 <div class="artifact-session-controls">
                   <div class="artifact-session-search">
@@ -1680,13 +1798,14 @@
             </div>
           {/if}
         </div>
-      {/if}
 
       {#if viewerVisible && activeTab}
         <section
           class="project-viewer artifact-unified-viewer"
           class:artifact-session-viewer={activeTab.scope === "session"}
           aria-label={copy.projectViewer}
+          tabindex="-1"
+          bind:this={viewerElement}
         >
           <div
             class="project-viewer-path artifact-preview-bar"
@@ -1729,7 +1848,10 @@
                     {/each}
                   </nav>
                 {:else}
-                  <strong class="artifact-preview-title" title={activeTab.name}>{activeTab.name}</strong>
+                  <strong
+                    class="artifact-preview-title artifact-preview-path-text"
+                    title={activeTab.path || activeTab.name}
+                  >{activeTab.path || activeTab.name}</strong>
                   {#if activeTab.size > 0}
                     <span class="artifact-preview-meta tnum">{formatSize(activeTab.size)}</span>
                   {/if}
@@ -1795,39 +1917,6 @@
                   onclick={() => (sourceOverride = true)}
                 >{copy.filePanelViewSource}</button>
               </div>
-            {:else if !wideSplitActive && activeTab.scope === "project"}
-              <nav class="project-breadcrumb" aria-label={copy.projectPath}>
-                <button
-                  type="button"
-                  class="project-breadcrumb-crumb"
-                  title={copy.projectBreadcrumbRoot}
-                  aria-label={copy.projectBreadcrumbRoot}
-                  onclick={() => {
-                    tab = "files";
-                    previewOpen = false;
-                    wideSidebarCollapsed = false;
-                    store.collapseAllDirs();
-                  }}
-                >
-                  <Home size={14} aria-hidden="true" />
-                </button>
-                {#each breadcrumb as crumb (crumb.path)}
-                  <CaretRight class="project-breadcrumb-sep" size={12} aria-hidden="true" />
-                  <button
-                    type="button"
-                    class="project-breadcrumb-crumb"
-                    class:is-last={crumb.isLast}
-                    title={crumb.path}
-                    onclick={async () => {
-                      tab = "files";
-                      previewOpen = false;
-                      wideSidebarCollapsed = false;
-                      if (!crumb.isLast) await store.expandDir(crumb.path);
-                      focusTreeRow(crumb.path);
-                    }}
-                  >{crumb.name}</button>
-                {/each}
-              </nav>
             {:else if !wideSplitActive}
               <span class="artifact-preview-meta tnum">
                 {formatSize(activeTab.size)}
@@ -1835,6 +1924,29 @@
             {/if}
 
             <div class="artifact-preview-actions">
+              {#if navigableItems.length > 1 && activeNavIndex >= 0}
+                <div class="artifact-preview-pager" role="navigation" aria-label={copy.files}>
+                  <button
+                    type="button"
+                    class="artifact-pager-btn"
+                    aria-label={copy.filePanelPrevFile}
+                    title={`${copy.filePanelPrevFile} (←)`}
+                    onclick={() => stepPreview(-1)}
+                  >
+                    <AngleLeft size={14} aria-hidden="true" />
+                  </button>
+                  <span class="artifact-pager-index tnum">{activeNavIndex + 1} / {navigableItems.length}</span>
+                  <button
+                    type="button"
+                    class="artifact-pager-btn"
+                    aria-label={copy.filePanelNextFile}
+                    title={`${copy.filePanelNextFile} (→)`}
+                    onclick={() => stepPreview(1)}
+                  >
+                    <AngleRight size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              {/if}
               {#if activeTab.kind === "diff"}
                 <button
                   type="button"
@@ -2057,29 +2169,6 @@
             {/if}
           </div>
 
-          {#if navigableItems.length > 1 && activeNavIndex >= 0}
-            <div class="artifact-preview-pager" role="navigation" aria-label={copy.files}>
-              <button
-                type="button"
-                class="artifact-pager-btn"
-                aria-label={copy.filePanelPrevFile}
-                title={`${copy.filePanelPrevFile} (←)`}
-                onclick={() => stepPreview(-1)}
-              >
-                <AngleLeft size={14} aria-hidden="true" />
-              </button>
-              <span class="artifact-pager-index tnum">{activeNavIndex + 1} / {navigableItems.length}</span>
-              <button
-                type="button"
-                class="artifact-pager-btn"
-                aria-label={copy.filePanelNextFile}
-                title={`${copy.filePanelNextFile} (→)`}
-                onclick={() => stepPreview(1)}
-              >
-                <AngleRight size={14} aria-hidden="true" />
-              </button>
-            </div>
-          {/if}
         </section>
       {/if}
     </div>

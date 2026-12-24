@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends string">
   import { Tabs } from "bits-ui";
   import type { Snippet } from "svelte";
+  import { slidingIndicator } from "../motion/slidingIndicator";
 
   let {
     tabs,
@@ -17,6 +18,17 @@
     onSelect: (id: T) => void;
     children: Snippet<[T]>;
   } = $props();
+
+  let listEl = $state<HTMLElement | null>(null);
+
+  $effect(() => {
+    const node = listEl;
+    if (!node) return;
+    // No `active` argument: the action watches `.active` changes itself, so
+    // the effect never tears down and re-snaps the pill when tabs switch.
+    const action = slidingIndicator(node);
+    return () => action.destroy?.();
+  });
 </script>
 
 <Tabs.Root
@@ -27,9 +39,11 @@
   }}
 >
   <Tabs.List
+    bind:ref={listEl}
     class="segmented settings-tabs settings-segments"
     aria-label={ariaLabel}
   >
+    <span class="segmented-indicator" aria-hidden="true"></span>
     {#each tabs as tab (tab.id)}
       <Tabs.Trigger
         id={`${idPrefix}-${tab.id}-tab`}

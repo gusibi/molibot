@@ -210,12 +210,13 @@
     color: var(--label-tertiary, #8f8f8f);
     cursor: pointer;
     overflow: hidden;
+    scale: 0.92;
     opacity: 0;
     pointer-events: none;
-    transition: width var(--duration-fast) var(--ease-standard), opacity var(--duration-instant) var(--ease-standard), background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard);
+    transition: opacity var(--duration-instant) var(--ease-standard), scale var(--duration-instant) var(--ease-standard), background var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard);
   }
   .channel-accordion-head:hover .channel-new-session,
-  .channel-accordion-head:focus-within .channel-new-session { width: 26px; opacity: 1; pointer-events: auto; }
+  .channel-accordion-head:focus-within .channel-new-session { width: 26px; opacity: 1; scale: 1; pointer-events: auto; }
   .channel-new-session:hover { background: var(--fill-hover); color: var(--label-primary); }
   .channel-new-session:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); color: var(--label-primary); }
   .channel-new-session :global(svg) { width: var(--icon-sm); height: var(--icon-sm); }

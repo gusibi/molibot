@@ -143,6 +143,7 @@
       event.preventDefault();
       draggingLevel = true;
       dragTrack = track;
+      track.classList.add("dragging");
       try {
         track.setPointerCapture(event.pointerId);
       } catch {
@@ -159,6 +160,7 @@
     const onTrackPointerEnd = (event: PointerEvent) => {
       if (!draggingLevel) return;
       draggingLevel = false;
+      dragTrack?.classList.remove("dragging");
       if (dragTrack?.hasPointerCapture(event.pointerId)) dragTrack.releasePointerCapture(event.pointerId);
       dragTrack = null;
     };

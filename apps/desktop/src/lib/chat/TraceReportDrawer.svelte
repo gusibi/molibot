@@ -89,12 +89,12 @@ main>header p{display:flex;align-items:center;gap:8px;margin:0;min-width:0;color
 .axis-dur{text-align:right}
 details{border-top:1px solid var(--line)}
 .axis+details{border-top:0}
-summary{min-height:36px;cursor:pointer;list-style:none;transition:background 120ms ease}
+summary{min-height:36px;cursor:pointer;list-style:none;transition:background var(--duration-instant,100ms) var(--ease-standard,cubic-bezier(0.2,0,0,1))}
 summary::-webkit-details-marker{display:none}
 summary:hover{background:var(--fill)}
 details[open]>summary{background:var(--panel);border-bottom:1px solid var(--line)}
 .name{display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0}
-.name::before{content:"›";flex:none;display:inline-block;width:10px;text-align:center;color:var(--subtle);font-size:13px;line-height:1;transition:transform 140ms ease,color 140ms ease}
+.name::before{content:"›";flex:none;display:inline-block;width:10px;text-align:center;color:var(--subtle);font-size:13px;line-height:1;transition:transform var(--duration-fast,160ms) var(--ease-standard,cubic-bezier(0.2,0,0,1)),color var(--duration-fast,160ms) var(--ease-standard,cubic-bezier(0.2,0,0,1))}
 details[open]>summary .name::before{transform:rotate(90deg);color:var(--ink)}
 .name strong{flex:1;min-width:0;font-size:var(--fs-label,13px);line-height:var(--lh-label,18px);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 summary:has(i.run) .name strong{font-weight:600}

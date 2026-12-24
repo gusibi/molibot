@@ -2394,6 +2394,8 @@ export interface DesktopMcpItem {
   headerKeys: string[];
   connectionState: DesktopMcpConnectionState;
   toolCount: number;
+  /** Model-facing tool names exposed by this server while connected. */
+  toolNames: string[];
   lastError: string;
   lastAttemptAt: string;
   connectedAt: string;

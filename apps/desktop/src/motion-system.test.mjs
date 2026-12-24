@@ -23,6 +23,11 @@ test("desktop and web share the exact same motion duration and easing tokens", (
   }
 });
 
+test("desktop defines snappy exit motion tokens for dismissals", () => {
+  assert.ok(desktopStyles.includes("--duration-exit: 130ms;"));
+  assert.ok(desktopStyles.includes("--ease-exit: cubic-bezier(0.4, 0, 1, 1);"));
+});
+
 test("interactive transitions in desktop styles use shared duration and easing tokens", () => {
   const lines = desktopStyles.split("\n");
   const loopPattern = /(spin|pulse|blink|wave|flow|walk|bob|signal|working|target|shimmer|orbit)/i;
@@ -68,12 +73,15 @@ test("new and unified motion surfaces are covered by reduced-motion and low-perf
     ".momo-zzz span",
     ".agent-home-stamp",
     ".desk-turn-stamp--arrived",
-    ".prompt-navigation-line"
+    ".prompt-navigation-line",
+    ".segmented-indicator",
+    ".run-status-label",
+    ".composer-context-ring-fill"
   ];
   const reducedStart = desktopStyles.indexOf("@media (prefers-reduced-motion: reduce) {\n\n  .ios-switch-track,");
-  const reducedSlice = desktopStyles.slice(reducedStart, reducedStart + 3000);
+  const reducedSlice = desktopStyles.slice(reducedStart, reducedStart + 3200);
   const lowPerfStart = desktopStyles.indexOf(':root[data-performance="low"] :is(.appearance-segmented');
-  const lowPerfSlice = desktopStyles.slice(lowPerfStart, lowPerfStart + 3000);
+  const lowPerfSlice = desktopStyles.slice(lowPerfStart, lowPerfStart + 3600);
 
   for (const selector of required) {
     assert.ok(reducedSlice.includes(selector), `prefers-reduced-motion missing ${selector}`);
@@ -85,4 +93,9 @@ test("new and unified motion surfaces are covered by reduced-motion and low-perf
 test("notification preview enters only through the shared result surface", () => {
   assert.match(desktopStyles, /\.agent-home-work-detail\s*\{\s*animation: motion-disclosure-in/);
   assert.doesNotMatch(desktopStyles, /\.notification-expanded-result\s*\{[^}]*animation:/);
+});
+
+test("direct-manipulation sliders disable transitions while actively dragging", () => {
+  assert.match(desktopStyles, /\.composer-level-track\.dragging \.composer-level-fill[\s\S]*?transition:\s*none;/);
+  assert.match(desktopStyles, /\.sandbox-slider:has\(\.sandbox-slider-input:active\) \.sandbox-slider-fill[\s\S]*?transition:\s*none;/);
 });

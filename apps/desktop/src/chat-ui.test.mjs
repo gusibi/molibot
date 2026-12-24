@@ -296,6 +296,11 @@ test("Desktop MCP settings distinguish configured enablement from live connectio
   assert.match(sections.mcp, /\{#if !server\.managed\}[\s\S]*beginMcpEdit\(server\)[\s\S]*deletingMcpServer\s*=\s*server/);
   assert.match(sections.mcp, /removeMcpServer\(id\)/);
   assert.doesNotMatch(sections.mcp, /class="switch"/);
+  // Loaded tool counts expand in place to list the model-facing tool names.
+  assert.match(sections.mcp, /<details class="mcp-tools-detail">/);
+  assert.match(sections.mcp, /<summary>\{session\.text\.mcpLoadedTools\}: \{server\.toolCount\}<\/summary>/);
+  assert.match(sections.mcp, /\{#each server\.toolNames \?\? \[\] as toolName \(toolName\)\}/);
+  assert.match(styles, /\.mcp-tools-detail\[open\] > summary::after/);
 });
 
 test("entity settings editors use the shared dialog shell with a dedicated scrolling body", () => {
@@ -642,7 +647,7 @@ test("theme families live in their own files, are imported, and each ships paire
   const copilotkitDark = copilotkit.match(/:root\[data-theme-family="copilotkit"\]\[data-resolved-appearance="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
   assert.doesNotMatch(copilotkitDark, /:(?:\s*)#000000\b|:(?:\s*)#0a0a0a\b|:(?:\s*)#08080a\b/i, "copilotkit dark must not use pure/near-black structural surfaces");
   assert.match(copilotkitDark, /--glass-edge:\s*inset 0 1px 0 /);
-  assert.match(copilotkitDark, /--glass-surface-bg:\s*#141418/);
+  assert.match(copilotkitDark, /--glass-surface-bg:\s*#24242c/);
   assert.doesNotMatch(copilotkit, /\[data-theme-region="header"\]::before/, "copilotkit must keep the shared translucent session-head glass backdrop");
   assert.match(copilotkit, /:root\[data-theme-family="copilotkit"\] \[data-theme-region="composer"\] \.composer::before \{[^}]*inset 0 0 0 1px var\(--control-border-strong\)/);
   assert.match(copilotkit, /:root\[data-theme-family="copilotkit"\] \[data-theme-region="composer"\] \.composer:focus-within::before/);
@@ -2974,6 +2979,45 @@ test("poster families separate the nav plane from the chat canvas", () => {
   }
 });
 
+test("CopilotKit dark separates the nav chrome from the floating content canvas", () => {
+  // Dark shadows vanish on charcoal, so tone is the only separator between the
+  // sidebar rail and the content card. Guard the perceptible gap (L* >= 6) so
+  // the two planes cannot drift back to near-identical surfaces (the old
+  // #111114 / #0e0e11 pair sat at L* 5.2 / 4.0, a 1.2 gap that read as one sheet).
+  const source = read("./themes/copilotkit.css");
+  const block = source.match(/:root\[data-theme-family="copilotkit"\]\[data-resolved-appearance="dark"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  const token = (name) => block.match(new RegExp(`--${name}:\\s*([^;]+)`))?.[1]?.trim() ?? "";
+  const resolve = (name) => {
+    let value = token(name);
+    for (let depth = 0; depth < 4; depth += 1) {
+      const alias = value.match(/^var\(--([a-z0-9-]+)\)$/i);
+      if (!alias) break;
+      value = token(alias[1]);
+    }
+    return value;
+  };
+  const lightness = (hex) => {
+    assert.match(hex, /^#[0-9a-f]{6}$/i, `expected a literal hex colour, got ${hex}`);
+    const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const [r, g, b] = channels.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return y > 0.008856 ? 116 * y ** (1 / 3) - 16 : 903.3 * y;
+  };
+  const nav = resolve("sidebar-bg");
+  const canvas = resolve("content-bg");
+  const card = resolve("card-bg");
+  const navLightness = lightness(nav);
+  const canvasLightness = lightness(canvas);
+  assert.ok(
+    canvasLightness - navLightness >= 6,
+    `CopilotKit dark content canvas ${canvas} (L* ${canvasLightness.toFixed(1)}) must lift at least 6 L* above nav ${nav} (L* ${navLightness.toFixed(1)})`
+  );
+  assert.ok(
+    lightness(card) > canvasLightness,
+    `CopilotKit dark cards ${card} should sit above the content canvas ${canvas}`
+  );
+});
+
 // A fixed-height chrome row must never be a shrinkable flex item next to a
 // scroll pane. `.project-browser`'s flex base size is the FULL height of the
 // file tree / change list, so a long list hands the flex line a huge negative
@@ -3436,12 +3480,15 @@ test("long conversations share one user-turn navigator and preserve reader scrol
   assert.match(chatMessagesPane, /if \(stickKey !== appliedScrollSession\) \{[\s\S]*?return;\s*\}/s);
   assert.doesNotMatch(stickToBottom, /message-row\.mine/);
   assert.match(stickToBottom, /firstLayoutFrame = requestAnimationFrame[\s\S]*secondLayoutFrame = requestAnimationFrame/);
-  // Follow-scroll is an interruptible physics spring, not an instant teleport
-  // and not CSS smooth-scroll: frame-rate-independent integration, retargets
-  // live, cancels on the reader's upward wheel, and degrades to instant under
-  // reduced-motion / low-performance (chat motion spec, DESIGN.md §Motion).
-  assert.match(stickToBottom, /velocity = \(DAMPING \* velocity \+ STIFFNESS \* distance\) \/ MASS/);
-  assert.match(stickToBottom, /node\.scrollTop \+= velocity \* dt/);
+  // Follow-scroll is an interruptible critically-damped follower (an analytic
+  // ~200ms ease-out), not an instant teleport and not CSS smooth-scroll: each
+  // frame is solved from the current position+velocity so live growth retargets
+  // without restarting, cancels on the reader's upward wheel, and degrades to
+  // instant under reduced-motion / low-performance (chat motion spec, DESIGN.md §Motion).
+  assert.match(stickToBottom, /const RESPONSE_SECONDS = 0\.2;/);
+  assert.match(stickToBottom, /const b = velocity \+ OMEGA \* offset;/);
+  assert.match(stickToBottom, /const next = maxTop \+ \(offset \+ b \* dtSeconds\) \* decay;/);
+  assert.match(stickToBottom, /subpixelCarry = desiredTop - node\.scrollTop;/);
   // The scroll container must not re-introduce CSS smooth-scroll: it would
   // animate `stickToBottom`'s instant writes (session switch, idle reload) into
   // the visible top→tail glide this design rejects.
@@ -5317,6 +5364,37 @@ test("artifact panel supports single-flow full-panel preview, wide-split fullscr
   assert.match(view, /openTurnFiles\(turnFiles, targetFile\.key\);/);
 });
 
+test("artifact preview keeps the path and inline pager visible and splits wide panels without fullscreen", () => {
+  // Single-flow preview head shows the relative path (tail kept visible), not just a basename.
+  assert.match(projectFilePanel, /class="artifact-head-path"[^>]*>\{activeTab\.path \|\| activeTab\.name\}</);
+  // Pager is inline in the preview toolbar; the old bottom-only strip is gone.
+  const actionsAt = projectFilePanel.indexOf('<div class="artifact-preview-actions">');
+  const pagerAt = projectFilePanel.indexOf('<div class="artifact-preview-pager"');
+  assert.ok(actionsAt > 0 && pagerAt > actionsAt, "the pager must live inside the preview toolbar actions");
+  assert.equal(projectFilePanel.match(/class="artifact-preview-pager"/g)?.length, 1);
+  // The "全部" tree can be stepped through the visible file rows in tree order.
+  assert.match(
+    projectFilePanel,
+    /return treeRows\s*\.filter\(\(row\) => row\.kind === "file"\)\s*\.map\(\(row\) => \(\{\s*key: `project:\$\{row\.path\}`,\s*open: \(\) => void store\.openFile\(row\.path\)/
+  );
+  // Session stepping follows the rendered order (featured turn files first, then the rest).
+  assert.match(projectFilePanel, /const navigableSessionFiles = \$derived\.by[\s\S]*?effectiveTurnFiles[\s\S]*?restSessionAttachments/);
+  // A wide normal panel splits list + viewer like fullscreen; narrow keeps single-flow.
+  assert.match(projectFilePanel, /bind:clientWidth=\{panelWidth\}/);
+  assert.match(projectFilePanel, /const WIDE_SPLIT_MIN_WIDTH = 480;/);
+  assert.match(projectFilePanel, /panelWidth >= WIDE_SPLIT_MIN_WIDTH/);
+  assert.match(projectFilePanel, /\(isMaximized \|\| adaptiveSplitActive\)/);
+  // The list stays mounted and hidden by CSS so its scroll survives the preview.
+  assert.doesNotMatch(projectFilePanel, /\{#if browserVisible\}/);
+  assert.match(projectFilePanel, /class="artifact-browser-column" class:is-hidden=\{!browserVisible\}/);
+  assert.match(projectFilePanel, /onscroll=\{rememberBrowserScroll\}/);
+  assert.match(styles, /\.artifact-panel \.artifact-browser-column\.is-hidden\s*\{\s*display:\s*none;/);
+  // Arrow keys owned by the tree or zoomed image panning must not also step files.
+  assert.match(projectFilePanel, /if \(event\.defaultPrevented\) return;\s*if \(viewerVisible/);
+  // Path is no longer an else-if branch displaced by the view switch.
+  assert.doesNotMatch(projectFilePanel, /\{:else if !wideSplitActive && activeTab\.scope === "project"\}/);
+});
+
 test("files and Mini Apps are separate surfaces, never one mixed tab strip", () => {
   // Reported after using the co-hosted build: one strip listing `AGENTS.md`
   // beside a running expense tracker made "read a file" and "leave my app" the
@@ -5411,6 +5489,10 @@ test("an open Mini App survives a trip to the file surface", () => {
   // does not, so this must never go back to an `{#if}`.
   assert.match(projectFilePanel, /class="project-viewer artifact-miniapp-viewer"\s*\n\s*class:is-hidden=\{!miniAppActive\}/);
   assert.match(projectFilePanel, /class="artifact-file-surface" class:is-hidden=\{miniAppActive\}/);
+  // The scoped artifact-panel base rule later in the sheet has the same
+  // specificity as the shared hide rule, so the panel must restate the hide
+  // for this element or the hidden surface keeps half the panel height.
+  assert.match(styles, /\.artifact-panel \.artifact-file-surface\.is-hidden\s*\{\s*display:\s*none;/);
   // Every open app is mounted at once; only the selected one is visible.
   assert.match(
     projectFilePanel,
@@ -6293,7 +6375,7 @@ test("desktop motion polish keeps inspector exits and popover timing coherent", 
   }
 
   assert.match(baseStyles, /@keyframes motion-inspector-out/);
-  assert.match(baseStyles, /\.artifact-panel\.motion-closing,[\s\S]*motion-inspector-out var\(--duration-fast\)/);
+  assert.match(baseStyles, /\.artifact-panel\.motion-closing,[\s\S]*motion-inspector-out var\(--duration-exit\)/);
   assert.match(baseStyles, /\.files-resizer\.motion-closing[\s\S]*opacity:\s*0/);
 
   assert.match(workspace, /class:motion-state-ready=\{serviceReady\}/);

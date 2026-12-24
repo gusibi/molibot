@@ -113,6 +113,8 @@ test("a connected MCP server that drops is reconnected automatically without a c
   assert.equal(status?.state, "connected");
   assert.ok(status?.toolCount && status.toolCount > 0);
   const tools = await registry.getTools([config], { workspaceDir: process.cwd() });
+  assert.deepEqual(status?.toolNames, tools.map((item) => item.name));
+  assert.ok(status?.toolNames?.some((name) => name.endsWith("__ping")));
   assert.equal(await invoke(tool(tools, "ping")), "pong");
 });
 

@@ -5,6 +5,7 @@
   import A2uiSurface from "../a2ui/A2uiSurface.svelte";
   import type { A2uiRenderContext } from "../a2ui/context";
   import type { Translation } from "../i18n";
+  import { toastIn, toastOut } from "../motion/surfaceMotion";
 
   /**
    * Feedback for a Mini App message action, in Chat and Project Chat.
@@ -42,7 +43,7 @@
   });
 </script>
 
-<div class="chat-action-toast" class:has-card={Boolean(card)} role="status">
+<div class="chat-action-toast" class:has-card={Boolean(card)} role="status" in:toastIn out:toastOut>
   <div class="chat-action-toast-head">
     <span class="chat-action-toast-text">{text}</span>
     <button

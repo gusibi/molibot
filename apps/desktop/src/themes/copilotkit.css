@@ -157,22 +157,24 @@
   color: #f5f5f7;
   color-scheme: dark;
 
-  /* Cool-violet charcoal ramp: canvas #0e0e11 < sidebar #111114 < card #141418
-     < popover #18181d < secondary #1c1d22, keeping clear elevation steps without
-     dropping to pure black (#000000 / #0a0a0a). */
-  --mac-window-background: #111114;
-  --mac-control-background: #141418;
-  --mac-grouped-background: #1c1d22;
-  --mac-elevated-background: #141418;
+  /* Cool-violet charcoal ramp: chrome/sidebar #0c0c0f sits clearly below the
+     floating content canvas #1c1c23, then card #24242c < composer #26262f
+     < popover #282831 < secondary #2c2d36. The nav/content gap is intentional:
+     dark shadows disappear on charcoal, so the two planes need a real tone
+     step to read as separate panes without dropping to #000000 / #0a0a0a. */
+  --mac-window-background: #0c0c0f;
+  --mac-control-background: #24242c;
+  --mac-grouped-background: #2c2d36;
+  --mac-elevated-background: #24242c;
   --mac-label: #f5f5f7;
   --text-primary: var(--mac-label);
   --label-primary: var(--mac-label);
-  --mac-secondary-label: #9797a0;
+  --mac-secondary-label: #a6a6b1;
   --text-secondary: var(--mac-secondary-label);
   --label-secondary: var(--mac-secondary-label);
-  --mac-tertiary-label: #858590;
+  --mac-tertiary-label: #9494a0;
   --label-tertiary: var(--mac-tertiary-label);
-  --mac-unemphasized-selection: #232329;
+  --mac-unemphasized-selection: #31323c;
 
   --blue-700: #3fbcf0;
   --blue-800: #63c9f4;
@@ -182,7 +184,7 @@
   --on-accent: #071923;
   --primary-action-bg: #f5f5f7;
   --primary-action-hover: #dcdceb;
-  --primary-action-fg: #0e0e11;
+  --primary-action-fg: #0c0c0f;
   --online: #37d59f;
   --danger: #fa6773;
   --warning: #f9bb51;
@@ -192,8 +194,8 @@
   --verify-passed-fg: #37d59f;
   --verify-failed-fg: #fa6773;
 
-  --gray-100: #141418; --gray-200: #1c1d22; --gray-300: #232329; --gray-400: #2d2d34;
-  --gray-500: #42424c; --gray-600: #63636f; --gray-700: #858590; --gray-800: #9797a0;
+  --gray-100: #1c1c23; --gray-200: #2c2d36; --gray-300: #373843; --gray-400: #444552;
+  --gray-500: #5b5c69; --gray-600: #797a87; --gray-700: #9494a0; --gray-800: #a6a6b1;
   --gray-900: #dcdceb; --gray-1000: #f5f5f7;
   --gray-alpha-100: rgb(255 255 255 / 5%); --gray-alpha-200: rgb(255 255 255 / 8%);
   --gray-alpha-300: rgb(255 255 255 / 10%); --gray-alpha-400: rgb(255 255 255 / 8%);
@@ -201,34 +203,34 @@
 
   --sidebar-bg: var(--mac-window-background);
   --sidebar-material-tint: var(--sidebar-bg);
-  --panel-bg: #0e0e11;
+  --panel-bg: #1c1c23;
   --content-bg: var(--panel-bg);
   --header-bg: var(--content-bg);
   --card-bg: var(--mac-elevated-background);
-  --composer-bg: #17171c;
-  --chrome-popover-bg: #18181d;
+  --composer-bg: #26262f;
+  --chrome-popover-bg: #282831;
   --surface-secondary: var(--mac-grouped-background);
   --agent-city-sky: var(--header-bg);
 
-  --bubble-mine-bg: #1c1d22;
-  --bubble-mine-border: rgb(255 255 255 / 8%);
+  --bubble-mine-bg: #2c2d36;
+  --bubble-mine-border: rgb(255 255 255 / 10%);
   --bubble-mine-text: var(--label-primary);
   --message-bubble-border: var(--separator);
 
-  --separator: rgb(255 255 255 / 8%);
+  --separator: rgb(255 255 255 / 9%);
   --mac-separator: var(--separator);
-  --control-border: rgb(255 255 255 / 12%);
-  --control-border-strong: rgb(255 255 255 / 22%);
-  --glass-border-light: rgb(255 255 255 / 12%);
-  --glass-surface-bg: #141418;
-  --glass-popover-bg: #18181d;
+  --control-border: rgb(255 255 255 / 13%);
+  --control-border-strong: rgb(255 255 255 / 23%);
+  --glass-border-light: rgb(255 255 255 / 13%);
+  --glass-surface-bg: #24242c;
+  --glass-popover-bg: #282831;
   --glass-edge: inset 0 1px 0 var(--glass-border-light);
 
   --soft-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 2px rgb(0 0 0 / 32%);
   --focal-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 8px 24px -8px rgb(0 0 0 / 52%);
   --float-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 10px 28px -10px rgb(0 0 0 / 56%);
-  --content-shadow: 0 0 0 1px rgb(255 255 255 / 8%), 0 8px 24px -10px rgb(0 0 0 / 52%);
-  --content-frame-edge: rgb(255 255 255 / 8%);
+  --content-shadow: 0 0 0 1px rgb(255 255 255 / 12%), 0 10px 28px -10px rgb(0 0 0 / 55%);
+  --content-frame-edge: rgb(255 255 255 / 12%);
   --popover-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 10px 28px -8px rgb(0 0 0 / 56%);
   --glass-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 14px 32px -8px rgb(0 0 0 / 60%);
   --glass-surface-shadow: var(--soft-shadow);
@@ -239,10 +241,10 @@
   --chart-purple: #a88fff; --chart-indigo: #bb91ff; --chart-blue: #3fbcf0;
   --chart-teal: #55c7bf; --chart-green: #37d59f; --chart-orange: #f3b94c; --chart-red: #f9667a;
 
-  --syntax-code-bg: #141418;
+  --syntax-code-bg: #24242c;
   --syntax-code-fg: #dcdceb;
   --syntax-code-keyword: #bb91ff; --syntax-code-string: #83d494; --syntax-code-title: #f2b966;
-  --syntax-code-number: #f2b966; --syntax-code-comment: #858590;
+  --syntax-code-number: #f2b966; --syntax-code-comment: #9494a0;
   --syntax-code-variable: #cacaee; --syntax-code-attr: #6ac5e8; --syntax-code-built-in: #68d7a1;
 
   --diff-add-line: color-mix(in srgb, var(--online) 15%, transparent);
@@ -364,7 +366,7 @@
 
 .theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="light"] .tp-side { background: #f8f8fa; }
 .theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="light"] .tp-body { background: #fcfcfd; color: #0085bc; }
-.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="dark"] .tp-side { background: #111114; }
-.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="dark"] .tp-body { background: #141418; color: #3fbcf0; }
-.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="system"] .tp-side { background: linear-gradient(135deg, #f8f8fa 50%, #111114 50%); }
-.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="system"] .tp-body { background: linear-gradient(135deg, #fcfcfd 50%, #141418 50%); color: #1ca0d6; }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="dark"] .tp-side { background: #0c0c0f; }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="dark"] .tp-body { background: #1c1c23; color: #3fbcf0; }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="system"] .tp-side { background: linear-gradient(135deg, #f8f8fa 50%, #0c0c0f 50%); }
+.theme-swatch[data-theme-family-preview="copilotkit"][data-theme-preview-appearance="system"] .tp-body { background: linear-gradient(135deg, #fcfcfd 50%, #1c1c23 50%); color: #1ca0d6; }

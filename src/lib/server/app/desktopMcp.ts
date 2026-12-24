@@ -43,6 +43,7 @@ export function buildDesktopMcpItem(server: McpServerConfig, status?: McpServerS
     headerKeys: transport === "http" ? Object.keys(http.headers ?? {}).sort() : [],
     connectionState: server.enabled === false ? "disabled" : status?.state ?? "disconnected",
     toolCount: status?.toolCount ?? 0,
+    toolNames: status?.state === "connected" ? [...(status.toolNames ?? [])] : [],
     lastError: status?.lastError ?? "",
     lastAttemptAt: status?.lastAttemptAt ?? "",
     connectedAt: status?.connectedAt ?? "",
