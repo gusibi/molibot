@@ -1,7 +1,14 @@
 <script lang="ts">
   import { mimeFromFilename } from "@molibot/shared/filePreview";
 
-  let { file, thumbnail = false, errorLabel }: { file: File; thumbnail?: boolean; errorLabel?: string } = $props();
+  let { file, thumbnail = false, errorLabel, onOpen, openLabel }: {
+    file: File;
+    thumbnail?: boolean;
+    errorLabel?: string;
+    /** When present the preview renders as a button that opens this URL. */
+    onOpen?: (url: string) => void;
+    openLabel?: string;
+  } = $props();
   let url = $state("");
   let failed = $state(false);
 
@@ -18,7 +25,11 @@
 </script>
 
 {#if url && !failed}
-  <img class:pending-image-thumbnail={thumbnail} src={url} alt={thumbnail ? "" : file.name} title={thumbnail ? undefined : file.name} decoding="async" onerror={() => (failed = true)} />
+  {#if onOpen}
+    <button type="button" aria-label={openLabel ?? file.name} title={file.name} onclick={() => onOpen(url)}><img class:pending-image-thumbnail={thumbnail} src={url} alt={thumbnail ? "" : file.name} decoding="async" onerror={() => (failed = true)} /></button>
+  {:else}
+    <img class:pending-image-thumbnail={thumbnail} src={url} alt={thumbnail ? "" : file.name} title={thumbnail ? undefined : file.name} decoding="async" onerror={() => (failed = true)} />
+  {/if}
 {:else if failed && errorLabel}
   <p role="alert">{errorLabel}</p>
 {:else if failed && !thumbnail}

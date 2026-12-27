@@ -1,5 +1,4 @@
 import type { DesktopConversationActivity } from "@molibot/desktop-contract";
-import { formatDuration } from "../presentation";
 
 /**
  * How a tool result should be rendered in the transcript.
@@ -174,11 +173,9 @@ export function activityPreview(content: string, limit = 32): ActivityPreview {
   };
 }
 
-export function formatActivityMetadata(activity: DesktopConversationActivity): string[] {
+/** Metadata without the duration: the Tool Call Card's status cluster already owns the timer. */
+export function formatActivityStats(activity: DesktopConversationActivity): string[] {
   const items: string[] = [];
-  if (Number.isFinite(activity.durationMs)) {
-    items.push(formatDuration(activity.durationMs ?? 0));
-  }
   if (Number.isInteger(activity.lineCount)) items.push(`${activity.lineCount} lines`);
   if (Number.isInteger(activity.exitCode)) items.push(`exit ${activity.exitCode}`);
   if (Number.isFinite(activity.tokenUsage)) items.push(`${activity.tokenUsage} tokens`);

@@ -11,6 +11,7 @@
   import { appLogo } from "../stores/appLogo.svelte";
   import Data from "reicon-svelte/icons/Data";
   import ArrowRight from "reicon-svelte/icons/ArrowRight";
+  import ArrowUpRight from "reicon-svelte/icons/ArrowUpRight";
   import Check from "reicon-svelte/icons/Check";
   import CheckCircle from "reicon-svelte/icons/CheckCircle";
   import Copy from "reicon-svelte/icons/Copy";
@@ -31,6 +32,7 @@
   import { classifyComposerInvocation } from "./composerSuggestions.svelte";
   import { humanizeModelOption, modelShortId, modelShortLabel } from "../presentation";
   import { openExternalHttpUrl } from "../markdownInteractions";
+  import { externalHttpUrlFromTarget } from "./markdownLinks";
   import { openImageLightbox } from "../imageLightbox";
   import type { A2uiSurfaceAction } from "@molibot/shared/a2ui/types";
   import OverflowMenu from "../components/ui/OverflowMenu.svelte";
@@ -67,6 +69,7 @@
   $: if (endpoint) void loadTraceViewerEnabled(endpoint).then(value => { traceEnabled = value; }).catch(() => { traceEnabled = false; });
   let expandedMessages = new Set<string>();
   let selectionMenu: { x: number; y: number; message: TranscriptMessage; selection: string } | null = null;
+  let linkMenu: { x: number; y: number; url: string } | null = null;
 
   // Controls the renderer emits into every code block. Declared once so the
   // cache key stays stable across renders of the same message.
@@ -135,6 +138,15 @@
    * text action, so right-click never becomes a dead zone.
    */
   function openSelectionMenu(event: MouseEvent, message: TranscriptMessage): void {
+    // A link under the pointer owns the right-click: offer the two actions the
+    // WebView's own menu cannot do here (open in the system browser, copy the
+    // resolved URL) instead of falling through to a dead native menu.
+    const linkUrl = externalHttpUrlFromTarget(event.target);
+    if (linkUrl) {
+      event.preventDefault();
+      linkMenu = { x: event.clientX, y: event.clientY, url: linkUrl };
+      return;
+    }
     const selection = selectedTextInMessage(event);
     if (!selection || !messageActions?.contributions?.some((action) => action.accepts.includes("text"))) return;
     event.preventDefault();
@@ -532,6 +544,23 @@
     <ConversationStatus status={turnStatuses.get(index)!} {copy} deskExpression={statusOnly && deskMomo ? deskExpression : undefined} />
   {/if}
 {/each}
+
+{#if linkMenu}
+  <FileContextMenu
+    x={linkMenu.x}
+    y={linkMenu.y}
+    items={[
+      { id: "open", label: copy.openLink, icon: ArrowUpRight },
+      { id: "copy", label: copy.copyLink, icon: Copy }
+    ]}
+    onSelect={(id) => {
+      if (!linkMenu) return;
+      if (id === "open") void openExternalHttpUrl(linkMenu.url);
+      else void navigator.clipboard.writeText(linkMenu.url).catch(() => undefined);
+    }}
+    onClose={() => (linkMenu = null)}
+  />
+{/if}
 
 {#if selectionMenu && messageActions?.contributions}
   <FileContextMenu

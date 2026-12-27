@@ -80,6 +80,9 @@ const transcriptAttachments = read("./lib/chat/TranscriptAttachments.svelte");
 const turnFilesCard = read("./lib/chat/TurnFilesCard.svelte");
 const turnFileList = read("./lib/chat/TurnFileList.svelte");
 const thinkingCard = read("./lib/chat/ThinkingCard.svelte");
+const thinkingLoader = read("./lib/chat/ThinkingLoader.svelte");
+const toolCallCard = read("./lib/chat/ToolCallCard.svelte");
+const liveActivityClock = read("./lib/chat/liveActivityClock.svelte.ts");
 const turnProcess = read("./lib/chat/TurnProcess.svelte");
 const processTimeline = read("./lib/chat/ProcessTimeline.svelte");
 const processActivityItem = read("./lib/chat/ProcessActivityItem.svelte");
@@ -129,7 +132,9 @@ const projectFilePanel = read("./lib/artifacts/ArtifactPanel.svelte");
 const taskStore = read("./lib/stores/tasks.svelte.ts");
 const settingsSessionStore = read("./lib/stores/session.svelte.ts");
 const skillsStoreSource = read("./lib/stores/skills.svelte.ts");
-const settingsSkills = read("./lib/settings/SkillsSection.svelte");
+const settingsSearchRouting = read("./lib/settings/SearchRoutingSection.svelte");
+const searchRoutingStoreSource = read("./lib/stores/searchRouting.svelte.ts");
+const modelsHubSection = read("./lib/settings/ModelsHubSection.svelte");
 const memoryStoreSource = read("./lib/stores/memory.svelte.ts");
 const runtimeSource = read("../../../src/lib/server/app/runtime.ts");
 const providersStore = read("./lib/stores/providers.svelte.ts");
@@ -179,6 +184,16 @@ test("message links open externally and session model hydration blocks mismatche
     markdownInteractions.indexOf("await copyCodeFromClick(event, copy)")
   );
   assert.match(markdownLinks, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
+  // Modified clicks (Cmd/Ctrl+click) are the same intent as a plain click; the
+  // WebView has no new-tab path to fall back on.
+  assert.doesNotMatch(markdownLinks, /event\.metaKey \|\| event\.ctrlKey/);
+  assert.match(markdownInteractions, /invoke\("open_external_url", \{ url \}\)/);
+  // Right-clicking a link opens an in-app menu with open/copy instead of a
+  // native WebView menu whose "open" silently navigates the shell.
+  assert.match(transcript, /externalHttpUrlFromTarget\(event\.target\)/);
+  assert.match(transcript, /copy\.openLink/);
+  assert.match(transcript, /copy\.copyLink/);
+  assert.match(transcript, /navigator\.clipboard\.writeText\(linkMenu\.url\)/);
   assert.match(view, /modelReady = summarizeDesktopReadiness/);
   assert.match(view, /if \(modelSelectionHydrating\) return;/);
   assert.match(view, /modelHydratingSessionId = sessionId;[\s\S]*loadDesktopSessionModel/);
@@ -368,29 +383,21 @@ test("the dialog base defaults stay zero-specificity so contentClass variants wi
   assert.match(baseStyles, /\.confirm-dialog\s*\{[^}]*width:\s*min\(360px/);
 });
 
-test("the skill settings dialog constrains height and scrolls its body on short windows", () => {
-  // The zero-specificity dialog base sits after this variant, so a :where()
-  // wrapper lets the base max-height win. The flex form must also be a real
-  // flex child (min-height: 0, height: auto) or the body cannot scroll.
-  assert.match(styles, /(?:^|\n)\.skills-settings-dialog\s*\{/);
-  assert.doesNotMatch(styles, /:where\(\.skills-settings-dialog\)/);
-  assert.match(styles, /\.skills-settings-dialog \.skills-form\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*height:\s*auto;/s);
-  const skillsFormBody = styles.match(/\.skills-form-body\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.match(skillsFormBody, /overflow-y:\s*auto/);
-  assert.match(skillsFormBody, /min-height:\s*0/);
-  // The unused Skill drafts panel is gone from the settings dialog.
-  assert.doesNotMatch(settingsSkills, /SkillDraftsSection|skill-drafts/);
-});
-
-test("Skill search configuration is a collapsed disclosure until the user opens it", () => {
-  assert.match(settingsSkills, /<details class="skills-search-config settings-card">/);
-  assert.match(settingsSkills, /<summary[^>]*>[\s\S]*skillsSearchConfig[\s\S]*<\/summary>/);
-  assert.doesNotMatch(settingsSkills, /<details class="skills-search-config settings-card"\s+open/);
-  // The collapsed summary must match the surrounding settings rows' typography
-  // and box, or it renders as a larger/bolder/shorter stranger and the page reads
-  // as "错乱". A bare summary inherits the UA 16px bold and zero vertical padding.
-  assert.match(styles, /\.skills-search-config\s*>\s*summary\s*\{[^}]*font-size:\s*var\(--fs-body\)[^}]*font-weight:\s*600/s);
-  assert.match(styles, /\.skills-search-config\s*>\s*summary\s*\{[^}]*padding:\s*10px\s+16px/s);
+test("search routing settings expose per-target switches and shared decision controls", () => {
+  assert.match(settingsSearchRouting, /id="desktop-search-routing-form"/);
+  assert.match(settingsSearchRouting, /type SearchTargetKey = "skills" \| "tools" \| "mcp"/);
+  assert.match(settingsSearchRouting, /searchRoutingLocal/);
+  assert.match(settingsSearchRouting, /searchRoutingDecision/);
+  assert.match(settingsSearchRouting, /SettingsSwitch/);
+  assert.match(settingsSearchRouting, /SettingsFootbar/);
+  assert.match(settingsSearchRouting, /trackUnsaved/);
+  assert.match(settingsSearchRouting, /searchRoutingDecisionModel/);
+  assert.match(settingsSearchRouting, /searchRoutingBehaviorHint/);
+  assert.match(searchRoutingStoreSource, /\/api\/desktop\/search-routing|loadDesktopSearchRouting/);
+  assert.match(modelsHubSection, /SearchRoutingSection/);
+  assert.match(modelsHubSection, /id: "search" as const/);
+  // Skill management no longer hosts its own duplicate search settings dialog.
+  assert.doesNotMatch(sections.skills, /SkillsSection|skills-settings-dialog|skillsSettingsButton/);
 });
 
 test("Memory renders its summary before slower secondary datasets finish", () => {
@@ -861,6 +868,33 @@ test("composer drafts persist through one reactive mirror, not manual switch-sit
   assert.match(view, /import \{\s*agentDraftKey,\s*composerDraftKey,?\s*\} from "\.\/lib\/chat\/sessionDraftStore";/);
   assert.match(sessionDraftStore, /export function composerDraftKey\(activeSessionId: string, activeProfileId: string\): string/);
   assert.doesNotMatch(chatSessionStore, /currentDraftKey/);
+});
+
+test("project chat keeps composer drafts per session instead of sharing one input", () => {
+  // ProjectChat stays mounted across project-session switches, so a bare
+  // component-level `message` carried one conversation's unsent text into the
+  // next. It now mirrors the main ChatView's per-session draft store.
+  assert.match(projectChat, /import \{ sessionDraftKey \} from "\.\.\/chat\/sessionDraftStore"/);
+  assert.match(projectChat, /sessionDraftKey\("personal", view\.selectedSessionId\)/);
+  assert.doesNotMatch(projectChat, /sessionDraftKey\("personal", projectsStore\.selectedSessionId\)/);
+  assert.match(projectChat, /const draft = projectChatStore\.draftStore\.get\(key\);\s*message = draft\.text;\s*pendingFiles = draft\.files;/);
+  assert.match(projectChat, /projectChatStore\.draftStore\.update\(key, \{\s*text: message,\s*files: pendingFiles,?\s*\}\);/);
+  // A failed edit-resend restores into the submitted session's draft rather
+  // than the composer of whichever session happens to be selected now.
+  assert.match(projectChat, /const restoreComposer = \(\): void =>[\s\S]*projectChatStore\.draftStore\.update\(key, \{ text, files \}\)/);
+});
+
+test("composer leaves IME- and voice-owned input state to the input method", () => {
+  // Third-party voice IMEs replace the textarea content wholesale while their
+  // recognizing overlay is up. Re-laying-out / animating the field mid-
+  // composition can leave the IME stuck; keep the composer passive until it
+  // commits, and never preventDefault a key the IME is still composing.
+  const composerShell = read("./lib/chat/ChatComposerShell.svelte");
+  assert.match(composerShell, /oncompositionstart=\{\(\) => \(composing = true\)\}/);
+  assert.match(composerShell, /composing = false;/);
+  assert.match(composerShell, /const imeActive = composing \|\| \(event as InputEvent\)\.isComposing === true;/);
+  const chatShortcut = view.match(/function onChatShortcut[\s\S]*?\n  \}/)?.[0] ?? "";
+  assert.match(chatShortcut, /if \(event\.isComposing \|\| event\.keyCode === 229\) return;/);
 });
 
 test("empty local Chat offers Agent quick starts that fill and focus without sending", () => {
@@ -1725,9 +1759,10 @@ test("Glass materializes on entry and degrades to opaque, never to a wash", () =
   assert.match(styles, /html\[data-reduced-transparency="true"\][\s\S]*?--glass-chrome-opacity: 100%;/);
   assert.match(styles, /:root\[data-performance="low"\][\s\S]*?--glass-surface-bg: var\(--card-bg\);[\s\S]*?--glass-chrome-opacity: 100%;/);
   assert.match(styles, /html\[data-increased-contrast="true"\][\s\S]*?--glass-chrome-opacity: 100%;/);
-  // Reduced motion is a gentler equivalent, not no feedback: the wave holds a
-  // still crest so the running state stays legible without the oscillation.
-  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.timeline-wave-bar \{\s*transform: scaleY\(\.8\);\s*opacity: \.85;/);
+  // Reduced motion freezes the status spinners without hiding the state, and
+  // the Thinking Loader drops its shimmer window outright.
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.tool-card-spinner,\s*\.tool-card-status,\s*\.tool-card-check,\s*\.tool-card-body,\s*\.run-status-caret,/);
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.thinking-loader-shine \{\s*display: none;/);
   // One live status, one place: the transcript carries no running pill beside
   // the composer's pinned row, and no text shimmers.
   assert.doesNotMatch(conversationLiveView, /message-status|BeamRing/);
@@ -1905,6 +1940,40 @@ test("right utility rail orders files first and history last, with the Tasks gly
 // to nothing. Saving used to report success while the row disappeared on the
 // next open, so the dialog must refuse the save and name the fix instead of
 // filtering the row away in silence (issue #28).
+// The inspector panels animate with `fill-mode: both` on a `translate` keyframe,
+// so the finished animation leaves `translate: 0 0` computed. A non-none
+// translate makes `.artifact-panel` the containing block for fixed descendants,
+// which shifted the inline menu by the panel's left edge and put it off-screen
+// (pitfall #97). Portaling to body keeps viewport click coordinates truthful.
+test("file context menu portals to body so the inspector animation cannot offset it", () => {
+  const fileContextMenu = read("./lib/projects/FileContextMenu.svelte");
+  assert.match(fileContextMenu, /import \{ Portal \} from "bits-ui"/);
+  assert.match(fileContextMenu, /<Portal to="body">/);
+  assert.match(fileContextMenu, /<\/Portal>/);
+  assert.match(styles, /\.artifact-panel,[\s\S]*?animation: motion-inspector-in var\(--duration-panel\) var\(--ease-spring\) both;/);
+  assert.match(styles, /@keyframes motion-inspector-in \{[\s\S]*?to \{[\s\S]*?translate: 0 0;/);
+});
+
+// Hidden directories are a Project setting with built-in defaults: the owner
+// can override the list (including an empty custom list) from Project settings,
+// and the tree must honour the persisted value.
+test("Project settings lets the owner override default hidden directories", () => {
+  assert.match(projectSettingsDialog, /projectHiddenDirectories/);
+  assert.match(projectSettingsDialog, /DEFAULT_HIDDEN_DIRECTORIES/);
+  assert.match(projectSettingsDialog, /useCustomHiddenDirectories/);
+  assert.match(projectSettingsDialog, /sanitizeHiddenDirectories\(hiddenDirectoriesText\.split/);
+  assert.match(projectSettingsDialog, /hiddenDirectories: useCustomHiddenDirectories/);
+  assert.match(projectSettingsDialog, /: null/);
+  const projectsStore = read("./lib/stores/projects.svelte.ts");
+  assert.match(projectsStore, /hiddenDirectories: DesktopProject\["hiddenDirectories"\] \| null/);
+  const api = read("./lib/api.ts");
+  assert.match(api, /hiddenDirectories\?: string\[\];/);
+  assert.match(api, /hiddenDirectories\?: string\[\] \| null/);
+  for (const key of ["projectHiddenDirectories", "projectHiddenDirectoriesCustom", "projectHiddenDirectoriesHint"]) {
+    assert.equal((i18n.match(new RegExp(`${key}:`, "g")) ?? []).length, 2, `${key} must exist in both locales`);
+  }
+});
+
 test("Project settings refuses to save a half-filled command instead of dropping it", () => {
   assert.match(projectSettingsDialog, /function normalizeCommandName/);
   // Same slug rule as `sanitizeProjectCustomCommands` in the Project store.
@@ -2183,25 +2252,75 @@ test("a streaming reply renders as keyed per-block fragments, not one swapped tr
   assert.match(styles, /\.chat-markdown-segment:last-child\s*>\s*:last-child[^{]*\{[^}]*margin-bottom:\s*0/s);
 });
 
-// The transcript entry and the composer's pinned status row used to narrate the
-// same phase twice ("Thinking…" with wave bars one above the other). The entry
-// is now a disclosure for every routine phase; only a model-connection recovery
-// names itself, because the owner has to find and expand it from the transcript.
-// The pre-card pill is gone for the same reason — before the first thinking or
-// tool arrives, the reply is its head row alone. The SSE bridge stopped shipping
-// textual status frames long ago: tool labels arrive as structured activities
-// and reasoning as thinking_delta.
-test("the running turn shows an inline thinking indicator before output arrives and live status inside TurnProcess", () => {
+// A live turn narrates its phase once, in the pinned run-status row inside the
+// composer, and the transcript repeats it only where the reader is looking:
+// the turn head before the first process block arrives and the process summary
+// while it is running. All three render the shared ThinkingLoader — the pill
+// in the turn head, the plain spinner + rolling label in the row and summary —
+// so the wave-bar indicator is gone from the thinking states. The SSE bridge
+// stopped shipping textual status frames long ago: tool labels arrive as
+// structured activities and reasoning as thinking_delta.
+test("live thinking states render the shared ThinkingLoader", () => {
   assert.doesNotMatch(conversationLiveView, /message-status|BeamRing/);
   assert.doesNotMatch(styles, /\.message-status|status-text-flow/);
-  assert.match(conversationLiveView, /class="turn-head-thinking" role="status"/);
-  assert.match(conversationLiveView, /copy\.progressThinking/);
+  assert.match(conversationLiveView, /import ThinkingLoader from "\.\/ThinkingLoader\.svelte"/);
+  assert.match(conversationLiveView, /\{#if !liveSections\.process\.length && !hasResultText\}\s*<ThinkingLoader size="sm" label=\{copy\.progressThinking\} \/>/);
+  assert.doesNotMatch(conversationLiveView, /turn-head-thinking|timeline-wave-node/);
   assert.match(turnProcess, /isThinkingPhase = live && !responding/);
-  assert.match(turnProcess, /<span role=\{isThinkingPhase \? "status" : undefined\}>\{isThinkingPhase \? presentation\.status : copy\.viewProcess\}<\/span>/);
-  assert.match(turnProcess, /timeline-wave-node/);
+  assert.match(turnProcess, /import ThinkingLoader from "\.\/ThinkingLoader\.svelte"/);
+  assert.match(turnProcess, /\{#if isFailed\}\s*<span>\{copy\.viewProcess\}<\/span>\s*\{:else\}\s*<ThinkingLoader\s+variant="plain"\s+label=\{isThinkingPhase \? presentation\.status : copy\.viewProcess\}\s+done=\{!isThinkingPhase\}\s+doneLabel=\{copy\.viewProcess\}\s*\/>\s*\{\/if\}/);
+  assert.doesNotMatch(turnProcess, /timeline-wave-node/);
   assert.match(chatInputArea, /<RunStatusBar\s+slot="status"/);
   assert.doesNotMatch(conversationTurnSource, /"status"/);
   assert.doesNotMatch(streamRouteSource, /writeEvent\(controller, encoder, "status"/);
+});
+
+test("ThinkingLoader keeps the affectUI motion contract on molipibot tokens", () => {
+  // Timer walk, controlled phase and done label are ported, but the live chat
+  // drives it with a real status label instead of a fabricated phase list.
+  assert.match(thinkingLoader, /normalizeThinkingInterval\(interval\)/);
+  assert.match(thinkingLoader, /advanceThinkingStep\(step, count, shouldLoop\)/);
+  assert.match(thinkingLoader, /resolveThinkingLabel\(\{ phases: entries, step, phase, label, done: true, doneLabel/);
+  assert.match(thinkingLoader, /role="status"/);
+  assert.match(thinkingLoader, /aria-live="polite"/);
+  assert.match(thinkingLoader, /aria-hidden="true"/);
+  assert.match(thinkingLoader, /onanimationend=/);
+  assert.match(thinkingLoader, /data-done=\{done \? "" : undefined\}/);
+  assert.match(thinkingLoader, /data-size=\{size\}/);
+  assert.match(thinkingLoader, /data-variant=\{variant\}/);
+  // Eight dark rays and a drawn check, on the accent and success tokens.
+  assert.match(thinkingLoader, /const RAYS = \[0, 1, 2, 3, 4, 5, 6, 7\]/);
+  assert.match(thinkingLoader, /rotate\(\$\{ray \* 45\} 8 8\)/);
+  assert.match(thinkingLoader, /animation-delay:\$\{\(ray - 8\) \* 100\}ms/);
+  assert.match(thinkingLoader, /class="thinking-loader-check"/);
+
+  const rule = (selector) => styles.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+  assert.match(rule(".thinking-loader"), /display:\s*inline-flex/);
+  assert.match(rule(".thinking-loader[data-variant=\"pill\"]"), /border:\s*1px solid var\(--separator\)/);
+  assert.match(rule(".thinking-loader[data-variant=\"pill\"]"), /background:\s*var\(--card-bg\)/);
+  assert.match(rule(".thinking-loader-spinner line"), /stroke:\s*var\(--accent\)/);
+  assert.match(rule(".thinking-loader-check"), /stroke:\s*var\(--online\)/);
+  // Motion stays on opacity/transform: no width/height tween; the label sweep
+  // is a transform-only masked window over a counter-translated copy, and both
+  // degradation tiers freeze the rays and drop the leaving copy and shine.
+  assert.doesNotMatch(styles, /\.thinking-loader[^{]*\{[^}]*transition:[^;]*\b(width|height|background-position)\b/);
+  assert.doesNotMatch(styles, /\.thinking-loader[^{]*\{[^}]*animation:[^;]*(width|height|filter)\b/);
+  assert.match(styles, /@keyframes thinking-loader-spin/);
+  assert.match(styles, /@keyframes thinking-loader-roll-in/);
+  assert.match(styles, /@keyframes thinking-loader-roll-out/);
+  assert.match(styles, /thinking-loader-roll-in var\(--duration-normal\) var\(--ease-standard\)/);
+  assert.match(styles, /thinking-loader-roll-out var\(--duration-fast\) var\(--ease-standard\)/);
+  assert.match(styles, /\.thinking-loader-label-leaving\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(baseStyles, /:root\[data-performance="low"\] \.thinking-loader-spinner line\s*\{[^}]*animation:\s*none !important/);
+  assert.match(baseStyles, /:root\[data-performance="low"\] \.thinking-loader-label-leaving\s*\{\s*display:\s*none;/);
+  assert.match(thinkingLoader, /class="thinking-loader-shine" aria-hidden="true"/);
+  assert.match(thinkingLoader, /class="thinking-loader-shine-text"/);
+  assert.match(styles, /@keyframes thinking-loader-shimmer/);
+  assert.match(styles, /@keyframes thinking-loader-shimmer-text/);
+  assert.match(styles, /\.thinking-loader-shine \{[^}]*mask-image:[^}]*animation:\s*thinking-loader-shimmer/);
+  assert.match(baseStyles, /:root\[data-performance="low"\] \.thinking-loader-shine \{\s*display: none;/);
+  // No wave bar survives in the thinking states or the tool timeline.
+  assert.doesNotMatch(styles, /\.turn-head-thinking|\.run-status-wave|\.timeline-wave-node|\.timeline-wave-bar|\.run-activity-wave-node/);
 });
 
 test("a blocked turn is visible from anywhere in the transcript", () => {
@@ -2270,8 +2389,15 @@ test("tool activity dispatches a renderer per payload and surfaces touched files
   // exists only for activities persisted before the field did.
   assert.match(activityView, /activity\.tool\?\.trim\(\)/);
   assert.match(conversationActivity, /tool: event\.toolName/);
-  // The timeline entry names its step and offers the touched file.
-  assert.match(processActivityItem, /process-tool-label-text/);
+  // The timeline entry is a Tool Call Card: the mono tool id, human summary and
+  // status cluster own the header; the Result body carries the renderers above.
+  assert.match(processActivityItem, /import ToolCallCard from "\.\/ToolCallCard\.svelte"/);
+  assert.match(processActivityItem, /<ToolCallCard[\s\S]*name=\{toolName\}[\s\S]*summary=\{toolSummary\}[\s\S]*status=\{activity\.state\}/);
+  assert.match(processActivityItem, /tool-card-section-head[\s\S]*copy\.toolCallResult/);
+  assert.match(processActivityItem, /formatActivityStats\(activity\)/);
+  assert.match(processActivityItem, /const hasDetail = \$derived\(Boolean\(body \|\| computerUse \|\| stats\.length\)\)/);
+  assert.match(processActivityItem, /copy\.toolCallCopyResult/);
+  assert.doesNotMatch(processActivityItem, /process-tool-label-text|process-tool-row/);
   assert.match(processActivityItem, /run-activity-more/);
   assert.match(processActivityItem, /onOpenPath/);
   // Generic component: the host injects how to open a path.
@@ -2337,11 +2463,11 @@ test("a running session shows the animated orb; other states keep the flat dot",
   assert.match(orb, /background:\s*currentColor/);
 
   // Both degradation tiers stop the spin (styles.css owns the global overrides;
-  // the tail-status caret rides the same shared kill lists).
-  assert.match(styles, /\.timeline-wave-bar,\s*\.run-status-caret,\s*\.running-orb-sphere,/);
+  // the tail-status caret and tool-card spinner ride the same shared kill lists).
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.tool-card-spinner,\s*\.tool-card-status,\s*\.tool-card-check,\s*\.tool-card-body,\s*\.run-status-caret,/);
   assert.match(
     styles,
-    /:root\[data-performance="low"\] \.running-orb-sphere,\s*:root\[data-performance="low"\] \.agent-studio-spinner \{/
+    /:root\[data-performance="low"\] \.run-status-caret,\s*:root\[data-performance="low"\] \.running-orb-sphere,\s*:root\[data-performance="low"\] \.tool-card-spinner,/
   );
 });
 
@@ -2953,6 +3079,14 @@ test("bold poster families keep the accent on the chrome and lift selections off
     assert.match(badgeRule, /background:\s*var\(--on-accent\)/, `${family}.css must invert the count badge on the resting accent chip`);
     const pressedBadgeRule = source.match(new RegExp(`\\[data-theme-region="header"\\] \\.icon-button\\[aria-pressed="true"\\] \\.icon-badge[^{]*\\{([^}]*)\\}`))?.[1] ?? "";
     assert.match(pressedBadgeRule, /background:\s*var\(--accent\)/, `${family}.css must flip the count badge on the pressed (ink) chip`);
+    // The unread bell dot rides the same accent chip. With the shared dot's
+    // accent fill and sidebar-coloured halo it painted a white box on the
+    // yellow slip, so invert it like the count badge and mask it with the chip.
+    const dotRule = source.match(new RegExp(`\\[data-theme-region="sidebar"\\] \\.sidebar-titlebar-btn \\.sidebar-titlebar-dot \\{([^}]*)\\}`))?.[1] ?? "";
+    assert.match(dotRule, /background:\s*var\(--on-accent\)/, `${family}.css must invert the unread dot on the accent chip`);
+    assert.match(dotRule, /box-shadow:[^;]*var\(--accent\)/, `${family}.css must mask the unread dot with the chip surface`);
+    const dotHoverRule = source.match(new RegExp(`\\[data-theme-region="sidebar"\\] \\.sidebar-titlebar-btn:hover \\.sidebar-titlebar-dot \\{([^}]*)\\}`))?.[1] ?? "";
+    assert.match(dotHoverRule, /box-shadow:[^;]*var\(--accent-hover\)/, `${family}.css must keep the unread dot halo on the hover chip`);
   }
 });
 
@@ -3223,6 +3357,18 @@ test("shared transcript renders media inline and delegates tool activity", () =>
   assert.match(turnProcess, /copy\.viewProcess/);
 });
 
+test("an optimistic user image opens in the lightbox before its file record arrives", () => {
+  // While the turn streams, the optimistic pending message carries only the
+  // local File (`previewFile`) and no session file record, so the card renders
+  // from LocalImagePreview. That is the card the sender is looking at right
+  // after sending — it must open the same viewer as a stored attachment
+  // instead of being an inert thumbnail.
+  const localPreview = read("./lib/chat/LocalImagePreview.svelte");
+  assert.match(localPreview, /onOpen\?: \(url: string\) => void/);
+  assert.match(localPreview, /<button[^>]*type="button"[^>]*onclick=\{\(\) => onOpen\(url\)\}/);
+  assert.match(transcriptAttachments, /entry\.attachment\.previewFile[\s\S]{0,400}onOpen=\{/);
+});
+
 test("Markdown document typesetting is one global token scale, not a Feishu skin", () => {
   for (const token of ["--md-fs-body", "--md-lh-body", "--md-fs-h1", "--md-gap-block", "--md-radius"]) {
     assert.match(baseStyles, new RegExp(`${token}:`));
@@ -3337,14 +3483,19 @@ test("turn process uses one disclosure with an ordered timeline", () => {
   assert.doesNotMatch(processTimeline, /ThinkingCard/);
   assert.doesNotMatch(turnProcess, /<RunActivity/);
   assert.match(processTimeline, /activityTimelineItems\(block\.activities\)/);
-  assert.match(processTimeline, /<details class="process-activity-group">/);
+  assert.match(processTimeline, /<ToolCallCard/);
+  assert.match(processTimeline, /class="process-activity-group"/);
+  assert.match(processTimeline, /name=\{item\.action\}/);
   assert.match(processTimeline, /<ProcessActivityItem \{activity\} \{copy\} \{onOpenPath\}/);
   assert.match(processTimeline, /block\.kind === "thinking"/);
   assert.match(processTimeline, /process-timeline-text/);
-  assert.match(processActivityItem, /timeline-wave-node/);
-  assert.match(processActivityItem, /process-tool-icon/);
-  assert.match(processActivityItem, /process-tool-row/);
+  assert.match(processActivityItem, /<ToolCallCard/);
+  assert.match(processActivityItem, /class="process-retry-pill"/);
   assert.match(processActivityItem, /activityToolIcon/);
+  assert.doesNotMatch(processActivityItem, /process-tool-icon|process-retry-summary|process-retry-title/);
+  assert.match(toolCallCard, /class="tool-card \{className\}"/);
+  assert.match(toolCallCard, /data-state=\{status\}/);
+  assert.match(toolCallCard, /formatToolCallDuration\(elapsed, true\)/);
   assert.doesNotMatch(turnProcess, /process-timeline-entry/);
   assert.match(styles, /\.process-timeline-entry \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
 });
@@ -3359,6 +3510,43 @@ test("collapsed transcript cards mount their body only once opened", () => {
   assert.match(thinkingCard, /\{#if opened\}<pre>\{text\}<\/pre>\{\/if\}/);
   assert.match(turnProcess, /<details class="turn-process" bind:open=\{opened\}/);
   assert.match(turnProcess, /\{#if opened\}[\s\S]*<ProcessTimeline/);
+  assert.match(toolCallCard, /let bodyMounted = \$state\(untrack\(\(\) => open\)\)/);
+  assert.match(toolCallCard, /\{#if bodyMounted\}[\s\S]*<div class="tool-card-body">\{@render children\?\.\(\)\}<\/div>[\s\S]*\{\/if\}/);
+  assert.match(toolCallCard, /if \(openState\) bodyMounted = true/);
+});
+
+test("tool call entrance animation only plays after mount, and running cards share one clock", () => {
+  // Historical cards mount collapsed (or open via a prop on first render) and
+  // must render their static check/body without replaying every animation.
+  assert.match(toolCallCard, /data-animate=\{animated \? "" : undefined\}/);
+  assert.match(toolCallCard, /const animated = \$derived\(statusChanged \|\| openChanged\)/);
+  assert.match(styles, /\.tool-card\[data-animate\] \.tool-card-status \{/);
+  assert.match(styles, /\.tool-card\[data-animate\]\[open\] \.tool-card-body \{/);
+  assert.doesNotMatch(styles, /\.tool-card\[open\] \.tool-card-body \{/);
+  assert.doesNotMatch(styles, /(?:^|\n)\.tool-card-status \{[^}]*animation:/);
+  // Native <details> plus local openState keeps the prop-driven lifecycle
+  // (running/error/screenshot) from fighting a reader's own toggle.
+  assert.match(toolCallCard, /bind:open=\{openState\}/);
+  assert.match(toolCallCard, /\$effect\(\(\) => \{\s*if \(open === lastOpenProp\) return;/);
+  // One shared 100ms clock replaces per-card intervals.
+  assert.match(toolCallCard, /watchLiveActivityClock\(\)/);
+  assert.doesNotMatch(toolCallCard, /setInterval|setTimeout/);
+  assert.match(liveActivityClock, /export const liveActivityClock = \$state\(\{ now: Date\.now\(\) \}\)/);
+  assert.match(liveActivityClock, /if \(subscribers === 1\)[\s\S]*window\.setInterval/);
+  assert.match(liveActivityClock, /if \(subscribers === 0 && timer !== undefined\)[\s\S]*window\.clearInterval\(timer\)/);
+  assert.doesNotMatch(processActivityItem, /setInterval/);
+});
+
+test("retry rows and grouped activities reuse the tool call card surface", () => {
+  assert.match(processActivityItem, /<ToolCallCard[\s\S]*class="process-retry-pill"[\s\S]*summary=\{retryLabel\}[\s\S]*status=\{activity\.state\}/);
+  assert.match(processActivityItem, /open=\{\(!activity\.retry && activity\.state === "error"\) \|\| expanded\}/);
+  assert.match(processActivityItem, /expandable=\{Boolean\(body\)\}/);
+  assert.match(processTimeline, /<ToolCallCard[\s\S]*class="process-activity-group"[\s\S]*name=\{item\.action\}[\s\S]*summary=\{groupLabel\(item\)\}[\s\S]*status="success"/);
+  assert.match(processTimeline, /durationMs=\{item\.durationMs > 0 \? item\.durationMs : undefined\}/);
+  assert.match(processTimeline, /class="process-activity-group-list"/);
+  assert.match(styles, /\.process-activity-group-list \.tool-card \{[^}]*border: 0;[^}]*background: transparent;/);
+  assert.match(styles, /\.process-activity-group-list \.process-timeline-entry\+\.process-timeline-entry \{[^}]*border-top: 1px solid var\(--hairline\)/);
+  assert.doesNotMatch(styles, /\.process-retry-icon-running|\.process-retry-caret|\.process-retry-body|\.process-tool-icon|\.process-retry-summary/);
 });
 
 test("shared composer turns pasted clipboard images into attachments", () => {
@@ -3453,7 +3641,8 @@ test("local Chat and Project Chat share the live conversation, composer, and tur
   assert.doesNotMatch(conversationLiveView, /forceOpen=/);
   assert.match(turnProcess, /let opened = false/);
   assert.doesNotMatch(turnProcess, /turn-process-overview|turn-progress-current/);
-  assert.match(turnProcess, /isThinkingPhase \? presentation\.status : copy\.viewProcess/);
+  assert.match(turnProcess, /done=\{!isThinkingPhase\}/);
+  assert.match(turnProcess, /doneLabel=\{copy\.viewProcess\}/);
   assert.match(turnProcess, /copy\.viewProcess/);
 });
 
@@ -3761,6 +3950,26 @@ test("project file panel opens several files as tabs with a highlighted viewer",
   assert.match(styles, /\.code-viewer-scroll\.wrap \.code-line-text/);
 });
 
+test("code viewer line numbers stay out of copied selections", () => {
+  // The gutter number is generated content, not a text node: copying a
+  // selection across lines must yield only the code, never the line numbers.
+  const codeViewer = read("./lib/projects/CodeViewer.svelte");
+  assert.match(codeViewer, /<button\b[^>]*class="code-line-number"[\s\S]*?><\/button>/);
+  assert.match(codeViewer, /data-line-number=\{copiedLine === index \+ 1 \? "✓" : String\(index \+ 1\)\}/);
+  assert.match(styles, /\.code-line-number\s*\{[^}]*user-select:\s*none/);
+  assert.match(styles, /\.code-line-number::before\s*\{\s*content:\s*attr\(data-line-number\)/);
+});
+
+test("project text previews route through the server's byte classification", () => {
+  // The panel passes the inspection preview into the registry, so a file the
+  // server decoded as text opens regardless of its extension; the system card
+  // is reserved for binary/oversized results and shows the matching reason.
+  assert.match(projectFilePanel, /matchViewer\(\s*\{[\s\S]*?\},\s*activeTab\.scope === "project" \? activeTab\.preview : null\s*\)/);
+  assert.match(projectFilePanel, /const hasActiveText = \$derived\(/);
+  assert.match(projectFilePanel, /viewer === "code" && hasActiveText/);
+  assert.match(projectFilePanel, /activeTab\.preview\.status === "oversized"\s*\?\s*copy\.projectOversizedFile/);
+});
+
 test("the Artifact Panel action bar is the same set of file actions on every file tab", () => {
   // PRD §3.38: one action bar per file tab - reveal, open-with-system, copy
   // path, download, insert as @-reference - provided by the container, not
@@ -3773,6 +3982,23 @@ test("the Artifact Panel action bar is the same set of file actions on every fil
   assert.match(projectFilePanel, /artifactDownload/);
   // The registry, not an inline if/else, picks the viewer for a file tab.
   assert.match(projectFilePanel, /matchViewer/);
+});
+
+test("file rows and the preview menu offer relative, absolute and Finder actions", () => {
+  // Preview overflow: relative path, absolute path (host-root joined), download
+  // and Finder reveal. Copy labels must say which path form they copy.
+  assert.match(projectFilePanel, /\{#if copiedPath === absoluteProjectPath\(activeTab\.path\)\}/);
+  assert.match(projectFilePanel, /copyPath\(absoluteProjectPath\(activeTab\.path\)\)/);
+  assert.match(projectFilePanel, /copy\.projectCopyAbsolutePath/);
+  assert.match(projectFilePanel, /disabled=\{!projectRootPath\}/);
+  // Right-click menu on tree rows / change rows: both copy forms plus Finder.
+  assert.match(projectFilePanel, /\{ id: "copy", label: copy\.projectCopyPath/);
+  assert.match(projectFilePanel, /\{ id: "copyAbs", label: copy\.projectCopyAbsolutePath/);
+  assert.match(projectFilePanel, /\{ id: "reveal", label: copy\.projectRevealInFinder/);
+  assert.match(projectFilePanel, /if \(id === "copyAbs"\) \{[\s\S]*?absoluteProjectPath\(target\.path\)/);
+  assert.match(projectFilePanel, /function absoluteProjectPath\(path: string\): string/);
+  assert.match(read("./lib/projects/FileTreeNode.svelte"), /oncontextmenu=\{\(event\) => onContextMenu\(event, entry\.path, entry\.kind\)\}/);
+  assert.match(i18n, /projectCopyPath: "复制相对路径"/);
 });
 
 test("every file download goes through saveBlobAsFile, never a raw anchor click", () => {
@@ -4706,12 +4932,7 @@ test("Geist CSS references only defined variables and keyframes", () => {
   const animationNames = [...css.matchAll(/(?:^|[;{])\s*animation(?:-name)?\s*:\s*([a-z0-9_-]+)/gim)]
     .map((match) => match[1])
     .filter((name) => name !== "none");
-  // KNOWN-DANGLING (reported): `.process-retry-icon-running` references a
-  // `pulse-wave` keyframes block that no style source defines, so the retry
-  // icon currently does not animate. Allowlisted until the component defines
-  // or renames it.
-  const danglingAnimations = new Set(["pulse-wave"]);
-  assert.deepEqual([...new Set(animationNames.filter((name) => !keyframes.has(name) && !danglingAnimations.has(name)))], []);
+  assert.deepEqual([...new Set(animationNames.filter((name) => !keyframes.has(name)))], []);
 });
 
 test("desktop document language follows the active locale", () => {
@@ -7050,10 +7271,11 @@ test("Sidebar sections share one scrolling tree and scroll headings naturally wi
   assert.doesNotMatch(styles, /max-height: 45%/);
 });
 
-test("skill management has one workspace while Settings retains search configuration", () => {
-  assert.doesNotMatch(settingsSkills, /toggleSkill|updateBuiltinSkill|skillsStore\.skills\.(items|builtins|counts)/);
-  assert.match(settingsSkills, /desktop-skills-search-form/);
-  assert.match(settingsSkills, /settings-footbar/);
+test("skill management has one workspace while Models settings owns search routing", () => {
+  assert.doesNotMatch(sections.skills, /SkillsSection|skills-settings-dialog|skillsSettingsButton/);
+  assert.match(settingsSearchRouting, /desktop-search-routing-form/);
+  assert.match(settingsSearchRouting, /SettingsFootbar/);
+  assert.match(modelsHubSection, /SearchRoutingSection/);
   assert.match(sections.skills, /skill\.builtin/);
   assert.match(sections.skills, /updateBuiltinSkill\(skill\.builtin\?\.id \?\? ""\)/);
   assert.match(sections.skills, /skill\.builtin\.modified/);
@@ -7114,7 +7336,12 @@ test("the running turn keeps a pinned status readout in the composer card", () =
   assert.match(chatInputArea, /streamingThinking/);
   assert.match(bar, /class="run-status" data-phase=\{phase\}/);
   assert.match(bar, /class="run-status-caret"/);
-  assert.match(bar, /class="run-status-wave"/);
+  // Non-answering phases run the shared ThinkingLoader's small pill (rolling
+  // label + shimmer); the caret still marks prose.
+  assert.match(bar, /import ThinkingLoader from "\.\/ThinkingLoader\.svelte"/);
+  assert.match(bar, /\{:else\}\s*<ThinkingLoader variant="pill" size="sm" label=\{label\} \/>/);
+  assert.doesNotMatch(bar, /run-status-wave|timeline-wave-node/);
+  assert.match(bar, /class="run-status-label" role="status"/);
   assert.match(bar, /copy\.tokensPerSecondRate\.replace\("\{rate\}", formatRunRate\(tokensPerSecond\)\)/);
   assert.match(bar, /copy\.runStatusTokens\.replace\("\{count\}", formatRunTokens\(tokens\)\)/);
   assert.match(bar, /copy\.stillWorking/);
@@ -7128,7 +7355,7 @@ test("the running turn keeps a pinned status readout in the composer card", () =
   assert.match(i18n, /stillWorking: "Still running — not stuck"/);
   assert.match(baseStyles, /data-performance="low"\] \.run-status-caret/);
   const reducedMotion = baseStyles.slice(baseStyles.indexOf("prefers-reduced-motion: reduce"));
-  assert.match(reducedMotion, /\.timeline-wave-bar,\s*\.run-status-caret,/);
+  assert.match(reducedMotion, /\.tool-card-spinner,\s*\.tool-card-status,\s*\.tool-card-check,\s*\.tool-card-body,\s*\.run-status-caret,/);
 });
 
 test("agent home exposes notification history secondary page with filters and event navigation", () => {

@@ -5456,6 +5456,10 @@
   }
 
   function onChatShortcut(event: KeyboardEvent): void {
+    // An IME owns the key while composing (WebKit keeps keyCode 229 even after
+    // compositionend). Never preventDefault a shortcut key there, or a voice /
+    // CJK IME can be left waiting for its commit/stop key.
+    if (event.isComposing || event.keyCode === 229) return;
     if (homeNarrow && homeSidebarOpen && event.key === "Escape") {
       event.preventDefault();
       closeHomeSidebar();

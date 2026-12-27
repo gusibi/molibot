@@ -11527,6 +11527,13 @@ button.chat-session-head-agent:hover {
   text-align: right;
   cursor: pointer;
   user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Generated content, not a text node: a selection copied across lines
+   contains only code, never the gutter numbers. */
+.code-line-number::before {
+  content: attr(data-line-number);
 }
 
 .code-line-number:hover {
@@ -12682,22 +12689,6 @@ button.chat-session-head-agent:hover {
   margin: 2px 0 0 auto;
 }
 
-.turn-head-thinking {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 28px;
-  color: var(--label-secondary);
-  font-size: var(--fs-label);
-  line-height: var(--lh-label);
-  font-weight: 500;
-}
-
-.turn-head-thinking .timeline-wave-node,
-.turn-process-summary .timeline-wave-node {
-  background: transparent;
-}
-
 .message-row.message-error .message-bubble {
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 22%, var(--separator));
@@ -13073,21 +13064,11 @@ button.chat-session-head-agent:hover {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 18px;
+  min-height: 28px;
   padding: 0 2px;
   color: var(--label-tertiary);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
-}
-
-.run-status-wave {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 2.5px;
-  width: 14px;
-  height: 16px;
 }
 
 .run-status-caret {
@@ -13098,6 +13079,10 @@ button.chat-session-head-agent:hover {
   border-radius: 2px;
   background: var(--accent);
   animation: run-status-caret-blink 1.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.run-status .thinking-loader {
+  color: var(--label-secondary);
 }
 
 @keyframes run-status-caret-blink {
@@ -13455,7 +13440,8 @@ button.chat-session-head-agent:hover {
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
-.transcript-image-open:hover img {
+.transcript-image-open:hover img,
+.transcript-image>button:first-child:hover img {
   opacity: .9;
 }
 
@@ -13505,7 +13491,8 @@ button.chat-session-head-agent:hover {
   object-fit: cover;
 }
 
-.transcript-gallery:not([data-columns="1"]) .transcript-image-open:hover img {
+.transcript-gallery:not([data-columns="1"]) .transcript-image-open:hover img,
+.transcript-gallery:not([data-columns="1"]) .transcript-image>button:first-child:hover img {
   opacity: .86;
 }
 
@@ -15896,14 +15883,14 @@ button.chat-session-head-agent:hover {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  margin: 0 4px 8px 29px;
+  margin: 0;
   overflow: hidden;
   border: 1px solid var(--separator);
   border-radius: var(--rounded-sm);
 }
 
 .run-activity-diff {
-  margin: 0 4px 8px 29px;
+  margin: 0;
   overflow-x: auto;
   border: 1px solid var(--separator);
   border-radius: var(--rounded-sm);
@@ -15914,7 +15901,7 @@ button.chat-session-head-agent:hover {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-  margin: -2px 4px 8px 29px;
+  margin: 0;
 }
 
 .run-activity-more button {
@@ -16043,73 +16030,253 @@ pre.run-activity-terminal {
   animation: activity-spin 1.1s linear infinite;
 }
 
-.timeline-wave-node {
-  position: relative;
-  margin-left: 0;
+/* Thinking Loader — ported from affectUI's ThinkingLoader (MIT). Eight rays
+   chase in place, a light sweeps over the label, the label rolls up when the
+   phase changes, and done swaps the rays for a check and the label for the
+   settled line. Only opacity and transform animate: the box takes the incoming
+   label's width in one frame instead of gliding width, and the sweep is a
+   translating masked window over a duplicated label instead of a moving
+   background, per DESIGN.md §Motion. */
+.thinking-loader {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 2.5px;
-  width: 16px;
-  height: 16px;
-  background: var(--content-bg);
-  padding: 2px 0;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  color: inherit;
+  font-weight: 500;
   vertical-align: middle;
 }
 
-.process-timeline-entry>.timeline-wave-node {
-  position: absolute;
-  left: -8.5px;
-  top: 5px;
-}
-
-.timeline-wave-bar {
-  display: block;
-  width: 2px;
+.thinking-loader[data-variant="pill"] {
+  height: 34px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--separator);
   border-radius: var(--radius-full);
-  background: var(--accent);
-  transform-origin: center;
-  animation: timeline-wave-pulse 1.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  background: var(--card-bg);
+  color: var(--label-secondary);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
 }
 
-/* Negative delays put each bar part-way through the shared cycle, so the crest
-   travels left to right instead of the bars blinking in place. */
-.timeline-wave-bar:nth-child(1) {
-  height: 7px;
-  animation-delay: -.32s;
+.thinking-loader[data-done] {
+  color: var(--label-primary);
 }
 
-.timeline-wave-bar:nth-child(2) {
-  height: 12px;
-  animation-delay: -.16s;
+.thinking-loader[data-variant="pill"][data-size="sm"] {
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px 0 8px;
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
 }
 
-.timeline-wave-bar:nth-child(3) {
-  height: 8.5px;
-  animation-delay: 0s;
+.thinking-loader-icon {
+  position: relative;
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
-/* A full crest-trough-crest cycle rather than `alternate`: with `alternate` each
-   bar reverses on its own schedule, so staggered bars never form a wave. */
-@keyframes timeline-wave-pulse {
+.thinking-loader-icon svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transition: opacity var(--duration-normal) var(--ease-standard), transform var(--duration-normal) var(--ease-spring);
+}
 
-  0%,
-  100% {
-    transform: scaleY(0.38);
-    opacity: 0.48;
-  }
+.thinking-loader-spinner line {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.18;
+  animation: thinking-loader-spin 800ms linear infinite;
+}
 
-  50% {
-    transform: scaleY(1.12);
+.thinking-loader-check {
+  opacity: 0;
+  transform: scale(0.6);
+  fill: none;
+  stroke: var(--online);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.thinking-loader[data-done] .thinking-loader-spinner {
+  opacity: 0;
+  transform: scale(0.6) rotate(-45deg);
+}
+
+.thinking-loader[data-done] .thinking-loader-check {
+  opacity: 1;
+  transform: none;
+}
+
+@keyframes thinking-loader-spin {
+
+  0% {
     opacity: 1;
   }
+
+  100% {
+    opacity: 0.18;
+  }
 }
 
-.run-activity-wave-node {
-  margin-left: 0;
-  background: transparent;
-  width: 14px;
-  height: 14px;
+.thinking-loader-text {
+  position: relative;
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.thinking-loader-label {
+  position: relative;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thinking-loader-label-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The sweep is a narrow window that translates across the label, holding a
+   full-width copy of the text that counter-translates to stay put on the
+   glyphs. Both layers animate only transform, and the window masks its own
+   soft edges so no background-position or mask-position moves. */
+.thinking-loader-shine {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34%;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%, #000 65%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 35%, #000 65%, transparent);
+  animation: thinking-loader-shimmer 1.8s linear infinite;
+}
+
+.thinking-loader-shine-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 294.1176%;
+  overflow: hidden;
+  color: var(--label-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: thinking-loader-shimmer-text 1.8s linear infinite;
+}
+
+@keyframes thinking-loader-shimmer {
+
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(294.1176%);
+  }
+}
+
+@keyframes thinking-loader-shimmer-text {
+
+  from {
+    transform: translateX(34%);
+  }
+
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.thinking-loader-label-leaving {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation: thinking-loader-roll-out var(--duration-fast) var(--ease-standard) both;
+}
+
+.thinking-loader-label-entering {
+  animation: thinking-loader-roll-in var(--duration-normal) var(--ease-standard) both;
+}
+
+@keyframes thinking-loader-roll-in {
+
+  from {
+    opacity: 0;
+    transform: translateY(70%);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes thinking-loader-roll-out {
+
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-70%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .thinking-loader-spinner line {
+    animation: none !important;
+    opacity: 0.55;
+  }
+
+  .thinking-loader-label-entering {
+    animation: none !important;
+  }
+
+  .thinking-loader-label-leaving {
+    display: none;
+  }
+
+  .thinking-loader-shine {
+    display: none;
+  }
+}
+
+:root[data-performance="low"] .thinking-loader-spinner line {
+  animation: none !important;
+  opacity: 0.55;
+}
+
+:root[data-performance="low"] .thinking-loader-label-entering {
+  animation: none !important;
+}
+
+:root[data-performance="low"] .thinking-loader-label-leaving {
+  display: none;
+}
+
+:root[data-performance="low"] .thinking-loader-shine {
+  display: none;
 }
 
 .turn-process-summary small {
@@ -16134,6 +16301,306 @@ pre.run-activity-terminal {
 
 .turn-process[open] .turn-process-caret {
   transform: rotate(180deg);
+}
+
+/* Tool Call Card — ported from affectUI's ToolCallCard (MIT). One tool call is
+   a bordered card on the process rail: tile icon, mono tool id, human summary
+   and a status cluster whose timer runs while the call is live. Expanding
+   reveals the existing payload renderers under a Result head. Only opacity and
+   transform animate; the body opens through native `<details>`, so its height
+   is never tweened. Entrance animations are gated on `data-animate` (set only
+   after a post-mount status/open change), so opening a long session does not
+   replay every historical check and body at once. */
+.tool-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: var(--rounded-md);
+  background: var(--card-bg);
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.tool-card[data-state="error"] {
+  border-color: color-mix(in srgb, var(--danger) 34%, var(--separator));
+}
+
+.tool-card-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 10px 6px 8px;
+}
+
+summary.tool-card-head {
+  list-style: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+summary.tool-card-head::-webkit-details-marker {
+  display: none;
+}
+
+summary.tool-card-head:hover {
+  background: var(--fill-hover);
+}
+
+summary.tool-card-head:hover .tool-card-summary {
+  color: var(--label-primary);
+}
+
+.tool-card-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--rounded-sm);
+  background: var(--fill);
+  color: var(--label-tertiary);
+}
+
+.tool-card-icon .reicon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.tool-card[data-state="running"] .tool-card-icon {
+  color: var(--accent);
+}
+
+.tool-card[data-state="error"] .tool-card-icon {
+  color: var(--danger);
+}
+
+.tool-card-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.tool-card-name {
+  flex: 0 1 auto;
+  max-width: 45%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-tertiary);
+  font: 500 var(--fs-meta)/var(--lh-meta) var(--font-mono);
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-card-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.tool-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--label-tertiary);
+  font: var(--fs-meta)/var(--lh-meta) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tool-card[data-animate] .tool-card-status {
+  animation: tool-card-status-in var(--duration-fast) var(--ease-standard) both;
+}
+
+.tool-card-status .reicon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.tool-card[data-state="error"] .tool-card-status {
+  color: var(--danger);
+}
+
+.tool-card-spinner {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke-linecap: round;
+  animation: activity-spin 800ms linear infinite;
+}
+
+.tool-card-spinner circle {
+  stroke: var(--label-tertiary);
+  stroke-width: 1.6;
+  opacity: 0.25;
+}
+
+.tool-card-spinner path {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+
+.tool-card-check {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: var(--online);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tool-card-error {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: var(--danger);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tool-card-chevron {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--label-tertiary);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.tool-card[open] .tool-card-chevron {
+  transform: rotate(90deg);
+}
+
+.tool-card-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0 12px;
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--separator);
+}
+
+.tool-card[data-animate][open] .tool-card-body {
+  animation: tool-card-body-in var(--duration-fast) var(--ease-standard) both;
+}
+
+.tool-card-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+}
+
+.tool-card-section-label {
+  flex: none;
+  color: var(--label-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: 500;
+}
+
+.tool-card-stats {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-tertiary);
+  font: var(--fs-meta)/var(--lh-meta) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-card-copy {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-sm);
+  background: transparent;
+  color: var(--label-tertiary);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+
+.tool-card-copy:hover {
+  background: var(--fill-hover);
+  color: var(--label-primary);
+}
+
+.tool-card-copy[data-copied] {
+  color: var(--online);
+}
+
+.tool-card-copy .reicon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.tool-card-body pre {
+  margin: 0;
+  padding: 9px 10px;
+  overflow-x: auto;
+  border-radius: var(--rounded-sm);
+  background: var(--code-bg);
+  color: var(--code-text);
+  font: var(--fs-meta)/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-card-body pre.run-activity-terminal {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+@keyframes tool-card-status-in {
+
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tool-card-body-in {
+
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .turn-process-body {
@@ -16181,296 +16648,39 @@ pre.run-activity-terminal {
   padding-bottom: 8px;
 }
 
-.process-timeline-tool[data-state="success"]>.reicon:first-child {
-  color: var(--online);
-}
-
-.process-timeline-tool[data-state="running"]>.reicon:first-child {
-  color: var(--accent);
-}
-
-.process-timeline-tool[data-state="error"]>.reicon:first-child {
-  color: var(--danger);
-}
-
-.process-timeline-group>.reicon:first-child {
-  color: var(--online);
-}
-
-.process-tool-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  min-height: 20px;
-}
-
-.process-tool-row>small {
-  flex: none;
+.process-retry-model {
+  margin: 0;
   color: var(--label-tertiary);
-  font: var(--fs-meta)/var(--lh-meta) var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 
-.process-timeline-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.process-tool-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.process-tool-icon {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  color: var(--label-tertiary);
-  transition: color var(--duration-fast) var(--ease-standard);
-}
-
-.process-tool-icon.process-tool-running {
-  color: var(--accent);
-}
-
-.process-tool-label-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.process-tool-detail {
-  min-width: 0;
-  border: 0;
-}
-
-.process-tool-detail>summary {
-  display: flex;
-  min-height: 20px;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  list-style: none;
-  cursor: pointer;
-}
-
-.process-tool-detail>summary::-webkit-details-marker {
-  display: none;
-}
-
-.process-tool-detail>summary>span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.process-tool-detail>summary>small {
-  flex: none;
-  color: var(--label-tertiary);
-  font: var(--fs-meta)/var(--lh-meta) var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.process-tool-detail>summary>.reicon {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  margin-left: auto;
-  color: var(--label-tertiary);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-.process-tool-detail[open]>summary>.reicon {
-  transform: rotate(90deg);
-}
-
-.process-tool-detail .run-activity-viewer,
-.process-tool-detail .run-activity-diff,
-.process-tool-detail .run-activity-more,
-.process-tool-detail pre {
-  margin-left: 0;
-}
-
-.process-tool-detail pre {
-  margin: 4px 0 8px;
-  padding: 9px 10px;
-  overflow-x: auto;
-  border-radius: var(--rounded-sm);
-  background: var(--code-bg);
-  color: var(--code-text);
-  font: var(--fs-meta)/1.5 var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.process-tool-detail pre.run-activity-terminal {
-  white-space: pre;
-  overflow-wrap: normal;
-}
-
-.process-timeline-retry {
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-
-.process-retry-pill {
-  display: inline-block;
-  max-width: 100%;
-  border: 1px solid var(--separator);
-  border-radius: var(--rounded-md);
-  background: var(--surface-secondary, rgba(255, 255, 255, 0.04));
-  padding: 4px 10px;
-  box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
-}
-
-.process-timeline-retry[data-state="running"] .process-retry-pill {
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface-secondary, transparent));
-}
-
-.process-timeline-retry[data-state="error"] .process-retry-pill {
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-  background: color-mix(in srgb, var(--danger) 6%, var(--surface-secondary, transparent));
-}
-
-.process-timeline-retry[data-state="success"] .process-retry-pill {
-  border-color: color-mix(in srgb, var(--online) 30%, transparent);
-}
-
-.process-retry-summary {
-  display: flex;
-  min-height: 22px;
-  align-items: center;
-  gap: 8px;
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
-}
-
-.process-retry-summary::-webkit-details-marker {
-  display: none;
-}
-
-.process-retry-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--label-primary);
-  font-size: var(--fs-label);
-  font-weight: 500;
-  line-height: var(--lh-label);
-}
-
-.process-retry-icon-running {
-  color: var(--accent);
-  animation: pulse-wave 1.8s infinite ease-in-out;
-}
-
-.process-retry-caret {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  margin-left: auto;
-  color: var(--label-tertiary);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-.process-retry-pill[open] .process-retry-caret {
-  transform: rotate(90deg);
-}
-
-.process-retry-body {
-  margin-top: 6px;
-}
-
-.process-retry-body pre {
-  margin: 4px 0 2px;
-  padding: 8px 10px;
-  border-radius: var(--rounded-sm);
-  background: var(--code-bg);
-  color: var(--code-text);
-  font: var(--fs-meta)/1.5 var(--font-mono);
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.process-activity-group {
-  min-width: 0;
-  border: 0;
-}
-
-.process-activity-group>summary {
-  display: flex;
-  min-width: 0;
-  min-height: 20px;
-  align-items: center;
-  gap: 7px;
-  list-style: none;
-  cursor: pointer;
-}
-
-.process-activity-group>summary::-webkit-details-marker {
-  display: none;
-}
-
-.process-activity-group>summary>span {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--label-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.process-activity-group>summary>small {
-  flex: none;
-  color: var(--label-tertiary);
-  font: var(--fs-meta)/var(--lh-meta) var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.process-activity-group>summary>.reicon {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  margin-left: auto;
-  color: var(--label-tertiary);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-.process-activity-group[open]>summary>.reicon {
-  transform: rotate(90deg);
+/* Grouped actions are the same Tool Call Card as single calls: a compact
+   header plus a flat list of child cards inside the disclosure body. */
+.process-activity-group>.tool-card-body {
+  gap: 0;
+  margin: 0 4px;
+  padding: 4px 0;
 }
 
 .process-activity-group-list {
   display: grid;
-  margin: 4px 0 2px 3px;
-  padding-left: 0;
-  border-left: 1px solid var(--hairline);
+  margin: 0;
+  padding: 0;
 }
 
 .process-activity-group-list .process-timeline-entry {
-  padding: 4px 2px 4px 13px;
+  padding: 0;
 }
 
-.process-activity-group-list .process-timeline-entry>.reicon:first-child {
-  left: -7.5px;
-  top: 4px;
-  background: var(--content-bg);
+.process-activity-group-list .process-timeline-entry+.process-timeline-entry {
+  border-top: 1px solid var(--hairline);
+}
+
+.process-activity-group-list .tool-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .process-timeline-text {
@@ -24596,60 +24806,6 @@ select.provider-input {
   padding: 20px 0 40px;
 }
 
-.skills-settings-dialog {
-  width: min(640px, calc(100vw - 48px));
-  height: auto;
-  max-height: min(84vh, calc(100vh - 48px));
-}
-
-.skills-settings-dialog .skills-form {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-
-.skills-settings-dialog-body {
-  gap: 12px;
-  padding: 16px 20px 20px;
-}
-
-.skills-settings-dialog-body .settings-card {
-  width: 100%;
-  margin: 0;
-}
-
-.skills-settings-dialog-body .settings-card + .settings-card {
-  margin-top: 0;
-}
-
-.skills-settings-dialog-body .skills-search-config > summary {
-  min-height: 44px;
-  font-size: var(--fs-label);
-  transition: background var(--duration-fast) var(--ease-standard);
-}
-
-.skills-settings-dialog-body .skills-search-config > summary:hover {
-  background: var(--fill);
-}
-
-.skill-search-hint {
-  margin: 0;
-  color: var(--label-secondary);
-  font-size: var(--fs-label);
-  line-height: 1.55;
-}
-
-.skills-settings-dialog-body .settings-footbar {
-  position: sticky;
-  bottom: 0;
-  margin: 4px -20px -20px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--separator);
-  background: var(--card-bg);
-}
-
 .image-recognition-upload-row {
   align-items: center;
 }
@@ -27499,6 +27655,27 @@ select.provider-input {
   border-radius: var(--radius-small);
 }
 
+.project-hidden-dirs {
+  gap: 8px;
+}
+
+.project-hidden-dirs-toggle {
+  align-self: start;
+  cursor: pointer;
+}
+
+/* The shared settings-field input rule sets a control-height box; a checkbox
+   keeps its native square footprint. */
+.project-hidden-dirs .project-hidden-dirs-toggle input[type="checkbox"] {
+  height: auto;
+  padding: 0;
+}
+
+.project-hidden-dirs textarea:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
 .project-defaults-card {
   display: grid;
   gap: 11px;
@@ -29323,7 +29500,10 @@ select.provider-input {
   .run-activity .spin,
   .transcript-media-loading>.reicon,
   .beam-ring::before,
-  .timeline-wave-bar,
+  .tool-card-spinner,
+  .tool-card-status,
+  .tool-card-check,
+  .tool-card-body,
   .run-status-caret,
   .running-orb-sphere,
   .skeleton-row span,
@@ -29354,22 +29534,15 @@ select.provider-input {
     animation: none !important;
   }
 
-  /* "A gentler equivalent, not no feedback" (apple-design §14). Killing the
-     wave animation leaves the bars at their natural scale, which happens to
-     read fine — but that is an accident of the base rule, not a decision, so
-     the still crest is stated outright and stays stable if the bars change. */
-  .timeline-wave-bar {
-    transform: scaleY(.8);
-    opacity: .85;
-  }
-
   .turn-process-summary,
   .turn-process-caret,
-  .process-tool-detail>summary>.reicon,
-  .process-activity-group>summary>.reicon,
   .miniapps-launchpad-item {
     transition: none !important;
     transform: none !important;
+  }
+
+  .tool-card-chevron {
+    transition: none !important;
   }
 
   .turn-process-summary>.spin,
@@ -29457,6 +29630,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 :root[data-performance="low"] .transcript-media-loading .reicon,
 :root[data-performance="low"] .run-status-caret,
 :root[data-performance="low"] .running-orb-sphere,
+:root[data-performance="low"] .tool-card-spinner,
+:root[data-performance="low"] .tool-card-status,
+:root[data-performance="low"] .tool-card-check,
+:root[data-performance="low"] .tool-card-body,
 :root[data-performance="low"] .agent-studio-spinner {
   animation: none !important;
 }

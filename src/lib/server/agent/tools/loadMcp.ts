@@ -115,7 +115,7 @@ export function createLoadMcpTool(options: {
             `Loaded servers: ${connectedCount}`,
             `Loaded MCP tools: ${refreshed.toolCount}`,
             action === "load" && refreshed.toolCount > 0
-              ? "Next, call mcpInvoke(action=\"listTools\") to inspect available MCP tools, then mcpInvoke(action=\"call\", ...) to invoke one."
+              ? "Next, call mcpInvoke(action=\"search\", query=\"...\") to find a tool by capability, or mcpInvoke(action=\"listTools\") to inspect all available MCP tools, then mcpInvoke(action=\"call\", ...) to invoke one."
               : undefined
           ].filter(Boolean).join("\n")
         }],

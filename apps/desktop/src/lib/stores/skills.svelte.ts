@@ -1,12 +1,10 @@
-// Skill state: the unified manager catalogue, and the search configuration the
-// settings page owns. They are separate entities and are saved separately.
+// Skill state: the unified manager catalogue. Search routing lives in the
+// Models settings hub so skills, tools, and MCP share one settings page.
 import {
   loadConsolidatePreflight,
-  loadDesktopSkillSearch,
   loadSkillManager as fetchSkillManager,
   loadSkillPreflight,
-  runSkillManagerAction,
-  saveDesktopSkillSearch
+  runSkillManagerAction
 } from "../api";
 import type {
   DesktopSkillBackup,
@@ -28,75 +26,10 @@ import type {
   DesktopSkillPreflightRequest,
   DesktopSkillPreflightResult,
   DesktopSkillRemoveDiscoveredResult,
-  DesktopSkillSearchConfig,
   DesktopSkillUninstallResult,
   DesktopSkillUpdatePreview
 } from "@molibot/desktop-contract";
 import { session, setError } from "./session.svelte";
-
-/** Search configuration (settings page). */
-export const skillsStore = $state({
-  searchDraft: null as DesktopSkillSearchConfig | null,
-  searchPristine: "",
-  loading: false,
-  saving: false,
-  saved: false,
-  error: "",
-  endpoint: ""
-});
-
-function cloneSearch(search: DesktopSkillSearchConfig): DesktopSkillSearchConfig {
-  return { ...search, decisionModels: search.decisionModels.map((model) => ({ ...model })) };
-}
-
-export async function loadSkills(endpoint: string): Promise<void> {
-  skillsStore.endpoint = endpoint;
-  skillsStore.loading = true;
-  skillsStore.saved = false;
-  skillsStore.error = "";
-  try {
-    const search = await loadDesktopSkillSearch(endpoint);
-    skillsStore.searchDraft = cloneSearch(search);
-    skillsStore.searchPristine = JSON.stringify(skillsStore.searchDraft);
-  } catch (cause) {
-    skillsStore.endpoint = "";
-    setError(cause);
-    skillsStore.error = session.error;
-  } finally {
-    skillsStore.loading = false;
-  }
-}
-
-export async function saveSkillsSearch(): Promise<void> {
-  const endpoint = session.endpoint;
-  const draft = skillsStore.searchDraft;
-  if (!endpoint || !draft || skillsStore.saving) return;
-  skillsStore.saving = true;
-  skillsStore.saved = false;
-  session.error = "";
-  try {
-    const search = await saveDesktopSkillSearch(endpoint, {
-      localEnabled: draft.localEnabled,
-      decisionEnabled: draft.decisionEnabled,
-      decisionModelId: draft.decisionModelId,
-      timeoutMs: draft.timeoutMs,
-      minConfidence: draft.minConfidence
-    });
-    skillsStore.searchDraft = cloneSearch(search);
-    skillsStore.searchPristine = JSON.stringify(skillsStore.searchDraft);
-    skillsStore.saved = true;
-  } catch (cause) {
-    setError(cause);
-    skillsStore.error = session.error;
-  } finally {
-    skillsStore.saving = false;
-  }
-}
-
-export function discardSkillsSearch(): void {
-  if (skillsStore.searchPristine) skillsStore.searchDraft = JSON.parse(skillsStore.searchPristine);
-  skillsStore.saved = false;
-}
 
 /** Unified manager catalogue. */
 export const skillManagerStore = $state({

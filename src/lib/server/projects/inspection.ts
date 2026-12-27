@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import ignore, { type Ignore } from "ignore";
+import { DEFAULT_HIDDEN_DIRECTORIES } from "$lib/shared/projectHiddenDirectories.js";
 import type { ProjectRecord } from "./store.js";
 
 const DEFAULT_TREE_LIMIT = 200;
@@ -12,6 +13,12 @@ export const PREVIEW_WINDOW_BYTES = 512 * 1024;
 export const MAX_TEXT_PREVIEW_BYTES = 16 * 1024 * 1024;
 /** Untracked files above this size skip line counting to keep Git status instant and non-blocking. */
 export const MAX_UNTRACKED_STAT_BYTES = 256 * 1024;
+/**
+ * Directories that are build output or tool caches in every ecosystem we
+ * support. The file tree and search walker both skip them so a Project without
+ * a `.gitignore` (or with an ignored dependency tree) never floods the panel.
+ */
+export const ALWAYS_SKIP_DIRECTORIES = new Set<string>(DEFAULT_HIDDEN_DIRECTORIES);
 const ENCODING_SAMPLE_BYTES = 8_192;
 const MAX_GIT_BYTES = 2 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 8_000;
@@ -90,8 +97,12 @@ export function isInside(root: string, candidate: string): boolean {
 
 /**
  * Loads the `.gitignore` that lives directly inside `directory`, if any. The
- * tree listing only consults the Project root; the search walker composes one
- * of these per directory it descends into so nested ignore files apply too.
+ * tree listing consults the Project root's file only for directories by
+ * default (files stay visible so `.env` and other ignored config files remain
+ * openable); a Project that configured `hiddenDirectories` replaces both the
+ * default directory list and this ignore-file filter. The search walker
+ * composes one of these per directory it descends into so nested ignore files
+ * apply too.
  */
 export async function loadGitignore(directory: string): Promise<Ignore | null> {
   try {
@@ -100,10 +111,6 @@ export async function loadGitignore(directory: string): Promise<Ignore | null> {
   } catch {
     return null;
   }
-}
-
-async function loadRootGitignore(root: string): Promise<Ignore | null> {
-  return await loadGitignore(root);
 }
 
 export async function resolveProjectPath(project: Pick<ProjectRecord, "rootPath">, input = "", allowSymlink = false, requireExists = true): Promise<{ root: string; target: string; relative: string }> {
@@ -381,12 +388,15 @@ export async function listProjectTree(project: ProjectRecord, input: { path?: st
   const limit = Math.max(1, Math.min(MAX_TREE_LIMIT, Math.floor(input.limit ?? DEFAULT_TREE_LIMIT)));
   const dirents = await fs.readdir(resolved.target, { withFileTypes: true });
   dirents.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
-  const gitignore = await loadRootGitignore(resolved.root);
+  const customHidden = project.hiddenDirectories;
+  const hiddenDirectories = customHidden ? new Set(customHidden) : ALWAYS_SKIP_DIRECTORIES;
+  const gitignore = customHidden === undefined ? await loadGitignore(resolved.root) : null;
   const visible = dirents.filter((entry) => {
-    if (resolved.relative === "" && entry.name === ".git") return false;
+    if (!entry.isDirectory()) return true;
+    if (hiddenDirectories.has(entry.name)) return false;
     if (gitignore) {
       const rel = relativePath(resolved.root, path.join(resolved.target, entry.name));
-      return entry.isDirectory() ? !gitignore.ignores(`${rel}/`) : !gitignore.ignores(rel);
+      return !gitignore.ignores(`${rel}/`);
     }
     return true;
   });

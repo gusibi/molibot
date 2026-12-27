@@ -5,7 +5,6 @@ import type { RequestHandler } from "@sveltejs/kit";
 import { config } from "$lib/server/app/env";
 import { getRuntime } from "$lib/server/app/runtime";
 import { inspectSkillEntry, scanSkillRoot } from "$lib/server/agent/skills/skillScan.js";
-import { isKnownProvider } from "$lib/server/settings";
 import { updateSkillsConfig } from "$lib/server/settings/handlers/skills";
 
 type SkillScope = "global" | "agent" | "chat";
@@ -22,12 +21,6 @@ interface SkillItem {
   chatId?: string;
 }
 
-interface SkillSearchProviderItem {
-  id: string;
-  name: string;
-  defaultModel: string;
-  models: string[];
-}
 
 function parseSkillFile(
   entryDir: string,
@@ -118,24 +111,11 @@ export const GET: RequestHandler = async () => {
     item.enabled = !disabledSet.has(item.filePath);
   }
 
-  const searchProviders: SkillSearchProviderItem[] = settings.customProviders
-    .filter((provider) => provider.enabled !== false)
-    .filter((provider) => !isKnownProvider(provider.id))
-    .map((provider) => ({
-      id: provider.id,
-      name: provider.name,
-      defaultModel: provider.defaultModel,
-      models: provider.models.map((model) => model.id).filter(Boolean)
-    }))
-    .filter((provider) => provider.models.length > 0)
-    .sort((a, b) => a.name.localeCompare(b.name));
-
   return json({
     ok: true,
     dataRoot,
     globalSkillsDir,
-    skillSearch: settings.skillSearch,
-    searchProviders,
+    searchRouting: settings.searchRouting,
     items,
     count,
     diagnostics
@@ -145,7 +125,7 @@ export const GET: RequestHandler = async () => {
 export const PUT: RequestHandler = async ({ request }) => {
   let body: {
     disabledSkillPaths?: unknown;
-    skillSearch?: unknown;
+    searchRouting?: unknown;
     toggleSkillPath?: unknown;
   };
   try {

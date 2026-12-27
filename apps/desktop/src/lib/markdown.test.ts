@@ -251,3 +251,12 @@ test("resolveImage bypasses renderCache only when markdown contains images", () 
   assert.match(secondImg, /blob:second/);
   assert.equal(sanitizeCalls, 3, "markdown with images must not share cached output across resolvers");
 });
+
+test("bare URLs stop at CJK punctuation instead of swallowing the next sentence", () => {
+  const html = render("付费提交（$9.9，https://onlinestool.com/sites/submit）。普通后续");
+  assert.match(html, /<a href="https:\/\/onlinestool\.com\/sites\/submit">https:\/\/onlinestool\.com\/sites\/submit<\/a>/);
+  assert.match(html, /）。普通后续<\/p>/);
+  assert.doesNotMatch(html, /submit%EF%BC%89/);
+  // ASCII trailing punctuation stays out of the href too.
+  assert.match(render("see https://example.com/a."), /<a href="https:\/\/example\.com\/a">/);
+});

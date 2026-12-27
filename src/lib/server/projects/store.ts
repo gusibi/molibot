@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathCompareKey } from "$lib/server/agent/tools/path.js";
+import { sanitizeHiddenDirectories } from "$lib/shared/projectHiddenDirectories.js";
 import { ensureSqliteParentDir, storagePaths } from "$lib/server/infra/db/storage.js";
 import { RUNTIME_THINKING_LEVELS, type RuntimeThinkingSelection } from "$lib/server/settings/thinking.js";
 
@@ -28,6 +29,8 @@ export interface ProjectRecord {
   showReasoning?: "off" | "on" | "stream" | "new";
   runLogNotice?: boolean;
   customCommands?: ProjectCustomCommand[];
+  /** Directory names the file tree hides; undefined uses the built-in default, [] hides none. */
+  hiddenDirectories?: string[];
   approvalProfileId?: string;
   createdAt: string;
   updatedAt: string;
@@ -75,6 +78,7 @@ interface ProjectRow {
   show_reasoning: string | null;
   run_log_notice: number | null;
   custom_commands: string | null;
+  hidden_directories: string | null;
   approval_profile_id: string | null;
   created_at: string;
   updated_at: string;
@@ -146,6 +150,17 @@ function parseCustomCommandsColumn(value: string | null): ProjectCustomCommand[]
   }
 }
 
+/** `null` means "use the default hidden directories"; a stored `[]` stays empty (hide none). */
+function parseHiddenDirectoriesColumn(value: string | null): string[] | undefined {
+  if (value === null) return undefined;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? sanitizeHiddenDirectories(parsed) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function rowToProject(row: ProjectRow): ProjectRecord {
   return {
     id: row.id,
@@ -160,6 +175,7 @@ function rowToProject(row: ProjectRow): ProjectRecord {
     showReasoning: (["off", "on", "stream", "new"] as const).includes(row.show_reasoning as never) ? row.show_reasoning as ProjectRecord["showReasoning"] : undefined,
     runLogNotice: row.run_log_notice === null ? undefined : row.run_log_notice === 1,
     customCommands: parseCustomCommandsColumn(row.custom_commands),
+    hiddenDirectories: parseHiddenDirectoriesColumn(row.hidden_directories),
     approvalProfileId: row.approval_profile_id || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at
@@ -201,6 +217,7 @@ export class ProjectStore {
         show_reasoning TEXT,
         run_log_notice INTEGER,
         custom_commands TEXT,
+        hidden_directories TEXT,
         approval_profile_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -226,6 +243,7 @@ export class ProjectStore {
     if (!columns.has("show_reasoning")) db.exec("ALTER TABLE projects ADD COLUMN show_reasoning TEXT");
     if (!columns.has("run_log_notice")) db.exec("ALTER TABLE projects ADD COLUMN run_log_notice INTEGER");
     if (!columns.has("custom_commands")) db.exec("ALTER TABLE projects ADD COLUMN custom_commands TEXT");
+    if (!columns.has("hidden_directories")) db.exec("ALTER TABLE projects ADD COLUMN hidden_directories TEXT");
     return db;
   }
 
@@ -358,7 +376,7 @@ export class ProjectStore {
     }
   }
 
-  update(id: string, patch: { name?: string; rootPath?: string; instructions?: string; modelKey?: string | null; thinkingLevel?: ProjectRecord["thinkingLevel"] | null; toolProgress?: ProjectRecord["toolProgress"] | null; showReasoning?: ProjectRecord["showReasoning"] | null; runLogNotice?: boolean | null; customCommands?: ProjectCustomCommand[] | null }): ProjectRecord | null {
+  update(id: string, patch: { name?: string; rootPath?: string; instructions?: string; modelKey?: string | null; thinkingLevel?: ProjectRecord["thinkingLevel"] | null; toolProgress?: ProjectRecord["toolProgress"] | null; showReasoning?: ProjectRecord["showReasoning"] | null; runLogNotice?: boolean | null; customCommands?: ProjectCustomCommand[] | null; hiddenDirectories?: string[] | null }): ProjectRecord | null {
     const existing = this.get(id);
     if (!existing) return null;
     const name = patch.name === undefined ? existing.name : String(patch.name).trim();
@@ -380,13 +398,18 @@ export class ProjectStore {
     const customCommands = patch.customCommands === undefined
       ? existing.customCommands
       : sanitizeProjectCustomCommands(patch.customCommands ?? []);
+    const hiddenDirectories = patch.hiddenDirectories === undefined
+      ? existing.hiddenDirectories
+      : patch.hiddenDirectories === null
+        ? undefined
+        : sanitizeHiddenDirectories(patch.hiddenDirectories);
     if (thinkingLevel && thinkingLevel !== "auto" && !RUNTIME_THINKING_LEVELS.includes(thinkingLevel)) throw new Error("Invalid Project thinking level.");
     if (toolProgress && !["off", "new", "all", "verbose"].includes(toolProgress)) throw new Error("Invalid Project tool progress setting.");
     if (showReasoning && !["off", "on", "stream", "new"].includes(showReasoning)) throw new Error("Invalid Project reasoning setting.");
     const db = this.openDb();
     try {
-      db.prepare("UPDATE projects SET name = ?, root_path = ?, instructions = ?, model_key = ?, thinking_level = ?, tool_progress = ?, show_reasoning = ?, run_log_notice = ?, custom_commands = ?, updated_at = ? WHERE id = ?")
-        .run(name, rootPath, instructions ?? null, modelKey ?? null, thinkingLevel ?? null, toolProgress ?? null, showReasoning ?? null, runLogNotice === undefined ? null : Number(runLogNotice), customCommands && customCommands.length > 0 ? JSON.stringify(customCommands) : null, new Date().toISOString(), existing.id);
+      db.prepare("UPDATE projects SET name = ?, root_path = ?, instructions = ?, model_key = ?, thinking_level = ?, tool_progress = ?, show_reasoning = ?, run_log_notice = ?, custom_commands = ?, hidden_directories = ?, updated_at = ? WHERE id = ?")
+        .run(name, rootPath, instructions ?? null, modelKey ?? null, thinkingLevel ?? null, toolProgress ?? null, showReasoning ?? null, runLogNotice === undefined ? null : Number(runLogNotice), customCommands && customCommands.length > 0 ? JSON.stringify(customCommands) : null, hiddenDirectories === undefined ? null : JSON.stringify(hiddenDirectories), new Date().toISOString(), existing.id);
       return rowToProject(db.prepare("SELECT * FROM projects WHERE id = ?").get(existing.id) as unknown as ProjectRow);
     } finally {
       db.close();

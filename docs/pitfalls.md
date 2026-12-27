@@ -22,6 +22,7 @@
 
 - **#88** 刷新保留当前快照；布局滚动不代表用户上滚；通知已读同时观察当前页面与新通知，旧列表响应不得覆盖已确认的写入。
 - **#91** 已绑定 Durable 的计划在 `/api/stream` 只能走观察流，绝不能因裸 `catch` 或 TDZ 异常落入普通前台 Runner 造成双跑。
+- **#98** 无 user 间隔的独立续报 run 必须切分展示消息；绑定丢失的占位行不得回填其他 run 的 `finalText`，重复的 `sourceEntryId` 声明按创建时间修复。
 
 **布局、样式与主题**
 
@@ -38,6 +39,8 @@
 - **#80** 搜索结果替换文件浏览区，与下方预览并存；打开文件不退出搜索。
 - **#90** 新增选择器前先查遗留同名规则；氛围层用显式元素贴工作区列定位，不用负层级伪元素、不外扩出可滚动溢出。
 - **#95** 隐藏类（`.is-hidden`）的规则会被后置同专用度的作用域规则覆盖；作用域里重新声明基础 `display` 时，要在同区块后置补一条对应 `.is-hidden` 规则。
+- **#96** 服务端已按字节判定的文本优先于前端按扩展名猜测（`.env.example` / `go.mod` / `Makefile` 等走 CodeViewer），未知扩展只在 `binary` / `oversized` 时才落到系统卡片；行号等非内容文本用 CSS `::before` 生成，不能作为可选中文本节点进入复制结果。
+- **#97** `animation-fill-mode: both` 的 `translate` 入退场动画结束后仍保留 `translate: 0 0`（非 `none`），让面板成为 `position: fixed` 后代的包含块；面板内右键菜单/浮层必须 Portal 到 `body`，并检查实际 `getBoundingClientRect` 与点击坐标一致。
 
 **复用与渲染**
 
@@ -618,3 +621,35 @@ Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观�
 - 布局问题先量真实 DOM 盒模型（各 flex 项的 `display` 与 rect），不要只看类名已挂上。
 
 守卫：`apps/desktop/src/chat-ui.test.mjs` 的 Mini App 面板用例新增断言 `.artifact-panel .artifact-file-surface.is-hidden { display: none }`；`tests/ui/miniapp-panel-fill.spec.ts` 验证打开 MD Preview 后文件表面 `display: none`、高度为 0，iframe 底边与面板 body 底边对齐。
+
+## 96. 服务端字节判定的文本优先于扩展名猜测，行号不能成为可选中文本
+
+（2026-12-25，用户反馈文件面板里 `.env.example`、`go.mod`、`go.sum`、`Makefile` 打不开，且复制代码时把行号一起复制了。）两个症状同属“已经拿到的权威信息没有被渲染层采用”：
+
+(a) `readProjectFile` 已按首段字节把文件判为 `text` / `binary` / `oversized`，但 `matchViewer` 只看文件名扩展就返回 `system`。未知扩展的文本文件于是跳过 `CodeViewer` 分支，落入 `SystemOpenCard`；而卡片原因三元式只区分了 `binary` 与 `else`，把 `status: "text"` 误显示成「文件超过预览上限 · 485 B」。规则：Project 文件的预览状态由服务端字节判定为准，`matchViewer` 接收可选的 `preview`，只有 `binary` / `oversized` 才落到系统卡片；文本内容为空也要按 `status === "text"` 进入 `CodeViewer`（`hasActiveText`），不能用内容真值判断，否则空文本文件同样会被错标为超限。
+
+(b) `CodeViewer` 的行号是 `<button>` 里的真实文本节点。即使写了 `user-select: none`，WebKit 选中跨行内容时仍会把行号文本纳入选区与剪贴板。规则：行号用 `::before { content: attr(data-line-number) }` 生成，按钮内不保留文本节点；复制成功态同样通过属性切换生成内容，保证选区只包含代码正文。
+
+守卫：`apps/desktop/src/lib/artifacts/viewerRegistry.test.ts` 覆盖 `.env.example` / `go.mod` / `go.sum` / `Makefile` 的 `text` / `binary` / `oversized` / 无预览四态；`apps/desktop/src/chat-ui.test.mjs` 断言面板把 `preview` 传入 `matchViewer`、代码分支使用 `hasActiveText`、系统卡片只在 `oversized` 时显示超限，以及 `.code-line-number` 为空按钮并配合 `::before` 生成行号。
+
+## 97. `fill-mode: both` 的 translate 动画残值成为 fixed 包含块
+
+（2026-12-26，用户反馈文件列表右键菜单看不到。）`FileContextMenu` 渲染在 `.artifact-panel` 内并用 `position: fixed` 对齐鼠标；但面板入场动画 `motion-inspector-in` 用 `translate: 12px 0 → 0 0` 且 `animation-fill-mode: both`。动画结束后计算值仍为 `translate: 0px`（不是 `none`），按 CSS 规范非 none 的 `translate` 会让元素成为 `fixed` 后代的包含块：菜单 `left: 1182px` 实际落在页面的 `1182 + 面板左缘 1116 = 2298px`，超出视口不可见。
+
+规则：
+- 面板内任何 `position: fixed` 浮层（右键菜单、遮罩、tooltip）一律 Portal 到 `body`，不要依赖祖先没有 transform/translate；这是 pitfall #69 的另一条触发路径。
+- 入退场 keyframe 使用 `translate` / `transform` 搭配 `fill-mode: both` 时，必须假设动画结束后仍留包含块与 stacking context；不要只在动画过程中排查。
+- 调试这类“菜单好像没打开”现象先量实际 `getBoundingClientRect()` 与 `style.left`、点击 `clientX` 的差值，并检查祖先计算后的 `translate/scale/rotate/animationName`，不要只看 `transform`。
+
+守卫：`apps/desktop/src/chat-ui.test.mjs` 断言 `FileContextMenu.svelte` 使用 `bits-ui` 的 `<Portal to="body">` 及 `motion-inspector-in` 残值；隔离预览在 WebKit 对文件树与改动列表真实右键，验证菜单 `x` 等于点击坐标。
+
+## 98. 后台续报被折叠成主回答，并靠上轮 summary 回填成重复回复
+
+（2026-12-26，用户会话 `s-20261226-qcjm`：页面上同一段主回答出现三次。）根因是两层叠加：后台任务完成触发的续报运行（`backgroundConversation.ts`）没有 user 消息，直接往同一会话追加 assistant 行；`conversationProjection.agentDisplayMessages` 把无 user 间隔的连续 assistant 条目都当作同一轮续写，结果主回答 + 两条续报被拼成一条，两条续报 metadata 行找不到自己的 Agent 条目。随后占位分支继承上一轮 user 的 `runId` 作为 `traceRunIds`，尾部又把 `runSummaries.finalText` 回填进空内容，把主回答原文复制到每个孤立行。
+
+规则：
+- 同一轮内多个标记 `final` 的条目仍合并成一个回答容器（同一 runId、审批恢复沿用挂起 runId、预算续写都在同一 runId 内）；但已提交终态后，来自新 runId 的独立运行（后台任务续报、独立尝试）必须 `flushAssistant()` 另起展示消息，各自匹配自己的 metadata 行。
+- 找不到 Agent 源的占位行不得用上一轮 `runSummaries.finalText` 回填内容；summary 只能回填绑定在本 run 上的消息（状态/错误字段保留供未完成行使用）。
+- 多个 metadata 行声明同一个 `sourceEntryId` 说明旧投影曾误绑定；只有创建时间不早于源条目时间的声明才有效，其余重新按顺序匹配并持久化修复绑定。
+
+守卫：`src/lib/server/app/conversationProjection.test.ts` 的 “a separately recorded background continuation…”“a background continuation after an errored run…”“duplicate stored sourceEntryId claims repair…”“an unbound assistant row never replays the turn summary…” 用例。

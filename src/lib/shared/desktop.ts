@@ -2518,18 +2518,6 @@ export interface DesktopSkillItem {
   chatId: string;
 }
 
-export interface DesktopSkillSearch {
-  localEnabled: boolean;
-  apiEnabled: boolean;
-  apiProvider: string;
-  apiModel: string;
-  maxTokens: number;
-  temperature: number;
-  timeoutMs: number;
-  minConfidence: number;
-  providers: Array<{ id: string; name: string; defaultModel: string; models: string[] }>;
-}
-
 /**
  * A Skill that ships with Molibot and was materialised into the workspace.
  *
@@ -2551,13 +2539,11 @@ export interface DesktopBuiltinSkillState {
 
 export type DesktopSkillsUpdateRequest =
   | { kind: "skill"; id: string; enabled: boolean }
-  | { kind: "search"; localEnabled: boolean; apiEnabled: boolean; apiProvider: string; apiModel: string; maxTokens: number; temperature: number; timeoutMs: number; minConfidence: number }
   | { kind: "builtin"; id: string };
 
 export interface DesktopSkillsSummary {
   items: DesktopSkillItem[];
   counts: { total: number; enabled: number; global: number; agent: number; chat: number };
-  search: DesktopSkillSearch;
   /** Built-in Skills and their installed-vs-shipped version state. */
   builtins: DesktopBuiltinSkillState[];
 }
@@ -3284,7 +3270,7 @@ export type DesktopSkillManagerAction =
   | { action: "restore-backup"; request: DesktopSkillBackupRestoreRequest }
   | { action: "reveal"; request: { id: string } };
 
-export interface DesktopSkillSearchDecisionModelOption {
+export interface DesktopSearchDecisionModelOption {
   id: string;
   name: string;
   provider: string;
@@ -3292,29 +3278,36 @@ export interface DesktopSkillSearchDecisionModelOption {
   ready: boolean;
 }
 
-export interface DesktopSkillSearchConfig {
+export interface DesktopSearchTargetSettings {
   localEnabled: boolean;
   decisionEnabled: boolean;
+}
+
+export interface DesktopSearchRoutingConfig {
   /** Empty follows the decision model selected for Auto thinking. */
   decisionModelId: string;
   timeoutMs: number;
   minConfidence: number;
-  decisionModels: DesktopSkillSearchDecisionModelOption[];
-  /** The model skill search will actually call for the current selection. */
+  skills: DesktopSearchTargetSettings;
+  tools: DesktopSearchTargetSettings;
+  mcp: DesktopSearchTargetSettings;
+  decisionModels: DesktopSearchDecisionModelOption[];
+  /** The model search will actually call for the current selection. */
   activeDecisionModelId: string;
 }
 
-export interface DesktopSkillSearchConfigResponse {
+export interface DesktopSearchRoutingResponse {
   ok: true;
-  search: DesktopSkillSearchConfig;
+  routing: DesktopSearchRoutingConfig;
 }
 
-export interface DesktopSkillSearchConfigUpdate {
-  localEnabled: boolean;
-  decisionEnabled: boolean;
+export interface DesktopSearchRoutingUpdate {
   decisionModelId: string;
   timeoutMs: number;
   minConfidence: number;
+  skills: DesktopSearchTargetSettings;
+  tools: DesktopSearchTargetSettings;
+  mcp: DesktopSearchTargetSettings;
 }
 
 

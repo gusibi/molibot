@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { Portal } from "bits-ui";
   import type { FileMenuItem } from "./fileMenu";
 
   let { x, y, items, onSelect, onClose }: {
@@ -64,33 +65,39 @@
 
 <svelte:window onresize={onClose} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="file-menu-backdrop" role="presentation" aria-hidden="true" onclick={onClose} oncontextmenu={(event) => { event.preventDefault(); onClose(); }}></div>
+<!-- The inspector panels animate with a retained `translate` (fill-mode both),
+   which makes them the containing block for fixed-position descendants. A menu
+   left inside the panel is offset by the panel's own left edge and lands off
+   screen; portaling to body keeps viewport click coordinates authoritative. -->
+<Portal to="body">
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="file-menu-backdrop" role="presentation" aria-hidden="true" onclick={onClose} oncontextmenu={(event) => { event.preventDefault(); onClose(); }}></div>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div
-  class="file-menu"
-  role="menu"
-  tabindex="-1"
-  bind:this={menu}
-  style={`left:${placed ? left : x}px; top:${placed ? top : y}px`}
-  onkeydown={onKeydown}
->
-  {#each items as item (item.id)}
-    {@const ItemIcon = item.icon}
-    {#if item.startsGroup}<div class="file-menu-separator" role="separator"></div>{/if}
-    <button
-      type="button"
-      role="menuitem"
-      class="file-menu-item"
-      class:cursor={enabled[cursor]?.id === item.id}
-      disabled={item.disabled}
-      onclick={() => choose(item)}
-      onmouseenter={() => (cursor = enabled.findIndex((candidate) => candidate.id === item.id))}
-    >
-      <ItemIcon size={14} aria-hidden="true" />
-      <span>{item.label}</span>
-    </button>
-  {/each}
-</div>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="file-menu"
+    role="menu"
+    tabindex="-1"
+    bind:this={menu}
+    style={`left:${placed ? left : x}px; top:${placed ? top : y}px`}
+    onkeydown={onKeydown}
+  >
+    {#each items as item (item.id)}
+      {@const ItemIcon = item.icon}
+      {#if item.startsGroup}<div class="file-menu-separator" role="separator"></div>{/if}
+      <button
+        type="button"
+        role="menuitem"
+        class="file-menu-item"
+        class:cursor={enabled[cursor]?.id === item.id}
+        disabled={item.disabled}
+        onclick={() => choose(item)}
+        onmouseenter={() => (cursor = enabled.findIndex((candidate) => candidate.id === item.id))}
+      >
+        <ItemIcon size={14} aria-hidden="true" />
+        <span>{item.label}</span>
+      </button>
+    {/each}
+  </div>
+</Portal>

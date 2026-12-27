@@ -1,3 +1,46 @@
+## 2026-12-27 — 桌面思考态迁移 affectUI Thinking Loader 并补全 Tool Call Card
+
+- **共享 Thinking Loader**：新增 `apps/desktop/src/lib/chat/ThinkingLoader.svelte` 与 `thinkingLoader.ts`（移植自 affectUI Thinking Loader，MIT，源文件见仓库）。八条光线交替明暗转圈；阶段文案切换时旧词上滚淡出、新词下滚淡入（`$effect.pre` 同步切换，`onanimationend` + 400ms 兜底清理退场层）；标签叠加一层仅做 `transform` 的 34% 宽扫光窗口（内层同文案反向平移保持与字形对齐，`mask-image` 柔化边缘，不碰 `background-position` 或宽度）；`done` 时转为绿色对勾（`--online`）并将标签切到 `doneLabel`（函数接收已运行秒数）。支持 `pill` / `plain` 与 `sm` / `md`，`label` 为真实阶段直控（优先级最高），`phases` / `interval` / `phase` / `loop` 保留 affectUI 的定时轮播回退。样式只消费现有语义 token 与 `--duration-*` / `--ease-*`，只动 `opacity` 与 `transform`，并在 `prefers-reduced-motion: reduce` 与 `data-performance="low"` 下冻结光线、隐藏退场标签与扫光层。
+- **三处实时思考态与完成态接入**：`RunStatusBar` 非回答阶段改用 `variant="pill" size="sm"` 胶囊（回答阶段保留 `.run-status-caret` 与 `.run-status-label`），`.run-status` 最小高度 28px 以免切换相位时行高跳动；`TurnProcess` 摘要固定一个 Loader 实例，思考阶段显示阶段文案与旋转光线，回答开始或有结果后 `done` 转绿色对勾 + 「查看过程」，历史完成回合同样显示完成态，失败 / 中止回合保留无图标「查看过程」；`ConversationLiveView` 在首个过程 / 正文到达前的回合头等待态保持 `size="sm"` 胶囊。删除旧思考态波浪条 `.timeline-wave-node` / `.timeline-wave-bar`、`.run-status-wave`、`.turn-head-thinking` 样式。
+- **Tool Call Card 迁移**（移植自 affectUI ToolCallCard，MIT）：新增 `apps/desktop/src/lib/chat/ToolCallCard.svelte`、`toolCallCard.ts` 与 `toolCallCard.test.ts`。工具调用改为卡片：26px 图标块、等宽工具名（最多 45%，溢出省略）、人类摘要与右侧状态簇；运行中显示环状旋转与 100ms 刷新的十分秒计时，成功显示绿色对勾与最终耗时（不足 1s 显示 ms，60s 内一位小数，之后按分 / 时 / 日阶梯），失败显示红色失败标记与「运行失败」。原生 `<details>` 展开时 Result 区提供结果统计（行数 / exit code / tokens，不含由状态簇负责的耗时）、复制结果按钮（成功后 1.4s 绿色对勾）与既有 diff2html / `CodeViewer` / 终端 / 截图渲染器，保留 32 行预览上限、「打开文件」与「展开全部」。`ProcessActivityItem` 转为 runes 组件并复用 `ToolCallCard`，重试行与分组活动共用同一个 Tool Call Card 外壳；新增 i18n `toolCallResult` / `toolCallCopyResult`。
+- **清理过时工具行样式**：移除 `.run-activity-wave-node`、`.process-tool-row*`、`.process-timeline-label`、`.process-tool-title` / `.process-tool-label-text` / `.process-tool-running`、`.process-tool-detail*` 及对应关键帧；全局 reduced-motion / 低性能清单改锁新工具卡状态、卡片体与 Thinking Loader 扫光。
+- **工具卡渲染、计时与视觉统一优化**：折叠态 Tool Call Card 不再挂载 `.tool-card-body`，展开时才创建 diff / 代码 / 终端 / 截图渲染器，历史会话加载不计算未展示内容；入场动画改由 `data-animate` 门控（只在挂载后的状态或展开变化时设置），历史卡片初次渲染不重放对勾与卡片体动画。新增共享 `liveActivityClock.svelte.ts`（100ms 单定时器：首个运行卡订阅启动、全部结束或卸载停止），所有运行中卡片与重试行共用同一墙钟，移除各卡独立 interval；重试行与分组活动统一复用 `ToolCallCard`——分组头显示动作名（read / change / search / command）与摘要，子卡去掉重复边框 / 圆角 / 背景并以发丝线分隔，移除旧 `.process-tool-icon` / `.process-retry-*` 样式与悬空 `pulse-wave` 动画。
+
+验证：桌面 `svelte-check` 4225 文件 0 错误 0 警告；`chat-ui.test.mjs` 353 项、`motion-system.test.mjs` / `numeric-typography.test.mjs` / `runes-store-reactivity-guard.test.mjs` 共 10 项通过；定向 `toolCallCard.test.ts`、`activityView.test.ts`、`thinkingLoader.test.ts`、`runStatus.test.ts`、`processPresentation.test.ts` 共 37 项通过；隔离 Vite 页在 WebKit 实测浅色 / 暗色 / 减少动效 / 低性能下的计算样式，验证折叠历史卡初始不挂载卡片体且不重放动画、展开后才挂载渲染器、分组子卡惰性挂载与扁平化、重试卡统一外观、共享 100ms 时钟在多张运行卡间仅创建一个 interval 并在全部结束后清除、状态切换入场动画与截图。未验证：真实桌面窗口与 Tauri 观感走查、隔离实例冷启动走查、完整 Playwright UI（已同步更新 `chat-stream-tail.spec.ts`、`chat-process-timeline.spec.ts` 与 `app-retry.spec.ts` 选择器，未运行）、`pnpm verify:feature` 与原生套件；未重启运行中的服务。既有 `reactive-statement-guard.test.mjs` 的 `EmptyState.svelte` 失败位于本次未改动文件（本次已将转换后的 `ProcessActivityItem.svelte` 移出已知例外清单）。
+
+## 2026-12-26 — 项目会话草稿隔离、回复链接可点击与输入法兼容加固
+
+- **项目会话输入草稿按会话隔离**：`ProjectChat` 用单一 `$:` 镜像块接入 `projectChatStore.draftStore`，键为 `sessionDraftKey("personal", view.selectedSessionId)`，切换会话时加载该会话草稿、输入与附件变更实时写回；发送或编辑重发失败恢复时以提交时捕获的 `sessionId` 为目标，切走期间不会把内容写进新会话的输入框。`view` 取自 `$projectsViewStore` 投影，避免 legacy `$:` 追踪不到跨模块 runes state。
+- **AI 回复链接可点击**：`markdown.ts` 注册自定义 `url` tokenizer，裸 URL 在首个 CJK/全角字符处截断并沿用 marked `_backpedal` 处理尾部 ASCII 标点，修复「https://…）。下一句」整段被吞进 href 导致打不开的问题（`RENDER_SCHEMA_VERSION` 升到 6）；`externalHttpUrlFromClick` 不再排除 Cmd/Ctrl/Shift/Alt 修饰键；`ConversationTranscript` 右键命中 HTTP(S) 链接时打开 `FileContextMenu`，提供「打开链接 / 复制链接」。
+- **输入法 / 语音输入兼容加固**：`ChatComposerShell` 跟踪 `compositionstart/compositionend`（含 `InputEvent.isComposing`），组合输入期间跳过滚动位移 transform 动画；`ChatView.onChatShortcut` 在 `isComposing || keyCode === 229` 时直接返回，不拦截 IME 组合态按键。微信输入法语音输入停留在「识别中」的根因仍指向输入法版本与 Tauri WKWebView 第三方 IME 限制（见 Tauri #15924、微信输入法 2.2.3 composing 回归反馈），应用侧只做不干扰防护，待实机复测。
+
+验证：桌面定向 `markdown.test.ts`、`markdownLinks.test.ts`、`sessionDraftStore.test.ts`、`composerInput.test.ts` 共 40 项通过；`chat-ui.test.mjs` 348 项通过；桌面 `svelte-check` 4218 文件 0 错误 0 警告。未验证：真实桌面窗口链接点击与右键菜单、微信输入法语音输入实机走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
+## 2026-12-26 — 文件树展示忽略文件，复制路径与右键菜单补全
+
+- **文件树不再隐藏被忽略的普通文件**：`listProjectTree` 只对目录应用根 `.gitignore` 与共享的 `ALWAYS_SKIP_DIRECTORIES`（`.git`、`node_modules`、构建缓存等），`.env`、`.DS_Store` 等被忽略文件重新出现在树中，`bin/`、`dist/`、`node_modules/` 等目录继续隐藏；`ALWAYS_SKIP_DIRECTORIES` 移到 `inspection.ts` 供搜索与文件树共用。
+- **复制绝对路径与相对路径**：预览工具栏更多菜单新增「复制绝对路径」，与「复制相对路径」并列；文件树和改动列表的右键菜单同时提供复制相对路径、复制绝对路径、在访达中显示与用默认应用打开，绝对路径由项目根拼接；菜单 Portal 到 `body`，避免 `.artifact-panel` 入场动画残留的 `translate` 令 fixed 坐标相对面板偏移。
+- **隐藏目录可按项目配置**：项目设置新增「隐藏的目录」，默认使用内置依赖/构建缓存列表并隐藏根 `.gitignore` 命中的目录；勾选「自定义隐藏目录」后可逐行覆盖为指定目录名（清空则不隐藏任何目录），取消勾选即恢复默认规则（保存为 `null` 清除覆盖）。配置持久化为 `ProjectRecord.hiddenDirectories`（`projects.hidden_directories` JSON 列，含旧库 `ALTER TABLE` 迁移），`listProjectTree` 按项目配置决定隐藏集合与是否应用 `.gitignore`；默认列表与目录名清洗收敛到 `src/lib/shared/projectHiddenDirectories.ts` 供服务端与桌面共用。
+
+验证：`inspection.test.ts`、`store.test.ts`、`search.test.ts`、`watcher.test.ts` 共 36 项通过（含隐藏目录存储 round-trip、覆盖默认与 `.gitignore` 规则、空列表不隐藏用例）；`chat-ui.test.mjs` 349 项通过（含项目设置隐藏目录控件、API 字段与 `FileContextMenu` Portal 守卫）；桌面 `svelte-check` 4218 文件 0 错误 0 警告；隔离预览在 WebKit 对文件树与改动列表实际右键，菜单坐标与点击位置一致且完整可见。未验证：Tauri 真实窗口右键交互、隐藏目录配置交互走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
+## 2026-12-25 — 文件面板文本预览与行号复制修复
+
+- **未知扩展文本文件可直接预览**：Project 文件预览以服务端字节判定为准，`matchViewer` 接收 `preview` 状态，`.env.example`、`go.mod`、`go.sum`、`Makefile` 等被判定为 `text` 的文件直接进入 `CodeViewer`；`binary` / `oversized` 才显示系统打开卡片，且卡片原因不再把文本误标成「文件超过预览上限」。空文本文件同样按 `status === "text"` 渲染源码而非系统卡片。
+- **复制代码不再夹带行号**：`CodeViewer` 行号改为 CSS `::before` 生成（`attr(data-line-number)`）并禁止选中，按钮内不再有文本节点；跨行选择复制只得到代码正文，点击行号复制 `路径:行号` 的行为保持不变。
+
+验证：桌面 `svelte-check` 4217 文件 0 错误 0 警告；`viewerRegistry.test.ts` 21 项（含新增服务端文本覆盖未知扩展猜测的用例）与 `chat-ui.test.mjs` 344 项（含行号空按钮 / `::before` 与面板 preview 透传守卫）通过；`filePreview.test.ts` 与 `inspection.test.ts` 22 项通过。未验证：真实桌面窗口中的选择复制与文件打开视觉走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
+## 2026-12-25 — 技能、工具与 MCP 统一搜索路由（可配置决策模型搜索）
+
+- **一套共享搜索路由**：新增 `src/lib/server/agent/tools/decisionSearch.ts`，统一 `skillSearch`、`toolSearch` 与 `mcpInvoke` 的搜索流程：`buildDecisionSearchQuestion` 按目标生成 `none` + `s0..sN` 判定问题，`searchTextCandidates` 复用 camelCase 归一化与关键词打分，`searchWithRouting` 统一执行本地优先、决策模型补充、合并去重与失败回退。三项共享 `searchRouting.decisionModelId`（空值跟随 Auto 所选决策模型）、`timeoutMs` 与 `minConfidence`，并各自拥有 `skills` / `tools` / `mcp` 的 `localEnabled` 与 `decisionEnabled` 开关；默认本地搜索开启、决策模型搜索关闭，关闭时只走本地搜索。
+- **决策触发条件与安全回退**：仅当对应项的 `decisionEnabled` 开启，且本地搜索关闭、无结果或没有明确胜出项（技能 40 分阈值，工具/MCP 70 分阈值）时才调用决策模型；模型未选择、未启用、不可用、低置信度、`none`、未知 choice、超时或报错都保留诊断并回退本地结果，不猜测。
+- **MCP 工具搜索**：`mcpInvoke` 新增 `action=search`（`query`、`maxResults`），在已加载的 `mcp__` 工具中按名称、描述、关键词做本地搜索，并按路由配置启用决策模型补充；返回匹配工具的描述与参数 schema，响应与 `details` 带 `source` / `diagnostics`；`loadMcp` 与提示词引导先用 `mcpInvoke(action="search")` 或 `action="listTools"` 查找再调用。
+- **设置页**：桌面端「模型」设置新增「搜索」标签页（`SearchRoutingSection.svelte` + `stores/searchRouting.svelte.ts`，接口 `/api/desktop/search-routing`）：三项各自切换本地/决策模型搜索，共享选择决策模型、超时与最低置信度，开启决策搜索但没有可用模型时显示警告；技能工作区原有的重复「技能设置」弹窗及旧 `/api/desktop/skills/search` 路由移除。
+- **持久化与迁移**：`RuntimeSettings.skillSearch` 收敛为 `RuntimeSettings.searchRouting`；旧 `skillSearch`（含更早的 `api` 端点配置）在加载与清洗时迁移到 `skills` 与共享决策参数并丢弃旧端点/密钥，`/api/settings/skills` 的 GET/PUT 同步返回与接收 `searchRouting`。
+
+验证：服务端定向 91 项通过（`searchRouting.test.ts`、`store.test.ts` 含 save → 新 store load 整对象 round-trip、`skillSearch.test.ts`、`decisionSearch.test.ts`、`toolSearch.test.ts`、`mcpInvoke.test.ts`、`prompt.test.ts`、`frontmatterView.test.ts`）；桌面 `svelte-check` 4217 文件 0 错误 0 警告；`chat-ui.test.mjs` 与 `settings-navigation.test.mjs` 346 项通过；根 `tsc --noEmit` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。既有 `api-transport-guard.test.mjs`（`A2uiAudioCard.svelte`）与 `reactive-statement-guard.test.mjs`（`EmptyState.svelte`）失败位于本次未改动文件。未验证：隔离实例冷启动走查、真实桌面窗口视觉走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
 ## 2026-12-25 — 桌面端动效系统升级：滑动分段指示与流式跟随调校
 
 - **分段控件滑动胶囊指示器**：`SegmentedControl` 与设置页标签使用共享 `slidingIndicator` action，通过 `clip-path: inset()` 过渡一个覆盖轨道内框的 `.segmented-indicator`（带 `--seg-radius`），支持 `.active` / `aria-selected` / `aria-checked` / `aria-pressed` 选中态，MutationObserver 监听库组件标记变化，挂载与窗口缩放时即时对齐，reduced-motion / 低性能模式下关闭过渡。

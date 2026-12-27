@@ -1,3 +1,43 @@
+## 2026-12-27 — 桌面思考态迁移 affectUI Thinking Loader 并补全 Tool Call Card
+
+- **Thinking Loader 全量落地**：新增 `ThinkingLoader` 组件（移植自 affectUI，MIT）：八线旋转、阶段文案上滚切换、仅 `transform` 的遮罩文字扫光、完成态绿色对勾与 `doneLabel`；`RunStatusBar` 非回答阶段改用小胶囊，`TurnProcess` 摘要接入完成态并在思考→回答时同一实例转为对勾 + 「查看过程」，历史完成回合与失败回合分别呈现完成态 / 普通入口。
+- **Tool Call Card 迁移**：工具调用改为卡片（移植自 affectUI，MIT）：图标块、等宽工具名、人类摘要与状态簇（运行中旋转环 + 实时十分秒计时，成功对勾 + 最终耗时，失败标记 + 「运行失败」）；展开后 Result 区提供统计（行数 / exit code / tokens）、复制结果按钮与既有 diff / 代码 / 终端 / 截图渲染器，保留预览折叠、打开文件与重试胶囊；`ProcessActivityItem` 转为 runes 组件，移除旧波浪节点与旧工具行样式，接入 reduced-motion 与低性能降级。
+- **工具卡性能与视觉统一**：折叠历史卡不再预先挂载卡片体（展开才构建 diff / 代码 / 终端 / 截图内容），入场动画只在挂载后的状态或展开变化时触发，打开长会话不再重放历史动画；新增共享 100ms `liveActivityClock` 单定时器供所有运行中 Tool Call Card 与重试卡共用；重试行与分组活动统一改用 Tool Call Card 外壳（分组子卡扁平化并以发丝线分隔，分组头显示动作名与摘要），移除旧重试 / 分组样式和悬空动画。
+
+验证：桌面 `svelte-check` 4225 文件 0 错误 0 警告；`chat-ui.test.mjs` 353 项、`motion-system.test.mjs` / `numeric-typography.test.mjs` / `runes-store-reactivity-guard.test.mjs` 共 10 项、定向 `toolCallCard.test.ts` / `activityView.test.ts` / `thinkingLoader.test.ts` / `runStatus.test.ts` / `processPresentation.test.ts` 37 项通过；隔离 Vite 页在 WebKit 实测浅色 / 暗色 / 减少动效 / 低性能，校验卡片体惰性挂载、历史无动画重放、共享时钟单一 interval 与结束释放、重试 / 分组卡统一布局与展开并截图。未验证：真实桌面窗口与 Tauri 观感走查、隔离实例冷启动走查、完整 Playwright UI（已同步更新 `app-retry.spec.ts` 等选择器，未运行）、`pnpm verify:feature` 与原生套件；未重启运行中的服务。既有 `reactive-statement-guard.test.mjs` 的 `EmptyState.svelte` 失败位于本次未改动文件。
+
+## 2026-12-26 — 项目会话草稿隔离、对话链接可点击与输入法兼容加固
+
+- **项目会话输入草稿按会话隔离**：ProjectChat 接入 `SessionDraftStore`（`sessionDraftKey("personal", selectedSessionId)`），切换项目会话时分别保存/恢复输入文本与待发附件，空会话不再共用上一会话的输入；发送与编辑重发失败回写都锁定提交时的会话，避免切换期间写入新会话。
+- **AI 回复链接可点击**：裸 URL 在中文标点/全角字符处截断，不再把后续标点与整句中文吞进 href；普通点击与 Command/Ctrl+点击都走系统浏览器打开；右键链接提供「打开链接 / 复制链接」菜单。
+- **输入法 / 语音输入兼容**：输入框组合输入期间不触发滚动位移动画，全局快捷键在 IME 组合态下不再 `preventDefault` 按键，减少第三方语音输入法收尾时被应用按键处理或布局变化打断的机会。
+- **说明**：微信输入法语音输入停留在「识别中」主要受输入法自身版本与 Tauri WebView 第三方 IME 限制影响，本次只做应用侧防护，真实语音链路仍待实机验证。
+
+验证：桌面定向 `markdown.test.ts`、`markdownLinks.test.ts`、`sessionDraftStore.test.ts`、`composerInput.test.ts` 共 40 项通过；`chat-ui.test.mjs` 348 项通过；桌面 `svelte-check` 4218 文件 0 错误 0 警告。未验证：真实桌面窗口中的链接点击 / 右键菜单交互、微信输入法语音输入实机走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
+## 2026-12-26 — 文件树展示忽略文件，新增复制绝对路径与右键菜单操作
+
+- **文件树展示被忽略文件**：不再隐藏 `.env` 等被 `.gitignore` 忽略的普通文件，仍跳过 `.git`、`node_modules` 与构建缓存目录。
+- **复制绝对路径与右键菜单**：预览菜单新增「复制绝对路径」，并将原「复制路径」明确为「复制相对路径」；文件树与改动列表右键菜单提供复制相对路径、复制绝对路径、在访达中显示、用默认应用打开。菜单经 Portal 挂到 `body`，修复面板入场动画的 `translate` 残值把 fixed 菜单偏移出视口导致右键看不到的问题。
+- **隐藏目录可配置**：项目设置新增「隐藏的目录」。默认隐藏依赖/构建缓存目录及 `.gitignore` 命中的目录；开启「自定义隐藏目录」后可按行覆盖（清空则不隐藏任何目录），取消自定义即恢复默认。
+
+验证：项目检查 / 存储 / 搜索 / 监听 36 项、桌面 `chat-ui.test.mjs` 349 项通过；桌面 `svelte-check` 4218 文件 0 错误 0 警告；隔离预览在 WebKit 实际右键文件树与改动列表，菜单坐标与点击位置一致且完整可见。未验证：Tauri 真实窗口右键交互、隐藏目录设置交互与视觉走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
+## 2026-12-25 — 文件面板支持未知扩展文本预览，复制代码不再带行号
+
+- **未知扩展文本文件可正常打开**：文件面板信任服务端按字节判定的文本结果，`.env.example`、`go.mod`、`go.sum`、`Makefile` 等不再被当作二进制落到系统打开卡片，也不会误显示「文件超过预览上限」；空文本文件同样进入源码查看器。
+- **复制代码只复制正文**：源码查看器的行号改为 CSS 生成内容且不可选中，跨行复制不再夹带行号；点击行号复制 `路径:行号` 仍可用。
+
+验证：桌面 `svelte-check` 4217 文件 0 错误 0 警告；`viewerRegistry.test.ts` 21 项、`chat-ui.test.mjs` 344 项、`filePreview.test.ts` 与 `inspection.test.ts` 22 项通过。未验证：真实桌面窗口视觉与选择复制走查、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件。
+
+## 2026-12-25 — 技能、工具与 MCP 统一搜索路由，支持按项开启决策模型
+
+- **统一搜索路由**：`searchWithRouting` 统一技能（`skillSearch`）、延迟加载工具（`toolSearch`）与已加载 MCP 工具（`mcpInvoke action=search`）的本地与决策模型搜索；三项共享同一个决策模型选择、超时与最低置信度，并各自拥有「本地搜索」「决策模型搜索」开关（默认本地开、决策模型关）。只有打开对应项的决策模型开关，且本地关闭、无结果或没有明确胜出项时才调用决策模型；失败、超时或模型不可用回退本地结果并保留诊断。
+- **MCP 搜索动作**：`mcpInvoke` 新增 `action=search`（`query`、`maxResults`），按名称、描述与关键词在已加载 MCP 工具中查找，返回匹配工具的完整参数 schema、来源与诊断；`loadMcp` 与 `mcpInvoke` 的模型提示同步更新。
+- **设置页与迁移**：设置「模型」分组新增「搜索」标签页（`/api/desktop/search-routing`），按技能 / 延迟加载工具 / MCP 工具分别配置本地与决策模型搜索；旧 `skillSearch` 持久化（含更早的 `api` 端点配置）自动迁移到 `searchRouting` 并丢弃旧端点与密钥；技能工作区内重复的搜索设置弹窗移除。
+
+验证：服务端定向 91 项通过（`searchRouting.test.ts`、`store.test.ts`、`skillSearch.test.ts`、`decisionSearch.test.ts`、`toolSearch.test.ts`、`mcpInvoke.test.ts`、`prompt.test.ts`、`frontmatterView.test.ts`）；桌面 `svelte-check` 4217 文件 0 错误 0 警告；`chat-ui.test.mjs` 与 `settings-navigation.test.mjs` 346 项通过；根 `tsc --noEmit` 仅剩既有 `gaxios` 缺少 `undici-types` 基线错误。未验证：隔离实例冷启动走查、真实桌面窗口视觉走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
 ## 2026-12-25 — 桌面端动效系统升级：滑动分段指示、利落退场与流式跟随调校
 
 - **分段控件滑动胶囊指示器**：共享分段控件与设置页标签新增由 `slidingIndicator` 驱动的 GPU 合成胶囊（`clip-path: inset()` 过渡），通过 action 与 MutationObserver 跟随选中项，首次布局与尺寸变化即时对齐，拖动或点击中途换项不跳动。

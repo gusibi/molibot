@@ -11,6 +11,7 @@
   } from "./runStatus";
   import { formatDuration } from "../presentation";
   import { statusRowIn, statusRowOut } from "../motion/surfaceMotion";
+  import ThinkingLoader from "./ThinkingLoader.svelte";
 
   /**
    * The pinned "what is the turn doing" row inside the composer card.
@@ -122,16 +123,12 @@
   <div class="run-status" data-phase={phase} title={title} in:statusRowIn out:statusRowOut>
     {#if phase === "answering"}
       <span class="run-status-caret" aria-hidden="true"></span>
+      {#key phase}
+        <span class="run-status-label" role="status">{label}</span>
+      {/key}
     {:else}
-      <span class="run-status-wave" aria-hidden="true">
-        <span class="timeline-wave-bar"></span>
-        <span class="timeline-wave-bar"></span>
-        <span class="timeline-wave-bar"></span>
-      </span>
+      <ThinkingLoader variant="pill" size="sm" label={label} />
     {/if}
-    {#key phase}
-      <span class="run-status-label" role="status">{label}</span>
-    {/key}
     <span class="run-status-meta" aria-hidden="true">
       <span class="run-status-elapsed">{elapsedLabel}</span>
       {#if tokens > 0}<span class="run-status-tokens">{tokensLabel}</span>{/if}

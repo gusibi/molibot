@@ -51,8 +51,7 @@ test("no reactive statement derives from a bare no-arg helper call", () => {
 // Files listed here are known pre-existing offenders pending runes conversion
 // (tracked in prd.md); no new ones are allowed.
 const KNOWN_LEGACY_DYNAMIC_COMPONENTS = new Set([
-  "lib/chat/ComposerPermissionMenu.svelte",
-  "lib/chat/ProcessActivityItem.svelte"
+  "lib/chat/ComposerPermissionMenu.svelte"
 ]);
 
 test("no legacy $: derived variable is mounted as a dynamic component", () => {

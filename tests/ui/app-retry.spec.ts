@@ -36,7 +36,7 @@ test('App displays a collapsible recovery countdown and preserves the recovered 
   await page.reload();
   await expectReply(page, final);
   await page.locator('.turn-process > summary').click();
-  await expect(page.locator('.process-retry-label-text')).toContainText('连接已恢复');
+  await expect(page.locator('.process-retry-pill .tool-card-summary')).toContainText('连接已恢复');
   await page.screenshot({ path: info.outputPath('retry-recovered-dark-narrow.png') });
 });
 

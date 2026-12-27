@@ -287,7 +287,7 @@ function buildToolSearchProtocolSection(hasMiniApps: boolean): string {
     "## ToolSearch",
     "",
     "Deferred tools appear by name in <available-deferred-tools> but are not callable until loaded.",
-    "Use `toolSearch` to fetch the full schema for a deferred tool before calling it. Use `select:<toolName>` when the exact tool name is known; a `select:` query takes only exact tool names, so use a separate keyword query when the name is unknown.",
+    "Use `toolSearch` to fetch the full schema for a deferred tool before calling it. Use `select:<toolName>` when the exact tool name is known; a `select:` query takes only exact tool names, so use a separate keyword query when the name is unknown. Keyword queries match tool names and descriptions, and when semantic search routing is enabled they can also resolve an intent to a tool.",
     // Installed Mini Apps are dynamic, so their names and schemas deliberately
     // stay out of this stable prefix. This rule is what points the model at
     // toolSearch instead. With no apps installed the lines are dead weight.
@@ -411,7 +411,7 @@ function buildMcpAccessSection(settings?: RuntimeSettings): string | null {
   return xmlBlock("mcp-access", [
     "## MCP Access",
     "- MCP connects external servers on demand. Load a server only when the task needs it - the user asked for it, an invoked skill declares it, or the task clearly cannot be done otherwise; avoid speculative loads.",
-    "- MCP is separate from deferred tools: never find it with `toolSearch`. Load a server with `loadMcp`, then list/call tools with `mcpInvoke`.",
+    "- MCP is separate from deferred tools: never find it with `toolSearch`. Load a server with `loadMcp`, then search/list/call tools with `mcpInvoke` (action=\"search\" by keywords, action=\"listTools\" for all, action=\"call\" to invoke).",
     "- A skill name is not a server id. If the required server/tool is unavailable, name what is missing.",
     "- MCP servers:",
     serverList

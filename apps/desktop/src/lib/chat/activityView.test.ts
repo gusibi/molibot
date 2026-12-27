@@ -5,7 +5,8 @@ import {
   activityTimelineItems,
   activityToolIcon,
   activityToolName,
-  classifyActivityBody
+  classifyActivityBody,
+  formatActivityStats
 } from "./activityView";
 
 function activity(overrides: Partial<DesktopConversationActivity> = {}): DesktopConversationActivity {
@@ -178,4 +179,13 @@ test("long commands stay visible between short command groups", () => {
   const items = activityTimelineItems([1, 2, 3, 4, 5].map(n => activity({ key: `bash-${n}`, tool: "bash", durationMs: n === 3 ? 542752 : 100 })));
   assert.deepEqual(items.map(item => item.kind), ["group", "single", "group"]);
   assert.equal(items[1].key, "bash-3");
+});
+
+test("activity stats exclude the duration the card's status cluster owns", () => {
+  assert.deepEqual(
+    formatActivityStats(activity({ durationMs: 1_500, lineCount: 12, exitCode: 0, tokenUsage: 340 })),
+    ["12 lines", "exit 0", "340 tokens"]
+  );
+  assert.deepEqual(formatActivityStats(activity({ durationMs: 1_500 })), []);
+  assert.deepEqual(formatActivityStats(activity({})), []);
 });

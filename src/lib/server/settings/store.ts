@@ -45,7 +45,8 @@ import {
   sanitizeTtsGenerateSettings,
   sanitizeAdaptiveThinkingSettings,
   sanitizeDesktopNavigation,
-  sanitizeMcpServers
+  sanitizeMcpServers,
+  sanitizeSearchRoutingSettings
 } from "$lib/server/settings/sanitize.js";
 import {
   resolveCustomProviderThinkingFormat,
@@ -162,6 +163,8 @@ interface RawSettings {
   qqBots?: unknown;
   mcpServers?: unknown;
   openConnector?: unknown;
+  searchRouting?: unknown;
+  /** Legacy persisted shape; migrated into `searchRouting.skills` on load. */
   skillSearch?: unknown;
   skillDrafts?: unknown;
   webSearch?: unknown;
@@ -247,50 +250,6 @@ function clampNumber(value: unknown, fallback: number, min: number, max?: number
   const lowerBound = Math.max(min, parsed);
   if (max === undefined) return lowerBound;
   return Math.min(max, lowerBound);
-}
-
-function sanitizeSkillSearchSettings(input: unknown): RuntimeSettings["skillSearch"] {
-  const source = input && typeof input === "object"
-    ? input as Record<string, unknown>
-    : {};
-  const local = source.local && typeof source.local === "object"
-    ? source.local as Record<string, unknown>
-    : {};
-  // Older files kept an external API endpoint/key under `api`. Migrate the
-  // switch and tuning to decision-model search; the retired credentials are
-  // intentionally not carried forward.
-  const decision = source.decision && typeof source.decision === "object"
-    ? source.decision as Record<string, unknown>
-    : source.api && typeof source.api === "object"
-      ? source.api as Record<string, unknown>
-      : {};
-  return {
-    local: {
-      enabled: local.enabled === undefined
-        ? defaultRuntimeSettings.skillSearch.local.enabled
-        : Boolean(local.enabled)
-    },
-    decision: {
-      enabled: decision.enabled === undefined
-        ? defaultRuntimeSettings.skillSearch.decision.enabled
-        : Boolean(decision.enabled),
-      decisionModelId: String(
-        decision.decisionModelId ?? defaultRuntimeSettings.skillSearch.decision.decisionModelId
-      ).trim(),
-      timeoutMs: clampNumber(
-        decision.timeoutMs,
-        defaultRuntimeSettings.skillSearch.decision.timeoutMs,
-        1000,
-        60000
-      ),
-      minConfidence: clampNumber(
-        decision.minConfidence,
-        defaultRuntimeSettings.skillSearch.decision.minConfidence,
-        0,
-        1
-      )
-    }
-  };
 }
 
 function sanitizeSkillDraftSettings(input: unknown): RuntimeSettings["skillDrafts"] {
@@ -1105,7 +1064,17 @@ function sanitize(raw: RawSettings): RuntimeSettings {
   const primaryBot = effectiveTelegramBots[0];
   const mcpServers = sanitizeMcpServers(raw.mcpServers ?? defaultRuntimeSettings.mcpServers);
   const openConnector = sanitizeOpenConnector(raw.openConnector ?? defaultRuntimeSettings.openConnector);
-  const skillSearch = sanitizeSkillSearchSettings(raw.skillSearch ?? defaultRuntimeSettings.skillSearch);
+  // Legacy `skillSearch` files migrate into the shared routing block; the
+  // retired per-search endpoint credentials are dropped here.
+  const hasCurrentSearchRouting = raw.searchRouting
+    && typeof raw.searchRouting === "object"
+    && ("skills" in (raw.searchRouting as Record<string, unknown>)
+      || "tools" in (raw.searchRouting as Record<string, unknown>)
+      || "mcp" in (raw.searchRouting as Record<string, unknown>));
+  const searchRouting = sanitizeSearchRoutingSettings(
+    (hasCurrentSearchRouting ? raw.searchRouting : raw.skillSearch) ?? defaultRuntimeSettings.searchRouting,
+    defaultRuntimeSettings.searchRouting
+  );
   const skillDrafts = sanitizeSkillDraftSettings(raw.skillDrafts ?? defaultRuntimeSettings.skillDrafts);
   const webSearch = sanitizeWebSearchSettings(raw.webSearch ?? defaultRuntimeSettings.webSearch);
   const imageGenerate = sanitizeImageGenerateConfig(
@@ -1211,7 +1180,7 @@ function sanitize(raw: RawSettings): RuntimeSettings {
     channels,
     mcpServers,
     openConnector,
-    skillSearch,
+    searchRouting,
     skillDrafts,
     webSearch,
     imageGenerate,
@@ -2044,7 +2013,7 @@ export class SettingsStore {
       pendingAgentDeletions: settings.pendingAgentDeletions,
       mcpServers: settings.mcpServers,
       openConnector: settings.openConnector,
-      skillSearch: settings.skillSearch,
+      searchRouting: settings.searchRouting,
       skillDrafts: settings.skillDrafts,
       disabledSkillPaths: settings.disabledSkillPaths,
       // Enumerated serializers are how a new field silently resets on restart

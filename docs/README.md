@@ -61,6 +61,7 @@ Archived material lives under `archive/`: quarterly root-record archives (`prd-a
 - [Plugin-owned Settings PRD](requirements/plugin-owned-settings-prd.md) — plugin contract reference migration
 - [Mini App Platform Roadmap](requirements/miniapp-platform-extension-roadmap.md) — platform extension direction
 - [Multi-Agent Room Spec](requirements/multi-agent-room-spec.md) — long-lived Desktop conversations with configured Agent participants
+- [Super Agent 入口路由与 Session 选择 V1](requirements/super-entry-routing-v1.md) — 草案：统一入口的两级路由、焦点表与默认/主题/任务会话复用规则，待评审
 - [OpenConnector plan](requirements/openconnector-cloudflare-and-molibot-plan.md) — third-party integration gateway
 - [Realtime avatar conversation plan](requirements/realtime-avatar-conversation-plan.md) — draft proposal, not scheduled
 

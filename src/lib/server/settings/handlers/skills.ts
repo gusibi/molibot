@@ -1,26 +1,26 @@
-import { sanitizeSkillSearchSettings } from "../sanitize.js";
+import { sanitizeSearchRoutingSettings } from "../sanitize.js";
 import type { RuntimeSettings } from "../schema.js";
 import type { SettingsAccessor } from "./locale.js";
 
 export function readSkillsConfig(runtime: SettingsAccessor): {
   disabledSkillPaths: RuntimeSettings["disabledSkillPaths"];
-  skillSearch: RuntimeSettings["skillSearch"];
+  searchRouting: RuntimeSettings["searchRouting"];
 } {
   const s = runtime.getSettings();
   return {
     disabledSkillPaths: s.disabledSkillPaths ?? [],
-    skillSearch: s.skillSearch
+    searchRouting: s.searchRouting
   };
 }
 
 export interface SkillsPatch {
   disabledSkillPaths?: unknown;
-  skillSearch?: unknown;
+  searchRouting?: unknown;
 }
 
 export function updateSkillsConfig(runtime: SettingsAccessor, patch: SkillsPatch): {
   disabledSkillPaths: RuntimeSettings["disabledSkillPaths"];
-  skillSearch: RuntimeSettings["skillSearch"];
+  searchRouting: RuntimeSettings["searchRouting"];
 } {
   const current = runtime.getSettings();
   const settingsPatch: Partial<RuntimeSettings> = {};
@@ -30,12 +30,12 @@ export function updateSkillsConfig(runtime: SettingsAccessor, patch: SkillsPatch
       ? paths.map((v) => String(v).trim()).filter(Boolean)
       : current.disabledSkillPaths;
   }
-  if ("skillSearch" in patch && patch.skillSearch !== undefined) {
-    settingsPatch.skillSearch = sanitizeSkillSearchSettings(patch.skillSearch, current.skillSearch);
+  if ("searchRouting" in patch && patch.searchRouting !== undefined) {
+    settingsPatch.searchRouting = sanitizeSearchRoutingSettings(patch.searchRouting, current.searchRouting);
   }
   const updated = runtime.updateSettings(settingsPatch);
   return {
     disabledSkillPaths: updated.disabledSkillPaths,
-    skillSearch: updated.skillSearch
+    searchRouting: updated.searchRouting
   };
 }

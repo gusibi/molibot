@@ -89,6 +89,37 @@ marked.use(markedCjkFriendly());
 // Residual edge: a bare `$` before whitespace ("涨幅在 $10 到 $ 之间") is still
 // ambiguous math; that is the library rule's own boundary.
 marked.use(markedKatex({ throwOnError: false, nonStandard: false }));
+// GFM autolinks stop only at ASCII whitespace/punctuation, so Chinese prose
+// ("见 https://example.com/a）。下一句") makes marked swallow the trailing
+// punctuation AND the following sentence into the href. Cut bare URLs at the
+// first CJK / full-width character, then reuse marked's own backpedal rule for
+// trailing ASCII punctuation (".", ")", …). The remainder is tokenized as
+// ordinary text, so punctuation and following prose stay outside the anchor.
+const AUTOLINK_CJK_BOUNDARY = /[\u2014\u2026\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+marked.use({
+  tokenizer: {
+    url(src: string) {
+      const match = this.rules.inline.url.exec(src);
+      if (!match) return undefined;
+      let raw = match[0];
+      const boundary = raw.search(AUTOLINK_CJK_BOUNDARY);
+      if (boundary > 0) raw = raw.slice(0, boundary);
+      let previous: string;
+      do {
+        previous = raw;
+        const backpedal = this.rules.inline._backpedal as unknown as RegExp;
+        raw = backpedal.exec(raw)?.[0] ?? "";
+      } while (previous !== raw);
+      if (!raw) return undefined;
+      const href = match[2] === "@"
+        ? `mailto:${raw}`
+        : match[1] === "www."
+          ? `http://${raw}`
+          : raw;
+      return { type: "link", raw, href, text: raw, tokens: [{ type: "text", raw, text: raw }] };
+    }
+  }
+});
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -207,7 +238,7 @@ function wrapTables(html: string, label: string): string {
 // whenever a renderer changes its emitted HTML — otherwise a long-lived view
 // keeps serving the old markup (plain <img>, text toolbar) for content it has
 // already rendered.
-export const RENDER_SCHEMA_VERSION = "5";
+export const RENDER_SCHEMA_VERSION = "6";
 const RENDER_CACHE_LIMIT = 300;
 const renderCache = new Map<string, string>();
 

@@ -50,6 +50,8 @@ test("every settings section is declared once and grouped exactly once", () => {
 test("legacy deep links resolve to merged settings tabs or promoted workspaces", () => {
   assert.deepEqual(resolveSettingsTarget("embeddingModels"), { kind: "settings", section: "models", tab: "embedding" });
   assert.deepEqual(resolveSettingsTarget("decisionModels"), { kind: "settings", section: "models", tab: "decision" });
+  assert.deepEqual(resolveSettingsTarget("searchRouting"), { kind: "settings", section: "models", tab: "search" });
+  assert.deepEqual(resolveSettingsTarget("skillSearch"), { kind: "settings", section: "models", tab: "search" });
   assert.deepEqual(resolveSettingsTarget("webSearch"), { kind: "settings", section: "media", tab: "search" });
   assert.deepEqual(resolveSettingsTarget("ttsGenerate"), { kind: "settings", section: "media", tab: "speech" });
   assert.deepEqual(resolveSettingsTarget("plugins"), { kind: "settings", section: "extensions", tab: "plugins" });

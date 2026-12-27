@@ -243,6 +243,16 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+/* The unread bell dot rides the accent chip, so it inverts to the chip's
+   opposite tone and masks itself with the chip surface; the shared
+   sidebar-coloured halo would paint a white box on the accent slip. */
+:root[data-theme-family="terminal"] [data-theme-region="sidebar"] .sidebar-titlebar-btn .sidebar-titlebar-dot {
+  background: var(--on-accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+:root[data-theme-family="terminal"] [data-theme-region="sidebar"] .sidebar-titlebar-btn:hover .sidebar-titlebar-dot {
+  box-shadow: 0 0 0 1.5px var(--accent-hover);
+}
 :root[data-theme-family="terminal"] [data-theme-region="session-list"] .sidebar-section-head {
   min-height: 26px;
   margin: 2px 0;

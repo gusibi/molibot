@@ -227,6 +227,7 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
   const out: AgentDisplayMessage[] = [];
   let assistant: AgentDisplayMessage | null = null;
   let terminalCommitted = false;
+  let runClosed = false;
   // Per-turn answer bookkeeping in emission order.
   let finalTexts: string[] = [];
   let partialTexts: string[] = [];
@@ -290,6 +291,7 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
     }
     assistant = null;
     terminalCommitted = false;
+    runClosed = false;
     finalTexts = [];
     partialTexts = [];
     finalEntryIds = [];
@@ -339,7 +341,15 @@ function agentDisplayMessages(entries: SessionMessageEntry[], conversationId: st
     if (assistant && entry.runId?.startsWith("kanban-attempt-") && assistant.traceRunIds?.length && !assistant.traceRunIds.includes(entry.runId)) {
       flushAssistant();
     }
+    // A separately recorded run (e.g. a background-job completion reply)
+    // starts its own assistant message once this container already committed a
+    // final answer from another run. A resumed run keeps the suspended runId,
+    // and in-run continuations share the runId, so they stay in one answer.
+    if (assistant && (terminalCommitted || runClosed) && entry.runId && !(assistant.traceRunIds ?? []).includes(entry.runId)) {
+      flushAssistant();
+    }
     const status = assistantStatus(entry.message);
+    if (status.stopReason && status.stopReason !== "toolUse") runClosed = true;
     // Deliberately NOT falling back to `status.errorMessage` here. A turn ends
     // with a content-less assistant entry whenever the run was aborted (budget
     // guard, user Stop, provider abort). Treating that entry's error string as
@@ -458,6 +468,11 @@ export function projectConversationMessages(input: {
 
   const used = new Set<number>();
   const migratedMetadataIds: string[] = [];
+  const unboundMetadataIds = new Set<string>();
+  const sourceEntryIdClaims = new Map<string, number>();
+  for (const row of input.metadata) {
+    if (row.sourceEntryId) sourceEntryIdClaims.set(row.sourceEntryId, (sourceEntryIdClaims.get(row.sourceEntryId) ?? 0) + 1);
+  }
   const resolvedSourceEntries: Array<{ id: string; sourceEntryId: string }> = [];
   const sourceEntryByMessageId = new Map<string, string>();
   const messages: ProjectedConversationMessage[] = [];
@@ -498,7 +513,13 @@ export function projectConversationMessages(input: {
     // Phase 1: authoritative id match — order-independent, survives reordering.
     if (metadata.sourceEntryId) {
       const byId = indexByEntryId.get(metadata.sourceEntryId);
-      if (byId != null && !used.has(byId) && agentMessages[byId].role === metadata.role && belongsToTurn(agentMessages[byId])) matchIndex = byId;
+      // Duplicate stored claims mean an older projection mis-bound one of
+      // them; only a row created after the source entry can legitimately own it.
+      const duplicateClaim = (sourceEntryIdClaims.get(metadata.sourceEntryId) ?? 0) > 1;
+      const claimedAt = Date.parse(metadata.createdAt);
+      const sourceAt = byId != null ? Date.parse(agentMessages[byId].createdAt) : NaN;
+      const validClaim = !duplicateClaim || (Number.isFinite(claimedAt) && Number.isFinite(sourceAt) && claimedAt >= sourceAt);
+      if (byId != null && !used.has(byId) && validClaim && agentMessages[byId].role === metadata.role && belongsToTurn(agentMessages[byId])) matchIndex = byId;
     }
     // Phase 2: context-backed rows carry no content of their own — bind to the
     // next in-order Agent row of the same role.
@@ -527,6 +548,7 @@ export function projectConversationMessages(input: {
     if (matchIndex < 0) {
       // Never silently drop a row: keep display-only content, or an empty
       // placeholder for a context-backed row whose Agent source has rotated away.
+      unboundMetadataIds.add(metadata.id);
       const content = metadata.content ?? "";
       messages.push({
         ...metadata,
@@ -589,7 +611,10 @@ export function projectConversationMessages(input: {
     }
     if (typeof summary.stopReason === "string") message.stopReason = summary.stopReason;
     if (typeof summary.errorMessage === "string") message.errorMessage = summary.errorMessage;
-    if (!message.content.trim() && typeof summary.finalText === "string" && summary.finalText.trim()) {
+    // An unbound placeholder must never borrow this turn's finalText — its own
+    // content has no Agent source, and replaying the turn summary here would
+    // render the same answer once per orphan row.
+    if (!unboundMetadataIds.has(message.id) && !message.content.trim() && typeof summary.finalText === "string" && summary.finalText.trim()) {
       message.content = summary.finalText;
       message.steps = [...(message.steps ?? []), { id: `${message.id}-result`, kind: "result", content: message.content }];
     }

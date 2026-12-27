@@ -103,9 +103,9 @@ import type {
   DesktopSkillPreflightRequest,
   DesktopSkillPreflightResponse,
   DesktopSkillPreflightResult,
-  DesktopSkillSearchConfig,
-  DesktopSkillSearchConfigResponse,
-  DesktopSkillSearchConfigUpdate,
+  DesktopSearchRoutingConfig,
+  DesktopSearchRoutingResponse,
+  DesktopSearchRoutingUpdate,
   DesktopComposerSuggestion,
   DesktopApprovalDecision,
   DesktopApprovalOption,
@@ -273,6 +273,8 @@ export interface DesktopProject {
   showReasoning?: "off" | "on" | "stream" | "new";
   runLogNotice?: boolean;
   customCommands?: DesktopProjectCustomCommand[];
+  /** Directory names the file tree hides; absent follows the built-in defaults, [] hides none. */
+  hiddenDirectories?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -393,7 +395,7 @@ export async function createDesktopProject(endpoint: string, input: { name: stri
   })).project;
 }
 
-export async function patchDesktopProject(endpoint: string, id: string, patch: { name?: string; rootPath?: string; instructions?: string; modelKey?: string | null; thinkingLevel?: DesktopThinkingSelection | null; toolProgress?: DesktopProject["toolProgress"] | null; showReasoning?: DesktopProject["showReasoning"] | null; runLogNotice?: boolean | null; customCommands?: DesktopProjectCustomCommand[] | null }): Promise<DesktopProject> {
+export async function patchDesktopProject(endpoint: string, id: string, patch: { name?: string; rootPath?: string; instructions?: string; modelKey?: string | null; thinkingLevel?: DesktopThinkingSelection | null; toolProgress?: DesktopProject["toolProgress"] | null; showReasoning?: DesktopProject["showReasoning"] | null; runLogNotice?: boolean | null; customCommands?: DesktopProjectCustomCommand[] | null; hiddenDirectories?: string[] | null }): Promise<DesktopProject> {
   return (await requestJson<{ ok: true; project: DesktopProject }>(endpoint, `/api/settings/projects/${encodeURIComponent(id)}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch)
   })).project;
@@ -2172,18 +2174,18 @@ export async function loadDesktopSkillFile(endpoint: string, id: string, path: s
   return requestJson<DesktopSkillFileResponse>(endpoint, `/api/desktop/skill-manager/file?id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}`);
 }
 
-export async function loadDesktopSkillSearch(endpoint: string): Promise<DesktopSkillSearchConfig> {
-  const payload = await requestJson<DesktopSkillSearchConfigResponse>(endpoint, "/api/desktop/skills/search");
-  return payload.search;
+export async function loadDesktopSearchRouting(endpoint: string): Promise<DesktopSearchRoutingConfig> {
+  const payload = await requestJson<DesktopSearchRoutingResponse>(endpoint, "/api/desktop/search-routing");
+  return payload.routing;
 }
 
-export async function saveDesktopSkillSearch(endpoint: string, input: DesktopSkillSearchConfigUpdate): Promise<DesktopSkillSearchConfig> {
-  const payload = await requestJson<DesktopSkillSearchConfigResponse>(endpoint, "/api/desktop/skills/search", {
+export async function saveDesktopSearchRouting(endpoint: string, input: DesktopSearchRoutingUpdate): Promise<DesktopSearchRoutingConfig> {
+  const payload = await requestJson<DesktopSearchRoutingResponse>(endpoint, "/api/desktop/search-routing", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input)
   });
-  return payload.search;
+  return payload.routing;
 }
 
 export async function loadDesktopMemory(endpoint: string): Promise<DesktopMemorySummary> {

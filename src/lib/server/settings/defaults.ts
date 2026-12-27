@@ -15,7 +15,7 @@ import {
   type ProviderMode,
   type SessionAutoArchiveSettings,
   type SkillDraftSettings,
-  type SkillSearchSettings,
+  type SearchRoutingSettings,
   type WebSearchEngineId,
   type WebSearchSettings,
   type ImageGenerateEngineId,
@@ -254,19 +254,49 @@ const defaultQQBots: QQBotConfig[] = defaultQQAppId && defaultQQClientSecret
 
 const defaultAgents: AgentSettings[] = [defaultAgentSettings()];
 const defaultMcpServers = parseEnvMcpServers();
-const defaultSkillSearchSettings: SkillSearchSettings = {
-  local: {
-    enabled: String(process.env.MOLIBOT_SKILL_SEARCH_LOCAL_ENABLED ?? "false").toLowerCase() === "true"
-  },
-  decision: {
-    enabled: String(
-      process.env.MOLIBOT_SKILL_SEARCH_DECISION_ENABLED
+const defaultSearchRoutingSettings: SearchRoutingSettings = {
+  decisionModelId: String(
+    process.env.MOLIBOT_SEARCH_DECISION_MODEL_ID ?? process.env.MOLIBOT_SKILL_SEARCH_DECISION_MODEL_ID ?? ""
+  ).trim(),
+  timeoutMs: Math.max(
+    1000,
+    Number(
+      process.env.MOLIBOT_SEARCH_DECISION_TIMEOUT_MS
+        ?? process.env.MOLIBOT_SKILL_SEARCH_DECISION_TIMEOUT_MS
+        ?? 8000
+    ) || 8000
+  ),
+  minConfidence: Math.min(
+    1,
+    Math.max(
+      0,
+      Number(
+        process.env.MOLIBOT_SEARCH_DECISION_MIN_CONFIDENCE
+          ?? process.env.MOLIBOT_SKILL_SEARCH_DECISION_MIN_CONFIDENCE
+          ?? 0.6
+      ) || 0.6
+    )
+  ),
+  skills: {
+    localEnabled: String(
+      process.env.MOLIBOT_SEARCH_SKILLS_LOCAL_ENABLED
+        ?? process.env.MOLIBOT_SKILL_SEARCH_LOCAL_ENABLED
+        ?? "true"
+    ).toLowerCase() === "true",
+    decisionEnabled: String(
+      process.env.MOLIBOT_SEARCH_SKILLS_DECISION_ENABLED
+        ?? process.env.MOLIBOT_SKILL_SEARCH_DECISION_ENABLED
         ?? process.env.MOLIBOT_SKILL_SEARCH_API_ENABLED
         ?? "false"
-    ).toLowerCase() === "true",
-    decisionModelId: String(process.env.MOLIBOT_SKILL_SEARCH_DECISION_MODEL_ID ?? "").trim(),
-    timeoutMs: Math.max(1000, Number(process.env.MOLIBOT_SKILL_SEARCH_DECISION_TIMEOUT_MS ?? 8000) || 8000),
-    minConfidence: Math.min(1, Math.max(0, Number(process.env.MOLIBOT_SKILL_SEARCH_DECISION_MIN_CONFIDENCE ?? 0.6) || 0.6))
+    ).toLowerCase() === "true"
+  },
+  tools: {
+    localEnabled: String(process.env.MOLIBOT_SEARCH_TOOLS_LOCAL_ENABLED ?? "true").toLowerCase() === "true",
+    decisionEnabled: String(process.env.MOLIBOT_SEARCH_TOOLS_DECISION_ENABLED ?? "false").toLowerCase() === "true"
+  },
+  mcp: {
+    localEnabled: String(process.env.MOLIBOT_SEARCH_MCP_LOCAL_ENABLED ?? "true").toLowerCase() === "true",
+    decisionEnabled: String(process.env.MOLIBOT_SEARCH_MCP_DECISION_ENABLED ?? "false").toLowerCase() === "true"
   }
 };
 const defaultSkillDraftSettings: SkillDraftSettings = {
@@ -532,7 +562,7 @@ export const defaultRuntimeSettings: RuntimeSettings = {
     runtimeToken: "",
     consoleUrl: "https://opc.eztoolab.com/providers"
   },
-  skillSearch: defaultSkillSearchSettings,
+  searchRouting: defaultSearchRoutingSettings,
   skillDrafts: defaultSkillDraftSettings,
   webSearch: defaultWebSearchSettings,
   imageGenerate: defaultImageGenerateSettings,

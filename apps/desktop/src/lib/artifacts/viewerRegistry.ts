@@ -105,11 +105,22 @@ function detectMediaKind(meta: ArtifactMeta): "image" | "audio" | "video" | "pdf
   return rawPreviewKindFromName(meta.name);
 }
 
+export interface ArtifactPreviewStatus {
+  status: "text" | "binary" | "oversized";
+}
+
 /**
  * Maps a file tab's metadata to the viewer that should render it. Diff and Mini
  * App tabs are tab kinds, not file viewers - they never reach this function.
+ *
+ * `preview` is the Project inspection API's byte-detection result when it is
+ * already loaded. That detection outranks the name-based guess: a file the
+ * server decoded as `text` opens in CodeViewer even when its extension is
+ * unknown (`.env.example`, `go.mod`, `go.sum`, `Makefile`), while a file the
+ * server reports `binary` or `oversized` keeps the system card. Session tabs
+ * have no byte-detection preview; they still dispatch on name/MIME alone.
  */
-export function matchViewer(meta: ArtifactMeta): ArtifactViewerId {
+export function matchViewer(meta: ArtifactMeta, preview?: ArtifactPreviewStatus | null): ArtifactViewerId {
   // An agent-generated HTML page is a rendered artifact, not source: it opens in
   // the sandboxed HtmlPreview viewer (Slice 1a) so the user sees the page rather
   // than its markup. Special-cased before the media check because `.html` would
@@ -137,16 +148,16 @@ export function matchViewer(meta: ArtifactMeta): ArtifactViewerId {
   if (isSpreadsheetMime(meta.mimeType)) return "spreadsheet";
   if (isDocxMime(meta.mimeType)) return "docx";
   if (isPptxMime(meta.mimeType)) return "pptx";
-  if (kind === "office") return "system";
+  if (kind === "office") return preview?.status === "text" ? "code" : "system";
   // A declared MIME with no matching extension still reaches the right viewer.
   if (kind === "markdown") return "markdown";
   if (kind === "json") return "json";
   if (kind === "csv") return "csv";
   if (TEXT_EXTENSIONS.has(ext)) return "code";
   // Unknown binary (no recognized text/code extension, no media signature) has
-  // no inline renderer: the system card offers reveal / open-with-system /
-  // download.
-  if (kind === "binary") return "system";
+  // no inline renderer unless the server's byte detection already proved the
+  // content is text; then it is source, not an unsupported format.
+  if (kind === "binary") return preview?.status === "text" ? "code" : "system";
   // code, text, yaml -> CodeViewer.
   return "code";
 }

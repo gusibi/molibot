@@ -1,8 +1,10 @@
 import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import type { Ignore } from "ignore";
-import { loadGitignore, looksBinary, relativePath } from "./inspection.js";
+import { ALWAYS_SKIP_DIRECTORIES, loadGitignore, looksBinary, relativePath } from "./inspection.js";
 import type { ProjectRecord } from "./store.js";
+
+export { ALWAYS_SKIP_DIRECTORIES };
 
 const MAX_SCANNED_FILES = 20_000;
 const MAX_DEPTH = 16;
@@ -12,20 +14,6 @@ const MAX_CONTENT_FILES = 60;
 const MAX_LINES_PER_FILE = 20;
 const MAX_CONTENT_FILE_BYTES = 512 * 1024;
 const MAX_LINE_CHARS = 400;
-
-/**
- * Directories that are build output or tool caches in every ecosystem we
- * support. A Project without a `.gitignore` would otherwise make the walker
- * spend its whole budget inside `node_modules`.
- */
-export const ALWAYS_SKIP_DIRECTORIES = new Set([
-  ".git", ".hg", ".svn",
-  "node_modules", ".pnpm-store", ".yarn",
-  ".svelte-kit", ".next", ".nuxt", ".turbo", ".parcel-cache", ".vite",
-  "__pycache__", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache",
-  ".gradle", ".idea", "DerivedData", "Pods",
-  ".cache", ".terraform"
-]);
 
 export interface ProjectSearchNameHit {
   path: string;

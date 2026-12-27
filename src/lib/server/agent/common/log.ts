@@ -91,6 +91,9 @@ const KEY_LOG_EVENTS = new Set<string>([
   "skill_search_local_result",
   "skill_search_decision_result",
   "skill_search_end",
+  "mcp_search_start",
+  "mcp_search_decision_result",
+  "mcp_search_end",
   // third-party pi extensions (startup visibility: what actually loaded)
   "pi_extensions_loaded",
   "pi_extensions_reloaded",

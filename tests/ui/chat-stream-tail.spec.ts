@@ -13,8 +13,9 @@ test('pinned run status shows the output pace while tokens flow and disappears w
   await sendText(page, marker);
   const status = page.locator('.composer .run-status');
   await expect(status).toBeVisible();
-  await expect(status.locator('.run-status-label')).toHaveText('Thinking');
-  await expect(status.locator('.run-status-wave')).toBeVisible();
+  const thinkingLabel = status.locator('.thinking-loader-label:not(.thinking-loader-label-leaving)');
+  await expect(thinkingLabel).toHaveText('Thinking');
+  await expect(status.locator('.thinking-loader-spinner')).toBeVisible();
   instance.model.release(marker);
   await expect(status.locator('.run-status-caret')).toBeVisible();
   await expect(status.locator('.run-status-label')).toHaveText('Responding');
@@ -34,9 +35,10 @@ test('a silent gap degrades to waiting, then reassurance, instead of a frozen st
   await sendText(page, marker);
   const status = page.locator('.composer .run-status');
   await expect(status).toBeVisible();
-  await expect(status.locator('.run-status-label')).toHaveText('Waiting for model output…', { timeout: 20000 });
+  const thinkingLabel = status.locator('.thinking-loader-label:not(.thinking-loader-label-leaving)');
+  await expect(thinkingLabel).toHaveText('Waiting for model output…', { timeout: 20000 });
   await page.screenshot({ path: testInfo.outputPath('run-status-waiting.png') });
-  await expect(status.locator('.run-status-label')).toHaveText('Still running — not stuck', { timeout: 20000 });
+  await expect(thinkingLabel).toHaveText('Still running — not stuck', { timeout: 20000 });
   instance.model.release(marker);
   await expectReply(page, final);
   expect(instance.model.matched(script.name)).toHaveLength(1);

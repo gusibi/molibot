@@ -71,7 +71,7 @@ export type SettingsGroupId =
   | "capabilities"
   | "system";
 
-export type ModelsHubTab = "routing" | "decision" | "embedding";
+export type ModelsHubTab = "routing" | "decision" | "search" | "embedding";
 export type MediaToolsTab = "search" | "image" | "video" | "speech";
 export type ExtensionsHubTab = "mcp" | "connectors" | "plugins";
 export type PermissionsHubTab = "execution" | "approvals";
@@ -112,6 +112,8 @@ const LEGACY_SECTION_MAP: Record<string, ResolvedSettingsTarget> = {
 
   // Merged sub-sections (legacy deep links)
   decisionModels: { kind: "settings", section: "models", tab: "decision" },
+  searchRouting: { kind: "settings", section: "models", tab: "search" },
+  skillSearch: { kind: "settings", section: "models", tab: "search" },
   embeddingModels: { kind: "settings", section: "models", tab: "embedding" },
   webSearch: { kind: "settings", section: "media", tab: "search" },
   imageGenerate: { kind: "settings", section: "media", tab: "image" },
@@ -149,7 +151,7 @@ export const SETTINGS_SEARCH_KEYWORDS: Record<SettingsSection, string> = {
   general: "language startup login notifications update 语言 启动 更新 通知",
   appearance: "theme dark light logo icon doc style 主题 外观 图标 暗色 浅色",
   providers: "api key oauth openai anthropic 服务商 密钥",
-  models: "routing decision embedding vector thinking compaction 模型 路由 决策 向量",
+  models: "routing decision embedding vector thinking compaction search skill tool mcp 模型 路由 决策 搜索 技能 工具 向量",
   agents: "agent persona rules template 助手 角色 模板",
   computerUse: "computer use cua lcu dsh mcp accessibility screen recording 桌面操控 电脑控制 辅助功能 屏幕录制",
   channels: "telegram feishu qq wechat bot 渠道 机器人",

@@ -268,34 +268,62 @@ export function sanitizeAdaptiveThinkingSettings(
   };
 }
 
-export function sanitizeSkillSearchSettings(
+function sanitizeSearchTarget(
   input: unknown,
-  fallback: RuntimeSettings["skillSearch"]
-): RuntimeSettings["skillSearch"] {
+  fallback: RuntimeSettings["searchRouting"]["skills"]
+): RuntimeSettings["searchRouting"]["skills"] {
   const source = input && typeof input === "object"
     ? input as Record<string, unknown>
     : {};
-  const local = source.local && typeof source.local === "object"
+  return {
+    localEnabled: source.localEnabled === undefined ? fallback.localEnabled : Boolean(source.localEnabled),
+    decisionEnabled: source.decisionEnabled === undefined ? fallback.decisionEnabled : Boolean(source.decisionEnabled)
+  };
+}
+
+/**
+ * Search routing settings for skills, deferred tools, and loaded MCP tools.
+ *
+ * Older files stored one `skillSearch` block (`local.enabled` +
+ * `decision.{enabled,decisionModelId,timeoutMs,minConfidence}`, or even older
+ * `api.*` credentials). That block migrates into `skills` and the shared
+ * decision tuning; retired endpoint credentials are dropped. The three
+ * surfaces share one decision model, one timeout and one confidence floor.
+ */
+export function sanitizeSearchRoutingSettings(
+  input: unknown,
+  fallback: RuntimeSettings["searchRouting"]
+): RuntimeSettings["searchRouting"] {
+  const source = input && typeof input === "object"
+    ? input as Record<string, unknown>
+    : {};
+  const legacy = !("skills" in source || "tools" in source || "mcp" in source)
+    && ("local" in source || "decision" in source || "api" in source);
+  const decisionSource = legacy
+    ? (source.decision && typeof source.decision === "object"
+      ? source.decision as Record<string, unknown>
+      : source.api && typeof source.api === "object"
+        ? source.api as Record<string, unknown>
+        : {})
+    : source;
+  const legacyLocal = source.local && typeof source.local === "object"
     ? source.local as Record<string, unknown>
     : {};
-  // Legacy `api` search stored its own endpoint, key and model. Decision-model
-  // search replaced it without a compatibility layer: the switch and tuning
-  // carry over, and the dead server-side credentials are dropped on save.
-  const decision = source.decision && typeof source.decision === "object"
-    ? source.decision as Record<string, unknown>
-    : source.api && typeof source.api === "object"
-      ? source.api as Record<string, unknown>
-      : {};
-  return {
-    local: {
-      enabled: local.enabled === undefined ? fallback.local.enabled : Boolean(local.enabled)
-    },
-    decision: {
-      enabled: decision.enabled === undefined ? fallback.decision.enabled : Boolean(decision.enabled),
-      decisionModelId: String(decision.decisionModelId ?? fallback.decision.decisionModelId).trim(),
-      timeoutMs: clampNumber(decision.timeoutMs, fallback.decision.timeoutMs, 1000, 60000),
-      minConfidence: clampNumber(decision.minConfidence, fallback.decision.minConfidence, 0, 1)
+  const skills = legacy
+    ? {
+      localEnabled: legacyLocal.enabled === undefined ? fallback.skills.localEnabled : Boolean(legacyLocal.enabled),
+      decisionEnabled: decisionSource.enabled === undefined
+        ? fallback.skills.decisionEnabled
+        : Boolean(decisionSource.enabled)
     }
+    : sanitizeSearchTarget(source.skills, fallback.skills);
+  return {
+    decisionModelId: String(decisionSource.decisionModelId ?? fallback.decisionModelId).trim(),
+    timeoutMs: clampNumber(decisionSource.timeoutMs, fallback.timeoutMs, 1000, 60000),
+    minConfidence: clampNumber(decisionSource.minConfidence, fallback.minConfidence, 0, 1),
+    skills,
+    tools: sanitizeSearchTarget(source.tools, fallback.tools),
+    mcp: sanitizeSearchTarget(source.mcp, fallback.mcp)
   };
 }
 
@@ -1888,7 +1916,7 @@ export function sanitizeSettings(input: { [K in keyof RuntimeSettings]?: unknown
   next.qqBots = sanitizedQQBots;
   next.mcpServers = sanitizeMcpServers(next.mcpServers ?? current.mcpServers);
   next.openConnector = sanitizeOpenConnector(next.openConnector ?? current.openConnector, current.openConnector);
-  next.skillSearch = sanitizeSkillSearchSettings(next.skillSearch ?? current.skillSearch, current.skillSearch);
+  next.searchRouting = sanitizeSearchRoutingSettings(next.searchRouting ?? current.searchRouting, current.searchRouting);
   next.skillDrafts = sanitizeSkillDraftSettings(next.skillDrafts ?? current.skillDrafts, current.skillDrafts);
   next.webSearch = sanitizeWebSearchSettings(next.webSearch ?? current.webSearch, current.webSearch);
   next.imageGenerate = sanitizeImageGenerateSettings(next.imageGenerate ?? current.imageGenerate, current.imageGenerate);

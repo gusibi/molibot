@@ -95,7 +95,7 @@ test('thinking and tools form one flat chronological timeline @chat', async ({ p
   });
   await sendText(page, `timeline-thinking-${marker}`);
   await expect(live.locator('.turn-process-summary')).toContainText('正在思考');
-  await expect(page.locator('.composer .run-status-label')).toContainText('正在思考');
+  await expect(page.locator('.composer .thinking-loader-label:not(.thinking-loader-label-leaving)')).toContainText('正在思考');
   await expect(page.locator('.streaming-message .turn-process-overview')).toHaveCount(0);
   instance.model.release(`thinking-${marker}`);
   await expectReply(page, `DONE:${marker}`);

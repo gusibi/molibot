@@ -1,5 +1,4 @@
 <script lang="ts">
-  import AngleRight from "reicon-svelte/icons/AngleRight";
   import ChatLine from "reicon-svelte/icons/ChatLine";
   import Lightbulb from "reicon-svelte/icons/Lightbulb";
   import { ACTIVITY_GROUP_ICONS } from "./activityIcons";
@@ -7,8 +6,8 @@
   import type { TranscriptProcessBlock } from "./transcript";
   import ChatMarkdown from "./ChatMarkdown.svelte";
   import ProcessActivityItem from "./ProcessActivityItem.svelte";
+  import ToolCallCard from "./ToolCallCard.svelte";
   import { activityTimelineItems, type ActivityGroupAction, type ActivityTimelineItem } from "./activityView";
-  import { formatDuration } from "../presentation";
 
   export let blocks: TranscriptProcessBlock[];
   export let copy: Translation;
@@ -32,7 +31,6 @@
       .replace("{count}", String(count));
   }
 
-  const durationLabel = formatDuration;
 </script>
 
 <div class="process-timeline" data-live={live} role="list" aria-label={copy.viewProcess}>
@@ -43,19 +41,22 @@
         {#if item.kind === "group"}
           {@const GroupIcon = ACTIVITY_GROUP_ICONS[item.action]}
           <div class="process-timeline-entry process-timeline-group" role="listitem">
-            <GroupIcon size={14} aria-hidden="true" />
-            <details class="process-activity-group">
-              <summary>
-                <span>{groupLabel(item)}</span>
-                {#if item.durationMs}<small>{durationLabel(item.durationMs)}</small>{/if}
-                <AngleRight class="process-activity-caret" size={14} aria-hidden="true" />
-              </summary>
+            <ToolCallCard
+              class="process-activity-group"
+              name={item.action}
+              summary={groupLabel(item)}
+              icon={GroupIcon}
+              status="success"
+              durationMs={item.durationMs > 0 ? item.durationMs : undefined}
+              expandable={true}
+              {copy}
+            >
               <div class="process-activity-group-list" role="list">
                 {#each item.activities as activity (activity.key)}
                   <ProcessActivityItem {activity} {copy} {onOpenPath} {endpoint} />
                 {/each}
               </div>
-            </details>
+            </ToolCallCard>
           </div>
         {:else}
           <ProcessActivityItem activity={item.activity} {copy} {onOpenPath} {endpoint} />

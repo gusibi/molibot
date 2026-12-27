@@ -25,17 +25,16 @@ const skills = [
   skill("image-generate", "Generate images from text prompts")
 ];
 
-function settingsWith(overrides: Partial<RuntimeSettings["skillSearch"]["decision"]> = {}, localEnabled = false): RuntimeSettings {
+function settingsWith(overrides: Partial<RuntimeSettings["searchRouting"]> = {}, localEnabled = false): RuntimeSettings {
   return {
-    skillSearch: {
-      local: { enabled: localEnabled },
-      decision: {
-        enabled: true,
-        decisionModelId: "",
-        timeoutMs: 500,
-        minConfidence: 0.6,
-        ...overrides
-      }
+    searchRouting: {
+      decisionModelId: "",
+      timeoutMs: 500,
+      minConfidence: 0.6,
+      skills: { localEnabled, decisionEnabled: true },
+      tools: { localEnabled: true, decisionEnabled: false },
+      mcp: { localEnabled: true, decisionEnabled: false },
+      ...overrides
     },
     adaptiveThinking: {
       selectedDecisionModelId: "llm:main",
@@ -80,7 +79,7 @@ test("decision match honours confidence, none, unknown choice and timeout", asyn
     minConfidence: 0.6,
     timeoutMs: 500
   });
-  assert.equal(matched.match?.skill.name, "web-search");
+  assert.equal(matched.match?.item.name, "web-search");
   assert.equal(matched.match?.score, 92);
   assert.ok(matched.match?.reasons.includes("decision_model"));
 

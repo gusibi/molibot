@@ -28,6 +28,7 @@
   import { emptyQuickStarts } from "../chat/emptyQuickStarts";
   import Dialog from "../components/ui/Dialog.svelte";
   import { projectChatStore } from "./projectChatStore.svelte";
+  import { sessionDraftKey } from "../chat/sessionDraftStore";
   import { appendReference, composerInsertion, insertComposerText, miniAppComposerInsertion, requestArtifactPathOpen, requestArtifactTurnOpen, requestMiniAppDeepLinkOpen, type MiniAppComposerInsertion } from "./composerBridge";
   import MiniAppActionToast from "../miniapps/MiniAppActionToast.svelte";
   import {
@@ -173,6 +174,34 @@
   // are fine reading `projectsStore` directly.
   const projectsViewStore = projectsView;
   $: view = $projectsViewStore;
+
+  // Per-session composer drafts: ProjectChat stays mounted while the selected
+  // session changes, so the textarea locals must swap with the session instead
+  // of leaking one conversation's unsent text/attachments into another. Same
+  // single-sync-block rule as the main ChatView; `view` (the store projection)
+  // is the only reactive source a legacy `$:` statement can track.
+  let activeDraftKey = "";
+  $: {
+    const key = view.selectedSessionId
+      ? sessionDraftKey("personal", view.selectedSessionId)
+      : "";
+    if (key !== activeDraftKey) {
+      activeDraftKey = key;
+      if (key) {
+        const draft = projectChatStore.draftStore.get(key);
+        message = draft.text;
+        pendingFiles = draft.files;
+      } else {
+        message = "";
+        pendingFiles = [];
+      }
+    } else if (key) {
+      projectChatStore.draftStore.update(key, {
+        text: message,
+        files: pendingFiles,
+      });
+    }
+  }
 
   // Load model options for the project composer so it matches the chat surface.
   // Re-loads only when the endpoint actually CHANGES (e.g. service restart):
@@ -499,18 +528,36 @@
   }
 
   async function sendMessage(): Promise<void> {
+    const sessionId = projectsStore.selectedSessionId;
     const text = message;
     thinkingLevel = clampedThinkingLevel;
-    if (projectsStore.selectedSessionId) sessionThinkingOverrides.set(projectsStore.selectedSessionId, thinkingLevel);
+    if (sessionId) sessionThinkingOverrides.set(sessionId, thinkingLevel);
     const files = pendingFiles;
     const editingId = editingMessageId;
     const editingSession = editingSessionId;
+    const restoreComposer = (): void => {
+      if (projectsStore.selectedSessionId === sessionId) {
+        message = text;
+        pendingFiles = files;
+        editingMessageId = editingId;
+        editingSessionId = editingSession;
+        return;
+      }
+      // Switched away while awaiting: never write this edit into the newly
+      // selected session. Restore into the original session's draft only if
+      // the user has not already started a newer one there.
+      if (!sessionId) return;
+      const key = sessionDraftKey("personal", sessionId);
+      const draft = projectChatStore.draftStore.get(key);
+      if (!draft.text.trim() && draft.files.length === 0)
+        projectChatStore.draftStore.update(key, { text, files });
+    };
     if (editingId) {
       // Edit-and-resend rewrites this Session in place: drop the original
       // message and everything after it before the edited turn re-runs.
       // Branching without rewriting is a separate action - see
       // `forkFromUserMessage`.
-      if (!projectsStore.endpoint || !projectsStore.selectedSessionId) {
+      if (!projectsStore.endpoint || !sessionId) {
         projectsStore.error = copy.editMessageUnavailable;
         return;
       }
@@ -522,28 +569,26 @@
         await truncateDesktopMessages(
           projectsStore.endpoint,
           "personal",
-          projectsStore.selectedSessionId,
+          sessionId,
           editingId
         );
       } catch (cause) {
         const status = (cause as Error & { status?: number }).status;
         if (status === 422) {
-          await projectChatStore.reloadActive();
+          if (projectsStore.selectedSessionId === sessionId) await projectChatStore.reloadActive();
           projectsStore.error = copy.editMessageStale;
         } else {
           projectsStore.error = cause instanceof Error ? cause.message : String(cause);
         }
-        message = text;
-        pendingFiles = files;
-        editingMessageId = editingId;
-        editingSessionId = editingSession;
+        restoreComposer();
         return;
       }
     } else {
       message = "";
       pendingFiles = [];
     }
-    void projectChatStore.send(projectsStore.selectedSessionId, text, files);
+    if (!sessionId) return;
+    void projectChatStore.send(sessionId, text, files);
   }
 
   async function copyMessageContent(msg: TranscriptMessage): Promise<void> {

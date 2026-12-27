@@ -280,12 +280,15 @@
    */
   const viewer = $derived(
     activeTab && activeTab.kind === "file"
-      ? matchViewer({
-          name: activeTab.name,
-          mimeType: activeTab.mimeType,
-          mediaType: activeTab.mediaType,
-          scope: activeTab.scope
-        })
+      ? matchViewer(
+          {
+            name: activeTab.name,
+            mimeType: activeTab.mimeType,
+            mediaType: activeTab.mediaType,
+            scope: activeTab.scope
+          },
+          activeTab.scope === "project" ? activeTab.preview : null
+        )
       : null
   );
   /** Whether the current viewer offers a rendered/source toggle at all. */
@@ -299,6 +302,18 @@
           ? activeTab.preview.content
           : ""
         : activeTab.textContent
+  );
+  /**
+   * Decoded text is ready to render. Project tabs trust the server's byte
+   * detection (`text`), even for an empty file; Session tabs decode their own
+   * blob, so an empty decode means there is no text to show.
+   */
+  const hasActiveText = $derived(
+    activeTab?.kind === "file" && (
+      activeTab.scope === "project"
+        ? activeTab.preview?.status === "text"
+        : activeText !== ""
+    )
   );
   /** Rendered/source switch: the user's explicit choice wins, else the viewer default. */
   const showSource = $derived(
@@ -735,8 +750,8 @@
     else if (id === "mention") mentionInChat(target.path);
     else if (id === "copy") void copyPath(target.path);
     else if (id === "copyAbs") {
-      const root = projectRootPath.replace(/\/+$/, "");
-      if (root) void copyPath(`${root}/${target.path.replace(/^\/+/, "")}`);
+      const absolute = absoluteProjectPath(target.path);
+      if (absolute) void copyPath(absolute);
     }
     else if (id === "reveal") void revealInFinder(target.path, "reveal");
     else if (id === "external") void revealInFinder(target.path, "open");
@@ -807,6 +822,14 @@
       copiedPath = path;
       setTimeout(() => { if (copiedPath === path) copiedPath = ""; }, 1200);
     } catch { /* clipboard unavailable */ }
+  }
+
+  /** Absolute host path for a Project-relative path; empty when the host gave no root. */
+  function absoluteProjectPath(path: string): string {
+    const root = projectRootPath.replace(/\/+$/, "");
+    if (!root) return "";
+    const relative = path.replace(/^\/+/, "");
+    return relative ? `${root}/${relative}` : root;
   }
 
   async function copyActiveContent(): Promise<void> {
@@ -2002,6 +2025,16 @@
                     {#if copiedPath === activeTab.path}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}
                     <span>{copy.projectCopyPath}</span>
                   </button>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    disabled={!projectRootPath}
+                    class:motion-success={copiedPath === absoluteProjectPath(activeTab.path)}
+                    onclick={() => void copyPath(absoluteProjectPath(activeTab.path))}
+                  >
+                    {#if copiedPath === absoluteProjectPath(activeTab.path)}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}
+                    <span>{copy.projectCopyAbsolutePath}</span>
+                  </button>
                   <button role="menuitem" type="button" onclick={() => void downloadProjectFile(activeTab.path)}>
                     <Download size={14} aria-hidden="true" />
                     <span>{copy.artifactDownload}</span>
@@ -2067,7 +2100,7 @@
                 <p class="project-viewer-note">{activeTab.diff.status === "unavailable" ? activeTab.diff.reason : copy.projectBinaryFile}</p>
               {/if}
             {:else if activeTab.kind === "file"}
-              {#if viewer === "html" && showSource && activeText}
+              {#if viewer === "html" && showSource && hasActiveText}
                 <CodeViewer content={activeText} filePath={activeTab.path || activeTab.name} {copy} />
               {:else if viewer === "html" && (htmlPreviewSrc || activeTab.blobUrl)}
                 <HtmlPreview src={htmlPreviewSrc || activeTab.blobUrl} refreshKey={htmlRefreshKey} />
@@ -2099,11 +2132,11 @@
                 />
               {:else if viewer === "svg" && activeMediaSrc}
                 <SvgViewer src={activeMediaSrc} source={activeText} name={activeTab.name} {showSource} {copy} />
-              {:else if viewer === "csv" && activeText}
+              {:else if viewer === "csv" && hasActiveText}
                 <CsvTable content={activeText} name={activeTab.name} {copy} />
-              {:else if viewer === "markdown" && activeText}
+              {:else if viewer === "markdown" && hasActiveText}
                 <MarkdownPreview content={activeText} name={activeTab.name} {copy} {theme} {showSource} {endpoint} resolveImage={markdownImageResolver} />
-              {:else if viewer === "json" && activeText}
+              {:else if viewer === "json" && hasActiveText}
                 {#if activeTab.scope === "project" && activeTab.preview?.status === "text"}
                   <JsonTree
                     content={activeTab.preview.content}
@@ -2126,7 +2159,7 @@
                   sizeBytes={activeTab.scope === "project" ? (activeTab.preview?.sizeBytes ?? 0) : activeTab.size}
                   {copy}
                 />
-              {:else if viewer === "code" && activeText}
+              {:else if viewer === "code" && hasActiveText}
                 {#if activeTab.scope === "project" && activeTab.preview?.status === "text"}
                   <CodeViewer
                     content={activeTab.preview.content}
@@ -2147,9 +2180,9 @@
                 <SystemOpenCard
                   name={activeTab.name}
                   sizeBytes={activeTab.preview.sizeBytes}
-                  reason={activeTab.preview.status === "binary"
-                    ? (viewer === "system" ? copy.artifactUnsupportedFormat : copy.projectBinaryFile)
-                    : copy.projectOversizedFile}
+                  reason={activeTab.preview.status === "oversized"
+                    ? copy.projectOversizedFile
+                    : (viewer === "system" ? copy.artifactUnsupportedFormat : copy.projectBinaryFile)}
                   {copy}
                   onDownload={() => void downloadProjectFile(activeTab.path)}
                   onReveal={() => void revealInFinder(activeTab.path, "reveal")}

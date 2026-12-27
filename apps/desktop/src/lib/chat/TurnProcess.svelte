@@ -7,6 +7,7 @@
   import { finalizeTranscriptActivities, transcriptProcessSummary } from "./transcript";
   import { formatTurnDuration } from "../presentation";
   import ProcessTimeline from "./ProcessTimeline.svelte";
+  import ThinkingLoader from "./ThinkingLoader.svelte";
 
   export let blocks: TranscriptProcessBlock[];
   export let copy: Translation;
@@ -49,14 +50,16 @@
 <details class="turn-process" bind:open={opened} data-state={live ? "live" : isFailed ? "error" : "complete"}>
   <summary class="turn-process-summary">
     {@render identity?.()}
-    {#if isThinkingPhase}
-      <span class="timeline-wave-node" aria-hidden="true">
-        <span class="timeline-wave-bar"></span>
-        <span class="timeline-wave-bar"></span>
-        <span class="timeline-wave-bar"></span>
-      </span>
+    {#if isFailed}
+      <span>{copy.viewProcess}</span>
+    {:else}
+      <ThinkingLoader
+        variant="plain"
+        label={isThinkingPhase ? presentation.status : copy.viewProcess}
+        done={!isThinkingPhase}
+        doneLabel={copy.viewProcess}
+      />
     {/if}
-    <span role={isThinkingPhase ? "status" : undefined}>{isThinkingPhase ? presentation.status : copy.viewProcess}</span>
     {#if summary.toolCount}<small>{copy.turnSummaryTools.replace("{count}", String(summary.toolCount))}</small>{/if}
     {#if summary.fileCount}<small>{copy.turnSummaryFiles.replace("{count}", String(summary.fileCount))}</small>{/if}
     {#if durationLabel}<small class="turn-process-duration">{durationLabel}</small>{/if}

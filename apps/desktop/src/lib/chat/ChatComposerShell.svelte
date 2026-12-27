@@ -37,6 +37,8 @@
   let expanded = false;
   let canExpand = false;
   let renderedEditorKey = editorKey;
+  /** True between compositionstart/compositionend (CJK IME, voice insertion). */
+  let composing = false;
   const FLOW_MS = 160;
 
   $: if (editorKey !== renderedEditorKey) {
@@ -121,10 +123,15 @@
     pendingVisualSource = null;
   }
 
-  function handleInput(): void {
+  function handleInput(event: Event): void {
     syncHeight();
     emitCaret();
-    const source = inputVisualScrollFrom;
+    // Never transform the textarea while an IME owns the text: moving /
+    // re-laying-out the field mid-composition can leave the IME stuck in its
+    // composing/recognizing state (third-party voice IMEs replace text
+    // wholesale and need the field to stay stable until they commit).
+    const imeActive = composing || (event as InputEvent).isComposing === true;
+    const source = imeActive ? null : inputVisualScrollFrom;
     inputVisualScrollFrom = null;
     if (
       source === null ||
@@ -296,6 +303,12 @@
       {disabled}
       onkeydown={onKeydown}
       onpaste={handlePaste}
+      oncompositionstart={() => (composing = true)}
+      oncompositionend={() => {
+        composing = false;
+        syncHeight();
+        emitCaret();
+      }}
       onbeforeinput={handleBeforeInput}
       oninput={handleInput}
       onkeyup={emitCaret}

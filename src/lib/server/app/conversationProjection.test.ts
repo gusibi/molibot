@@ -280,6 +280,113 @@ test("multiple marked final replies join into one deliverable in order", () => {
   ]);
 });
 
+test("a separately recorded background continuation becomes its own assistant message", () => {
+  const entries = [
+    { ...entry("u", "user", [{ type: "text", text: "回填并改 grabby" }], 0), runId: "run-main" },
+    { ...delivered("a-main", [{ type: "text", text: "主回答：已完成回填" }], 10, "final", { stopReason: "stop" }), runId: "run-main" },
+    { ...delivered("a-bg1", [{ type: "text", text: "第一条后台任务续报" }], 11, "final", { stopReason: "stop" }), runId: "run-bg1" },
+    { ...delivered("a-bg2", [{ type: "text", text: "第二条后台任务续报" }], 12, "final", { stopReason: "stop" }), runId: "run-bg2" }
+  ];
+  const metadata: UiMessageMetadata[] = [
+    { id: "m-u", conversationId: "session", role: "user", createdAt: entries[0].timestamp, contextBacked: true, sourceEntryId: "u" },
+    { id: "m-a", conversationId: "session", role: "assistant", createdAt: entries[1].timestamp, contextBacked: true, sourceEntryId: "a-main" },
+    { id: "m-bg1", conversationId: "session", role: "assistant", createdAt: entries[2].timestamp, contextBacked: true, sourceEntryId: "a-bg1" },
+    { id: "m-bg2", conversationId: "session", role: "assistant", createdAt: entries[3].timestamp, contextBacked: true, sourceEntryId: "a-bg2" }
+  ];
+  const result = projectConversationMessages({
+    conversationId: "session",
+    entries,
+    metadata,
+    runSummaries: [{ runId: "run-main", stopReason: "stop", finalText: "主回答：已完成回填" }]
+  });
+  const replies = result.messages.filter((message) => message.role === "assistant");
+  assert.deepEqual(replies.map((message) => [message.id, message.content]), [
+    ["m-a", "主回答：已完成回填"],
+    ["m-bg1", "第一条后台任务续报"],
+    ["m-bg2", "第二条后台任务续报"]
+  ]);
+  assert.deepEqual(replies.map((message) => message.traceRunIds), [["run-main"], ["run-bg1"], ["run-bg2"]]);
+});
+
+test("a background continuation after an errored run still gets its own message", () => {
+  const entries = [
+    { ...entry("u", "user", [{ type: "text", text: "跑一下" }], 0), runId: "run-main" },
+    { ...assistantEntry("a-error", [], 1, { stopReason: "error", errorMessage: "provider failed" }), runId: "run-main" },
+    { ...delivered("a-bg", [{ type: "text", text: "后台任务完成了" }], 2, "final", { stopReason: "stop" }), runId: "run-bg" }
+  ];
+  const result = projectConversationMessages({
+    conversationId: "session",
+    entries,
+    metadata: [
+      { id: "m-u", conversationId: "session", role: "user", createdAt: entries[0].timestamp, contextBacked: true, sourceEntryId: "u" },
+      { id: "m-a", conversationId: "session", role: "assistant", createdAt: entries[1].timestamp, contextBacked: true, sourceEntryId: "a-error" },
+      { id: "m-bg", conversationId: "session", role: "assistant", createdAt: entries[2].timestamp, contextBacked: true, sourceEntryId: "a-bg" }
+    ]
+  });
+  assert.deepEqual(result.messages.filter((message) => message.role === "assistant").map((message) => [message.id, message.content]), [
+    ["m-a", "provider failed"],
+    ["m-bg", "后台任务完成了"]
+  ]);
+});
+
+test("duplicate stored sourceEntryId claims repair to the row created after each source", () => {
+  const entries = [
+    { ...entry("u", "user", [{ type: "text", text: "回填并改 grabby" }], 0), runId: "run-main" },
+    { ...delivered("a-main", [{ type: "text", text: "主回答：已完成回填" }], 10, "final", { stopReason: "stop" }), runId: "run-main" },
+    { ...delivered("a-bg1", [{ type: "text", text: "第一条后台任务续报" }], 11, "final", { stopReason: "stop" }), runId: "run-bg1" },
+    { ...delivered("a-bg2", [{ type: "text", text: "第二条后台任务续报" }], 12, "final", { stopReason: "stop" }), runId: "run-bg2" }
+  ];
+  // Mirrors a session damaged by the old fold: the main response row was
+  // persisted pointing at the last continuation reply as well.
+  const metadata: UiMessageMetadata[] = [
+    { id: "m-u", conversationId: "session", role: "user", createdAt: entries[0].timestamp, contextBacked: true, sourceEntryId: "u" },
+    { id: "m-a", conversationId: "session", role: "assistant", createdAt: "2026-07-14T10:09:00.000Z", contextBacked: true, sourceEntryId: "a-bg2" },
+    { id: "m-bg1", conversationId: "session", role: "assistant", createdAt: "2026-07-14T10:11:05.000Z", contextBacked: true, sourceEntryId: "a-bg1" },
+    { id: "m-bg2", conversationId: "session", role: "assistant", createdAt: "2026-07-14T10:12:05.000Z", contextBacked: true, sourceEntryId: "a-bg2" }
+  ];
+  const summaries = [{ runId: "run-main", stopReason: "stop", finalText: "主回答：已完成回填" }];
+  const result = projectConversationMessages({ conversationId: "session", entries, metadata, runSummaries: summaries });
+  assert.deepEqual(result.messages.filter((message) => message.role === "assistant").map((message) => [message.id, message.content]), [
+    ["m-a", "主回答：已完成回填"],
+    ["m-bg1", "第一条后台任务续报"],
+    ["m-bg2", "第二条后台任务续报"]
+  ]);
+  assert.deepEqual(result.resolvedSourceEntries, [{ id: "m-a", sourceEntryId: "a-main" }]);
+  const bindings = new Map(result.resolvedSourceEntries.map((row) => [row.id, row.sourceEntryId]));
+  const reloaded = projectConversationMessages({
+    conversationId: "session",
+    entries,
+    metadata: metadata.map((row) => ({ ...row, sourceEntryId: bindings.get(row.id) ?? row.sourceEntryId })),
+    runSummaries: summaries
+  });
+  assert.deepEqual(reloaded.messages.filter((message) => message.role === "assistant").map((message) => [message.id, message.content]), [
+    ["m-a", "主回答：已完成回填"],
+    ["m-bg1", "第一条后台任务续报"],
+    ["m-bg2", "第二条后台任务续报"]
+  ]);
+  assert.equal(reloaded.resolvedSourceEntries.length, 0);
+});
+
+test("an unbound assistant row never replays the turn summary as its content", () => {
+  const result = projectConversationMessages({
+    conversationId: "session",
+    entries: [
+      { ...entry("u", "user", [{ type: "text", text: "回填" }], 0), runId: "run-main" },
+      { ...delivered("a-main", [{ type: "text", text: "主回答" }], 1, "final", { stopReason: "stop" }), runId: "run-main" }
+    ],
+    metadata: [
+      { id: "m-u", conversationId: "session", role: "user", createdAt: "2026-07-14T10:00:00.000Z", contextBacked: true, sourceEntryId: "u" },
+      { id: "m-a", conversationId: "session", role: "assistant", createdAt: "2026-07-14T10:01:00.000Z", contextBacked: true, sourceEntryId: "a-main" },
+      { id: "m-orphan", conversationId: "session", role: "assistant", createdAt: "2026-07-14T10:02:00.000Z", contextBacked: true }
+    ],
+    runSummaries: [{ runId: "run-main", stopReason: "stop", finalText: "主回答" }]
+  });
+  assert.deepEqual(result.messages.filter((message) => message.role === "assistant").map((message) => [message.id, message.content]), [
+    ["m-a", "主回答"],
+    ["m-orphan", ""]
+  ]);
+});
+
 test("a marked partial answer survives an unfinished end as the result", () => {
   const result = projectConversationMessages({
     conversationId: "session",

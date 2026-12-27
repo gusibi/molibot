@@ -563,7 +563,7 @@ test("prompt source prioritizes webSearch for current web information", () => {
 
 test("prompt source directs MCP usage through loadMcp and mcpInvoke, not toolSearch", () => {
   assert.match(promptSource, /MCP is separate from deferred tools: never find it with `toolSearch`/);
-  assert.match(promptSource, /Load a server with `loadMcp`, then list\/call tools with `mcpInvoke`/);
+  assert.match(promptSource, /Load a server with `loadMcp`, then search\/list\/call tools with `mcpInvoke`/);
   // Cost advice only: availability must not be conditioned on the message text.
   assert.match(promptSource, /avoid speculative loads/);
   assert.doesNotMatch(promptSource, /only when the user explicitly requests MCP/);

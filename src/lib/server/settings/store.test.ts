@@ -481,28 +481,27 @@ test("image recognition settings survive save to a fresh store load", () => {
   }
 });
 
-test("skill search decision settings survive save to a fresh store load", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "molibot-skill-search-settings-"));
+test("search routing settings survive save to a fresh store load", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-search-routing-settings-"));
   const originalSettingsFile = storagePaths.settingsFile;
   const originalSettingsDbFile = storagePaths.settingsDbFile;
   storagePaths.settingsFile = path.join(root, "settings.json");
   storagePaths.settingsDbFile = path.join(root, "settings.sqlite");
 
   try {
-    const skillSearch = {
-      local: { enabled: true },
-      decision: {
-        enabled: true,
-        decisionModelId: "llm:main",
-        timeoutMs: 12345,
-        minConfidence: 0.72
-      }
+    const searchRouting = {
+      decisionModelId: "llm:main",
+      timeoutMs: 12345,
+      minConfidence: 0.72,
+      skills: { localEnabled: true, decisionEnabled: true },
+      tools: { localEnabled: true, decisionEnabled: false },
+      mcp: { localEnabled: false, decisionEnabled: true }
     };
 
-    new SettingsStore().save({ ...defaultRuntimeSettings, skillSearch });
+    new SettingsStore().save({ ...defaultRuntimeSettings, searchRouting });
     const restarted = new SettingsStore().load();
 
-    assert.deepEqual(restarted.skillSearch, skillSearch);
+    assert.deepEqual(restarted.searchRouting, searchRouting);
   } finally {
     storagePaths.settingsFile = originalSettingsFile;
     storagePaths.settingsDbFile = originalSettingsDbFile;

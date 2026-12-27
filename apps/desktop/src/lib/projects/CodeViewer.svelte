@@ -213,10 +213,11 @@
           <button
             type="button"
             class="code-line-number"
+            data-line-number={copiedLine === index + 1 ? "✓" : String(index + 1)}
             title={copy.projectCopyPathLine}
             aria-label={copy.projectCopyPathLine}
             onclick={() => void copyLineReference(index)}
-          >{copiedLine === index + 1 ? "✓" : index + 1}</button>
+          ></button>
           <code class="code-line-text">{@html findQuery.trim() ? markMatches(line, findQuery.trim(), findCaseSensitive) : line}</code>
         </li>
       {/each}

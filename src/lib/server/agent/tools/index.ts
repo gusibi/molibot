@@ -1100,7 +1100,8 @@ export function createMomTools(options: {
     createToolSearchTool({
       chatId: options.chatId,
       getDeferredTools: () => deferredTools,
-      loadDeferredTools
+      loadDeferredTools,
+      getSettings: options.getSettings
     }),
     ...(durableEvidenceTool ? [durableEvidenceTool] : []),
     ...(kanbanReceiptTool ? [kanbanReceiptTool] : []),
@@ -1141,7 +1142,8 @@ export function createMomTools(options: {
       refreshLoadedMcpTools: options.refreshLoadedMcpTools
     })));
     tools.splice(3, 0, wrapSerializedTool(createMcpInvokeTool({
-      getLoadedMcpTools: options.getLoadedMcpTools
+      getLoadedMcpTools: options.getLoadedMcpTools,
+      getSettings: options.getSettings
     })));
   }
 

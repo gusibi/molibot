@@ -11,6 +11,7 @@
   import StreamingChatMarkdown from "./StreamingChatMarkdown.svelte";
   import { chatImageResolver } from "./markdownImages";
   import TurnProcess from "./TurnProcess.svelte";
+  import ThinkingLoader from "./ThinkingLoader.svelte";
   import AgentAvatar from "../components/ui/AgentAvatar.svelte";
   import { momoExpressionSrc, usesMomoExpressions, type MomoExpression } from "./homePresence";
   import BotAvatar from "./BotAvatar.svelte";
@@ -125,14 +126,7 @@
             {@render turnIdentity()}
           {/if}
           {#if !liveSections.process.length && !hasResultText}
-            <span class="turn-head-thinking" role="status">
-              <span class="timeline-wave-node" aria-hidden="true">
-                <span class="timeline-wave-bar"></span>
-                <span class="timeline-wave-bar"></span>
-                <span class="timeline-wave-bar"></span>
-              </span>
-              <span class="turn-head-thinking-label">{copy.progressThinking}</span>
-            </span>
+            <ThinkingLoader size="sm" label={copy.progressThinking} />
           {/if}
           {#if onStop}
             <button type="button" class="message-action turn-head-stop" title={copy.stop} aria-label={`${copy.stop} · ${assistantName}`} onclick={onStop}><StopCircle size={14} /></button>

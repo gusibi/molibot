@@ -545,21 +545,26 @@ export interface OpenConnectorSettings {
   consoleUrl: string;
 }
 
-export interface SkillSearchLocalSettings {
-  enabled: boolean;
+/** One search surface's local/decision switches. */
+export interface SearchTargetSettings {
+  localEnabled: boolean;
+  decisionEnabled: boolean;
 }
 
-export interface SkillSearchDecisionSettings {
-  enabled: boolean;
+/**
+ * Shared search routing for skills, deferred tools, and loaded MCP tools.
+ * The decision model is shared by all three surfaces so users configure one
+ * provider route instead of three. Empty `decisionModelId` follows
+ * `adaptiveThinking.selectedDecisionModelId`; an off switch means local-only.
+ */
+export interface SearchRoutingSettings {
   /** Empty follows `adaptiveThinking.selectedDecisionModelId`. */
   decisionModelId: string;
   timeoutMs: number;
   minConfidence: number;
-}
-
-export interface SkillSearchSettings {
-  local: SkillSearchLocalSettings;
-  decision: SkillSearchDecisionSettings;
+  skills: SearchTargetSettings;
+  tools: SearchTargetSettings;
+  mcp: SearchTargetSettings;
 }
 
 export interface SkillDraftAutoSaveSettings {
@@ -904,7 +909,7 @@ export interface RuntimeSettings {
   channels: ChannelSettingsMap;
   mcpServers: McpServerConfig[];
   openConnector: OpenConnectorSettings;
-  skillSearch: SkillSearchSettings;
+  searchRouting: SearchRoutingSettings;
   skillDrafts: SkillDraftSettings;
   webSearch: WebSearchSettings;
   imageGenerate: ImageGenerateSettings;

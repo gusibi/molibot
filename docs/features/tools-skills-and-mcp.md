@@ -11,7 +11,7 @@ Molibot gives a personal Agent controlled ways to work with information and loca
 
 MCP enablement and connection health are separate. An enabled server may be disconnected or in error when its local process or HTTP endpoint is unavailable. Web and Desktop Settings show the live state and offer **Reconnect**; disabling or deleting a server closes its runtime connection. When a previously connected service returns, the next explicit Agent load or operator reconnect creates a fresh client without requiring a Molibot restart.
 
-Each remote MCP tool request has a fixed two-minute execution limit, including calls made through `mcpInvoke`. Progress does not extend it, and approval waiting is outside this limit. Timeout returns an error and signals cancellation; a remote write may still finish if the server ignores cancellation, so verify its outcome before retrying.
+Each remote MCP tool request has a fixed two-minute execution limit, including calls made through `mcpInvoke`. Progress does not extend it, and approval waiting is outside this limit. Timeout returns an error and signals cancellation; a remote write may still finish if the server ignores cancellation, so verify its outcome before retrying. `mcpInvoke` supports `search` (keywords over loaded tools), `listTools`, and `call`.
 
 Built-in ingestion is split by responsibility. `read` handles workspace text and images: it returns the original image when the active primary model supports vision, and otherwise invokes the configured image-recognition engines on demand. The same image may be read repeatedly with different prompts. `webFetch` reads guarded public webpages; `docExtract` extracts text and tables from workspace PDF, DOCX, and XLSX files.
 
@@ -31,7 +31,7 @@ The workspace keeps one quiet navigation layer: the title, three counted segment
 
 Discovery groups `~/.agents/skills` as **Global** rather than attributing it to one vendor. OpenCode and OpenClaw still read that tree, so a card's `sharedWith` list reports them, but the group answers "where this content belongs", not "which adapter happened to scan it first".
 
-The Web `/settings/skills` page renders the same two scopes the server produces (global and Agent) and toggles one path at a time. Skill search configuration owns local search, provider/model, base URL, request path and an API key that is never sent back to the client after being stored.
+The Web `/settings/skills` page renders the same two scopes the server produces (global and Agent) and toggles one path at a time. Search routing is stored under `searchRouting` and configured per surface in Desktop Settings → Models → Search: skills (`skillSearch`), deferred tools (`toolSearch`), and loaded MCP tools (`mcpInvoke action=search`) each switch local keyword search and/or decision-model search independently, while sharing one decision model, timeout, and minimum confidence. The decision model is called only when its switch is on and local search is off, found nothing, or has no clear winner; failures fall back to local matches with diagnostics. Model credentials stay with the configured decision model and are never sent to the client.
 
 ## Start here
 

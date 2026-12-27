@@ -8,6 +8,7 @@
     type DesktopModelOption,
     type DesktopThinkingSelection
   } from "@molibot/desktop-contract";
+  import { DEFAULT_HIDDEN_DIRECTORIES, sanitizeHiddenDirectories } from "@molibot/shared/projectHiddenDirectories";
   import type { DesktopProject, DesktopProjectCustomCommand } from "../api";
   import type { Translation } from "../i18n";
   import { saveProjectSettings, projectsStore } from "../stores/projects.svelte";
@@ -33,6 +34,8 @@
   let showReasoning = project.showReasoning ?? "";
   let runLogNotice = project.runLogNotice === undefined ? "" : project.runLogNotice ? "on" : "off";
   let customCommands: DesktopProjectCustomCommand[] = (project.customCommands ?? []).map((command) => ({ ...command }));
+  let useCustomHiddenDirectories = project.hiddenDirectories !== undefined;
+  let hiddenDirectoriesText = (project.hiddenDirectories ?? []).join("\n");
   let saved = false;
   let commandError = "";
   let activeTab: "general" | "automations" = "general";
@@ -62,6 +65,14 @@
 
   function updateCustomCommand(index: number, patch: Partial<DesktopProjectCustomCommand>): void {
     customCommands = customCommands.map((command, i) => (i === index ? { ...command, ...patch } : command));
+  }
+
+  function toggleCustomHiddenDirectories(enabled: boolean): void {
+    useCustomHiddenDirectories = enabled;
+    // Start from the built-in list so customizing is an edit, not a blank-page quiz.
+    if (enabled && !hiddenDirectoriesText.trim()) {
+      hiddenDirectoriesText = DEFAULT_HIDDEN_DIRECTORIES.join("\n");
+    }
   }
   $: thinkingLevelOptions = modelKey
     ? modelOptions.find((model) => model.key === modelKey)?.thinkingLevels ?? DESKTOP_THINKING_LEVELS
@@ -114,7 +125,11 @@
         name: normalizeCommandName(command.name),
         content: command.content,
         description: command.description?.trim() || undefined
-      }))
+      })),
+      // `null` clears the Project override and returns to the built-in defaults.
+      hiddenDirectories: useCustomHiddenDirectories
+        ? sanitizeHiddenDirectories(hiddenDirectoriesText.split(/\r?\n/))
+        : null
     });
     if (ok) { saved = true; onClose(); }
   }
@@ -144,6 +159,14 @@
           <SettingsField label={copy.projectPath}><input class="project-path-input" value={project.rootPath} title={project.rootPath} autocomplete="off" spellcheck="false" readonly /></SettingsField>
         </div>
         <SettingsField label={copy.projectInstructions} wide><textarea rows="2" bind:value={instructions} placeholder={withEllipsis(copy.projectInstructionsHint)}></textarea></SettingsField>
+        <SettingsField label={copy.projectHiddenDirectories} wide element="div" class="project-hidden-dirs">
+          <label class="inline-check project-hidden-dirs-toggle">
+            <input type="checkbox" checked={useCustomHiddenDirectories} onchange={(event) => toggleCustomHiddenDirectories((event.currentTarget as HTMLInputElement).checked)} />
+            {copy.projectHiddenDirectoriesCustom}
+          </label>
+          <textarea rows="3" value={useCustomHiddenDirectories ? hiddenDirectoriesText : DEFAULT_HIDDEN_DIRECTORIES.join("\n")} disabled={!useCustomHiddenDirectories} autocomplete="off" spellcheck="false" aria-label={copy.projectHiddenDirectories} oninput={(event) => hiddenDirectoriesText = (event.currentTarget as HTMLTextAreaElement).value}></textarea>
+          <small>{copy.projectHiddenDirectoriesHint}</small>
+        </SettingsField>
         <div class="project-defaults-card settings-field-wide">
           <div class="project-defaults-primary">
             <SettingsField label={copy.projectDefaultModel}><SelectControl value={modelKey} ariaLabel={copy.projectDefaultModel} options={[{ value: "", label: copy.projectFollowGlobal }, ...modelOptions.map((model) => ({ value: model.key, label: modelOptionCopy(model).name }))]} onChange={(value) => modelKey = value} /></SettingsField>

@@ -167,8 +167,18 @@
               {/if}
             </figure>
           {:else if entry.attachment.previewFile}
+            <!--
+              Optimistic pending message: the bytes exist only as a local File
+              until the turn settles and the stored attachment replaces it.
+              The card must still open the shared viewer on click.
+            -->
+            {@const previewFile = entry.attachment.previewFile}
             <div class="transcript-media transcript-image">
-              <LocalImagePreview file={entry.attachment.previewFile} />
+              <LocalImagePreview
+                file={previewFile}
+                openLabel={copy.preview}
+                onOpen={(url) => openImageLightbox([{ src: url, alt: entry.attachment.original }], 0, copy)}
+              />
             </div>
           {:else}
             <!--

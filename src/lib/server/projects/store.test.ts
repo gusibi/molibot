@@ -75,6 +75,31 @@ test("ProjectStore round-trips custom commands across a fresh store", () => {
   }
 });
 
+test("ProjectStore round-trips hidden directories across a fresh store", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "molibot-project-hidden-dirs-"));
+  const dbFile = path.join(root, "settings.sqlite");
+  const projectRoot = path.join(root, "project");
+  fs.mkdirSync(projectRoot);
+  try {
+    const store = new ProjectStore(dbFile);
+    const project = store.create({ name: "Hidden Project", rootPath: projectRoot });
+    assert.equal(store.get(project.id)?.hiddenDirectories, undefined);
+    store.update(project.id, {
+      hiddenDirectories: [" node_modules/ ", ".cache", "node_modules", "src/generated", "", "../escape"]
+    });
+    // A fresh store instance proves the column persisted, and single-segment names survive.
+    assert.deepEqual(new ProjectStore(dbFile).get(project.id)?.hiddenDirectories, ["node_modules", ".cache"]);
+    // An explicit empty array means "hide none" and must not collapse to the default.
+    store.update(project.id, { hiddenDirectories: [] });
+    assert.deepEqual(new ProjectStore(dbFile).get(project.id)?.hiddenDirectories, []);
+    // null clears the override back to the built-in default.
+    store.update(project.id, { hiddenDirectories: null });
+    assert.equal(new ProjectStore(dbFile).get(project.id)?.hiddenDirectories, undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("ProjectStore round-trips an Auto thinking default", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "molibot-project-thinking-"));
   const dbFile = path.join(root, "settings.sqlite");

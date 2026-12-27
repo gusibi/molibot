@@ -39,6 +39,54 @@ test("tree is bounded, hides .git, and does not follow outside symlinks", async 
   }
 });
 
+test("tree shows gitignored files but still hides ignored or dependency directories", async () => {
+  const root = mkdtempSync(join(tmpdir(), "molibot-inspection-ignore-"));
+  try {
+    writeFileSync(join(root, ".gitignore"), ".env\n.DS_Store\nbin/\ndist/\nnode_modules/\n");
+    writeFileSync(join(root, ".env"), "SECRET=1\n");
+    writeFileSync(join(root, ".DS_Store"), "binary-ish");
+    writeFileSync(join(root, "app.ts"), "export {};\n");
+    mkdirSync(join(root, "bin"));
+    mkdirSync(join(root, "dist"));
+    mkdirSync(join(root, "node_modules"));
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "main.ts"), "export {};\n");
+    // A dependency directory stays hidden even when the project has no rule for it.
+    mkdirSync(join(root, "src", "node_modules"));
+    const page = await listProjectTree(fixture(root), { limit: 50 });
+    const names = page.entries.map((entry) => entry.name);
+    assert.equal(names.includes(".env"), true);
+    assert.equal(names.includes(".DS_Store"), true);
+    assert.equal(names.includes("app.ts"), true);
+    assert.equal(names.includes("bin"), false);
+    assert.equal(names.includes("dist"), false);
+    assert.equal(names.includes("node_modules"), false);
+    const src = await listProjectTree(fixture(root), { path: "src", limit: 50 });
+    assert.equal(src.entries.some((entry) => entry.name === "node_modules"), false);
+    assert.equal(src.entries.some((entry) => entry.name === "main.ts"), true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("project hiddenDirectories replace default and gitignored directory rules", async () => {
+  const root = mkdtempSync(join(tmpdir(), "molibot-inspection-hidden-"));
+  try {
+    writeFileSync(join(root, ".gitignore"), "dist/\n");
+    for (const name of [".git", "node_modules", "vendor", "dist", "src"]) mkdirSync(join(root, name));
+    const custom = { ...fixture(root), hiddenDirectories: ["vendor"] };
+    const page = await listProjectTree(custom, { limit: 50 });
+    const names = page.entries.map((entry) => entry.name);
+    assert.equal(names.includes("vendor"), false);
+    // Configuring the list replaces both the built-in defaults and `.gitignore` dirs.
+    assert.equal(names.includes(".git"), true);
+    assert.equal(names.includes("node_modules"), true);
+    assert.equal(names.includes("dist"), true);
+    assert.equal(names.includes("src"), true);
+    // An explicit empty list hides no directories at all.
+    const none = await listProjectTree({ ...fixture(root), hiddenDirectories: [] }, { limit: 50 });
+    assert.equal(none.entries.some((entry) => entry.name === "vendor"), true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("file preview and diff report binary states without rendering bytes", async () => {
   const root = mkdtempSync(join(tmpdir(), "molibot-inspection-binary-"));
   try {

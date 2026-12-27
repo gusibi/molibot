@@ -1,6 +1,15 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { momLog } from "$lib/server/agent/common/log.js";
+import { defaultRuntimeSettings, type RuntimeSettings } from "$lib/server/settings/index.js";
+import type { createDecisionModelProvider } from "$lib/server/agent/decision/adaptiveThinking.js";
+import {
+  normalizeSearchText,
+  searchTextCandidates,
+  searchWithRouting,
+  type SearchCandidateDescriptor,
+  type SearchMatch
+} from "./decisionSearch.js";
 
 export interface DeferredToolEntry {
   name: string;
@@ -18,12 +27,16 @@ const toolSearchSchema = Type.Object({
 });
 
 function normalize(input: string): string {
-  return input
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return normalizeSearchText(input);
+}
+
+function describeEntry(entry: DeferredToolEntry): SearchCandidateDescriptor {
+  return {
+    key: entry.name,
+    label: entry.name,
+    description: entry.description || entry.tool.description || "",
+    aliases: entry.keywords
+  };
 }
 
 function searchableText(entry: DeferredToolEntry): string {
@@ -33,24 +46,6 @@ function searchableText(entry: DeferredToolEntry): string {
     entry.description,
     ...entry.keywords
   ].join(" "));
-}
-
-function scoreEntry(query: string, entry: DeferredToolEntry): number {
-  const normalizedQuery = normalize(query);
-  if (!normalizedQuery) return 0;
-  const haystack = searchableText(entry);
-
-  if (normalize(entry.name) === normalizedQuery) return 100;
-  if (haystack.includes(normalizedQuery)) return 70;
-
-  const terms = normalizedQuery.split(/\s+/).filter(Boolean);
-  let score = 0;
-  for (const term of terms) {
-    if (normalize(entry.name).split(/\s+/).includes(term)) score += 25;
-    else if (entry.keywords.some((keyword) => normalize(keyword) === term)) score += 20;
-    else if (haystack.includes(term)) score += 10;
-  }
-  return score;
 }
 
 function explainEntryScore(query: string, entry: DeferredToolEntry): {
@@ -67,23 +62,20 @@ function explainEntryScore(query: string, entry: DeferredToolEntry): {
   if (!normalizedQuery) {
     return { name: entry.name, normalizedName, searchableText: haystack, score: 0, reasons: ["empty_query"] };
   }
-  if (normalizedName === normalizedQuery) reasons.push("exact_name");
-  if (haystack.includes(normalizedQuery)) reasons.push("phrase_match");
+  const match = searchTextCandidates(query, [entry], describeEntry)[0];
+  const score = match?.score ?? 0;
+  reasons.push(...(match?.reasons ?? []));
 
   const terms = normalizedQuery.split(/\s+/).filter(Boolean);
-  const nameTerms = normalizedName.split(/\s+/).filter(Boolean);
   for (const term of terms) {
-    if (nameTerms.includes(term)) reasons.push(`name_term:${term}`);
-    else if (entry.keywords.some((keyword) => normalize(keyword) === term)) reasons.push(`keyword:${term}`);
-    else if (haystack.includes(term)) reasons.push(`text_term:${term}`);
-    else reasons.push(`miss:${term}`);
+    if (!haystack.includes(term)) reasons.push(`miss:${term}`);
   }
 
   return {
     name: entry.name,
     normalizedName,
     searchableText: haystack,
-    score: scoreEntry(query, entry),
+    score,
     reasons
   };
 }
@@ -134,6 +126,9 @@ export function createToolSearchTool(options: {
   chatId: string;
   getDeferredTools: () => DeferredToolEntry[];
   loadDeferredTools: (toolNames: string[]) => string[];
+  getSettings?: () => RuntimeSettings;
+  /** Test seam; production resolves the configured decision adapter. */
+  createProvider?: typeof createDecisionModelProvider;
 }): AgentTool<typeof toolSearchSchema> {
   return {
     name: "toolSearch",
@@ -145,17 +140,20 @@ export function createToolSearchTool(options: {
     ].join("\n"),
     parameters: toolSearchSchema,
     executionMode: "sequential",
-    execute: async (toolCallId, params) => {
+    execute: async (toolCallId, params, signal) => {
       const query = String(params.query ?? "").trim();
       const normalizedQuery = normalize(query);
       const maxResults = Math.max(1, Math.min(10, Number(params.maxResults ?? 5) || 5));
       const deferredTools = options.getDeferredTools();
+      const settings = options.getSettings?.() ?? defaultRuntimeSettings;
       momLog("runner", "tool_search_start", {
         chatId: options.chatId,
         toolCallId,
         query,
         normalizedQuery,
         maxResults,
+        localEnabled: settings.searchRouting.tools.localEnabled,
+        decisionEnabled: settings.searchRouting.tools.decisionEnabled,
         deferredToolCount: deferredTools.length,
         deferredTools: deferredTools.map((entry) => ({
           name: entry.name,
@@ -182,43 +180,16 @@ export function createToolSearchTool(options: {
         requiredTerms: parsedTerms.requiredTerms,
         optionalTerms: parsedTerms.optionalTerms
       });
-      const matches = directSelections
-        ? deferredTools.filter((entry) =>
-          directSelections.some((selected) => normalize(selected) === normalize(entry.name))
-        )
-        : (() => {
-          const { requiredTerms, optionalTerms } = parsedTerms;
-          const scoringQuery = optionalTerms.length > 0 ? optionalTerms.join(" ") : requiredTerms.join(" ");
-          const scoredRows = deferredTools.map((entry) => ({
-            entry,
-            requiredMatch: entryMatchesRequiredTerms(entry, requiredTerms),
-            score: scoreEntry(scoringQuery, entry),
-            explanation: explainEntryScore(scoringQuery, entry)
-          }));
-          momLog("runner", "tool_search_candidates", {
-            chatId: options.chatId,
-            toolCallId,
-            query,
-            scoringQuery,
-            requiredTerms,
-            candidates: scoredRows.map((row) => ({
-              name: row.entry.name,
-              requiredMatch: row.requiredMatch,
-              score: row.score,
-              normalizedName: row.explanation.normalizedName,
-              searchableText: row.explanation.searchableText,
-              reasons: row.explanation.reasons
-            }))
-          });
-          return scoredRows
-            .filter((row) => row.requiredMatch)
-            .filter((row) => row.score > 0)
-            .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
-            .slice(0, maxResults)
-            .map((row) => row.entry);
-        })();
+
+      let matches: DeferredToolEntry[] = [];
+      let source: "none" | "local" | "decision" | "local+decision" | "direct" = "none";
+      let diagnostics: string[] = [];
 
       if (directSelections) {
+        matches = deferredTools.filter((entry) =>
+          directSelections.some((selected) => normalize(selected) === normalize(entry.name))
+        );
+        source = matches.length > 0 ? "direct" : "none";
         momLog("runner", "tool_search_direct_candidates", {
           chatId: options.chatId,
           toolCallId,
@@ -230,6 +201,61 @@ export function createToolSearchTool(options: {
             selected: directSelections.some((selected) => normalize(selected) === normalize(entry.name))
           }))
         });
+      } else {
+        const { requiredTerms, optionalTerms } = parsedTerms;
+        const scoringQuery = optionalTerms.length > 0 ? optionalTerms.join(" ") : requiredTerms.join(" ");
+        const eligible = deferredTools.filter((entry) => entryMatchesRequiredTerms(entry, requiredTerms));
+        const localSearch = (searchQuery: string): SearchMatch<DeferredToolEntry>[] =>
+          searchTextCandidates(searchQuery, eligible, describeEntry);
+
+        const routed = await searchWithRouting({
+          target: "tools",
+          intent: scoringQuery,
+          candidates: eligible,
+          describe: describeEntry,
+          localSearch,
+          maxResults,
+          settings,
+          signal,
+          createProvider: options.createProvider,
+          localWinnerMinScore: 70
+        });
+        matches = routed.matches.map((match) => match.item);
+        source = routed.source;
+        diagnostics = routed.diagnostics;
+
+        if (settings.searchRouting.tools.localEnabled) {
+          const scoredByName = new Map(routed.localMatches.map((match) => [match.item.name, match.score]));
+          momLog("runner", "tool_search_candidates", {
+            chatId: options.chatId,
+            toolCallId,
+            query,
+            scoringQuery,
+            requiredTerms,
+            candidates: eligible.map((entry) => {
+              const explanation = explainEntryScore(scoringQuery, entry);
+              return {
+                name: entry.name,
+                requiredMatch: true,
+                score: scoredByName.get(entry.name) ?? 0,
+                normalizedName: explanation.normalizedName,
+                searchableText: explanation.searchableText,
+                reasons: explanation.reasons
+              };
+            })
+          });
+        }
+        if (routed.decision.attempted) {
+          momLog("runner", "tool_search_decision_result", {
+            chatId: options.chatId,
+            toolCallId,
+            query,
+            decisionModelId: routed.decision.modelId,
+            matched: Boolean(routed.decision.match),
+            match: routed.decision.match ? routed.decision.match.item.name : null,
+            diagnostics: routed.decision.diagnostics
+          });
+        }
       }
 
       const unmatched = directSelections?.filter((selected) =>
@@ -244,18 +270,25 @@ export function createToolSearchTool(options: {
         chatId: options.chatId,
         toolCallId,
         query,
+        source,
         matchedCount: matches.length,
         matches: matches.map((entry) => entry.name),
-        loaded
+        loaded,
+        diagnostics
       });
+
+      const diagnosticsSuffix = diagnostics.length > 0
+        ? `\nDiagnostics:\n${diagnostics.map((row) => `- ${row}`).join("\n")}`
+        : "";
 
       if (matches.length === 0) {
         return {
           content: [{
             type: "text",
-            text: selectionWarning || `No deferred tool matched: ${query}\nAvailable deferred tools: ${deferredTools.map((entry) => entry.name).join(", ") || "(none)"}`
+            text: selectionWarning
+              || `No deferred tool matched: ${query}\nAvailable deferred tools: ${deferredTools.map((entry) => entry.name).join(", ") || "(none)"}${diagnosticsSuffix}`
           }],
-          details: { matches: [], loaded: [], unmatched }
+          details: { matches: [], loaded: [], unmatched, source, diagnostics }
         };
       }
 
@@ -266,7 +299,8 @@ export function createToolSearchTool(options: {
           : "Matching deferred tools were already loaded.",
         "The matched tools' complete JSONSchema definitions are below. After this result, call the loaded tool directly if it is needed.",
         "",
-        buildFunctionsBlock(matches)
+        buildFunctionsBlock(matches),
+        ...(diagnostics.length > 0 ? ["", "Diagnostics:", ...diagnostics.map((row) => `- ${row}`)] : [])
       ];
 
       return {
@@ -280,7 +314,9 @@ export function createToolSearchTool(options: {
             schema: buildFunctionSchema(entry)
           })),
           loaded,
-          unmatched
+          unmatched,
+          source,
+          diagnostics
         }
       };
     }

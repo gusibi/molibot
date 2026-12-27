@@ -107,6 +107,23 @@ test("text dotfiles such as .gitignore open as code, not the system card (issue 
   assert.equal(matchViewer(meta(".DS_Store")), "system");
 });
 
+test("server-decoded text overrides the unknown-extension binary guess", () => {
+  // The Project inspection API classifies content by bytes; an extension-less
+  // or unusual-extension text file (`.env.example`, `go.mod`, `go.sum`,
+  // `Makefile`) must open as source instead of landing on a system card.
+  for (const name of [".env.example", "go.mod", "go.sum", "Makefile", "notes.custom"]) {
+    assert.equal(matchViewer(meta(name), { status: "text" }), "code", `${name} decoded as text must open as code`);
+    assert.equal(matchViewer(meta(name), { status: "binary" }), "system", `${name} decoded as binary stays on the card`);
+    assert.equal(matchViewer(meta(name), { status: "oversized" }), "system", `${name} past the ceiling stays on the card`);
+    // Without server detection (Session scope) the name guess is unchanged.
+    assert.equal(matchViewer(meta(name)), "system", `${name} without a preview keeps the name-based guess`);
+  }
+  // Office extensions whose bytes turn out to be plain text (e.g. RTF source)
+  // are also readable as source rather than a dead-end card.
+  assert.equal(matchViewer(meta("notes.rtf"), { status: "text" }), "code");
+  assert.equal(matchViewer(meta("notes.rtf"), { status: "binary" }), "system");
+});
+
 test("empty declared MIME falls back to the extension, not to a plain file", () => {
   // Pitfall #26e: the WebView hands over an empty File.type for drag-and-drop
   // and unknown formats. A screenshot must still reach the media viewer.
