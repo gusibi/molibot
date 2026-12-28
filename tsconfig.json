@@ -7,6 +7,7 @@
     "allowJs": true,
     "checkJs": false,
     "strict": true,
+    "skipLibCheck": true,
     "moduleDetection": "force",
     "moduleResolution": "bundler"
   }

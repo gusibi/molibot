@@ -3,6 +3,7 @@ import path from "node:path";
 import express from "express";
 import type { Express } from "express";
 import { config } from "$lib/server/app/env.js";
+import { serviceBuildInfo } from "$lib/server/app/buildInfo.js";
 import { MessageRouter } from "$lib/server/channels/shared/messageRouter.js";
 
 interface ChatBody {
@@ -42,7 +43,18 @@ export function createWebApp(router: MessageRouter): Express {
   registerWebAssets(app);
 
   app.get("/health", (_req, res) => {
-    res.json({ status: "ok", service: "molibot", ts: new Date().toISOString() });
+    const build = serviceBuildInfo();
+    res.json({
+      status: "ok",
+      service: "molibot",
+      ts: new Date().toISOString(),
+      buildId: build.buildId,
+      gitSha: build.gitSha,
+      builtAt: build.builtAt,
+      startedAt: build.startedAt,
+      version: build.version,
+      sourceStale: build.sourceStale
+    });
   });
 
   app.post("/api/chat", async (req, res) => {

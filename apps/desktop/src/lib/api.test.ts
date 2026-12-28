@@ -68,6 +68,7 @@ import {
   loadDesktopTasks,
   loadDesktopTaskUnreadCount,
   loadDesktopNotifications,
+  loadDesktopServiceHealth,
   markDesktopNotificationsRead,
   loadDesktopProjects,
   loadDesktopComposerSuggestions,
@@ -2659,6 +2660,27 @@ test("desktop notifications API preserves default unread endpoint and forwards h
       { url: "http://localhost:3040/api/desktop/notifications", method: "POST", body: { action: "mark_read", ids: ["n1"] } },
       { url: "http://localhost:3040/api/desktop/notifications", method: "POST", body: { action: "mark_all_read", status: "all", limit: 200 } }
     ]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("loadDesktopServiceHealth fetches /health without caching and degrades to null", async () => {
+  const original = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    urls.push(`${String(url)} cache=${init?.cache ?? "default"}`);
+    return new Response(JSON.stringify({ status: "ok", buildId: "abc123", gitSha: "abc123", startedAt: "2026-12-28T00:00:00.000Z", sourceStale: false }), { status: 200 });
+  }) as typeof globalThis.fetch;
+  try {
+    const health = await loadDesktopServiceHealth("http://localhost:3040/");
+    assert.equal(health?.buildId, "abc123");
+    assert.equal(urls[0], "http://localhost:3040/health cache=no-store");
+    globalThis.fetch = (async () => {
+      throw new Error("offline");
+    }) as typeof globalThis.fetch;
+    assert.equal(await loadDesktopServiceHealth("http://localhost:3040"), null);
+    assert.equal(await loadDesktopServiceHealth(""), null);
   } finally {
     globalThis.fetch = original;
   }

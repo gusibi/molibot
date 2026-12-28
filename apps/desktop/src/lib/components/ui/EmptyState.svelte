@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import Activity from "reicon-svelte/icons/Activity";
   import Bell from "reicon-svelte/icons/Bell";
   import Box from "reicon-svelte/icons/Box";
@@ -63,16 +64,23 @@
 
   type EmptyStateIcon = keyof typeof EMPTY_STATE_ICONS;
 
-  export let title: string;
-  export let description = "";
-  export let icon: EmptyStateIcon = "tray";
+  interface Props {
+    title: string;
+    description?: string;
+    icon?: EmptyStateIcon;
+    children?: Snippet;
+  }
 
-  $: Icon = EMPTY_STATE_ICONS[icon];
+  let { title, description = "", icon = "tray", children }: Props = $props();
+
+  // Runes $derived so the dynamic icon component swaps when `icon` changes
+  // (pitfall #2: a legacy `$:` derivation kept the first component mounted).
+  let Icon = $derived(EMPTY_STATE_ICONS[icon]);
 </script>
 
 <div class="section-empty" role="status">
   <Icon class="section-empty-icon" size={24} aria-hidden="true" />
   <strong>{title}</strong>
   {#if description}<p>{description}</p>{/if}
-  <div class="section-empty-action"><slot /></div>
+  <div class="section-empty-action">{@render children?.()}</div>
 </div>

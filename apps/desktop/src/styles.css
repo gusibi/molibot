@@ -1165,6 +1165,128 @@ a:focus-visible {
   visibility: hidden;
 }
 
+/* Build-identity notice: the Desktop shell and the running local service were
+   built from different revisions (or server source changed after the last
+   build). Sits above the chat surface until dismissed or restarted. */
+.service-update-notice {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 7px 8px 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--warning) 34%, var(--separator));
+  border-radius: var(--radius-panel);
+  background: var(--glass-popover-bg);
+  backdrop-filter: var(--glass-popover-filter);
+  -webkit-backdrop-filter: var(--glass-popover-filter);
+  box-shadow: var(--glass-chip-shadow), var(--glass-edge);
+  color: var(--label-primary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  transform: translateX(-50%);
+  animation: service-update-notice-in var(--duration-normal) var(--ease-standard);
+}
+
+.service-update-notice-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning-text);
+}
+
+.service-update-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.service-update-notice-body strong {
+  font-weight: 600;
+}
+
+.service-update-notice-body span {
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.service-update-notice-action {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+
+.service-update-notice-action:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.service-update-notice-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.service-update-notice-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--label-tertiary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.service-update-notice-close:hover {
+  background: var(--fill);
+  color: var(--label-primary);
+}
+
+.service-update-notice-action:focus-visible,
+.service-update-notice-close:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--card-bg), 0 0 0 4px var(--accent);
+}
+
+@keyframes service-update-notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .service-update-notice {
+    animation: none;
+  }
+}
+
 .settings-back {
   display: flex;
   align-items: center;

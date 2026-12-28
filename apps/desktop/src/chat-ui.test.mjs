@@ -4562,7 +4562,8 @@ test("shared icon boundaries use Reicon subpath imports and typed semantic maps"
     assert.doesNotMatch(source, new RegExp(`\\b${String.fromCharCode(112, 104)}-[A-Za-z]`));
   }
   assert.match(emptyState, /const EMPTY_STATE_ICONS = \{/);
-  assert.match(emptyState, /export let icon: EmptyStateIcon/);
+  assert.match(emptyState, /let \{ title, description = "", icon = "tray", children \}: Props = \$props\(\)/);
+  assert.match(emptyState, /let Icon = \$derived\(EMPTY_STATE_ICONS\[icon\]\)/);
   assert.match(groupHeader, /const GROUP_ICONS = \{ folder: Folder, notebook: Notebook \}/);
   // GroupHeader is a runes component: the dynamic <GroupIcon> mount only swaps
   // when the icon reference is a $derived signal (a legacy `$:` mutable source
@@ -7487,4 +7488,21 @@ test("right utility rail hides background jobs and subagents outside conversatio
   assert.match(view, /<RightUtilityRail[\s\S]*showActivity=\{activityRailVisible\}/);
   assert.match(view, /if \(!activityRailVisible && inspector\?\.kind === "session-activity"\)/);
   assert.match(view, /:\s*chatActivityContext\s*\?\s*activeChatSessionForActivity/);
+});
+
+test("service build mismatch surfaces an update-pending notice with a managed restart action", () => {
+  const api = read("./lib/api.ts");
+  assert.match(app, /loadDesktopServiceHealth/);
+  assert.match(app, /isServiceBuildStale\(desktopBuildInfo\(\), serviceHealth\)/);
+  assert.match(app, /runningInTauri \|\| Boolean\(serviceHealth\.buildId \|\| serviceHealth\.gitSha\)/);
+  assert.match(app, /refreshServiceHealth/);
+  assert.match(app, /text\.serviceUpdatePending/);
+  assert.match(app, /class="service-update-notice"/);
+  assert.match(app, /onclick=\{restartManagedService\}/);
+  assert.match(app, /onclick=\{dismissServiceUpdate\}/);
+  assert.match(app, /appBuildId: desktopBuildInfo\(\)\.buildId/);
+  assert.match(api, /export async function loadDesktopServiceHealth\(endpoint: string\)/);
+  assert.match(i18n, /serviceUpdatePending: "有更新待重启"/);
+  assert.match(i18n, /serviceUpdatePending: "Update pending restart"/);
+  assert.match(styles, /\.service-update-notice\s*\{/);
 });

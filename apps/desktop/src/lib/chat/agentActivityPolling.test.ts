@@ -12,7 +12,7 @@ function fixture() {
   let resolve!: (items: unknown[]) => void;
   let reject!: (error: Error) => void;
   const pending = new Promise<unknown[]>((done, fail) => { resolve = done; reject = fail; });
-  const state = { connectedEndpoint: "fixture", connectionGeneration: 1, connectionReady: true, agentActivities: [{ agentId: "default", status: "working" }], agentActivityReady: true, agentActivityError: "", loadDesktopAgentActivity: () => pending };
+  const state = { connectedEndpoint: "fixture", connectionGeneration: 1, connectionReady: true, agentActivities: [{ agentId: "default", status: "working" }], agentActivityReady: true, agentActivityError: "", loadDesktopAgentActivity: () => pending, refreshHandoverIfDue: () => {} };
   const run = () => new Function("state", `with(state) { ${script} }`)(state) as Promise<void>;
   return { state, resolve, reject, run };
 }
@@ -124,16 +124,18 @@ test("visible conversation polling and refresh control share the same refresh ta
   const start = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "startConversationPolling");
   const stop = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "stopConversationPolling");
   assert.ok(start && stop);
-  assert.match(start.getText(ast), /new ActivityScheduler\(agentActivityPolicy, refreshConversations, documentActivityVisibility\)/);
+  assert.match(start.getText(ast), /new ActivityScheduler\(\s*agentActivityPolicy,\s*refreshConversations,\s*documentActivityVisibility,?\s*\)/);
   assert.match(start.getText(ast), /conversationScheduler.start\(\)/);
   assert.match(stop.getText(ast), /conversationScheduler\?\.dispose\(\)/);
   const view = readFileSync(new URL("../../ChatView.svelte", import.meta.url), "utf8");
   const refreshHandler = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "refreshActiveConversation");
   assert.ok(refreshHandler);
   assert.match(refreshHandler.getText(ast), /conversationScheduler\?\.wake\("manual"\)/);
-  assert.match(refreshHandler.getText(ast), /viewMode === "local"\) void chatStore\.reloadActive\(\)/);
-  assert.match(view, /title=\{copy.conversationRefresh\} disabled=\{conversationRefreshing \|\| externalTranscriptLoading \|\| \(viewMode === "local" && sending\)\} onclick=\{refreshActiveConversation\}/);
-  assert.match(view, /!agentFilesActive && !agentHistoryActive && !draftMode\}/);
+  const durableObserver = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "observeDurableExecutionTransitions");
+  assert.ok(durableObserver);
+  assert.match(durableObserver.getText(ast), /void chatStore\.reloadActive\(\)/);
+  assert.match(view, /title=\{copy\.conversationRefresh\}\s*disabled=\{!connectionReady \|\|\s*conversationRefreshing \|\|\s*externalTranscriptLoading\}\s*onclick=\{refreshActiveConversation\}/);
+  assert.match(view, /!agentFilesActive && !agentHistoryActive && !agentNotificationsActive && !roomPaneActive/);
   assert.match(view, /startAgentActivityPolling\(\);\s*startConversationPolling\(\)/);
   assert.match(view, /stopAgentActivityPolling\(\);\s*stopConversationPolling\(\)/);
 });

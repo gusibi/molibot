@@ -5,6 +5,9 @@ import dotenv from "dotenv";
 
 dotenv.config();
 process.env.MOLIBOT_APP_ROOT ||= process.cwd();
+// The dev server serves live source, so `/health` derives its build identity
+// from git instead of reading a previous production build's metadata.
+process.env.MOLIBOT_DEV_SERVICE = "1";
 
 export default defineConfig({
   plugins: [

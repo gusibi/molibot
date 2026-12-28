@@ -1,6 +1,7 @@
 import { storageRuntimeReady } from "$lib/server/sessions/agentStorageLifecycle.js";
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
+import { serviceBuildInfo } from "$lib/server/app/buildInfo.js";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { probeRuntime, runtimeHealthSnapshot } from "$lib/server/app/runtimeHealth.js";
 
@@ -15,11 +16,19 @@ import { probeRuntime, runtimeHealthSnapshot } from "$lib/server/app/runtimeHeal
  */
 export const GET: RequestHandler = async ({ url }) => {
   if (!storageRuntimeReady()) return json({ status: "migration_required", service: "molibot", runtimeReady: false }, { headers: { "cache-control": "no-store" } });
+  const build = serviceBuildInfo();
+  const buildFields = {
+    buildId: build.buildId,
+    gitSha: build.gitSha,
+    builtAt: build.builtAt,
+    startedAt: build.startedAt,
+    sourceStale: build.sourceStale
+  };
   const deep = url.searchParams.get("deep") === "1";
   if (!deep) {
     const snapshot = runtimeHealthSnapshot();
     return json(
-      { status: "ok", service: "molibot", runtimeReady: snapshot.ready },
+      { status: "ok", service: "molibot", runtimeReady: snapshot.ready, ...buildFields },
       { headers: { "cache-control": "no-store" } }
     );
   }
@@ -30,6 +39,7 @@ export const GET: RequestHandler = async ({ url }) => {
       status: snapshot.ready ? "ok" : "unavailable",
       service: "molibot",
       runtimeReady: snapshot.ready,
+      ...buildFields,
       // Already redacted of the host home directory by `runtimeHealth`.
       error: snapshot.error,
       consecutiveFailures: snapshot.consecutiveFailures,

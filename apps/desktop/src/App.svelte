@@ -1,5 +1,7 @@
 <script lang="ts">
   import ArrowLeft from "reicon-svelte/icons/ArrowLeft";
+  import ArrowsRotate from "reicon-svelte/icons/ArrowsRotate";
+  import X from "reicon-svelte/icons/X";
   import Chart from "reicon-svelte/icons/Chart";
   import Cpu from "reicon-svelte/icons/Cpu";
   import Database from "reicon-svelte/icons/Database";
@@ -84,14 +86,17 @@
     buildDiagnosticsSummary,
     loadDesktopBootstrap,
     loadDesktopModels,
+    loadDesktopServiceHealth,
     normalizeAppearance,
     normalizeThemeFamily,
     shouldShowServiceReconnect,
     summarizeDesktopReadiness,
     type DesktopReadiness,
     type DesktopAppearance,
+    type DesktopServiceHealth,
     type DesktopThemeFamily
   } from "./lib/api";
+  import { desktopBuildInfo, isServiceBuildStale } from "./lib/buildInfo";
   import { hydrateImportedTheme, ThemeImportError, toStoredImportedTheme, type ImportedTheme } from "./lib/theme/vscodeTheme";
   import { applyImportedThemeStyle, clearImportedThemeStyle } from "./lib/theme/themeStyle";
   import { THEME_RECIPE_BY_FAMILY } from "./lib/theme/recipes";
@@ -141,6 +146,9 @@
   let feedbackAnnouncement = "";
   let serviceTransitionGeneration = 0;
   let serviceFetchFailed = false;
+  let serviceHealth: DesktopServiceHealth | null = null;
+  let serviceHealthRequest = 0;
+  let dismissedServiceBuildKey = "";
   let hapticAdapter: HapticAdapter = browserHapticAdapter;
   let hapticCoordinator: HapticCoordinator | null = null;
   let startupDelayTimer: number | null = null;
@@ -703,6 +711,15 @@
 
 
   $: serviceReady = storageReady && status?.service.state === "ready" && !!status?.service.endpoint;
+  $: serviceBuildKey = serviceHealth
+    ? `${serviceHealth.buildId ?? ""}@${serviceHealth.startedAt ?? ""}@${serviceHealth.sourceStale ? "stale" : "fresh"}`
+    : "";
+  $: serviceUpdatePending = Boolean(
+    serviceHealth &&
+    serviceBuildKey !== dismissedServiceBuildKey &&
+    (runningInTauri || Boolean(serviceHealth.buildId || serviceHealth.gitSha)) &&
+    isServiceBuildStale(desktopBuildInfo(), serviceHealth)
+  );
   // Mirror shell state into the shared session store consumed by extracted
   // runes-mode section components.
   $: session.endpoint = status?.service.endpoint ?? null;
@@ -735,7 +752,10 @@
       serviceVersion: status?.service.version ?? null,
       ownership: status?.service.ownership ?? null,
       endpoint: status?.service.endpoint ?? null,
-      state: status?.service.state ?? "disconnected"
+      state: status?.service.state ?? "disconnected",
+      appBuildId: desktopBuildInfo().buildId,
+      serviceBuildId: serviceHealth?.buildId ?? null,
+      serviceStartedAt: serviceHealth?.startedAt ?? null
     });
     try {
       await navigator.clipboard.writeText(summary);
@@ -807,6 +827,22 @@
     });
   }
 
+  async function refreshServiceHealth(endpoint: string | null): Promise<void> {
+    const request = ++serviceHealthRequest;
+    if (!endpoint || status?.service.state !== "ready") {
+      serviceHealth = null;
+      return;
+    }
+    const health = await loadDesktopServiceHealth(endpoint);
+    if (request !== serviceHealthRequest) return;
+    if (status?.service.endpoint !== endpoint || status?.service.state !== "ready") return;
+    serviceHealth = health;
+  }
+
+  function dismissServiceUpdate(): void {
+    dismissedServiceBuildKey = serviceBuildKey;
+  }
+
   async function refreshStatus(): Promise<void> {
     error = "";
     if (!runningInTauri) {
@@ -824,6 +860,12 @@
         hapticPreference: "system"
       };
       applyStartupStatus(status);
+      if (status.service.endpoint && status.service.state === "ready") {
+        void refreshServiceHealth(status.service.endpoint);
+      } else {
+        serviceHealthRequest++;
+        serviceHealth = null;
+      }
       return;
     }
     try {
@@ -842,9 +884,17 @@
           servicePortLoadedFrom = endpoint;
         }
       }
+      if (endpoint && nextStatus.service.state === "ready") {
+        void refreshServiceHealth(endpoint);
+      } else {
+        serviceHealthRequest++;
+        serviceHealth = null;
+      }
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
       startup = reduceStartup(startup, { type: "failed", error });
+      serviceHealthRequest++;
+      serviceHealth = null;
       if (serviceFetchFailed) return;
       serviceFetchFailed = true;
       publishFeedback({
@@ -1204,6 +1254,35 @@
     requestedWorkspacePane={requestedChatPane}
   />
 </div>
+
+{#if serviceUpdatePending && !settingsOpen}
+  <aside class="service-update-notice" role="status" aria-live="polite">
+    <span class="service-update-notice-icon" aria-hidden="true"><ArrowsRotate size={15} /></span>
+    <span class="service-update-notice-body">
+      <strong>{text.serviceUpdatePending}</strong>
+      <span>{text.serviceUpdatePendingDescription}</span>
+    </span>
+    {#if status?.service.ownership === "managed"}
+      <button
+        class="service-update-notice-action"
+        type="button"
+        onclick={restartManagedService}
+        disabled={servicePortBusy}
+      >
+        {servicePortBusy ? text.restartingService : text.restartService}
+      </button>
+    {/if}
+    <button
+      class="service-update-notice-close"
+      type="button"
+      aria-label={text.serviceUpdateDismiss}
+      title={text.serviceUpdateDismiss}
+      onclick={dismissServiceUpdate}
+    >
+      <X size={14} aria-hidden="true" />
+    </button>
+  </aside>
+{/if}
 
 {#if settingsOpen}
   <div class="settings-overlay" class:closing={settingsClosing} role="dialog" aria-modal="true" aria-label={text.settings}>

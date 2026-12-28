@@ -5,6 +5,7 @@
   import Copy from "reicon-svelte/icons/Copy";
   import Headphones from "reicon-svelte/icons/Headphones";
   import AudioPlayer from "../../components/AudioPlayer.svelte";
+  import { fetchDesktopAudioBlob } from "../../api";
   import { saveBlobAsFile } from "../../saveFile";
   import type { A2uiAudioCardNode } from "@molibot/shared/a2ui/types";
   import type { A2uiRenderContext } from "../context";
@@ -30,9 +31,9 @@
     return () => {
       void (async () => {
         try {
-          const response = await fetch(node.src);
-          if (!response.ok) return;
-          await saveBlobAsFile(await response.blob(), node.title || "audio");
+          const blob = await fetchDesktopAudioBlob(node.src);
+          if (!blob) return;
+          await saveBlobAsFile(blob, node.title || "audio");
         } catch {
           // A failed download leaves the player untouched; no partial file is saved.
         }

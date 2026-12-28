@@ -1,10 +1,12 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig, type Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
+import { readSourceRevision } from "../../scripts/runtime/build-identity.mjs";
 import { listAgentAvatarPresets } from "./src/lib/settings/agentAvatarPresets";
 
 const host = process.env.TAURI_DEV_HOST;
 const previewTarget = process.env.MOLIBOT_DESKTOP_PREVIEW_TARGET;
+const rootDir = fileURLToPath(new URL("../..", import.meta.url));
 
 const AGENT_AVATARS_MODULE = "\0virtual:agent-avatars";
 
@@ -24,7 +26,17 @@ function agentAvatarPresets(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => {
+  const revision = readSourceRevision(rootDir);
+  return {
+  define: {
+    __MOLIBOT_DESKTOP_BUILD__: JSON.stringify({
+      buildId: revision.buildId,
+      gitSha: revision.gitSha,
+      builtAt: new Date().toISOString(),
+      mode: command === "serve" ? "dev" : "build"
+    })
+  },
   plugins: [svelte(), agentAvatarPresets()],
   resolve: {
     alias: {
@@ -64,4 +76,5 @@ export default defineConfig({
         }
       : undefined
   }
+  };
 });

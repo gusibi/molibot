@@ -1,3 +1,11 @@
+## 2026-12-29 — 测试门禁归零与「有更新待重启」构建身份检测
+
+- **测试门禁**：新增 `pnpm gate` 与 `.github/workflows/verify.yml`，零失败容忍地串联根类型检查、桌面 `svelte-check`、smoke、构建身份、service bootstrap 与桌面 JS/TS 单元/守卫；清理本次发现的基线失败（根 `tsconfig` 三方类型、`A2uiAudioCard` 直接 `fetch`、`EmptyState` 旧响应式图标、过期的桌面测试断言），恢复「红=有问题」的信号。
+- **构建身份与重启提示**：服务 `/health`（及桌面健康检查）新增 `buildId` / `gitSha` / `builtAt` / `startedAt` / `version` / `sourceStale`，构建时写入 `build/build-info.json`；桌面端比对自身构建与运行服务，不一致或旧服务未上报时顶部提示「有更新待重启」并可一键重启托管服务（外部服务仅提示），诊断复制包含两端构建信息。
+- **对账脚本**：新增 `pnpm check:build`，自动读取本地服务地址并比对运行构建与当前工作区，返回 0（一致）/ 1（过期）/ 2（不可达）。
+
+验证：`pnpm gate` 六步全绿；根/桌面类型检查与隔离构建通过；临时隔离实例验证 `/health` 新字段与 `check:build` 新鲜/过期判定。未验证：`cargo test`（宿主沙箱限制）、真实 Tauri 窗口冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启当前运行中的服务。
+
 ## 2026-12-27 — 桌面思考态迁移 affectUI Thinking Loader 并补全 Tool Call Card
 
 - **Thinking Loader 全量落地**：新增 `ThinkingLoader` 组件（移植自 affectUI，MIT）：八线旋转、阶段文案上滚切换、仅 `transform` 的遮罩文字扫光、完成态绿色对勾与 `doneLabel`；`RunStatusBar` 非回答阶段改用小胶囊，`TurnProcess` 摘要接入完成态并在思考→回答时同一实例转为对勾 + 「查看过程」，历史完成回合与失败回合分别呈现完成态 / 普通入口。

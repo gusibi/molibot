@@ -3486,20 +3486,30 @@ export async function fetchDesktopFileBlob(
 }
 
 /**
- * Loads an audio source's bytes so the shared player can decode a real waveform.
- * `blob:` / `data:` URLs exist only inside the WebView, where the Tauri HTTP
- * plugin cannot reach them; every other source is a service URL and must use the
- * desktop transport (pitfall 74). Resolves null on any failure so the player
- * falls back to its flat progress line.
+ * Loads an audio source's bytes as a Blob for download. `blob:` / `data:` URLs
+ * exist only inside the WebView, where the Tauri HTTP plugin cannot reach them;
+ * every other source is a service URL and must use the desktop transport
+ * (pitfall 74). Resolves null on any failure so callers leave the player or
+ * clipboard untouched instead of saving a partial file.
  */
-export async function fetchDesktopAudioBytes(url: string): Promise<ArrayBuffer | null> {
+export async function fetchDesktopAudioBlob(url: string): Promise<Blob | null> {
   try {
     const response = /^(?:blob|data):/i.test(url) ? await fetch(url) : await fetchFromDesktop(url);
     if (!response.ok) return null;
-    return await (await responseToBlob(response)).arrayBuffer();
+    return await responseToBlob(response);
   } catch {
     return null;
   }
+}
+
+/**
+ * Loads an audio source's bytes so the shared player can decode a real waveform.
+ * See `fetchDesktopAudioBlob` for the transport rules; resolves null on any
+ * failure so the player falls back to its flat progress line.
+ */
+export async function fetchDesktopAudioBytes(url: string): Promise<ArrayBuffer | null> {
+  const blob = await fetchDesktopAudioBlob(url);
+  return blob ? await blob.arrayBuffer() : null;
 }
 
 /**
@@ -3629,6 +3639,35 @@ export interface DesktopDiagnostics {
   ownership: "managed" | "external" | null;
   endpoint: string | null;
   state: string;
+  appBuildId?: string | null;
+  serviceBuildId?: string | null;
+  serviceStartedAt?: string | null;
+}
+
+export interface DesktopServiceHealth {
+  status?: string;
+  buildId?: string;
+  gitSha?: string;
+  builtAt?: string;
+  startedAt?: string;
+  version?: string;
+  sourceStale?: boolean;
+}
+
+/** Fetches the running service's `/health` build identity; null on any failure. */
+export async function loadDesktopServiceHealth(endpoint: string): Promise<DesktopServiceHealth | null> {
+  if (!endpoint) return null;
+  try {
+    const response = await fetchFromDesktop(serviceUrl(endpoint, "/health"), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(1500)
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as unknown;
+    return payload && typeof payload === "object" ? (payload as DesktopServiceHealth) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -3637,14 +3676,18 @@ export interface DesktopDiagnostics {
  * never provider credentials or tokens (plan §11.3).
  */
 export function buildDiagnosticsSummary(info: DesktopDiagnostics): string {
-  return [
+  const lines = [
     "Molibot Desktop diagnostics",
     `app version: ${info.appVersion ?? "unknown"}`,
     `service version: ${info.serviceVersion ?? "unknown"}`,
     `ownership: ${info.ownership ?? "unknown"}`,
     `endpoint: ${info.endpoint ?? "n/a"}`,
     `state: ${info.state}`
-  ].join("\n");
+  ];
+  if (info.appBuildId) lines.push(`app build: ${info.appBuildId}`);
+  if (info.serviceBuildId) lines.push(`service build: ${info.serviceBuildId}`);
+  if (info.serviceStartedAt) lines.push(`service started: ${info.serviceStartedAt}`);
+  return lines.join("\n");
 }
 
 export interface DesktopReadiness {
