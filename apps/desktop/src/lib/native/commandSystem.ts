@@ -37,13 +37,14 @@ export type CommandId =
   | "workspace.automations"
   | "workspace.backgroundJobs"
   | "workspace.skills"
+  | "workspace.superEntry"
   | "workspace.memory"
   | "workspace.agents"
   | "workspace.plans"
   | `settings.${SettingsDestination}`;
 
 export type CommandScope = "application" | "chat" | "workspace" | "settings" | "service";
-export type CommandWorkspace = "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "project";
+export type CommandWorkspace = "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "superEntry" | "project";
 
 export type CommandContext = {
   locale: Locale;
@@ -144,6 +145,7 @@ const recommendedRank = (context: CommandContext, command: CommandId): number =>
   if (command === "workspace.automations" && context.workspace === "automations") return 0;
   if (command === "workspace.backgroundJobs" && context.workspace === "backgroundJobs") return 0;
   if (command === "workspace.skills" && context.workspace === "skills") return 0;
+  if (command === "workspace.superEntry" && context.workspace === "superEntry") return 0;
   if (command === "workspace.agents" && context.workspace === "agents") return 0;
   if (command === "workspace.plans" && context.workspace === "plans") return 0;
   if (command === "chat.search" && context.workspace === "chat") return 1;
@@ -226,6 +228,12 @@ const definitions: CommandDefinition[] = [
     id: "workspace.skills",
     label: (locale) => translator(locale).skills,
     keywords: ["skills", "tools"],
+    scope: "workspace"
+  },
+  {
+    id: "workspace.superEntry",
+    label: (locale) => translator(locale).superEntryNav,
+    keywords: ["super entry", "super-entry", "超级入口", "主对话", "路由", "并行"],
     scope: "workspace"
   },
   {

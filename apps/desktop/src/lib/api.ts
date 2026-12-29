@@ -4,6 +4,19 @@ import { parseMiniAppDeepLink } from "@molibot/shared/miniappDeepLink";
 import { sanitizeA2uiSurface } from "@molibot/shared/a2ui/sanitize";
 import { sanitizeComputerUseActivityInfo, type ComputerUseLiveActivity, type DesktopComputerUseActivityResponse } from "@molibot/shared/computerUse";
 import type {
+  SuperEntryEvent,
+  SuperEntryMemoryContext,
+  SuperEntryPage,
+  SuperEntryProjectProfile,
+  SuperEntryRequest,
+  SuperEntryRequestInput,
+  SuperEntryScope,
+  SuperEntrySearchQuery,
+  SuperEntrySearchResult,
+  SuperEntryStateView,
+  SuperEntryConfigView
+} from "@molibot/shared/superEntry";
+import type {
   DesktopAgentsResponse,
   DesktopAgentActivityResponse,
   DesktopAgentActivityItem,
@@ -5141,4 +5154,140 @@ export function desktopComputerUseScreenshotUrl(endpoint: string, key: string, v
   const params = new URLSearchParams({ key });
   if (version) params.set("v", version);
   return serviceUrl(endpoint, `/api/desktop/computer-use/screenshot?${params.toString()}`);
+}
+
+export interface SuperEntryStateResponse {
+  state: SuperEntryStateView;
+  config: SuperEntryConfigView;
+}
+
+export async function loadSuperEntryState(endpoint: string, signal?: AbortSignal): Promise<SuperEntryStateResponse> {
+  const payload = await requestJson<{ ok: true } & SuperEntryStateResponse>(endpoint, "/api/super-entry?view=state", { signal });
+  return { state: payload.state, config: payload.config };
+}
+
+export async function loadSuperEntryConfig(endpoint: string, signal?: AbortSignal): Promise<SuperEntryConfigView> {
+  return (await requestJson<{ ok: true; config: SuperEntryConfigView }>(endpoint, "/api/super-entry?view=config", { signal })).config;
+}
+
+export async function loadSuperEntryHistory(endpoint: string, options: { cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<SuperEntryPage> {
+  const params = new URLSearchParams({ view: "history", limit: String(options.limit ?? 50) });
+  if (options.cursor) params.set("cursor", options.cursor);
+  return requestJson<{ ok: true } & SuperEntryPage>(endpoint, `/api/super-entry?${params.toString()}`, { signal });
+}
+
+export async function loadSuperEntryEvents(endpoint: string, afterSeq = 0, signal?: AbortSignal): Promise<SuperEntryEvent[]> {
+  const params = new URLSearchParams({ view: "events", afterSeq: String(Math.max(0, afterSeq)) });
+  return (await requestJson<{ ok: true; events: SuperEntryEvent[] }>(endpoint, `/api/super-entry?${params.toString()}`, { signal })).events;
+}
+
+export async function loadSuperEntryProfiles(endpoint: string, signal?: AbortSignal): Promise<SuperEntryProjectProfile[]> {
+  return (await requestJson<{ ok: true; profiles: SuperEntryProjectProfile[] }>(endpoint, "/api/super-entry?view=profiles", { signal })).profiles;
+}
+
+export async function loadSuperEntryMemory(endpoint: string, signal?: AbortSignal): Promise<SuperEntryMemoryContext> {
+  return (await requestJson<{ ok: true; memory: SuperEntryMemoryContext }>(endpoint, "/api/super-entry?view=memory", { signal })).memory;
+}
+
+export async function exportSuperEntryScope(endpoint: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  return (await requestJson<{ ok: true; export: Record<string, unknown> }>(endpoint, "/api/super-entry?view=export", { signal })).export;
+}
+
+export interface SuperEntrySubmitWireRequest extends Omit<SuperEntryRequestInput, "scope" | "source"> {
+  timezone?: string;
+  clientRequestId?: string;
+}
+
+export interface SuperEntrySubmitResponse {
+  ok: boolean;
+  request?: SuperEntryRequest;
+  duplicate?: boolean;
+  notice?: string;
+  error?: string;
+  clarification?: import("@molibot/shared/superEntry").SuperEntryClarification;
+}
+
+export async function submitSuperEntry(endpoint: string, input: SuperEntrySubmitWireRequest, signal?: AbortSignal): Promise<SuperEntrySubmitResponse> {
+  return requestJson<SuperEntrySubmitResponse>(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "submit", ...input, source: "desktop" }),
+    signal
+  });
+}
+
+export async function stopSuperEntry(endpoint: string, requestId?: string): Promise<SuperEntrySubmitResponse> {
+  return requestJson<SuperEntrySubmitResponse>(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "stop", requestId })
+  });
+}
+
+export async function decideSuperEntryApproval(
+  endpoint: string,
+  input: { requestId?: string; approvalRequestId?: string; decision: "approve" | "reject" }
+): Promise<SuperEntrySubmitResponse> {
+  return requestJson<SuperEntrySubmitResponse>(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "approval", ...input })
+  });
+}
+
+export async function saveSuperEntryProjectProfile(
+  endpoint: string,
+  input: { projectId: string; description?: string; aliases?: string[] }
+): Promise<SuperEntryProjectProfile> {
+  const payload = await requestJson<{ ok: true; profile: SuperEntryProjectProfile }>(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "profile_save", ...input })
+  });
+  return payload.profile;
+}
+
+export async function deleteSuperEntryProjectProfile(endpoint: string, projectId: string): Promise<void> {
+  await requestJson(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "profile_delete", projectId })
+  });
+}
+
+export async function searchSuperEntry(
+  endpoint: string,
+  query: Omit<SuperEntrySearchQuery, "scope">,
+  signal?: AbortSignal
+): Promise<SuperEntrySearchResult> {
+  return (await requestJson<{ ok: true; result: SuperEntrySearchResult }>(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "search", ...query }),
+    signal
+  })).result;
+}
+
+export async function deleteSuperEntryScope(endpoint: string): Promise<void> {
+  await requestJson(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete_scope" })
+  });
+}
+
+export async function backupSuperEntry(endpoint: string): Promise<{ file: string }> {
+  return (await requestJson<{ ok: true; backup: { file: string } }>(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "backup" })
+  })).backup;
+}
+
+export async function restoreSuperEntry(endpoint: string, file: string): Promise<{ file: string }> {
+  return (await requestJson<{ ok: true; backup: { file: string } }>(endpoint, "/api/super-entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "restore", file })
+  })).backup;
 }

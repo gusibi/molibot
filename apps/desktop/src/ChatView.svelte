@@ -3556,7 +3556,7 @@
       return;
     }
     if (
-      ["agents", "skills", "plans", "miniapps", "automations", "backgroundJobs"].includes(
+      ["agents", "skills", "plans", "miniapps", "automations", "backgroundJobs", "superEntry"].includes(
         saved.page,
       )
     ) {
@@ -4048,6 +4048,27 @@
     browserOpen = false;
     void chatStore.selectSession(input.agentId, input.sessionId);
     void refreshFiles(input.agentId, input.sessionId);
+  }
+
+  function openSuperEntrySession(input: { conversationId: string; agentId?: string; projectId?: string }): void {
+    if (!connectedEndpoint) return;
+    if (input.projectId) {
+      projectsStore.endpoint = connectedEndpoint;
+      void (async () => {
+        await selectProject(input.projectId!);
+        await selectProjectSession(input.conversationId, input.projectId!);
+        projectPaneActive = true;
+        workspacePane = "chat";
+        viewMode = "local";
+        activeProjectSessionId = input.conversationId;
+      })();
+      return;
+    }
+    openTaskMemberSession({
+      sessionId: input.conversationId,
+      agentId: input.agentId || defaultAgentId,
+      title: ""
+    });
   }
 
   async function renameSession(
@@ -5307,6 +5328,9 @@
       case "workspace.skills":
         openWorkspacePane("skills");
         return;
+      case "workspace.superEntry":
+        openWorkspacePane("superEntry");
+        return;
       case "workspace.memory":
         openWorkspacePane("memory");
         return;
@@ -6372,6 +6396,7 @@
     roomsEditLabel={roomsCopy[locale].edit}
     roomsDeleteLabel={roomsCopy[locale].remove}
     onOpenAutoTasks={() => openWorkspacePane("automations")}
+    onOpenSuperEntry={() => openWorkspacePane("superEntry")}
     onOpenSkills={() => openWorkspacePane("skills")}
     onOpenMemory={() => openSettings("memory")}
     onOpenPlans={() => openWorkspacePane("plans")}
@@ -6554,6 +6579,7 @@
             onContinuePlan={continuePlan}
             onOpenMemberSession={openTaskMemberSession}
             onOpenBackgroundJobSession={openBackgroundJobSession}
+            onOpenSuperEntrySession={openSuperEntrySession}
           />
         {:else}
           <ChatHeader

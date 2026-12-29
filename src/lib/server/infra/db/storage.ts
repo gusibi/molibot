@@ -13,6 +13,7 @@ export const storagePaths = {
   outboxDbFile: path.resolve(config.databaseDir, "outbox.sqlite"),
   moryDbFile: path.resolve(config.databaseDir, "mory.sqlite"),
   sessionsDbFile: path.resolve(config.databaseDir, "sessions.db"),
+  superEntryDbFile: path.resolve(config.databaseDir, "super-entry.sqlite"),
   durableExecutionDbFile: path.resolve(config.databaseDir, "durable-execution.sqlite"),
   notificationsDbFile: path.resolve(config.databaseDir, "notifications.sqlite"),
   backgroundJobsDbFile: path.resolve(config.databaseDir, "background-jobs.sqlite"),

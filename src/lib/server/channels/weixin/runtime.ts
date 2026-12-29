@@ -15,6 +15,10 @@ import type { MemoryGateway } from "$lib/server/memory/gateway.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
+import { isSuperEntryEnabled } from "$lib/server/superEntry/config.js";
+import { getSuperEntryService } from "$lib/server/superEntry/service.js";
+import type { ChannelDeliveryAdapter } from "$lib/server/superEntry/channelAdapter.js";
+import type { SuperEntryAttachmentRef } from "$lib/shared/superEntry.js";
 import { rebuildImageContentsFromAttachments } from "$lib/server/channels/shared/attachmentImageContents.js";
 import { InboundTaskCoordinator } from "$lib/server/channels/shared/inboundCoordinator.js";
 import { SqliteOutbox } from "$lib/server/channels/shared/outbox.js";
@@ -354,6 +358,39 @@ export class WeixinManager extends BaseChannelRuntime {
 
     if (!text && attachments.length === 0 && imageContents.length === 0) {
       momLog("weixin", "message_ignored_empty", { botId: this.instanceId, chatId, messageId });
+      return;
+    }
+
+    if (isSuperEntryEnabled(this.getSettings(), "weixin", this.instanceId) && !text.trim().startsWith("/")) {
+      try {
+        const adapter: ChannelDeliveryAdapter = {
+          channel: "weixin",
+          sendText: async (input) => {
+            const source = this.sourceMessages.get(input.chatId) ?? message;
+            await this.sendText(input.chatId, source, input.text, false);
+            return {};
+          }
+        };
+        await getSuperEntryService().ingestChannelInbound({
+          scope: {
+            kind: "bot", channel: "weixin", instanceId: this.instanceId,
+            chatId, senderId: chatId, isGroup: false
+          },
+          sourceMessageId: `weixin:${chatId}:${messageId}`,
+          text: text || (attachments.some((item) => item.isAudio) ? "(voice message received; transcription unavailable)" : "(attachment)"),
+          attachments: attachments.map((att, index): SuperEntryAttachmentRef => ({
+            kind: "attachment", id: `${messageId}:${index}`, name: att.original,
+            mediaType: att.mimeType ?? att.mediaType, sizeBytes: att.size
+          })),
+          adapter,
+          operatorId: chatId
+        });
+      } catch (error) {
+        momError("weixin", "super_entry_inbound_failed", {
+          botId: this.instanceId, chatId, messageId,
+          error: error instanceof Error ? error.message : String(error)
+        });
+      }
       return;
     }
 

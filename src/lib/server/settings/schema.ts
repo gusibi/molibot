@@ -324,6 +324,15 @@ export interface ChannelInstanceDisplaySettings {
   runLogNotice?: boolean;
 }
 
+export interface ChannelSuperEntrySettings {
+  /** Off unless explicitly enabled; missing or malformed config never expands access. */
+  enabled: boolean;
+  /** Legal targets for this Bot instance. Empty means "only the bound Agent" when resolved by the super-entry config layer. */
+  allowedAgentIds: string[];
+  /** Explicit project allow-list. Missing or invalid never grants project access. */
+  allowedProjectIds: string[];
+}
+
 export interface ChannelInstanceSettings {
   id: string;
   name: string;
@@ -335,6 +344,7 @@ export interface ChannelInstanceSettings {
   permissionMode?: PermissionMode;
   display?: ChannelInstanceDisplaySettings;
   idleCompaction?: ChannelInstanceIdleCompactionSettings;
+  superEntry?: ChannelSuperEntrySettings;
 }
 
 export interface ChannelPluginSettings {

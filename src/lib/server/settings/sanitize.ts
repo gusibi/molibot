@@ -1420,6 +1420,21 @@ export function sanitizeChannelInstanceIdleCompactionSettings(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export function sanitizeChannelSuperEntrySettings(
+  input: unknown
+): ChannelInstanceSettings["superEntry"] {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const raw = input as Record<string, unknown>;
+  const normalizeIds = (value: unknown): string[] => Array.isArray(value)
+    ? Array.from(new Set(value.map((item) => String(item ?? "").trim()).filter(Boolean)))
+    : [];
+  return {
+    enabled: raw.enabled === true,
+    allowedAgentIds: normalizeIds(raw.allowedAgentIds),
+    allowedProjectIds: normalizeIds(raw.allowedProjectIds)
+  };
+}
+
 export function sanitizeSingleChannelInstance(input: unknown, channel?: string): ChannelInstanceSettings {
   if (!input || typeof input !== "object") throw new Error("instance is required");
   const item = input as Record<string, unknown>;
@@ -1434,6 +1449,7 @@ export function sanitizeSingleChannelInstance(input: unknown, channel?: string):
       .filter(([credKey, credValue]) => Boolean(credKey) && Boolean(credValue))
   );
   const idleCompaction = sanitizeChannelInstanceIdleCompactionSettings(item.idleCompaction, channel);
+  const superEntry = sanitizeChannelSuperEntrySettings(item.superEntry);
   return {
     id,
     name: String(item.name ?? "").trim() || id,
@@ -1445,7 +1461,8 @@ export function sanitizeSingleChannelInstance(input: unknown, channel?: string):
       : [],
     permissionMode: PERMISSION_MODES.includes(item.permissionMode as PermissionMode) ? (item.permissionMode as PermissionMode) : undefined,
     display: item.display ? sanitizeChannelInstanceDisplaySettings(item.display) : undefined,
-    ...(idleCompaction ? { idleCompaction } : {})
+    ...(idleCompaction ? { idleCompaction } : {}),
+    ...(superEntry ? { superEntry } : {})
   };
 }
 
@@ -1462,13 +1479,15 @@ function sanitizeChannels(
       {
         instances: (value?.instances ?? []).map((instance) => {
           const idleCompaction = sanitizeChannelInstanceIdleCompactionSettings(instance.idleCompaction, key);
+          const superEntry = sanitizeChannelSuperEntrySettings(instance.superEntry);
           return {
             ...instance,
             agentId: normalizeChannelAgentId(instance.agentId),
             credentials: { ...(instance.credentials ?? {}) },
             allowedChatIds: [...(instance.allowedChatIds ?? [])],
             display: instance.display ? sanitizeChannelInstanceDisplaySettings(instance.display) : undefined,
-            ...(idleCompaction ? { idleCompaction } : {})
+            ...(idleCompaction ? { idleCompaction } : {}),
+            ...(superEntry ? { superEntry } : {})
           };
         })
       }

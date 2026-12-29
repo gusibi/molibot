@@ -1,6 +1,6 @@
 // External channel (bot instance) settings — state + orchestration.
 import { deleteDesktopChannel, loadDesktopBotFiles, loadDesktopChannels, saveDesktopBotFiles, saveDesktopChannel, testDesktopChannel } from "../api";
-import type { DesktopChannelDisplaySettings, DesktopChannelIdleCompactionSettings, DesktopChannelSaveRequest, DesktopChannelsSummary, DesktopExternalChannel } from "@molibot/desktop-contract";
+import type { DesktopChannelDisplaySettings, DesktopChannelIdleCompactionSettings, DesktopChannelSaveRequest, DesktopChannelSuperEntrySettings, DesktopChannelsSummary, DesktopExternalChannel } from "@molibot/desktop-contract";
 import type { Locale } from "../i18n";
 import { emptyProfileFiles } from "../settings/profileFiles";
 import { session, setError } from "./session.svelte";
@@ -25,11 +25,16 @@ export function defaultChannelIdleCompaction(channel: string): DesktopChannelIdl
   };
 }
 
+export function defaultChannelSuperEntry(): DesktopChannelSuperEntrySettings {
+  return { enabled: false, allowedAgentIds: [], allowedProjectIds: [] };
+}
+
 // The editor always carries a display object (empty = follow global), while the
 // wire request keeps it optional/null so absent clears every override.
-export type ChannelEditor = Omit<DesktopChannelSaveRequest, "display" | "idleCompaction"> & {
+export type ChannelEditor = Omit<DesktopChannelSaveRequest, "display" | "idleCompaction" | "superEntry"> & {
   display: DesktopChannelDisplaySettings;
   idleCompaction: DesktopChannelIdleCompactionSettings;
+  superEntry: DesktopChannelSuperEntrySettings;
   isNew: boolean;
   files: Record<string, string>;
 };
@@ -96,6 +101,7 @@ export function beginNewChannel(channel: DesktopExternalChannel): void {
     clearSecrets: [],
     display: {} as DesktopChannelDisplaySettings,
     idleCompaction: defaultChannelIdleCompaction(channel),
+    superEntry: defaultChannelSuperEntry(),
     files: emptyProfileFiles()
   };
   channelsStore.actionMessage = "";
@@ -129,6 +135,11 @@ export async function beginChannelEdit(channel: DesktopExternalChannel, instance
           minContextTokens: instance.idleCompaction?.minContextTokens ?? fallback.minContextTokens
         };
       })(),
+      superEntry: {
+        enabled: instance.superEntry?.enabled ?? false,
+        allowedAgentIds: [...(instance.superEntry?.allowedAgentIds ?? [])],
+        allowedProjectIds: [...(instance.superEntry?.allowedProjectIds ?? [])]
+      },
       files: { ...emptyProfileFiles(), ...(await loadDesktopBotFiles(endpoint, channel, instance.id)) }
     };
     channelsStore.actionMessage = "";
@@ -178,6 +189,13 @@ export async function saveChannelEditor(): Promise<void> {
             enabled: Boolean(channelEdit.idleCompaction.enabled),
             idleMinutes: Math.max(5, Math.min(10080, Math.round(Number(channelEdit.idleCompaction.idleMinutes) || 60))),
             minContextTokens: Math.max(500, Math.min(200000, Math.round(Number(channelEdit.idleCompaction.minContextTokens) || 4000)))
+          },
+      superEntry: channelEdit.channel === "web"
+        ? null
+        : {
+            enabled: Boolean(channelEdit.superEntry.enabled),
+            allowedAgentIds: [...channelEdit.superEntry.allowedAgentIds],
+            allowedProjectIds: [...channelEdit.superEntry.allowedProjectIds]
           }
     });
     await saveDesktopBotFiles(endpoint, channelEdit.channel, channelEdit.id.trim(), channelEdit.files);

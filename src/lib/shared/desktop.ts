@@ -3477,6 +3477,12 @@ export interface DesktopChannelIdleCompactionSettings {
   minContextTokens: number;
 }
 
+export interface DesktopChannelSuperEntrySettings {
+  enabled: boolean;
+  allowedAgentIds: string[];
+  allowedProjectIds: string[];
+}
+
 export interface DesktopChannelInstance {
   id: string;
   name: string;
@@ -3491,6 +3497,7 @@ export interface DesktopChannelInstance {
   /** null = every display field follows the global settings. */
   display: DesktopChannelDisplaySettings | null;
   idleCompaction?: DesktopChannelIdleCompactionSettings;
+  superEntry?: DesktopChannelSuperEntrySettings;
 }
 
 /** Web is a channel too — the app's own, with a reduced settings form. */
@@ -3512,6 +3519,7 @@ export interface DesktopChannelSaveRequest {
   /** null/absent clears per-bot display overrides so every field follows global. */
   display?: DesktopChannelDisplaySettings | null;
   idleCompaction?: Partial<DesktopChannelIdleCompactionSettings> | null;
+  superEntry?: Partial<DesktopChannelSuperEntrySettings> | null;
 }
 
 export interface DesktopChannelTestRequest {

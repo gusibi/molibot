@@ -1,4 +1,4 @@
-import { migrateLegacyEmbeddingModels, sanitizeAgents } from "./sanitize.js";
+import { migrateLegacyEmbeddingModels, sanitizeAgents, sanitizeChannelSuperEntrySettings } from "./sanitize.js";
 import { normalizeProviderConfigRows, selectDefaultCustomProvider } from "./providerIdentity.js";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -833,6 +833,7 @@ function sanitizeChannels(
           ? item.credentials as Record<string, unknown>
           : {};
         const idleCompaction = sanitizeChannelInstanceIdleCompactionSettings(item.idleCompaction, key);
+        const superEntry = sanitizeChannelSuperEntrySettings(item.superEntry);
         return {
           id,
           name: String(item.name ?? "").trim() || id,
@@ -846,7 +847,8 @@ function sanitizeChannels(
           allowedChatIds: sanitizeList(item.allowedChatIds),
           permissionMode: PERMISSION_MODES.includes(item.permissionMode as PermissionMode) ? (item.permissionMode as PermissionMode) : undefined,
           display: item.display ? sanitizeChannelInstanceDisplaySettings(item.display) : undefined,
-          ...(idleCompaction ? { idleCompaction } : {})
+          ...(idleCompaction ? { idleCompaction } : {}),
+          ...(superEntry ? { superEntry } : {})
         };
       })
       .filter(Boolean) as ChannelSettingsMap[string]["instances"];
@@ -1248,6 +1250,7 @@ export class SettingsStore {
         permission_mode TEXT,
         display_json TEXT,
         idle_compaction_json TEXT,
+        super_entry_json TEXT,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (channel_key, id)
       );
@@ -1370,6 +1373,11 @@ export class SettingsStore {
     }
     try {
       db.exec("ALTER TABLE settings_channel_instances ADD COLUMN idle_compaction_json TEXT");
+    } catch {
+      // column already exists
+    }
+    try {
+      db.exec("ALTER TABLE settings_channel_instances ADD COLUMN super_entry_json TEXT");
     } catch {
       // column already exists
     }
@@ -1597,7 +1605,7 @@ export class SettingsStore {
       }));
 
       const channelRows = db.prepare(`
-        SELECT channel_key, id, name, enabled, agent_id, credentials_json, allowed_chat_ids_json, permission_mode, display_json, idle_compaction_json
+        SELECT channel_key, id, name, enabled, agent_id, credentials_json, allowed_chat_ids_json, permission_mode, display_json, idle_compaction_json, super_entry_json
         FROM settings_channel_instances
         ORDER BY channel_key ASC, id ASC
       `).all() as Array<{
@@ -1611,12 +1619,16 @@ export class SettingsStore {
         permission_mode: string | null;
         display_json: string | null;
         idle_compaction_json: string | null;
+        super_entry_json?: string | null;
       }>;
       const channels: ChannelSettingsMap = {};
       for (const row of channelRows) {
         const idleCompaction = sanitizeChannelInstanceIdleCompactionSettings(
           row.idle_compaction_json ? this.parseDynamicValue(row.idle_compaction_json, undefined) : undefined,
           row.channel_key
+        );
+        const superEntry = sanitizeChannelSuperEntrySettings(
+          row.super_entry_json ? this.parseDynamicValue(row.super_entry_json, undefined) : undefined
         );
         channels[row.channel_key] = channels[row.channel_key] ?? { instances: [] };
         channels[row.channel_key].instances.push({
@@ -1628,7 +1640,8 @@ export class SettingsStore {
           allowedChatIds: this.parseDynamicValue(row.allowed_chat_ids_json, []),
           permissionMode: PERMISSION_MODES.includes(row.permission_mode as PermissionMode) ? (row.permission_mode as PermissionMode) : undefined,
           display: row.display_json ? this.parseDynamicValue(row.display_json, undefined) : undefined,
-          ...(idleCompaction ? { idleCompaction } : {})
+          ...(idleCompaction ? { idleCompaction } : {}),
+          ...(superEntry ? { superEntry } : {})
         });
       }
 
@@ -1856,12 +1869,13 @@ export class SettingsStore {
         db.exec("DELETE FROM settings_channel_instances");
         const insertChannel = db.prepare(`
           INSERT INTO settings_channel_instances
-            (channel_key, id, name, enabled, agent_id, credentials_json, allowed_chat_ids_json, permission_mode, display_json, idle_compaction_json, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (channel_key, id, name, enabled, agent_id, credentials_json, allowed_chat_ids_json, permission_mode, display_json, idle_compaction_json, super_entry_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const [channelKey, channel] of Object.entries(settings.channels ?? {})) {
           for (const instance of channel.instances ?? []) {
             const idleCompaction = sanitizeChannelInstanceIdleCompactionSettings(instance.idleCompaction, channelKey);
+            const superEntry = sanitizeChannelSuperEntrySettings(instance.superEntry);
             insertChannel.run(
               channelKey,
               instance.id,
@@ -1873,6 +1887,7 @@ export class SettingsStore {
               instance.permissionMode ?? null,
               instance.display ? JSON.stringify(instance.display) : null,
               idleCompaction ? JSON.stringify(idleCompaction) : null,
+              superEntry ? JSON.stringify(superEntry) : null,
               now
             );
           }

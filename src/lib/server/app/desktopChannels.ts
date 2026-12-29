@@ -1,5 +1,5 @@
 import { resolveChannelIdleCompaction, type ChannelInstanceSettings, type RuntimeSettings } from "$lib/server/settings/schema";
-import { sanitizeChannelInstanceDisplaySettings, sanitizeChannelInstanceIdleCompactionSettings } from "$lib/server/settings/sanitize";
+import { sanitizeChannelInstanceDisplaySettings, sanitizeChannelInstanceIdleCompactionSettings, sanitizeChannelSuperEntrySettings } from "$lib/server/settings/sanitize";
 import type {
   DesktopChannelDisplaySettings,
   DesktopChannelGroup,
@@ -47,7 +47,12 @@ export function buildDesktopChannelInstance(
     fields: Object.fromEntries(policy.visible.map((key) => [key, String(credentials[key] ?? "")])) ,
     configuredSecrets: policy.secret.filter((key) => String(credentials[key] ?? "").trim().length > 0),
     display: instance.display ?? null,
-    idleCompaction: resolveChannelIdleCompaction(channel, instance.idleCompaction)
+    idleCompaction: resolveChannelIdleCompaction(channel, instance.idleCompaction),
+    ...(instance.superEntry ? { superEntry: {
+      enabled: instance.superEntry.enabled === true,
+      allowedAgentIds: [...(instance.superEntry.allowedAgentIds ?? [])],
+      allowedProjectIds: [...(instance.superEntry.allowedProjectIds ?? [])]
+    } } : {})
   };
 }
 
@@ -100,8 +105,19 @@ export function saveDesktopChannelInstance(settings: RuntimeSettings, request: D
           request.idleCompaction ? sanitizeChannelInstanceIdleCompactionSettings(request.idleCompaction, channel) : undefined
         )
       : current?.idleCompaction;
+  const superEntry = request.superEntry === undefined
+    ? current?.superEntry
+    : request.superEntry === null
+      ? undefined
+      : sanitizeChannelSuperEntrySettings({
+          enabled: request.superEntry.enabled === true,
+          allowedAgentIds: request.superEntry.allowedAgentIds ?? current?.superEntry?.allowedAgentIds ?? [],
+          allowedProjectIds: request.superEntry.allowedProjectIds ?? current?.superEntry?.allowedProjectIds ?? []
+        });
+  const { superEntry: _previousSuperEntry, ...currentBase } = current ?? {};
+  void _previousSuperEntry;
   const next: ChannelInstanceSettings = {
-    ...(current ?? {}),
+    ...currentBase,
     id,
     name: String(request.name ?? "").trim() || id,
     enabled: request.enabled !== false,
@@ -110,7 +126,8 @@ export function saveDesktopChannelInstance(settings: RuntimeSettings, request: D
     credentials,
     allowedChatIds: Array.from(new Set((request.allowedChatIds ?? []).map((value) => String(value).trim()).filter(Boolean))),
     display: sanitizeChannelInstanceDisplaySettings(request.display),
-    ...(resolvedIdleCompaction ? { idleCompaction: resolvedIdleCompaction } : {})
+    ...(resolvedIdleCompaction ? { idleCompaction: resolvedIdleCompaction } : {}),
+    ...(superEntry ? { superEntry } : {})
   };
   if (channel === "web") {
     delete next.idleCompaction;

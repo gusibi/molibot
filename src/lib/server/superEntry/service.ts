@@ -1,0 +1,2285 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { getRuntime } from "$lib/server/app/runtime.js";
+import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
+import { getProjectStore } from "$lib/server/projects/store.js";
+import { storagePaths } from "$lib/server/infra/db/storage.js";
+import { resolveRunnerChatId } from "$lib/server/web/runtimeContext.js";
+import { legalAgentIds, resolveSuperEntryAccess, resolveSuperEntryScope, findBotInstance, isTargetAllowed } from "./config.js";
+import type { SuperEntryAccess, SuperEntryScopeContext } from "./config.js";
+import type { ExecutionHooks, ExecutionOutcome, ExecutionSession, SteerResult, StopResult, SuperEntryExecutor } from "./executor.js";
+import { defaultSuperEntryExecutor, superEntryExternalUserId } from "./executor.js";
+import { buildMemoryContext, saveExplicitPreference, type PreferenceStoreLike } from "./memory.js";
+import { buildClarificationOptions, detectControlIntent, routeSuperEntryRequest, type RouterDecision } from "./router.js";
+import { searchSuperEntry, resolveLocalDayRange, type SuperEntrySearchDeps } from "./search.js";
+import {
+  SuperEntryStore,
+  superEntryScopeKey,
+  isGroupScope,
+  sameSessionRef
+} from "./store.js";
+import type { SuperEntrySearchQuery, SuperEntrySearchResult } from "$lib/shared/superEntry.js";
+import type {
+  SuperEntryActivity,
+  SuperEntryAttachmentRef,
+  SuperEntryClarification,
+  SuperEntryConfigView,
+  SuperEntryConversationRef,
+  SuperEntryDelivery,
+  SuperEntryEvent,
+  SuperEntryFocusState,
+  SuperEntryMemoryContext,
+  SuperEntryMessage,
+  SuperEntryPage,
+  SuperEntryProjectProfile,
+  SuperEntryRequest,
+  SuperEntryRequestInput,
+  SuperEntryRequestStatus,
+  SuperEntryScope,
+  SuperEntryStateView,
+  SuperEntryTarget
+} from "$lib/shared/superEntry.js";
+import {
+  formatClarificationText,
+  type ChannelDeliveryAdapter
+} from "./channelAdapter.js";
+
+export const SUPER_ENTRY_CLARIFICATION_TTL_MS = 15 * 60 * 1000;
+
+export interface SuperEntrySubmitOptions {
+  adapter?: ChannelDeliveryAdapter;
+}
+
+export interface SuperEntrySubmitResult {
+  ok: boolean;
+  request?: SuperEntryRequest;
+  duplicate?: boolean;
+  notice?: string;
+  error?: string;
+  clarification?: SuperEntryClarification;
+}
+
+export interface SuperEntryServiceDeps {
+  store?: SuperEntryStore;
+  executor?: SuperEntryExecutor;
+  preferences?: PreferenceStoreLike | null;
+  now?: () => Date;
+  searchDeps?: Omit<SuperEntrySearchDeps, "store">;
+  /** Test seams: injected live access/project lookups instead of the global runtime. */
+  resolveScopeContext?: (scope: SuperEntryScope) => SuperEntryScopeContext;
+  listProjects?: () => Array<{ id: string; name: string; instructions?: string }>;
+  getProject?: (id: string) => { id: string; name: string; instructions?: string } | undefined;
+  tasks?: import("./tasks.js").DurableTaskSummary[];
+  stopWaitMs?: number;
+}
+
+interface ResolvedScope {
+  scope: SuperEntryScope;
+  scopeKey: string;
+  access: SuperEntryAccess;
+  workspaceId: string;
+  operatorId: string;
+  settings: ReturnType<typeof getRuntime>["getSettings"] extends () => infer S ? S : never;
+}
+
+interface RequestRuntime {
+  resolved: ResolvedScope;
+  adapter?: ChannelDeliveryAdapter;
+  artifacts: SuperEntryAttachmentRef[];
+  fragmentSeq: number;
+  approvalDecision?: "approve" | "reject";
+}
+
+interface InflightExecution {
+  attemptId: string;
+  runId?: string;
+  promise: Promise<void>;
+}
+
+function rawNormalized(value: string): string {
+  return String(value ?? "").trim();
+}
+
+function terminalStatus(status: SuperEntryRequestStatus): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled" || status === "needs_verification";
+}
+
+function targetKeyOf(target: SuperEntryTarget | undefined): string {
+  if (!target) return "none";
+  return target.kind === "project" ? `project:${target.projectId}` : `agent:${target.agentId}`;
+}
+
+function sessionFromRequest(
+  scope: SuperEntryScope,
+  request: SuperEntryRequest
+): ExecutionSession | null {
+  const target = request.target;
+  const conversationId = request.conversationId ?? request.sessionId;
+  if (!target || !conversationId) return null;
+  const externalUserId = superEntryExternalUserId(scope);
+  return {
+    conversation: target.kind === "project"
+      ? { kind: "project", projectId: target.projectId, conversationId, sessionId: conversationId }
+      : { kind: "agent", agentId: target.agentId, conversationId, sessionId: conversationId },
+    conversationId,
+    agentId: target.kind === "agent" ? target.agentId : request.agentId,
+    projectId: target.kind === "project" ? target.projectId : request.projectId,
+    externalUserId,
+    runnerChatId: resolveRunnerChatId(conversationId, externalUserId)
+  };
+}
+
+function cloneRef(ref: SuperEntryConversationRef): SuperEntryConversationRef {
+  return { ...ref };
+}
+
+export class SuperEntryService {
+  private storeInstance?: SuperEntryStore;
+  private executorInstance?: SuperEntryExecutor;
+  private readonly deps: SuperEntryServiceDeps;
+  private readonly inflight = new Map<string, InflightExecution>();
+  private readonly runtimes = new Map<string, RequestRuntime>();
+  private readonly scopeAdapters = new Map<string, ChannelDeliveryAdapter>();
+  private reconcilePromise?: Promise<void>;
+  private fragmentCounter = 0;
+
+  constructor(deps: SuperEntryServiceDeps = {}) {
+    this.deps = deps;
+  }
+
+  get store(): SuperEntryStore {
+    if (!this.storeInstance) {
+      this.storeInstance = this.deps.store ?? new SuperEntryStore();
+    }
+    return this.storeInstance;
+  }
+
+  get executor(): SuperEntryExecutor {
+    if (!this.executorInstance) {
+      this.executorInstance = this.deps.executor ?? defaultSuperEntryExecutor();
+    }
+    return this.executorInstance;
+  }
+
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+
+  private resolveScope(scope: SuperEntryScope): ResolvedScope {
+    const resolvedContext = (this.deps.resolveScopeContext ?? resolveSuperEntryScope)(scope);
+    const operatorId = scope.kind === "app" ? scope.operatorId : (scope.operatorId || scope.senderId || "owner");
+    return {
+      scope,
+      scopeKey: resolvedContext.scopeKey,
+      access: resolvedContext.access,
+      workspaceId: resolvedContext.workspaceId,
+      operatorId,
+      settings: resolvedContext.settings
+    };
+  }
+
+  private async ensureReconciled(): Promise<void> {
+    if (!this.reconcilePromise) this.reconcilePromise = this.reconcile();
+    await this.reconcilePromise;
+  }
+
+  /** Crash reconciliation: never blindly replay unknown runs or approvals. */
+  async reconcile(): Promise<void> {
+    const attempts = this.store.listUnfinishedAttempts();
+    const now = this.now().toISOString();
+    for (const attempt of attempts) {
+      const request = this.store.getRequest(attempt.requestId);
+      if (!request) continue;
+      if (this.inflight.has(request.id)) continue;
+      const scope = await this.scopeFromKey(request.scopeKey);
+      if (!scope) continue;
+      const approvalId = attempt.approvalRequestId ?? request.approvalRequestId;
+      if (attempt.status === "waiting_approval" || request.status === "waiting_approval") {
+        let pending = false;
+        if (approvalId) {
+          try {
+            pending = getApprovalBroker().getRequest(approvalId)?.status === "pending";
+          } catch {
+            pending = false;
+          }
+        }
+        if (pending) continue;
+      }
+      if (attempt.status === "running") {
+        const session = sessionFromRequest(scope.scope, request);
+        if (session) {
+          try {
+            const probe = await this.executor.probe(session, attempt.runId);
+            if (probe === "running") continue;
+          } catch {
+            // Fall through to needs_verification.
+          }
+        }
+      }
+      const error = "服务重启后无法确认该请求的最终结果，未自动重放。请核对原执行记录后再决定是否重发。";
+      this.store.updateAttempt(attempt.id, {
+        status: "needs_verification",
+        completedAt: now,
+        error,
+        approvalStatus: attempt.approvalStatus === "pending" ? (attempt.approvalStatus as "pending") : attempt.approvalStatus
+      });
+      this.store.updateRequest(request.id, {
+        status: "needs_verification",
+        waitingReason: "unknown_result_after_restart",
+        error,
+        streamingText: undefined,
+        completedAt: now
+      });
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+        conversationId: request.conversationId, role: "notice", content: error,
+        retention: "standard", createdAt: now
+      });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+        conversationId: request.conversationId, kind: "recovery_unknown",
+        summary: "重启后发现结果未知，已标记待核对", detail: { attemptId: attempt.id }, createdAt: now
+      });
+      this.store.appendEvent({
+        scopeKey: request.scopeKey, type: "request_updated", requestId: request.id,
+        conversationId: request.conversationId, payload: { status: "needs_verification", reason: "unknown_result_after_restart" },
+        createdAt: now
+      });
+      this.runtimes.delete(request.id);
+    }
+  }
+
+  /** Reconstruct a minimal resolved scope from the persisted scope key (for reconcile). */
+  private async scopeFromKey(scopeKey: string): Promise<ResolvedScope | null> {
+    if (scopeKey.startsWith("app:")) {
+      const parts = scopeKey.split(":");
+      if (parts.length < 3) return null;
+      const scope: SuperEntryScope = {
+        kind: "app",
+        operatorId: decodeURIComponent(parts[1]),
+        workspaceId: decodeURIComponent(parts.slice(2).join(":"))
+      };
+      return this.resolveScope(scope);
+    }
+    const parts = scopeKey.split(":");
+    if (parts[0] !== "bot" || parts.length < 6) return null;
+    const scope: SuperEntryScope = {
+      kind: "bot",
+      channel: decodeURIComponent(parts[1]),
+      instanceId: decodeURIComponent(parts[2]),
+      chatId: decodeURIComponent(parts[3]),
+      threadId: parts[4] ? decodeURIComponent(parts[4]) : undefined,
+      senderId: parts[5] ? decodeURIComponent(parts[5]) : undefined
+    };
+    return this.resolveScope(scope);
+  }
+
+  private assertEnabled(resolved: ResolvedScope): void {
+    if (resolved.access.enabled && !resolved.access.bindingError) return;
+    // Pending clarifications lose their validity immediately when the entry is disabled/revoked.
+    this.store.invalidatePendingClarifications(resolved.scopeKey);
+    if (!resolved.access.enabled) throw new Error("super_entry_disabled");
+    throw new Error(resolved.access.bindingError || "super_entry_binding_error");
+  }
+
+  private projectCandidates(resolved: ResolvedScope) {
+    const projects = this.deps.listProjects ? this.deps.listProjects() : getProjectStore().list();
+    const profiles = new Map(this.store.listProjectProfiles(resolved.workspaceId).map((profile) => [profile.projectId, profile]));
+    return projects
+      .filter((project) => resolved.scope.kind === "app" || resolved.access.projectIds.includes(project.id))
+      .map((project) => {
+        const profile = profiles.get(project.id);
+        return {
+          id: project.id,
+          name: project.name,
+          description: profile?.description ?? project.instructions ?? "",
+          aliases: profile?.aliases ?? []
+        };
+      });
+  }
+
+  private agentCandidates(resolved: ResolvedScope) {
+    const ids = resolved.scope.kind === "app" ? new Set(legalAgentIds(resolved.settings)) : new Set(resolved.access.agentIds);
+    return resolved.settings.agents.filter((agent) => ids.has(agent.id)).map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      description: agent.description
+    }));
+  }
+
+  private reconcilePendingClarifications(resolved: ResolvedScope): void {
+    const nowIso = this.now().toISOString();
+    const allPending = this.store.listClarifications(resolved.scopeKey).filter((item) => item.status === "pending");
+    for (const clarification of allPending) {
+      if (clarification.expiresAt <= nowIso) {
+        this.store.updateClarification(clarification.id, { status: "expired", resolvedAt: nowIso });
+        const request = this.store.getRequest(clarification.requestId);
+        if (request && request.status === "needs_clarification") {
+          const error = "澄清问题已过期，请重新发起请求。";
+          this.store.updateRequest(request.id, { status: "failed", error, waitingReason: "clarification_expired", completedAt: nowIso });
+          this.store.appendMessage({
+            id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id, role: "notice",
+            content: error, retention: "standard", createdAt: nowIso
+          });
+          this.store.addActivity({
+            id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+            kind: "request_failed", summary: "澄清问题已过期", detail: { clarificationId: clarification.id }, createdAt: nowIso
+          });
+          this.store.appendEvent({
+            scopeKey: request.scopeKey, type: "clarification_resolved", requestId: request.id,
+            payload: { clarificationId: clarification.id, status: "expired" }, createdAt: nowIso
+          });
+        }
+      }
+    }
+    const pending = this.store.listPendingClarifications(resolved.scopeKey, nowIso);
+    for (const clarification of pending) {
+      if (clarification.operatorId && clarification.operatorId !== resolved.operatorId) continue;
+      if (clarification.candidateTargets.length === 0) continue;
+      const stillAny = clarification.candidateTargets.some((target) => isTargetAllowed(resolved.access, target));
+      if (stillAny) continue;
+      this.store.updateClarification(clarification.id, { status: "invalid", resolvedAt: this.now().toISOString() });
+      const request = this.store.getRequest(clarification.requestId);
+      if (request && request.status === "needs_clarification") {
+        const error = "可选的入口目标权限已变化，请重新发起请求。";
+        this.store.updateRequest(request.id, { status: "failed", error, waitingReason: "clarification_invalidated", completedAt: this.now().toISOString() });
+        this.store.appendMessage({
+          id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id, role: "notice",
+          content: error, retention: "standard", createdAt: this.now().toISOString()
+        });
+        this.store.appendEvent({
+          scopeKey: request.scopeKey, type: "request_updated", requestId: request.id,
+          payload: { status: "failed", reason: "clarification_invalidated" }, createdAt: this.now().toISOString()
+        });
+      }
+    }
+  }
+
+  getConfig(scope: SuperEntryScope): SuperEntryConfigView {
+    const resolved = this.resolveScope(scope);
+    const projects = this.projectCandidates(resolved);
+    const agents = this.agentCandidates(resolved);
+    const visibleProjects = resolved.scope.kind === "app"
+      ? projects
+      : projects;
+    return {
+      scope,
+      allowed: {
+        enabled: resolved.access.enabled,
+        agentIds: [...resolved.access.agentIds],
+        projectIds: [...resolved.access.projectIds],
+        defaultAgentId: resolved.access.defaultAgentId,
+        bindingError: resolved.access.bindingError
+      },
+      projects: visibleProjects,
+      agents
+    };
+  }
+
+  saveProjectProfile(scope: SuperEntryScope, input: { projectId: string; description?: string; aliases?: string[] }): SuperEntryProjectProfile {
+    const resolved = this.resolveScope(scope);
+    const projectId = String(input.projectId ?? "").trim();
+    if (!projectId) throw new Error("projectId is required");
+    const project = this.deps.getProject ? this.deps.getProject(projectId) : getProjectStore().get(projectId);
+    if (!project) throw new Error("Unknown project");
+    if (resolved.scope.kind === "bot") {
+      if (!resolved.access.enabled || resolved.access.bindingError) throw new Error("super_entry_disabled");
+      if (!resolved.access.projectIds.includes(projectId)) throw new Error("project_not_authorized");
+    }
+    return this.store.upsertProjectProfile(resolved.workspaceId, {
+      projectId,
+      description: input.description,
+      aliases: input.aliases
+    });
+  }
+
+  async getState(scope: SuperEntryScope): Promise<SuperEntryStateView> {
+    await this.ensureReconciled();
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    this.reconcilePendingClarifications(resolved);
+    const focus = this.store.getFocus(resolved.scopeKey);
+    const requests = this.store.listRequests({ scopeKey: resolved.scopeKey, limit: 200 });
+    const activeSessions = this.buildActiveSessions(resolved.scopeKey, requests);
+    const clarifications = this.store.listPendingClarifications(resolved.scopeKey, this.now().toISOString())
+      .filter((item) => !item.operatorId || item.operatorId === resolved.operatorId);
+    return {
+      scope,
+      focus,
+      activeSessions,
+      requests,
+      clarifications,
+      cursor: focus.lastCommittedSeq
+    };
+  }
+
+  private buildActiveSessions(scopeKey: string, requests: SuperEntryRequest[]): SuperEntryStateView["activeSessions"] {
+    const byKey = new Map<string, SuperEntryStateView["activeSessions"][number]>();
+    for (const request of requests) {
+      if (!request.conversationId || !request.target) continue;
+      if (request.parentRequestId && (request.action === "supplement" || request.action === "steer")) continue;
+      const key = `${targetKeyOf(request.target)}:${request.conversationId}`;
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = {
+          conversationRef: request.target.kind === "project"
+            ? { kind: "project", projectId: request.target.projectId, conversationId: request.conversationId, sessionId: request.sessionId ?? request.conversationId }
+            : { kind: "agent", agentId: request.target.agentId, conversationId: request.conversationId, sessionId: request.sessionId ?? request.conversationId },
+          agentId: request.agentId,
+          projectId: request.projectId,
+          title: request.text.slice(0, 60),
+          status: "idle",
+          requestIds: [],
+          unreadRequestIds: [],
+          lastActivityAt: request.updatedAt
+        };
+        byKey.set(key, entry);
+      }
+      entry.requestIds.push(request.id);
+      if (request.status === "running" || request.status === "queued") entry.status = "running";
+      else if (request.status === "waiting_approval" && entry.status !== "running") entry.status = "waiting_approval";
+      else if (request.status === "needs_verification" && entry.status === "idle") entry.status = "needs_verification";
+      if (["completed", "failed", "cancelled"].includes(request.status) && entry.status === "idle") {
+        entry.unreadRequestIds.push(request.id);
+      }
+      if (request.updatedAt > entry.lastActivityAt) entry.lastActivityAt = request.updatedAt;
+    }
+    return [...byKey.values()];
+  }
+
+  getHistory(scope: SuperEntryScope, options: { cursor?: string | null; limit?: number } = {}): SuperEntryPage {
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    const page = this.store.pageRequestGroups(resolved.scopeKey, options.cursor, options.limit ?? 50);
+    for (const group of page.groups) {
+      const request = group.request;
+      if (!request) continue;
+      if (request.status === "waiting_approval") {
+        const attempt = group.attempts.find((item) => item.status === "waiting_approval" || item.approvalStatus === "pending");
+        const approvalId = attempt?.approvalRequestId ?? request.approvalRequestId;
+        let decisionStillValid = false;
+        if (approvalId) {
+          try {
+            decisionStillValid = getApprovalBroker().getRequest(approvalId)?.status === "pending";
+          } catch {
+            decisionStillValid = false;
+          }
+        }
+        group.pendingApproval = { requestId: request.id, summary: attempt?.approvalRequestId ? `approval:${attempt.approvalRequestId}` : undefined, decisionStillValid };
+      }
+    }
+    return { items: page.groups, nextCursor: page.nextCursor, hasMore: page.hasMore };
+  }
+
+  listEvents(scope: SuperEntryScope, afterSeq = 0): SuperEntryEvent[] {
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    return this.store.listEvents(resolved.scopeKey, afterSeq, 500);
+  }
+
+  private async handleClarificationSelection(
+    resolved: ResolvedScope,
+    input: SuperEntryRequestInput,
+    options: SuperEntrySubmitOptions
+  ): Promise<SuperEntrySubmitResult | null> {
+    const nowIso = this.now().toISOString();
+    const pending = this.store.listPendingClarifications(resolved.scopeKey, nowIso)
+      .filter((item) => item.operatorId === resolved.operatorId || !item.operatorId);
+    const text = String(input.text ?? "").trim();
+    const normalized = text.replace(/^[「“"'\[(（\s]+|[」”"'\]）)\s。.!！]+$/g, "");
+    if (pending.length === 0) {
+      const explicitId = input.clarificationOptionId || input.clarificationId;
+      const latest = this.store.listClarifications(resolved.scopeKey, 10);
+      if (explicitId) {
+        const [maybeClar, maybeOpt] = String(explicitId).includes(":") ? String(explicitId).split(":", 2) : [undefined, String(explicitId)];
+        const matched = (maybeClar ? latest.find((item) => item.id === maybeClar) : undefined)
+          ?? latest.find((item) => item.options.some((option) => option.id === maybeOpt));
+        if (matched) {
+          return { ok: false, request: this.store.getRequest(matched.requestId) ?? undefined, notice: "该澄清问题已过期或已处理，请重新发起请求。", error: matched.status === "expired" ? "clarification_expired" : "clarification_not_pending" };
+        }
+        return null;
+      }
+      const latestExpired = latest.find((item) => item.status === "expired" || item.status === "selected" || item.status === "cancelled" || item.status === "invalid");
+      const looksLikeReply = /^(\d+|取消|不用了|算了|cancel)$/i.test(normalized)
+        || Boolean(latestExpired && latestExpired.options.some((option) => {
+          const label = option.label.replace(/\s+/g, "").toLowerCase();
+          const reply = normalized.replace(/\s+/g, "").toLowerCase();
+          return label && reply && (reply === label || reply.includes(label) || label.includes(reply));
+        }));
+      if (latestExpired && looksLikeReply) {
+        return { ok: false, request: this.store.getRequest(latestExpired.requestId) ?? undefined, notice: "该澄清问题已过期或已处理，请重新发起请求。", error: "clarification_expired" };
+      }
+      return null;
+    }
+    let clarification: SuperEntryClarification | undefined;
+    let optionId: string | undefined;
+
+    if (input.clarificationOptionId) {
+      const raw = String(input.clarificationOptionId).trim();
+      const [maybeClar, maybeOpt] = raw.includes(":") ? raw.split(":", 2) : [undefined, raw];
+      if (maybeClar) {
+        const found = this.store.getClarification(maybeClar);
+        if (found && found.scopeKey === resolved.scopeKey) {
+          clarification = found;
+          optionId = maybeOpt;
+        }
+      } else {
+        const matches = pending.filter((item) => item.options.some((option) => option.id === raw));
+        if (matches.length === 1) {
+          clarification = matches[0];
+          optionId = raw;
+        } else if (matches.length > 1) {
+          return { ok: false, notice: "存在多个待澄清选项，请引用完整选项后再选择。", error: "ambiguous_clarification_option" };
+        } else {
+          const resolvedClar = pending.find((item) => item.id === input.clarificationId);
+          if (resolvedClar) {
+            clarification = resolvedClar;
+            optionId = raw;
+          } else {
+            return { ok: false, notice: "该选项已失效或不存在，请重新选择。", error: "invalid_clarification_option" };
+          }
+        }
+      }
+    } else if (input.clarificationId && normalized) {
+      clarification = pending.find((item) => item.id === input.clarificationId);
+    }
+
+    if (!clarification) {
+      // Text selection: exact option label, quoted option, or numeric index.
+      const isCancel = /^(取消|不用了|算了|cancel)$/i.test(normalized);
+      if (isCancel) {
+        const matches = pending.filter((item) => item.options.some((option) => option.id === "cancel" || option.label === "取消"));
+        if (matches.length === 1) {
+          clarification = matches[0];
+          optionId = matches[0].options.find((option) => option.id === "cancel" || option.label === "取消")?.id;
+        } else if (matches.length > 1) {
+          return { ok: false, notice: "有多个待澄清问题，请引用要取消的问题后再回复。", error: "ambiguous_clarification_cancel" };
+        }
+      } else {
+        const matches: Array<{ clarification: SuperEntryClarification; optionId: string }> = [];
+        for (const item of pending) {
+          for (const option of item.options) {
+            const labelNorm = option.label.replace(/\s+/g, "").toLowerCase();
+            const textNorm = normalized.replace(/\s+/g, "").toLowerCase();
+            if (labelNorm && (textNorm === labelNorm || textNorm.includes(labelNorm) || labelNorm.includes(textNorm))) {
+              matches.push({ clarification: item, optionId: option.id });
+            }
+          }
+        }
+        const indexMatch = /^(\d+)$/.exec(normalized);
+        if (matches.length === 0 && indexMatch) {
+          const index = Number(indexMatch[1]);
+          for (const item of pending) {
+            const option = item.options[index - 1];
+            if (option) matches.push({ clarification: item, optionId: option.id });
+          }
+        }
+        if (matches.length === 1) {
+          clarification = matches[0].clarification;
+          optionId = matches[0].optionId;
+          if (clarification.operatorId && clarification.operatorId !== resolved.operatorId) {
+            return { ok: false, notice: "该澄清问题不属于当前操作者，无法选择。", error: "clarification_operator_mismatch" };
+          }
+        } else if (matches.length > 1) {
+          return { ok: false, notice: "存在多个待澄清问题，请引用完整选项后再选择。", error: "ambiguous_clarification_selection" };
+        } else if (indexMatch) {
+          return { ok: false, notice: "序号无对应选项，请重新选择或回复「取消」。", error: "invalid_clarification_selection" };
+        }
+      }
+    }
+    if (!clarification) {
+      // Never route a late reply to an expired/resolved clarification as a brand-new task.
+      const recent = this.store.listClarifications(resolved.scopeKey, 10).filter((item) =>
+        item.status !== "pending" && item.expiresAt > new Date(this.now().getTime() - 30 * 60 * 1000).toISOString()
+      );
+      const explicitId = input.clarificationOptionId || input.clarificationId;
+      const looksLikeSelection = Boolean(explicitId)
+        || /^(\d+|取消|不用了|算了|cancel)$/i.test(rawNormalized(normalized))
+        || recent.some((item) => item.options.some((option) => {
+          const label = option.label.replace(/\s+/g, "").toLowerCase();
+          return label && (normalized.replace(/\s+/g, "").toLowerCase().includes(label) || label.includes(normalized.replace(/\s+/g, "").toLowerCase()));
+        }));
+      if (looksLikeSelection && recent.length > 0) {
+        return { ok: false, error: "clarification_expired_or_resolved", notice: "该澄清问题已过期或已处理，请重新发起请求。" };
+      }
+      return null;
+    }
+
+    // Dedupe selection by source message id so repeated deliveries are idempotent.
+    if (input.sourceMessageId) {
+      const existing = this.store.getRequestBySource(resolved.scopeKey, input.sourceMessageId);
+      if (existing) return { ok: true, request: existing, duplicate: true };
+    }
+
+    if (clarification.status !== "pending") {
+      return { ok: false, request: this.store.getRequest(clarification.requestId) ?? undefined, notice: "该澄清问题已失效或已处理。", error: "clarification_not_pending" };
+    }
+    if (clarification.expiresAt <= nowIso) {
+      this.store.updateClarification(clarification.id, { status: "expired", resolvedAt: nowIso });
+      const request = this.store.getRequest(clarification.requestId);
+      if (request) {
+        this.store.updateRequest(request.id, { status: "failed", error: "澄清问题已过期，请重新发起请求。", waitingReason: "clarification_expired", completedAt: nowIso });
+      }
+      return { ok: false, request: request ?? undefined, notice: "该澄清问题已过期，请重新发起请求。", error: "clarification_expired" };
+    }
+    if (clarification.operatorId && clarification.operatorId !== resolved.operatorId) {
+      return { ok: false, notice: "该澄清问题不属于当前操作者，无法选择。", error: "clarification_operator_mismatch" };
+    }
+    const request = this.store.getRequest(clarification.requestId);
+    if (!request) return { ok: false, notice: "原始请求不存在。", error: "clarification_request_missing" };
+    if (request.status !== "needs_clarification") {
+      return { ok: false, request, notice: "原始请求已处理，无需再次选择。", error: "clarification_already_resolved" };
+    }
+    const option = clarification.options.find((item) => item.id === optionId);
+    if (!option) return { ok: false, request, notice: "未找到对应选项，请重新选择。", error: "clarification_option_missing" };
+
+    const runtime: RequestRuntime = {
+      resolved,
+      adapter: options.adapter,
+      artifacts: [],
+      fragmentSeq: 0
+    };
+    if (options.adapter) this.scopeAdapters.set(resolved.scopeKey, options.adapter);
+
+    if (option.action === "reject" || option.id === "cancel" || !option.target) {
+      if (option.id === "cancel" || /取消/.test(option.label) || option.action === "reject") {
+        this.store.updateClarification(clarification.id, { status: "cancelled", selectedOptionId: option.id, resolvedAt: nowIso });
+        const updated = this.store.updateRequest(request.id, {
+          status: "cancelled", waitingReason: "clarification_cancelled", completedAt: nowIso, error: undefined
+        })!;
+        const notice = "已取消，不创建会话，也不改变当前焦点。";
+        this.store.appendMessage({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
+          content: notice, retention: "standard", createdAt: nowIso
+        });
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_cancelled",
+          summary: "用户取消澄清", createdAt: nowIso
+        });
+        this.store.appendEvent({
+          scopeKey: resolved.scopeKey, type: "clarification_resolved", requestId: request.id,
+          payload: { clarificationId: clarification.id, selectedOptionId: option.id, status: "cancelled" }, createdAt: nowIso
+        });
+        await this.deliverNotice(runtime, updated, "clarification_cancelled", notice, "notice");
+        return { ok: true, request: updated, notice };
+      }
+    }
+    const selectedTarget = option.target;
+    if (!selectedTarget) {
+      return { ok: false, request, notice: "该选项缺少目标，请重新选择。", error: "clarification_option_missing_target" };
+    }
+    if (!isTargetAllowed(resolved.access, selectedTarget)) {
+      this.store.updateClarification(clarification.id, { status: "invalid", selectedOptionId: option.id, resolvedAt: nowIso });
+      const updated = this.store.updateRequest(request.id, {
+        status: "failed", error: "所选目标已无权访问，请重新发起请求。", waitingReason: "clarification_target_unauthorized", completedAt: nowIso
+      })!;
+      const notice = "所选目标已无权访问，请重新发起请求。";
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
+        content: notice, retention: "standard", createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "clarification_resolved", requestId: request.id,
+        payload: { clarificationId: clarification.id, selectedOptionId: option.id, status: "invalid" }, createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, updated, "clarification_invalid", notice, "notice");
+      return { ok: false, request: updated, notice, error: "clarification_target_unauthorized" };
+    }
+
+    this.store.updateClarification(clarification.id, { status: "selected", selectedOptionId: option.id, resolvedAt: nowIso });
+    const routeKind = selectedTarget.kind === "project" ? "project" : "agent";
+    const updated = this.store.updateRequest(request.id, {
+      action: option.action ?? "start",
+      routeKind,
+      target: selectedTarget,
+      status: "queued",
+      waitingReason: undefined,
+      error: undefined,
+      completedAt: undefined
+    })!;
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
+      summary: `澄清已选择：${option.label}`, detail: { clarificationId: clarification.id, optionId: option.id }, createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "clarification_resolved", requestId: request.id,
+      payload: { clarificationId: clarification.id, optionId: option.id, target: option.target }, createdAt: nowIso
+    });
+    const decision: RouterDecision = {
+      action: "start",
+      routeKind,
+      target: selectedTarget,
+      session: option.session,
+      newSession: false,
+      reason: "clarification_selected"
+    };
+    await this.dispatchRequest(updated, decision, runtime);
+    return { ok: true, request: this.store.getRequest(updated.id) ?? updated };
+  }
+
+  async submit(input: SuperEntryRequestInput, options: SuperEntrySubmitOptions = {}): Promise<SuperEntrySubmitResult> {
+    await this.ensureReconciled();
+    if (input.scope.kind === "bot" && isGroupScope(input.scope)) {
+      return { ok: false, error: "group_scope_cannot_use_super_entry", notice: "群聊不能使用超级入口搜索或私聊。" };
+    }
+    const resolved = this.resolveScope(input.scope);
+    let enabledError: string | null = null;
+    if (!resolved.access.enabled) enabledError = "super_entry_disabled";
+    else if (resolved.access.bindingError) enabledError = resolved.access.bindingError;
+    if (enabledError) {
+      this.store.invalidatePendingClarifications(resolved.scopeKey);
+      return {
+        ok: false, error: enabledError,
+        notice: enabledError === "super_entry_disabled"
+          ? "超级入口未启用。"
+          : "超级入口配置无效，请在实例设置中修复 Agent 绑定。"
+      };
+    }
+    this.reconcilePendingClarifications(resolved);
+
+    // Idempotent dedupe by inbound message id.
+    if (input.sourceMessageId) {
+      const existing = this.store.getRequestBySource(resolved.scopeKey, input.sourceMessageId);
+      if (existing) return { ok: true, request: existing, duplicate: true };
+    }
+    const text = String(input.text ?? "").trim();
+    if (!text && !input.clarificationOptionId) {
+      return { ok: false, error: "empty_request", notice: "消息内容为空。" };
+    }
+
+    const selection = await this.handleClarificationSelection(resolved, input, options);
+    if (selection) return selection;
+
+    const runtime: RequestRuntime = {
+      resolved,
+      adapter: options.adapter,
+      artifacts: [],
+      fragmentSeq: 0
+    };
+    if (options.adapter) this.scopeAdapters.set(resolved.scopeKey, options.adapter);
+
+    const pending = this.store.listPendingClarifications(resolved.scopeKey, this.now().toISOString());
+    const control = detectControlIntent(text, pending.length > 0);
+    if (control) {
+      if (control.kind === "cancel_clarification") {
+        const nowIso = this.now().toISOString();
+        if (pending.length === 0) return { ok: true, notice: "当前没有待取消的澄清问题。" };
+        if (pending.length > 1) return { ok: false, error: "ambiguous_clarification_cancel", notice: "有多个待澄清问题，请引用要取消的问题。" };
+        const item = pending[0];
+        this.store.updateClarification(item.id, { status: "cancelled", resolvedAt: nowIso });
+        const request = this.store.getRequest(item.requestId);
+        if (request) {
+          const updated = this.store.updateRequest(request.id, { status: "cancelled", waitingReason: "clarification_cancelled", completedAt: nowIso })!;
+          this.store.appendEvent({
+            scopeKey: resolved.scopeKey, type: "clarification_resolved", requestId: request.id,
+            payload: { clarificationId: item.id, status: "cancelled" }, createdAt: nowIso
+          });
+          return { ok: true, request: updated, notice: "已取消澄清，不创建会话，也不改变当前焦点。" };
+        }
+        return { ok: true, notice: "已取消澄清。" };
+      }
+      if (control.kind === "stop") {
+        const result = await this.stopRequest(input.scope, { requestId: input.clarificationId, adapter: options.adapter, sourceMessageId: input.sourceMessageId });
+        return result;
+      }
+      if (control.kind === "approve" || control.kind === "reject_approval") {
+        return this.decideApproval(input.scope, {
+          decision: control.kind === "approve" ? "approve" : "reject",
+          adapter: options.adapter,
+          approvalRequestId: input.clarificationOptionId,
+          sourceMessageId: input.sourceMessageId
+        });
+      }
+    }
+
+    const activeRequests = this.store.listRequests({
+      scopeKey: resolved.scopeKey,
+      statuses: ["queued", "running", "waiting_approval"],
+      limit: 100
+    }).filter((request) => !(request.parentRequestId && (request.action === "supplement" || request.action === "steer")));
+    const focus = this.store.getFocus(resolved.scopeKey);
+    const decision = await routeSuperEntryRequest({
+      text,
+      scope: resolved.scope.kind,
+      access: resolved.access,
+      projects: this.projectCandidates(resolved),
+      agents: this.agentCandidates(resolved),
+      focus: focus.current,
+      recentSessions: focus.recentSessions,
+      activeRequests,
+      pendingClarifications: pending.map((item) => ({
+        id: item.id, requestId: item.requestId, expiresAt: item.expiresAt,
+        options: item.options.map((option) => ({ id: option.id, label: option.label, target: option.target, session: option.session }))
+      })),
+      explicitTarget: input.explicitTarget,
+      explicitConversationId: input.explicitConversationId,
+      explicitSession: input.explicitSession,
+      explicitTaskId: input.explicitTaskId,
+      selectedClarificationOptionId: input.clarificationOptionId,
+      operatorId: resolved.operatorId,
+      now: this.now().toISOString()
+    });
+
+    // Explicit preference declaration is stored long-term only through the explicit Mory path.
+    if (/^(记住|请记住|我的偏好是|以后都)/.test(text) && decision.routeKind !== "clarify" && decision.routeKind !== "reject") {
+      await saveExplicitPreference({
+        scope: resolved.scope,
+        scopeKey: resolved.scopeKey,
+        access: resolved.access,
+        operatorId: resolved.operatorId,
+        content: text,
+        requestId: input.sourceMessageId ?? randomUUID(),
+        agentId: decision.target?.kind === "agent" ? decision.target.agentId : undefined,
+        projectId: decision.target?.kind === "project" ? decision.target.projectId : undefined,
+        store: this.deps.preferences
+      });
+    }
+
+    switch (decision.action) {
+      case "clarify": {
+        const clarify = decision.clarify ?? buildClarificationOptions({
+          text, scope: resolved.scope.kind, access: resolved.access,
+          projects: this.projectCandidates(resolved),
+          agents: this.agentCandidates(resolved),
+          focus: focus.current, recentSessions: focus.recentSessions,
+          activeRequests, operatorId: resolved.operatorId
+        }, decision.reason);
+        const nowIso = this.now().toISOString();
+        const request = this.store.createRequest({
+          id: randomUUID(), scopeKey: resolved.scopeKey,
+          sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+          operatorId: resolved.operatorId, text, attachments: input.attachments,
+          action: "clarify", routeKind: "clarify", status: "needs_clarification",
+          waitingReason: decision.reason, createdAt: nowIso
+        });
+        const clarification = this.store.createClarification({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
+          operatorId: resolved.operatorId, prompt: clarify.prompt,
+          options: clarify.options, status: "pending",
+          expiresAt: new Date(this.now().getTime() + SUPER_ENTRY_CLARIFICATION_TTL_MS).toISOString(),
+          candidateTargets: clarify.candidateTargets, createdAt: nowIso
+        });
+        const updated = this.store.updateRequest(request.id, { clarificationId: clarification.id })!;
+        this.store.appendMessage({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "user",
+          content: text, attachments: input.attachments, retention: "standard", createdAt: nowIso
+        });
+        this.store.appendMessage({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "clarification",
+          content: formatClarificationText(clarification), retention: "standard", createdAt: nowIso
+        });
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
+          summary: `需要澄清：${decision.reason}`, detail: { clarificationId: clarification.id }, createdAt: nowIso
+        });
+        this.store.appendEvent({
+          scopeKey: resolved.scopeKey, type: "clarification_created", requestId: request.id,
+          payload: { clarificationId: clarification.id, prompt: clarification.prompt, options: clarification.options }, createdAt: nowIso
+        });
+        await this.deliverNotice(runtime, updated, "clarification", formatClarificationText(clarification), "clarification", clarification);
+        return { ok: true, request: updated, clarification, notice: formatClarificationText(clarification) };
+      }
+      case "reject": {
+        const nowIso = this.now().toISOString();
+        const notice = decision.blockedReason ?? "该请求无法通过超级入口执行。";
+        const request = this.store.createRequest({
+          id: randomUUID(), scopeKey: resolved.scopeKey,
+          sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+          operatorId: resolved.operatorId, text, attachments: input.attachments,
+          action: "reject", routeKind: "reject", status: "failed",
+          error: notice, waitingReason: decision.reason, completedAt: nowIso, createdAt: nowIso
+        });
+        this.store.appendMessage({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "user",
+          content: text, attachments: input.attachments, retention: "standard", createdAt: nowIso
+        });
+        this.store.appendMessage({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
+          content: notice, retention: "standard", createdAt: nowIso
+        });
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_failed",
+          summary: decision.reason, detail: { reason: decision.reason }, createdAt: nowIso
+        });
+        this.store.appendEvent({
+          scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+          payload: { status: "failed", reason: decision.reason, notice }, createdAt: nowIso
+        });
+        await this.deliverNotice(runtime, request, "rejected", notice, "notice");
+        return { ok: false, request, notice, error: decision.reason };
+      }
+      case "query": {
+        return this.handleQuery(decision, input, resolved, runtime, activeRequests);
+      }
+      case "correct": {
+        return this.handleCorrection(decision, input, resolved, runtime, activeRequests);
+      }
+      case "supplement":
+      case "steer": {
+        const targetRequestId = decision.mergesIntoRequestId;
+        const parent = targetRequestId ? this.store.getRequest(targetRequestId) : null;
+        if (!parent) {
+          const request = this.createBasicRequest(resolved, text, input, "start", decision.routeKind, decision.target, "queued");
+          this.appendUserMessage(request, input);
+          const restartDecision: RouterDecision = { ...decision, action: "start", mergesIntoRequestId: undefined, newSession: true, session: undefined, reason: "parent_missing" };
+          await this.dispatchRequest(request, restartDecision, runtime);
+          return { ok: true, request: this.store.getRequest(request.id) ?? request };
+        }
+        if (parent.status === "queued") {
+          if (decision.action === "steer") {
+            // Race: parent hasn't started run yet -> supplement merges before start.
+          }
+          return this.mergeSupplementBeforeStart(parent, text, input, resolved, runtime);
+        }
+        if (parent.status === "running") {
+          return this.steerRunningRequest(parent, text, input, resolved, runtime);
+        }
+        if (parent.status === "waiting_approval") {
+          const nowIso = this.now().toISOString();
+          const request = this.createBasicRequest(resolved, text, input, "supplement", decision.routeKind, parent.target ?? decision.target, "queued");
+          this.appendUserMessage(request, input);
+          const waiting = this.store.updateRequest(request.id, {
+            waitingReason: `waiting_for_request:${parent.id}`, conversationId: parent.conversationId, sessionId: parent.sessionId,
+            agentId: parent.agentId, projectId: parent.projectId
+          })!;
+          this.store.addActivity({
+            id: randomUUID(), scopeKey: resolved.scopeKey, requestId: waiting.id, kind: "request_routed",
+            summary: `等待依赖请求完成：${parent.id}`, detail: { waitingFor: parent.id }, createdAt: nowIso
+          });
+          return { ok: true, request: waiting, notice: "已排队，等待依赖的请求完成。" };
+        }
+        // Parent already ended: explicit task follow-up continues in the source session.
+        const request = this.createBasicRequest(resolved, text, input, "start", decision.routeKind, parent.target ?? decision.target, "queued");
+        this.appendUserMessage(request, input);
+        const parentSession = parent.target && parent.conversationId
+          ? (parent.target.kind === "project"
+            ? { kind: "project" as const, projectId: parent.target.projectId, conversationId: parent.conversationId, sessionId: parent.sessionId ?? parent.conversationId }
+            : { kind: "agent" as const, agentId: parent.target.agentId, conversationId: parent.conversationId, sessionId: parent.sessionId ?? parent.conversationId })
+          : undefined;
+        await this.dispatchRequest(request, {
+          action: "start", routeKind: decision.routeKind, target: parent.target ?? decision.target,
+          session: parentSession, newSession: false, reason: "follow_up_after_parent_completed"
+        }, runtime);
+        return { ok: true, request: this.store.getRequest(request.id) ?? request };
+      }
+      case "independent":
+      case "new_session":
+      case "start":
+      default: {
+        const action = decision.action === "independent" || decision.action === "new_session" ? decision.action : "start";
+        const nowIso = this.now().toISOString();
+        const request = this.store.createRequest({
+          id: randomUUID(), scopeKey: resolved.scopeKey,
+          sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+          operatorId: resolved.operatorId, text, attachments: input.attachments,
+          action, routeKind: decision.routeKind, target: decision.target,
+          status: "queued", independent: Boolean(decision.independent),
+          waitingReason: decision.waitForRequestId ? `waiting_for_request:${decision.waitForRequestId}` : undefined,
+          conversationId: decision.waitForRequestId ? decision.session?.conversationId ?? decision.session?.sessionId : undefined,
+          sessionId: decision.waitForRequestId ? (decision.session?.sessionId ?? decision.session?.conversationId) : undefined,
+          agentId: decision.target?.kind === "agent" ? decision.target.agentId : undefined,
+          projectId: decision.target?.kind === "project" ? decision.target.projectId : undefined,
+          createdAt: nowIso
+        });
+        this.appendUserMessage(request, input);
+        if (!decision.target) {
+          const updated = this.store.updateRequest(request.id, { status: "needs_clarification", waitingReason: "missing_target" })!;
+          return { ok: true, request: updated, notice: "无法确定执行目标。" };
+        }
+        if (decision.waitForRequestId) {
+          const updated = this.store.updateRequest(request.id, { waitingReason: `waiting_for_request:${decision.waitForRequestId}` })!;
+          this.store.addActivity({
+            id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
+            summary: `等待依赖请求完成：${decision.waitForRequestId}`, detail: { waitingFor: decision.waitForRequestId }, createdAt: nowIso
+          });
+          this.store.appendEvent({
+            scopeKey: resolved.scopeKey, type: "request_created", requestId: request.id,
+            payload: { status: "queued", waitingReason: updated.waitingReason, target: decision.target }, createdAt: nowIso
+          });
+          return { ok: true, request: updated, notice: "该会话当前有请求在执行，已排队等待它完成（仅等待该请求）。" };
+        }
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
+          summary: `路由到 ${decision.routeKind}：${decision.reason}`, detail: { reason: decision.reason, target: decision.target }, createdAt: nowIso
+        });
+        await this.dispatchRequest(request, decision, runtime);
+        return { ok: true, request: this.store.getRequest(request.id) ?? request };
+      }
+    }
+  }
+
+  private createBasicRequest(
+    resolved: ResolvedScope,
+    text: string,
+    input: SuperEntryRequestInput,
+    action: SuperEntryRequest["action"],
+    routeKind: SuperEntryRequest["routeKind"],
+    target: SuperEntryTarget | undefined,
+    status: SuperEntryRequestStatus
+  ): SuperEntryRequest {
+    return this.store.createRequest({
+      id: randomUUID(), scopeKey: resolved.scopeKey,
+      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+      operatorId: resolved.operatorId, text, attachments: input.attachments,
+      action, routeKind, target, status,
+      agentId: target?.kind === "agent" ? target.agentId : undefined,
+      projectId: target?.kind === "project" ? target.projectId : undefined,
+      createdAt: this.now().toISOString()
+    });
+  }
+
+  private appendUserMessage(request: SuperEntryRequest, input: SuperEntryRequestInput): SuperEntryMessage {
+    return this.store.appendMessage({
+      id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+      conversationId: request.conversationId, role: "user", content: input.text,
+      attachments: input.attachments, retention: "standard", createdAt: this.now().toISOString()
+    });
+  }
+
+  private mergeSupplementBeforeStart(
+    parent: SuperEntryRequest,
+    text: string,
+    input: SuperEntryRequestInput,
+    resolved: ResolvedScope,
+    runtime: RequestRuntime
+  ): SuperEntrySubmitResult {
+    const nowIso = this.now().toISOString();
+    // Request-version check: merge only while the parent is still queued.
+    const freshParent = this.store.getRequest(parent.id);
+    if (!freshParent || freshParent.status !== "queued") {
+      return {
+        ok: false, request: freshParent ?? undefined,
+        error: "supplement_merge_race",
+        notice: "原请求已开始执行，补充未能合并；请重新发送。"
+      };
+    }
+    const supplement = this.store.createRequest({
+      id: randomUUID(), scopeKey: resolved.scopeKey,
+      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+      operatorId: resolved.operatorId, text, attachments: input.attachments,
+      action: "supplement", routeKind: freshParent.routeKind, target: freshParent.target,
+      status: "queued", parentRequestId: freshParent.id,
+      waitingReason: "merged_before_start",
+      conversationId: freshParent.conversationId, sessionId: freshParent.sessionId,
+      agentId: freshParent.agentId, projectId: freshParent.projectId,
+      createdAt: nowIso
+    });
+    this.appendUserMessage(supplement, input);
+    const mergedText = `${freshParent.text}\n${text}`;
+    this.store.updateRequest(freshParent.id, { text: mergedText });
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: freshParent.id,
+      kind: "request_merged", summary: "补充已合并到未开始的请求",
+      detail: { supplementRequestId: supplement.id, version: freshParent.updatedAt }, createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: freshParent.id,
+      payload: { mergedSupplementId: supplement.id, text: mergedText }, createdAt: nowIso
+    });
+    void runtime;
+    return { ok: true, request: supplement, notice: "补充已合并到尚未开始的请求。" };
+  }
+
+  private async steerRunningRequest(
+    parent: SuperEntryRequest,
+    text: string,
+    input: SuperEntryRequestInput,
+    resolved: ResolvedScope,
+    runtime: RequestRuntime
+  ): Promise<SuperEntrySubmitResult> {
+    const nowIso = this.now().toISOString();
+    const supplement = this.store.createRequest({
+      id: randomUUID(), scopeKey: resolved.scopeKey,
+      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+      operatorId: resolved.operatorId, text, attachments: input.attachments,
+      action: "steer", routeKind: parent.routeKind, target: parent.target,
+      status: "queued", parentRequestId: parent.id,
+      conversationId: parent.conversationId, sessionId: parent.sessionId,
+      agentId: parent.agentId, projectId: parent.projectId,
+      createdAt: nowIso
+    });
+    this.appendUserMessage(supplement, input);
+    const session = sessionFromRequest(resolved.scope, parent);
+    if (!session) {
+      const updated = this.store.updateRequest(supplement.id, {
+        status: "needs_verification", error: "原请求缺少会话信息，无法注入补充。",
+        waitingReason: "steer_unknown_session", completedAt: nowIso
+      })!;
+      const notice = "无法确认原任务会话，补充未注入，也未自动重放；请重新发送。";
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: updated.id, role: "notice",
+        content: notice, retention: "standard", createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, updated, "steer_unknown", notice, "notice");
+      return { ok: false, request: updated, notice, error: "steer_unknown_session" };
+    }
+    const attempt = this.store.listAttempts(parent.id).find((item) => item.status === "running" || item.status === "waiting_approval");
+    let steer: SteerResult;
+    try {
+      steer = await this.executor.steer({ session, runId: attempt?.runId, text });
+    } catch {
+      steer = { accepted: false };
+    }
+    if (!steer.accepted) {
+      const updated = this.store.updateRequest(supplement.id, {
+        status: "needs_verification", error: "原任务已结束或无法接收补充，未自动重放。",
+        waitingReason: "steer_not_accepted", completedAt: nowIso
+      })!;
+      const notice = "原任务已结束或无法接收补充，补充未生效；未自动重放，请重新发送。";
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: updated.id, role: "notice",
+        content: notice, retention: "standard", createdAt: nowIso
+      });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: parent.id,
+        kind: "request_steered", summary: "补充未被运行中任务接受",
+        detail: { supplementRequestId: supplement.id, accepted: false, consumed: "unknown" }, createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, updated, "steer_rejected", notice, "notice");
+      return { ok: false, request: updated, notice, error: "steer_not_accepted" };
+    }
+    const updated = this.store.updateRequest(supplement.id, {
+      status: "completed", waitingReason: "steered_accepted_consumption_unknown",
+      completedAt: nowIso
+    })!;
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: parent.id,
+      kind: "request_steered", summary: "补充已注入运行中任务",
+      detail: { supplementRequestId: supplement.id, accepted: true, consumed: "unknown", runId: steer.runId }, createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: parent.id,
+      payload: { steeredSupplementId: supplement.id, accepted: true, consumed: "unknown" }, createdAt: nowIso
+    });
+    return { ok: true, request: updated, notice: "补充已注入当前任务。" };
+  }
+
+  private async dispatchRequest(
+    request: SuperEntryRequest,
+    decision: RouterDecision,
+    runtime: RequestRuntime
+  ): Promise<void> {
+    const resolved = runtime.resolved;
+    const target = decision.target ?? request.target;
+    const nowIso = this.now().toISOString();
+    if (!target || !isTargetAllowed(resolved.access, target)) {
+      const notice = "执行目标无权访问，请重新选择目标。";
+      this.store.updateRequest(request.id, {
+        status: "failed", error: notice, waitingReason: "target_unauthorized", completedAt: nowIso, streamingText: undefined
+      });
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
+        content: notice, retention: "standard", createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+        payload: { status: "failed", reason: "target_unauthorized" }, createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, request, "target_unauthorized", notice, "notice");
+      return;
+    }
+    const forceNew = decision.action === "new_session" || decision.action === "independent";
+    const targetKey = targetKeyOf(target);
+    let chosenConversation = decision.session;
+    if (!forceNew && !chosenConversation) {
+      chosenConversation = this.store.getDefaultSession(resolved.scopeKey, targetKey) ?? undefined;
+    }
+    let session: ExecutionSession;
+    try {
+      session = await this.executor.createOrResolveSession({
+        scope: resolved.scope,
+        workspaceId: resolved.workspaceId,
+        target,
+        conversation: chosenConversation,
+        newSession: forceNew || !chosenConversation
+      });
+      // Concurrent first requests may both start without a default session.
+      // The loser must adopt the committed default instead of leaking an extra
+      // orphan session and running twice in parallel.
+      if (!forceNew && !decision.session && !chosenConversation) {
+        const existingDefault = this.store.getDefaultSession(resolved.scopeKey, targetKey);
+        if (existingDefault) {
+          chosenConversation = existingDefault;
+          session = await this.executor.createOrResolveSession({
+            scope: resolved.scope,
+            workspaceId: resolved.workspaceId,
+            target,
+            conversation: existingDefault,
+            newSession: false
+          });
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const notice = `无法准备执行会话：${message}`;
+      this.store.updateRequest(request.id, {
+        status: "failed", error: notice, waitingReason: "session_prepare_failed", completedAt: nowIso
+      });
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
+        content: notice, retention: "standard", createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+        payload: { status: "failed", error: message }, createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, request, "session_prepare_failed", notice, "notice");
+      return;
+    }
+    const wasNew = !chosenConversation || forceNew;
+    if (!forceNew && this.hasActiveSessionRequest(resolved.scopeKey, session.conversationId, request.id)) {
+      const queuedNotice = "该会话当前有请求在执行，已排队等待它完成（同一会话互斥）。";
+      const queued = this.store.updateRequest(request.id, {
+        status: "queued",
+        routeKind: target.kind === "project" ? "project" : "agent",
+        target,
+        waitingReason: `waiting_for_session:${session.conversationId}`,
+        conversationId: session.conversationId,
+        sessionId: session.conversation.conversationId ?? session.conversation.sessionId ?? session.conversationId,
+        agentId: session.agentId,
+        projectId: session.projectId,
+        error: undefined,
+        completedAt: undefined
+      })!;
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, conversationId: session.conversationId,
+        kind: "request_routed", summary: "同一会话互斥排队", detail: { conversationId: session.conversationId }, createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id, conversationId: session.conversationId,
+        payload: { status: "queued", waitingReason: queued.waitingReason }, createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, queued, "session_busy", queuedNotice, "notice");
+      return;
+    }
+    if (wasNew && !(decision.action === "independent") && !this.store.getDefaultSession(resolved.scopeKey, targetKey)) {
+      this.store.setDefaultSession(resolved.scopeKey, targetKey, cloneRef(session.conversation));
+    }
+    const attemptId = randomUUID();
+    const updated = this.store.updateRequest(request.id, {
+      status: "running", routeKind: target.kind === "project" ? "project" : "agent", target,
+      conversationId: session.conversationId, sessionId: session.conversation.conversationId ?? session.conversation.sessionId ?? session.conversationId,
+      agentId: session.agentId, projectId: session.projectId,
+      waitingReason: undefined, error: undefined, completedAt: undefined, streamingText: ""
+    })!;
+    this.store.commitFocus(resolved.scopeKey, session.conversation);
+    const attempt = this.store.createAttempt({
+      id: attemptId, requestId: request.id, conversationId: session.conversationId,
+      sessionId: updated.sessionId, target, status: "running", startedAt: nowIso
+    });
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, conversationId: session.conversationId,
+      kind: "request_dispatched", summary: "请求已开始执行", detail: { attemptId, target }, createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+      conversationId: session.conversationId,
+      payload: { status: "running", target, conversationId: session.conversationId, attemptId }, createdAt: nowIso
+    });
+    this.runtimes.set(request.id, runtime);
+    const promise = this.runAttempt(updated, attempt.id, session, target, runtime)
+      .finally(() => {
+        const entry = this.inflight.get(request.id);
+        if (entry?.attemptId === attempt.id) this.inflight.delete(request.id);
+      });
+    this.inflight.set(request.id, { attemptId: attempt.id, runId: attempt.runId, promise });
+  }
+
+  private makeHooks(requestId: string, attemptId: string, runtime: RequestRuntime): ExecutionHooks {
+    return {
+      onRunStarted: ({ runId, stage }) => {
+        this.store.updateAttempt(attemptId, { runId, status: "running" });
+        const entry = this.inflight.get(requestId);
+        if (entry) entry.runId = runId;
+        this.store.appendEvent({
+          scopeKey: runtime.resolved.scopeKey, type: "request_updated", requestId,
+          payload: { runId, stage }, createdAt: this.now().toISOString()
+        });
+      },
+      onDelta: (fullText, delta) => {
+        const fragmentSeq = ++runtime.fragmentSeq;
+        this.store.updateRequest(requestId, { streamingText: fullText });
+        this.store.appendEvent({
+          scopeKey: runtime.resolved.scopeKey, type: "request_delta", requestId,
+          payload: { attemptId, fragmentSeq, delta, fullText }, createdAt: this.now().toISOString()
+        });
+      },
+      onReplace: (text) => {
+        const fragmentSeq = ++runtime.fragmentSeq;
+        this.store.updateRequest(requestId, { streamingText: text });
+        this.store.appendEvent({
+          scopeKey: runtime.resolved.scopeKey, type: "request_delta", requestId,
+          payload: { attemptId, fragmentSeq, replace: true, fullText: text }, createdAt: this.now().toISOString()
+        });
+      },
+      onApproval: (info) => {
+        const nowIso = this.now().toISOString();
+        this.store.updateRequest(requestId, {
+          status: "waiting_approval", approvalRequestId: info.approvalRequestId,
+          waitingReason: "waiting_for_approval"
+        });
+        this.store.updateAttempt(attemptId, {
+          status: "waiting_approval", approvalRequestId: info.approvalRequestId, approvalStatus: "pending"
+        });
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId,
+          kind: "approval_requested", summary: info.summary ? `等待审批：${info.summary}` : "等待审批",
+          detail: { approvalRequestId: info.approvalRequestId, attemptId }, createdAt: nowIso
+        });
+        this.store.appendEvent({
+          scopeKey: runtime.resolved.scopeKey, type: "approval_requested", requestId,
+          payload: { approvalRequestId: info.approvalRequestId, summary: info.summary }, createdAt: nowIso
+        });
+      },
+      onProgress: () => {},
+      onArtifact: (ref) => {
+        runtime.artifacts.push(ref);
+      }
+    };
+  }
+
+  private async runAttempt(
+    request: SuperEntryRequest,
+    attemptId: string,
+    session: ExecutionSession,
+    target: SuperEntryTarget,
+    runtime: RequestRuntime
+  ): Promise<void> {
+    const hooks = this.makeHooks(request.id, attemptId, runtime);
+    try {
+      const outcome = await this.executor.run({
+        scope: runtime.resolved.scope,
+        workspaceId: runtime.resolved.workspaceId,
+        requestId: request.id,
+        session,
+        target,
+        text: request.text,
+        attachments: request.attachments,
+        hooks
+      });
+      await this.finalizeOutcome(request.id, attemptId, session, outcome, runtime);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await this.finalizeOutcome(request.id, attemptId, session, {
+        status: "failed", text: "", error: message, sideEffects: []
+      }, runtime);
+    }
+  }
+
+  private async finalizeOutcome(
+    requestId: string,
+    attemptId: string,
+    session: ExecutionSession,
+    outcome: ExecutionOutcome,
+    runtime: RequestRuntime
+  ): Promise<void> {
+    const resolved = runtime.resolved;
+    const nowIso = this.now().toISOString();
+    const request = this.store.getRequest(requestId);
+    if (!request) return;
+    if (outcome.status === "waiting_approval") {
+      const approvalRequestId = outcome.approvalRequestId;
+      this.store.updateAttempt(attemptId, {
+        status: "waiting_approval", runId: outcome.runId, approvalRequestId,
+        approvalStatus: "pending", sideEffects: outcome.sideEffects
+      });
+      const updated = this.store.updateRequest(requestId, {
+        status: "waiting_approval", approvalRequestId, waitingReason: "waiting_for_approval",
+        streamingText: undefined
+      })!;
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId, conversationId: session.conversationId,
+        kind: "approval_requested", summary: outcome.approvalSummary ? `等待审批：${outcome.approvalSummary}` : "等待审批",
+        detail: { approvalRequestId, attemptId }, createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "approval_requested", requestId, conversationId: session.conversationId,
+        payload: { approvalRequestId, summary: outcome.approvalSummary }, createdAt: nowIso
+      });
+      const notice = `任务需要审批${outcome.approvalSummary ? `：${outcome.approvalSummary}` : ""}。请在入口中批准或拒绝。`;
+      await this.deliverNotice(runtime, updated, `approval:${approvalRequestId ?? attemptId}`, notice, "notice");
+      return;
+    }
+
+    const status: SuperEntryRequestStatus = outcome.status === "completed"
+      ? (outcome.text ? "completed" : (outcome.incomplete ? "failed" : "completed"))
+      : outcome.status;
+    const finalStatus: SuperEntryRequestStatus = outcome.status === "failed" ? "failed" : status;
+    const error = finalStatus === "failed" ? outcome.error : (finalStatus === "cancelled" ? outcome.error : undefined);
+    const attemptStatus = finalStatus === "completed" ? "completed"
+      : finalStatus === "cancelled" ? "cancelled"
+      : finalStatus === "needs_verification" ? "needs_verification"
+      : "failed";
+    this.store.updateAttempt(attemptId, {
+      status: attemptStatus, runId: outcome.runId, completedAt: nowIso,
+      error: outcome.error, sideEffects: outcome.sideEffects,
+      ...(runtime.approvalDecision ? { approvalStatus: runtime.approvalDecision === "approve" ? "approved" as const : "rejected" as const } : {})
+    });
+    if (outcome.text.trim()) {
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId,
+        conversationId: session.conversationId, role: "assistant", content: outcome.text.trim(),
+        attachments: runtime.artifacts.length ? [...runtime.artifacts] : undefined,
+        retention: "standard", incomplete: Boolean(outcome.incomplete) || undefined, createdAt: nowIso
+      });
+    } else if (error || finalStatus !== "completed") {
+      const notice = error ?? (finalStatus === "cancelled" ? "任务已取消。" : "任务未返回结果。");
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId,
+        conversationId: session.conversationId, role: "notice", content: notice,
+        retention: "standard", createdAt: nowIso
+      });
+    }
+    const updated = this.store.updateRequest(requestId, {
+      status: finalStatus, completedAt: nowIso, streamingText: undefined,
+      error: error ?? undefined, waitingReason: finalStatus === "needs_verification" ? "needs_verification" : undefined
+    })!;
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId, conversationId: session.conversationId,
+      kind: finalStatus === "completed" ? "request_completed"
+        : finalStatus === "cancelled" ? "request_cancelled"
+        : finalStatus === "needs_verification" ? "recovery_unknown" : "request_failed",
+      summary: finalStatus === "completed" ? "请求已完成"
+        : finalStatus === "cancelled" ? "请求已取消"
+        : finalStatus === "needs_verification" ? "请求结果待核对" : "请求失败",
+      detail: { attemptId, status: finalStatus, error: error ?? undefined }, createdAt: nowIso
+    });
+    if (session.conversationId) {
+      this.store.upsertTopic({
+        id: `topic:${resolved.scopeKey}:${session.conversationId}`,
+        scopeKey: resolved.scopeKey,
+        title: request.text.slice(0, 60) || "主对话",
+        summary: outcome.text.trim().slice(0, 160) || undefined,
+        conversationRef: session.conversation,
+        lastActivityAt: nowIso
+      });
+    }
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_completed", requestId, conversationId: session.conversationId,
+      payload: { status: finalStatus, text: outcome.text, error: error ?? undefined, attemptId }, createdAt: nowIso
+    });
+    if (finalStatus === "completed" || finalStatus === "failed" || finalStatus === "cancelled") {
+      const answer = outcome.text.trim() || error || (finalStatus === "cancelled" ? "任务已取消。" : "任务未返回结果。");
+      await this.deliverNotice(runtime, updated, "answer", answer, "answer");
+    } else if (finalStatus === "needs_verification") {
+      const notice = error ?? "任务结果未知，未自动重试。";
+      await this.deliverNotice(runtime, updated, "needs_verification", notice, "notice");
+    }
+    this.runtimes.delete(requestId);
+    await this.releaseWaiters(resolved, requestId, false);
+  }
+
+  private async releaseWaiters(resolved: ResolvedScope, parentId: string, unknown: boolean): Promise<void> {
+    const waiters = this.store.listRequests({
+      scopeKey: resolved.scopeKey,
+      statuses: ["queued"],
+      limit: 100
+    }).filter((item) => item.waitingReason === `waiting_for_request:${parentId}`);
+    for (const waiter of waiters) {
+      if (unknown) {
+        const nowIso = this.now().toISOString();
+        const notice = "依赖的请求结果未知，未自动开始该请求；请核对后重新发送。";
+        this.store.updateRequest(waiter.id, {
+          status: "needs_verification", waitingReason: "dependency_unknown", error: notice, completedAt: nowIso
+        });
+        this.store.appendMessage({
+          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: waiter.id, role: "notice",
+          content: notice, retention: "standard", createdAt: nowIso
+        });
+        this.store.appendEvent({
+          scopeKey: resolved.scopeKey, type: "request_updated", requestId: waiter.id,
+          payload: { status: "needs_verification", reason: "dependency_unknown" }, createdAt: nowIso
+        });
+        continue;
+      }
+      const target = waiter.target;
+      if (!target) continue;
+      const targetKey = targetKeyOf(target);
+      const defaultSession = this.store.getDefaultSession(resolved.scopeKey, targetKey);
+      const sessionRef = waiter.conversationId
+        ? (target.kind === "project"
+          ? { kind: "project" as const, projectId: target.projectId, conversationId: waiter.conversationId, sessionId: waiter.sessionId ?? waiter.conversationId }
+          : { kind: "agent" as const, agentId: target.agentId, conversationId: waiter.conversationId, sessionId: waiter.sessionId ?? waiter.conversationId })
+        : defaultSession ?? undefined;
+      const updated = this.store.updateRequest(waiter.id, { waitingReason: undefined })!;
+      const runtime: RequestRuntime = {
+        resolved,
+        adapter: this.scopeAdapters.get(resolved.scopeKey),
+        artifacts: [], fragmentSeq: 0
+      };
+      await this.dispatchRequest(updated, {
+        action: "start", routeKind: target.kind === "project" ? "project" : "agent",
+        target, session: sessionRef, newSession: false, reason: "wait_released"
+      }, runtime);
+    }
+    await this.releaseSessionWaiters(resolved, parentId, unknown);
+  }
+
+  private hasActiveSessionRequest(scopeKey: string, conversationId: string, excludeId?: string): boolean {
+    return this.store.listRequests({
+      scopeKey,
+      statuses: ["running", "waiting_approval"],
+      limit: 100
+    }).some((item) => item.id !== excludeId && item.conversationId === conversationId);
+  }
+
+  private async releaseSessionWaiters(resolved: ResolvedScope, parentId: string, unknown: boolean): Promise<void> {
+    const parent = this.store.getRequest(parentId);
+    const conversationId = parent?.conversationId;
+    if (!conversationId) return;
+    if (this.hasActiveSessionRequest(resolved.scopeKey, conversationId, parentId)) return;
+    const waiters = this.store.listRequests({
+      scopeKey: resolved.scopeKey,
+      statuses: ["queued"],
+      limit: 100
+    }).filter((item) => item.waitingReason === `waiting_for_session:${conversationId}`)
+      .sort((a, b) => a.firstSendSeq - b.firstSendSeq);
+    const waiter = waiters[0];
+    if (!waiter) return;
+    const nowIso = this.now().toISOString();
+    if (unknown) {
+      const notice = "同一会话前序请求结果未知，未自动开始该请求；请核对后重新发送。";
+      this.store.updateRequest(waiter.id, {
+        status: "needs_verification", waitingReason: "session_dependency_unknown", error: notice, completedAt: nowIso
+      });
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: waiter.id, role: "notice",
+        content: notice, retention: "standard", createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: waiter.id,
+        payload: { status: "needs_verification", reason: "session_dependency_unknown" }, createdAt: nowIso
+      });
+      return;
+    }
+    const target = waiter.target;
+    if (!target) return;
+    const sessionRef = target.kind === "project"
+      ? { kind: "project" as const, projectId: target.projectId, conversationId, sessionId: waiter.sessionId ?? conversationId }
+      : { kind: "agent" as const, agentId: target.agentId, conversationId, sessionId: waiter.sessionId ?? conversationId };
+    const updated = this.store.updateRequest(waiter.id, { waitingReason: undefined })!;
+    const runtime: RequestRuntime = {
+      resolved,
+      adapter: this.scopeAdapters.get(resolved.scopeKey),
+      artifacts: [], fragmentSeq: 0
+    };
+    await this.dispatchRequest(updated, {
+      action: "start", routeKind: target.kind === "project" ? "project" : "agent",
+      target, session: sessionRef, newSession: false, reason: "session_wait_released"
+    }, runtime);
+  }
+
+  private async handleQuery(
+    decision: RouterDecision,
+    input: SuperEntryRequestInput,
+    resolved: ResolvedScope,
+    runtime: RequestRuntime,
+    activeRequests: SuperEntryRequest[]
+  ): Promise<SuperEntrySubmitResult> {
+    const nowIso = this.now().toISOString();
+    const request = this.createBasicRequest(resolved, input.text, input, "query", decision.routeKind, decision.target, "completed");
+    const updated = this.store.updateRequest(request.id, { completedAt: nowIso })!;
+    this.appendUserMessage(updated, input);
+    let answer: string;
+    if (decision.queryKind === "status") {
+      const candidates = activeRequests.filter((item) => !decision.target || targetKeyOf(item.target) === targetKeyOf(decision.target));
+      const targetRequest = candidates[candidates.length - 1]
+        ?? this.store.listRequests({ scopeKey: resolved.scopeKey, limit: 50 }).find((item) => !item.parentRequestId && item.status !== "needs_clarification" && item.action !== "query")
+        ?? null;
+      if (!targetRequest) {
+        answer = "没有找到相关任务记录，无法确认状态（结果未知）。";
+      } else if (targetRequest.status === "running") {
+        const attempt = this.store.listAttempts(targetRequest.id).find((item) => item.status === "running");
+        if (this.inflight.has(targetRequest.id)) {
+          answer = `任务仍在运行中：${targetRequest.text.slice(0, 80)}`;
+        } else {
+          let probe: "running" | "completed" | "unknown" = "unknown";
+          const session = sessionFromRequest(resolved.scope, targetRequest);
+          if (session) {
+            try { probe = await this.executor.probe(session, attempt?.runId); } catch { probe = "unknown"; }
+          }
+          if (probe === "running") {
+            answer = `任务仍在运行中：${targetRequest.text.slice(0, 80)}`;
+          } else {
+            if (attempt) {
+              this.store.updateAttempt(attempt.id, { status: "needs_verification", completedAt: nowIso, error: "无法确认任务状态" });
+            }
+            this.store.updateRequest(targetRequest.id, {
+              status: "needs_verification", waitingReason: "unknown_result", error: "无法确认任务状态，未自动重放。", completedAt: nowIso
+            });
+            answer = "无法确认该任务的结果（服务可能重启过），未自动重放；请核对原记录后再决定是否重发。";
+            await this.releaseWaiters(resolved, targetRequest.id, true);
+          }
+        }
+      } else if (targetRequest.status === "queued") {
+        answer = `任务正在排队：${targetRequest.waitingReason ?? "等待执行"}`;
+      } else if (targetRequest.status === "waiting_approval") {
+        answer = `任务正在等待审批${targetRequest.approvalRequestId ? `（${targetRequest.approvalRequestId}）` : ""}。`;
+      } else if (targetRequest.status === "completed") {
+        const messages = this.store.listMessagesForRequest(targetRequest.id);
+        const last = [...messages].reverse().find((item) => item.role === "assistant");
+        answer = `任务已完成：${(last?.content ?? "已完成").slice(0, 240)}`;
+      } else if (targetRequest.status === "cancelled") {
+        answer = "任务已取消。";
+      } else if (targetRequest.status === "failed") {
+        answer = `任务失败：${targetRequest.error ?? "未知错误"}`;
+      } else if (targetRequest.status === "needs_verification") {
+        answer = "任务结果未知（待核对），未自动重放。";
+      } else {
+        answer = "未找到相关任务记录，状态未知。";
+      }
+    } else {
+      // History query uses the scoped search service, default main dialog only.
+      const searchResult = await searchSuperEntry({
+        scope: resolved.scope,
+        query: input.text,
+        limit: 5,
+        source: "main"
+      }, {
+        store: this.store, now: () => this.now(),
+        ...(this.deps.resolveScopeContext ? { resolveScopeContext: this.deps.resolveScopeContext } : {}),
+        ...(this.deps.searchDeps ?? {})
+      });
+      const lines: string[] = [];
+      if (searchResult.summary) lines.push(searchResult.summary.text);
+      if (searchResult.hits.length > 0) {
+        lines.push(`共找到 ${searchResult.total} 条匹配记录：`);
+        for (const hit of searchResult.hits) lines.push(`- ${hit.snippet.slice(0, 160)}`);
+      } else if (!searchResult.summary) {
+        lines.push("没有在主对话历史中找到匹配记录（结果未知）。");
+      }
+      answer = lines.join("\n");
+    }
+    this.store.appendMessage({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
+      role: "assistant", content: answer, retention: "standard", createdAt: nowIso
+    });
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
+      kind: "request_completed", summary: "状态/历史查询已回复", detail: { queryKind: decision.queryKind }, createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_completed", requestId: request.id,
+      payload: { status: "completed", text: answer, query: true }, createdAt: nowIso
+    });
+    await this.deliverNotice(runtime, updated, "answer", answer, "answer");
+    return { ok: true, request: updated, notice: answer };
+  }
+
+  private async handleCorrection(
+    decision: RouterDecision,
+    input: SuperEntryRequestInput,
+    resolved: ResolvedScope,
+    runtime: RequestRuntime,
+    activeRequests: SuperEntryRequest[]
+  ): Promise<SuperEntrySubmitResult> {
+    const nowIso = this.now().toISOString();
+    const text = String(input.text ?? "").trim();
+    const old = decision.correctionOfRequestId ? this.store.getRequest(decision.correctionOfRequestId) : null;
+    if (!old) {
+      const request = this.createBasicRequest(resolved, text, input, "clarify", "clarify", undefined, "needs_clarification");
+      this.appendUserMessage(request, input);
+      const notice = "未找到要修正的原请求，请重新发送完整请求。";
+      this.store.appendMessage({ id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice", content: notice, retention: "standard", createdAt: nowIso });
+      this.store.updateRequest(request.id, { waitingReason: "correction_without_target", error: notice });
+      await this.deliverNotice(runtime, request, "correction_missing", notice, "notice");
+      return { ok: false, request, notice, error: "correction_without_target_request" };
+    }
+    let newTarget = decision.target ?? old.target;
+    if (!newTarget || !isTargetAllowed(resolved.access, newTarget)) {
+      const notice = "修正后的目标无权访问，未执行。";
+      await this.deliverNotice(runtime, old, `correction_unauthorized:${input.sourceMessageId ?? randomUUID()}`, notice, "notice");
+      return { ok: false, request: old, notice, error: "correction_target_unauthorized" };
+    }
+    // Cross-target reference requires current read/disclosure permission for both sides.
+    if (old.target && targetKeyOf(old.target) !== targetKeyOf(newTarget)) {
+      if (!isTargetAllowed(resolved.access, old.target)) {
+        const notice = "跨目标引用缺少对原目标的读取/披露权限，未执行修正。";
+        await this.deliverNotice(runtime, old, `correction_cross_target:${input.sourceMessageId ?? randomUUID()}`, notice, "notice");
+        return { ok: false, request: old, notice, error: "cross_target_reference_forbidden" };
+      }
+    }
+    if (input.sourceMessageId) {
+      const existing = this.store.getRequestBySource(resolved.scopeKey, input.sourceMessageId);
+      if (existing) return { ok: true, request: existing, duplicate: true };
+    }
+
+    // Unadmitted (queued) request: replace intent before acceptance.
+    if (old.status === "queued" && !this.inflight.has(old.id)) {
+      const routeKind = newTarget.kind === "project" ? "project" : "agent";
+      const targetChanged = !old.target || targetKeyOf(old.target) !== targetKeyOf(newTarget);
+      const updated = this.store.updateRequest(old.id, {
+        text, action: "start", routeKind, target: newTarget,
+        status: "queued", waitingReason: undefined, error: undefined, completedAt: undefined,
+        conversationId: targetChanged ? undefined : old.conversationId,
+        sessionId: targetChanged ? undefined : old.sessionId,
+        agentId: newTarget.kind === "agent" ? newTarget.agentId : undefined,
+        projectId: newTarget.kind === "project" ? newTarget.projectId : undefined
+      })!;
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: old.id, role: "user",
+        content: text, retention: "standard", createdAt: nowIso
+      });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: old.id, kind: "correction_started",
+        summary: "执行前修改意图已替换原请求", detail: { target: newTarget }, createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: old.id,
+        payload: { action: "corrected_before_start", target: newTarget, text }, createdAt: nowIso
+      });
+      await this.dispatchRequest(updated, {
+        action: "start", routeKind, target: newTarget,
+        session: targetChanged ? undefined : (old.conversationId ? undefined : decision.session),
+        newSession: targetChanged ? true : false, reason: "corrected_before_start"
+      }, runtime);
+      return { ok: true, request: this.store.getRequest(old.id) ?? updated };
+    }
+
+    let oldUnknown = old.status === "needs_verification";
+    let sideEffects: NonNullable<ExecutionOutcome["sideEffects"]> = this.store.listAttempts(old.id).flatMap((attempt) => attempt.sideEffects ?? []);
+    if (old.status === "running" || old.status === "waiting_approval") {
+      const stopResult = await this.stopActiveRequest(resolved, old, runtime, { suppressNotice: true });
+      oldUnknown = oldUnknown || stopResult.unknown;
+      const refreshedOld = this.store.getRequest(old.id);
+      if (refreshedOld?.status === "needs_verification") oldUnknown = true;
+      const lateAttempts = this.store.listAttempts(old.id);
+      sideEffects = lateAttempts.flatMap((attempt) => attempt.sideEffects ?? []);
+      if (lateAttempts.some((attempt) => attempt.status === "running" || attempt.status === "needs_verification")) oldUnknown = true;
+    }
+    const hasSideEffects = sideEffects.length > 0;
+    const request = this.store.createRequest({
+      id: randomUUID(), scopeKey: resolved.scopeKey,
+      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+      operatorId: resolved.operatorId, text, attachments: input.attachments,
+      action: "correct", routeKind: newTarget.kind === "project" ? "project" : "agent",
+      target: newTarget, status: "queued", parentRequestId: old.id,
+      agentId: newTarget.kind === "agent" ? newTarget.agentId : undefined,
+      projectId: newTarget.kind === "project" ? newTarget.projectId : undefined,
+      createdAt: nowIso
+    });
+    this.appendUserMessage(request, input);
+    if (hasSideEffects || oldUnknown) {
+      const notice = hasSideEffects
+        ? "原请求可能已产生副作用或结果未知，未自动重试；请核对影响后再决定是否重新提交。"
+        : "原请求结果未知，未自动重试；请核对后再决定是否重新提交。";
+      const updated = this.store.updateRequest(request.id, {
+        status: "needs_verification", waitingReason: "correction_requires_confirmation", error: notice, completedAt: nowIso
+      })!;
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
+        content: notice, retention: "standard", createdAt: nowIso
+      });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "recovery_unknown",
+        summary: "修正未自动重试", detail: { oldRequestId: old.id, sideEffects, oldUnknown }, createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_created", requestId: request.id,
+        payload: { status: "needs_verification", correctionOf: old.id }, createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, updated, "correction_needs_verification", notice, "notice");
+      return { ok: false, request: updated, notice, error: "correction_requires_confirmation" };
+    }
+    const sameTarget = old.target && targetKeyOf(old.target) === targetKeyOf(newTarget);
+    const oldSession = sameTarget && old.conversationId
+      ? (newTarget.kind === "project"
+        ? { kind: "project" as const, projectId: newTarget.projectId, conversationId: old.conversationId, sessionId: old.sessionId ?? old.conversationId }
+        : { kind: "agent" as const, agentId: newTarget.agentId, conversationId: old.conversationId, sessionId: old.sessionId ?? old.conversationId })
+      : undefined;
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "correction_started",
+      summary: "修正请求已创建并关联旧请求", detail: { oldRequestId: old.id, oldStatus: old.status }, createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_created", requestId: request.id,
+      payload: { action: "correct", correctionOf: old.id, status: "queued" }, createdAt: nowIso
+    });
+    await this.dispatchRequest(request, {
+      action: "start", routeKind: newTarget.kind === "project" ? "project" : "agent",
+      target: newTarget, session: oldSession, newSession: !oldSession,
+      reason: "correction_new_request"
+    }, runtime);
+    return { ok: true, request: this.store.getRequest(request.id) ?? request };
+  }
+
+  private async stopActiveRequest(
+    resolved: ResolvedScope,
+    request: SuperEntryRequest,
+    runtime: RequestRuntime,
+    options: { suppressNotice?: boolean } = {}
+  ): Promise<{ stopped: boolean; unknown: boolean; request: SuperEntryRequest }> {
+    const nowIso = this.now().toISOString();
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+      payload: { status: request.status, control: "stop_requested" }, createdAt: nowIso
+    });
+    if (request.status === "queued") {
+      const updated = this.store.updateRequest(request.id, {
+        status: "cancelled", waitingReason: "cancelled_before_start", completedAt: nowIso
+      })!;
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
+        kind: "request_cancelled", summary: "排队请求已取消", createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+        payload: { status: "cancelled" }, createdAt: nowIso
+      });
+      if (!options.suppressNotice) await this.deliverNotice(runtime, updated, "stopped", "已取消排队的任务。", "notice");
+      await this.releaseWaiters(resolved, request.id, false);
+      return { stopped: true, unknown: false, request: updated };
+    }
+    if (request.status === "waiting_approval") {
+      const attempt = this.store.listAttempts(request.id).find((item) => item.status === "waiting_approval" || item.approvalStatus === "pending");
+      const approvalId = attempt?.approvalRequestId ?? request.approvalRequestId;
+      if (approvalId) {
+        try {
+          const broker = getApprovalBroker();
+          if (broker.getRequest(approvalId)?.status === "pending") {
+            broker.resolveRequest({ requestId: approvalId, status: "rejected" });
+          }
+        } catch {
+          // Approval already expired/resolved; verify below via state change.
+        }
+      }
+      if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", approvalStatus: "rejected", completedAt: nowIso });
+      const updated = this.store.updateRequest(request.id, {
+        status: "cancelled", waitingReason: "cancelled_while_waiting_approval", completedAt: nowIso, streamingText: undefined
+      })!;
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_cancelled",
+        summary: "等待审批的任务已取消，审批不再可转移使用", detail: { approvalRequestId: approvalId }, createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+        payload: { status: "cancelled" }, createdAt: nowIso
+      });
+      if (!options.suppressNotice) await this.deliverNotice(runtime, updated, "stopped", "已停止等待审批的任务。", "notice");
+      await this.releaseWaiters(resolved, request.id, false);
+      return { stopped: true, unknown: false, request: updated };
+    }
+    if (request.status === "running") {
+      const session = sessionFromRequest(resolved.scope, request);
+      const attempt = this.store.listAttempts(request.id).find((item) => item.status === "running");
+      if (!session) {
+        return { stopped: false, unknown: true, request };
+      }
+      let stopResult: StopResult;
+      try {
+        stopResult = await this.executor.stop({ session, runId: attempt?.runId, reason: "用户停止请求" });
+      } catch {
+        stopResult = { stopped: false, status: "unknown" };
+      }
+      const inflight = this.inflight.get(request.id);
+      if (stopResult.stopped && inflight) {
+        const stopWaitMs = this.deps.stopWaitMs ?? 3000;
+        await Promise.race([inflight.promise, new Promise<void>((resolve) => setTimeout(resolve, stopWaitMs))]);
+      }
+      const refreshed = this.store.getRequest(request.id)!;
+      if (terminalStatus(refreshed.status)) {
+        return { stopped: true, unknown: refreshed.status === "needs_verification", request: refreshed };
+      }
+      if (stopResult.stopped && !inflight) {
+        const updated = this.store.updateRequest(request.id, { status: "cancelled", completedAt: nowIso, streamingText: undefined })!;
+        if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", completedAt: nowIso });
+        this.store.appendEvent({ scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id, payload: { status: "cancelled" }, createdAt: nowIso });
+        await this.releaseWaiters(resolved, request.id, false);
+        return { stopped: true, unknown: false, request: updated };
+      }
+      // Stop failed or terminal state could not be verified: unknown, never replay.
+      const notice = "无法确认任务是否已停止，结果未知；未自动重放，请核对后再操作。";
+      if (attempt) this.store.updateAttempt(attempt.id, { status: "needs_verification", completedAt: nowIso, error: notice });
+      const updated = this.store.updateRequest(request.id, {
+        status: "needs_verification", waitingReason: "stop_result_unknown", error: notice, completedAt: nowIso
+      })!;
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "recovery_unknown",
+        summary: "停止结果未知", detail: { stopResult }, createdAt: nowIso
+      });
+      this.store.appendEvent({
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
+        payload: { status: "needs_verification" }, createdAt: nowIso
+      });
+      if (!options.suppressNotice) await this.deliverNotice(runtime, updated, "stop_unknown", notice, "notice");
+      await this.releaseWaiters(resolved, request.id, true);
+      return { stopped: false, unknown: true, request: updated };
+    }
+    return { stopped: false, unknown: false, request };
+  }
+
+  async stopRequest(
+    scope: SuperEntryScope,
+    options: { requestId?: string; adapter?: ChannelDeliveryAdapter; sourceMessageId?: string } = {}
+  ): Promise<SuperEntrySubmitResult> {
+    await this.ensureReconciled();
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    const runtime: RequestRuntime = { resolved, adapter: options.adapter, artifacts: [], fragmentSeq: 0 };
+    if (options.adapter) this.scopeAdapters.set(resolved.scopeKey, options.adapter);
+    const active = this.store.listRequests({
+      scopeKey: resolved.scopeKey,
+      statuses: ["queued", "running", "waiting_approval"],
+      limit: 100
+    }).filter((item) => !(item.parentRequestId && (item.action === "supplement" || item.action === "steer")));
+    const target = options.requestId
+      ? this.store.getRequest(options.requestId)
+      : active[active.length - 1];
+    if (!target || target.scopeKey !== resolved.scopeKey) {
+      const notice = "当前没有可停止的任务。";
+      if (options.adapter) await this.deliverRawNotice(runtime, options.sourceMessageId ?? randomUUID(), notice);
+      return { ok: true, notice };
+    }
+    if (!["queued", "running", "waiting_approval"].includes(target.status)) {
+      const notice = `任务当前状态为 ${target.status}，无需停止。`;
+      if (options.adapter) await this.deliverRawNotice(runtime, options.sourceMessageId ?? randomUUID(), notice);
+      return { ok: true, request: target, notice };
+    }
+    const result = await this.stopActiveRequest(resolved, target, runtime, {});
+    const notice = result.stopped
+      ? (result.request.status === "cancelled" ? "任务已停止，部分结果（如有）已标记为未完成。" : "任务已停止。")
+      : (result.request.error ?? "无法确认任务是否停止。");
+    if (result.stopped && result.request.status === "cancelled") {
+      this.store.appendMessage({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: result.request.id, role: "notice",
+        content: "任务已停止，部分结果（如有）已标记为未完成。", retention: "standard", createdAt: this.now().toISOString()
+      });
+      await this.deliverNotice(runtime, result.request, `stop_notice:${options.sourceMessageId ?? randomUUID()}`, notice, "notice");
+    }
+    return { ok: result.stopped, request: result.request, notice, error: result.unknown ? "stop_result_unknown" : undefined };
+  }
+
+  async decideApproval(
+    scope: SuperEntryScope,
+    input: { requestId?: string; approvalRequestId?: string; decision: "approve" | "reject"; adapter?: ChannelDeliveryAdapter; sourceMessageId?: string }
+  ): Promise<SuperEntrySubmitResult> {
+    await this.ensureReconciled();
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    const runtime: RequestRuntime = {
+      resolved, adapter: input.adapter, artifacts: [], fragmentSeq: 0,
+      approvalDecision: input.decision
+    };
+    if (input.adapter) this.scopeAdapters.set(resolved.scopeKey, input.adapter);
+    const requests = this.store.listRequests({ scopeKey: resolved.scopeKey, statuses: ["waiting_approval"], limit: 100 });
+    const target = input.requestId
+      ? this.store.getRequest(input.requestId)
+      : requests.find((item) => !input.approvalRequestId || item.approvalRequestId === input.approvalRequestId || this.store.listAttempts(item.id).some((attempt) => attempt.approvalRequestId === input.approvalRequestId))
+        ?? requests[requests.length - 1];
+    if (!target || target.scopeKey !== resolved.scopeKey) {
+      const notice = "当前没有等待审批的任务。";
+      if (input.adapter) await this.deliverRawNotice(runtime, input.sourceMessageId ?? randomUUID(), notice);
+      return { ok: false, notice, error: "no_pending_approval" };
+    }
+    if (target.status !== "waiting_approval") {
+      const notice = `任务当前状态为 ${target.status}，审批不可用。`;
+      await this.deliverNotice(runtime, target, `approval_unavailable:${input.sourceMessageId ?? randomUUID()}`, notice, "notice");
+      return { ok: false, request: target, notice, error: "approval_not_available" };
+    }
+    if (target.operatorId && target.operatorId !== resolved.operatorId) {
+      const notice = "该审批不属于当前操作者。";
+      return { ok: false, request: target, notice, error: "approval_operator_mismatch" };
+    }
+    if (!target.target || !isTargetAllowed(resolved.access, target.target)) {
+      const notice = "任务目标已无权访问，审批已拒绝且不会继续执行。";
+      await this.stopActiveRequest(resolved, target, runtime, { suppressNotice: true });
+      await this.deliverNotice(runtime, target, `approval_revoked:${input.sourceMessageId ?? randomUUID()}`, notice, "notice");
+      return { ok: false, request: this.store.getRequest(target.id) ?? target, notice, error: "approval_target_unauthorized" };
+    }
+    const attempt = this.store.listAttempts(target.id).find((item) => item.approvalRequestId || item.status === "waiting_approval");
+    const approvalRequestId = input.approvalRequestId ?? attempt?.approvalRequestId ?? target.approvalRequestId;
+    if (!approvalRequestId) {
+      const notice = "任务缺少审批请求标识，无法处理。";
+      await this.deliverNotice(runtime, target, `approval_missing:${input.sourceMessageId ?? randomUUID()}`, notice, "notice");
+      return { ok: false, request: target, notice, error: "approval_missing" };
+    }
+    const session = sessionFromRequest(resolved.scope, target);
+    if (!session) {
+      const notice = "任务缺少会话信息，无法恢复审批。";
+      return { ok: false, request: target, notice, error: "approval_session_missing" };
+    }
+    let resolvedApproval: { resolved: boolean; resumed: boolean; completion?: Promise<ExecutionOutcome> };
+    try {
+      resolvedApproval = await this.executor.resolveApproval({
+        workspaceId: resolved.workspaceId,
+        session,
+        target: target.target!,
+        approvalRequestId,
+        decision: input.decision,
+        hooks: this.makeHooks(target.id, attempt?.id ?? randomUUID(), runtime)
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, request: target, notice: `审批处理失败：${message}`, error: "approval_resolve_failed" };
+    }
+    const nowIso = this.now().toISOString();
+    if (!resolvedApproval.resolved) {
+      const notice = "审批已失效或已被处理，无法继续；任务结果未知，未自动重放。";
+      if (attempt) this.store.updateAttempt(attempt.id, { status: "needs_verification", approvalStatus: undefined, completedAt: nowIso, error: notice });
+      const updated = this.store.updateRequest(target.id, {
+        status: "needs_verification", waitingReason: "approval_stale", error: notice, completedAt: nowIso
+      })!;
+      this.store.appendMessage({ id: randomUUID(), scopeKey: resolved.scopeKey, requestId: target.id, role: "notice", content: notice, retention: "standard", createdAt: nowIso });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: target.id, kind: "recovery_unknown",
+        summary: "审批失效或已处理", detail: { approvalRequestId }, createdAt: nowIso
+      });
+      await this.deliverNotice(runtime, updated, `approval_stale:${approvalRequestId}`, notice, "notice");
+      return { ok: false, request: updated, notice, error: "approval_stale" };
+    }
+    this.store.addActivity({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: target.id,
+      kind: "approval_resolved", summary: input.decision === "approve" ? "审批已批准" : "审批已拒绝",
+      detail: { approvalRequestId, decision: input.decision, resumed: resolvedApproval.resumed }, createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: target.id,
+      payload: { approvalRequestId, decision: input.decision, resumed: resolvedApproval.resumed }, createdAt: nowIso
+    });
+    if (!resolvedApproval.resumed || !resolvedApproval.completion) {
+      const notice = "审批已记录，但未找到可恢复的挂起任务；任务结果未知，未自动重放。";
+      if (attempt) this.store.updateAttempt(attempt.id, {
+        status: "needs_verification", approvalStatus: input.decision === "approve" ? "approved" : "rejected",
+        completedAt: nowIso, error: notice
+      });
+      const updated = this.store.updateRequest(target.id, {
+        status: "needs_verification", waitingReason: "approval_not_resumed", error: notice, completedAt: nowIso
+      })!;
+      this.store.appendMessage({ id: randomUUID(), scopeKey: resolved.scopeKey, requestId: target.id, role: "notice", content: notice, retention: "standard", createdAt: nowIso });
+      await this.deliverNotice(runtime, updated, `approval_not_resumed:${approvalRequestId}`, notice, "notice");
+      return { ok: false, request: updated, notice, error: "approval_not_resumed" };
+    }
+    // Continuation is running; update request state and wait for completion before returning.
+    if (attempt) {
+      this.store.updateAttempt(attempt.id, {
+        status: "running", approvalStatus: input.decision === "approve" ? "approved" : "rejected"
+      });
+    }
+    this.store.updateRequest(target.id, { status: "running", waitingReason: undefined, error: undefined });
+    this.runtimes.set(target.id, runtime);
+    const attemptId = attempt?.id ?? randomUUID();
+    const promise = resolvedApproval.completion.then(async (outcome) => {
+      await this.finalizeOutcome(target.id, attemptId, session, outcome, runtime);
+    }).catch(async (error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      await this.finalizeOutcome(target.id, attemptId, session, { status: "failed", text: "", error: message, sideEffects: [] }, runtime);
+    });
+    this.inflight.set(target.id, { attemptId, promise });
+    try { await promise; } finally { this.inflight.delete(target.id); }
+    const finalRequest = this.store.getRequest(target.id) ?? target;
+    return { ok: true, request: finalRequest };
+  }
+
+  async waitForRequest(requestId: string, timeoutMs = 5000): Promise<SuperEntryRequest | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const request = this.store.getRequest(requestId);
+      if (!request) return null;
+      const inflight = this.inflight.get(requestId);
+      if (!inflight && (terminalStatus(request.status) || request.status === "waiting_approval" || request.status === "needs_clarification")) {
+        return request;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return this.store.getRequest(requestId);
+  }
+
+  async search(input: SuperEntrySearchQuery & { scope: SuperEntryScope }): Promise<SuperEntrySearchResult> {
+    await this.ensureReconciled();
+    if (input.scope.kind === "bot" && isGroupScope(input.scope)) {
+      throw new Error("group_scope_cannot_use_super_entry");
+    }
+    const resolved = this.resolveScope(input.scope);
+    this.assertEnabled(resolved);
+    if (resolved.scope.kind === "bot" && !resolved.access.enabled) throw new Error("super_entry_disabled");
+    const result = await searchSuperEntry({ ...input, scope: resolved.scope }, {
+      store: this.store,
+      now: () => this.now(),
+      ...(this.deps.resolveScopeContext ? { resolveScopeContext: this.deps.resolveScopeContext } : {}),
+      ...(this.deps.searchDeps ?? {})
+    });
+    // Filter hits against live authorization (revocation hides immediately).
+    const requests = new Map(this.store.listRequests({ scopeKey: resolved.scopeKey, limit: 500 }).map((request) => [request.id, request]));
+    const visible = result.hits.filter((hit) => {
+      if (!resolved.access.agentIds.length && !resolved.access.projectIds.length && resolved.scope.kind === "bot") return false;
+      const target = hit.target ?? (hit.requestId ? requests.get(hit.requestId)?.target : undefined);
+      if (target && !isTargetAllowed(resolved.access, target)) return false;
+      if (hit.kind === "message" && hit.meta?.source === "main" && hit.requestId) {
+        const request = requests.get(hit.requestId);
+        if (request?.target && !isTargetAllowed(resolved.access, request.target)) return false;
+      }
+      return true;
+    });
+    const offset = Math.max(0, Number(input.cursor ?? 0) || 0);
+    const limit = Math.max(1, Math.min(100, input.limit ?? 20));
+    const page = offset === 0 ? visible.slice(0, limit) : visible.slice(offset, offset + limit);
+    return {
+      ...result,
+      hits: page,
+      total: offset === 0 ? visible.length : result.total,
+      nextCursor: offset + limit < (offset === 0 ? visible.length : result.total) ? String(offset + limit) : undefined,
+      hasMore: offset + limit < (offset === 0 ? visible.length : result.total)
+    };
+  }
+
+  async memory(scope: SuperEntryScope): Promise<SuperEntryMemoryContext> {
+    await this.ensureReconciled();
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    return buildMemoryContext({
+      scope: resolved.scope,
+      scopeKey: resolved.scopeKey,
+      access: resolved.access,
+      operatorId: resolved.operatorId,
+      store: this.store,
+      preferenceStore: this.deps.preferences,
+      ...(this.deps.listProjects ? { projects: this.deps.listProjects() } : {}),
+      ...(this.deps.tasks ? { tasks: this.deps.tasks } : {})
+    });
+  }
+
+  exportScope(scope: SuperEntryScope): Record<string, unknown> {
+    const resolved = this.resolveScope(scope);
+    if (resolved.scope.kind === "bot" && (!resolved.access.enabled || resolved.access.bindingError)) {
+      throw new Error(resolved.access.bindingError || "super_entry_disabled");
+    }
+    const data = this.store.exportScope(resolved.scopeKey);
+    if (resolved.scope.kind === "app") return data;
+    // Only derived records for currently allowed targets may leave the scope.
+    const requests = (data.requests as SuperEntryRequest[]).filter((request) => !request.target || isTargetAllowed(resolved.access, request.target));
+    const requestIds = new Set(requests.map((request) => request.id));
+    const messages = (data.messages as SuperEntryMessage[]).filter((message) => !message.requestId || requestIds.has(message.requestId));
+    const attempts = (data.attempts as Array<{ requestId: string }>).filter((attempt) => requestIds.has(attempt.requestId));
+    const activities = (data.activities as SuperEntryActivity[]).filter((activity) => !activity.requestId || requestIds.has(activity.requestId));
+    return { ...data, requests, messages, attempts, activities };
+  }
+
+  deleteScope(scope: SuperEntryScope): { deleted: true; messages: number; requests: number } {
+    const resolved = this.resolveScope(scope);
+    if (resolved.scope.kind === "bot") {
+      const instance = findBotInstance(resolved.settings, resolved.scope.channel, resolved.scope.instanceId);
+      if (!instance) throw new Error("instance_not_found");
+    }
+    return this.store.deleteScope(resolved.scopeKey);
+  }
+
+  backup(destination?: string): { path: string } {
+    const target = destination ?? path.join(storagePaths.dataDir, "backups", `super-entry-${this.now().toISOString().replace(/[:.]/g, "-")}.sqlite`);
+    this.store.backupTo(target);
+    return { path: target };
+  }
+
+  restore(backupPath: string, destination?: string): { restored: true; path: string } {
+    const target = destination ?? this.store.dbPath;
+    const old = this.storeInstance;
+    old?.close();
+    const restored = SuperEntryStore.restoreFrom(backupPath, target);
+    this.storeInstance = restored;
+    this.reconcilePromise = undefined;
+    return { restored: true, path: target };
+  }
+
+  async ingestChannelInbound(input: {
+    scope: Extract<SuperEntryScope, { kind: "bot" }>;
+    sourceMessageId: string;
+    text: string;
+    attachments?: SuperEntryAttachmentRef[];
+    adapter: ChannelDeliveryAdapter;
+    operatorId?: string;
+  }): Promise<SuperEntrySubmitResult> {
+    return this.submit({
+      scope: input.scope,
+      source: input.scope.channel,
+      sourceMessageId: input.sourceMessageId,
+      text: input.text,
+      attachments: input.attachments,
+      operatorId: input.operatorId ?? input.scope.senderId
+    }, { adapter: input.adapter });
+  }
+
+  private async deliverRawNotice(runtime: RequestRuntime, key: string, text: string): Promise<void> {
+    const scope = runtime.resolved.scope;
+    if (scope.kind !== "bot") return;
+    const adapter = runtime.adapter ?? this.scopeAdapters.get(runtime.resolved.scopeKey);
+    if (!adapter) return;
+    try {
+      await adapter.sendText({
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        text,
+        idempotencyKey: `${runtime.resolved.scopeKey}:notice:${key}`
+      });
+    } catch {
+      // Best-effort notice delivery.
+    }
+  }
+
+  private async deliverNotice(
+    runtime: RequestRuntime,
+    request: SuperEntryRequest,
+    suffix: string,
+    content: string,
+    kind: "answer" | "notice" | "clarification",
+    clarification?: SuperEntryClarification
+  ): Promise<void> {
+    const scope = runtime.resolved.scope;
+    if (scope.kind !== "bot") return;
+    const adapter = runtime.adapter ?? this.scopeAdapters.get(runtime.resolved.scopeKey);
+    if (!adapter) return;
+    const nowIso = this.now().toISOString();
+    const idempotencyKey = `${runtime.resolved.scopeKey}:${request.id}:${suffix}`;
+    const { delivery, created } = this.store.ensureDelivery({
+      id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
+      channel: scope.channel, chatId: scope.chatId, threadId: scope.threadId,
+      idempotencyKey, content, createdAt: nowIso
+    });
+    if (!created) {
+      if (delivery.status === "sent" || delivery.status === "sending" || delivery.status === "unknown") return;
+    }
+    this.store.updateDelivery(delivery.id, { status: "sending" });
+    try {
+      const input = {
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        text: content,
+        idempotencyKey
+      };
+      const result = kind === "clarification" && clarification && adapter.sendClarification
+        ? await adapter.sendClarification({ ...input, clarification })
+        : await adapter.sendText(input);
+      if (result && result.uncertain) {
+        this.store.updateDelivery(delivery.id, { status: "unknown", platformMessageId: result.messageId, error: "delivery_outcome_uncertain" });
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
+          kind: "delivery_failed", summary: "渠道回执结果未知", detail: { deliveryId: delivery.id, uncertain: true }, createdAt: this.now().toISOString()
+        });
+        return;
+      }
+      this.store.updateDelivery(delivery.id, { status: "sent", platformMessageId: result?.messageId });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
+        kind: "delivery_sent", summary: "回执已发送到原聊天", detail: { deliveryId: delivery.id, kind }, createdAt: this.now().toISOString()
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const uncertain = Boolean((error as { uncertain?: boolean } | null)?.uncertain);
+      this.store.updateDelivery(delivery.id, { status: uncertain ? "unknown" : "failed", error: message });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
+        kind: "delivery_failed", summary: uncertain ? "渠道回执结果未知" : "渠道回执发送失败",
+        detail: { deliveryId: delivery.id, error: message }, createdAt: this.now().toISOString()
+      });
+    }
+  }
+}
+
+let sharedService: SuperEntryService | undefined;
+
+export function getSuperEntryService(): SuperEntryService {
+  if (!sharedService) sharedService = new SuperEntryService();
+  return sharedService;
+}
+
+export function setSuperEntryServiceForTests(service: SuperEntryService | undefined): void {
+  sharedService = service;
+}

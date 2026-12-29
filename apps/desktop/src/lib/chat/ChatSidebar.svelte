@@ -3,6 +3,7 @@
   import Dialog from "../icons/duotone/components/Dialog.svelte";
   import Pen from "../icons/duotone/components/Pen.svelte";
   import RulerPen from "../icons/duotone/components/RulerPen.svelte";
+  import Compass from "../icons/duotone/components/Compass.svelte";
   import Users2 from "../icons/duotone/components/Users2.svelte";
   import Package from "reicon-svelte/icons/Package";
   import SendClock from "reicon-svelte/icons/SendClock";
@@ -47,6 +48,7 @@
     roomsEditLabel,
     roomsDeleteLabel,
     onOpenAutoTasks,
+    onOpenSuperEntry = () => {},
     onOpenSkills,
     onOpenMemory,
     onOpenSettings,
@@ -76,7 +78,7 @@
     conversationsExpanded: boolean;
     projectsExpanded: boolean;
     roomsExpanded: boolean;
-    activeWorkspacePane?: "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans";
+    activeWorkspacePane?: "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "superEntry";
     automationUnreadCount?: number;
     expandedChannels: Record<string, boolean>;
     channelItems: Record<string, DesktopConversationItem[]>;
@@ -101,6 +103,7 @@
     roomsEditLabel: string;
     roomsDeleteLabel: string;
     onOpenAutoTasks: () => void;
+    onOpenSuperEntry?: () => void;
     onOpenSkills: () => void;
     onOpenMemory: () => void;
     onOpenPlans?: () => void;
@@ -128,6 +131,7 @@
   } = $props();
 
   const workspaceItems = $derived([
+    { key: "superEntry", label: copy.superEntryNav, icon: Compass, active: activeWorkspacePane === "superEntry", badge: 0, onSelect: onOpenSuperEntry },
     { key: "automations", label: copy.autoTasks, icon: SendClock, active: activeWorkspacePane === "automations", badge: automationUnreadCount, onSelect: onOpenAutoTasks },
     { key: "skills", label: copy.skillsSquare, icon: RulerPen, active: activeWorkspacePane === "skills", badge: 0, onSelect: onOpenSkills }
   ]);
