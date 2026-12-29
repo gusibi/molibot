@@ -3556,7 +3556,7 @@
       return;
     }
     if (
-      ["agents", "skills", "plans", "miniapps", "automations", "backgroundJobs", "superEntry"].includes(
+      ["agents", "skills", "plans", "miniapps", "automations", "backgroundJobs", "superMomo"].includes(
         saved.page,
       )
     ) {
@@ -4050,7 +4050,7 @@
     void refreshFiles(input.agentId, input.sessionId);
   }
 
-  function openSuperEntrySession(input: { conversationId: string; agentId?: string; projectId?: string }): void {
+  function openSuperMomoSession(input: { conversationId: string; agentId?: string; projectId?: string }): void {
     if (!connectedEndpoint) return;
     if (input.projectId) {
       projectsStore.endpoint = connectedEndpoint;
@@ -5328,8 +5328,8 @@
       case "workspace.skills":
         openWorkspacePane("skills");
         return;
-      case "workspace.superEntry":
-        openWorkspacePane("superEntry");
+      case "workspace.superMomo":
+        openWorkspacePane("superMomo");
         return;
       case "workspace.memory":
         openWorkspacePane("memory");
@@ -6396,7 +6396,7 @@
     roomsEditLabel={roomsCopy[locale].edit}
     roomsDeleteLabel={roomsCopy[locale].remove}
     onOpenAutoTasks={() => openWorkspacePane("automations")}
-    onOpenSuperEntry={() => openWorkspacePane("superEntry")}
+    onOpenSuperMomo={() => openWorkspacePane("superMomo")}
     onOpenSkills={() => openWorkspacePane("skills")}
     onOpenMemory={() => openSettings("memory")}
     onOpenPlans={() => openWorkspacePane("plans")}
@@ -6579,7 +6579,7 @@
             onContinuePlan={continuePlan}
             onOpenMemberSession={openTaskMemberSession}
             onOpenBackgroundJobSession={openBackgroundJobSession}
-            onOpenSuperEntrySession={openSuperEntrySession}
+            onOpenSuperMomoSession={openSuperMomoSession}
           />
         {:else}
           <ChatHeader

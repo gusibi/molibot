@@ -14,15 +14,15 @@ import {
 } from "$lib/server/web/runtimeContext.js";
 import { resolveWorkspaceId } from "$lib/server/workspaces/store.js";
 import type {
-  SuperEntryAttachmentRef,
-  SuperEntryConversationRef,
-  SuperEntryScope,
-  SuperEntryTarget
-} from "$lib/shared/superEntry.js";
-import type { SuperEntryRequestStatus } from "$lib/shared/superEntry.js";
+  SuperMomoAttachmentRef,
+  SuperMomoConversationRef,
+  SuperMomoScope,
+  SuperMomoTarget
+} from "$lib/shared/superMomo.js";
+import type { SuperMomoRequestStatus } from "$lib/shared/superMomo.js";
 
 export interface ExecutionSession {
-  conversation: SuperEntryConversationRef;
+  conversation: SuperMomoConversationRef;
   conversationId: string;
   agentId?: string;
   projectId?: string;
@@ -36,11 +36,11 @@ export interface ExecutionHooks {
   onReplace?(text: string): void;
   onApproval?(info: { approvalRequestId: string; runId?: string; summary?: string }): void;
   onProgress?(summary: string): void;
-  onArtifact?(ref: SuperEntryAttachmentRef): void;
+  onArtifact?(ref: SuperMomoAttachmentRef): void;
 }
 
 export interface ExecutionOutcome {
-  status: Extract<SuperEntryRequestStatus, "completed" | "failed" | "cancelled" | "waiting_approval" | "needs_verification">;
+  status: Extract<SuperMomoRequestStatus, "completed" | "failed" | "cancelled" | "waiting_approval" | "needs_verification">;
   text: string;
   runId?: string;
   error?: string;
@@ -51,13 +51,13 @@ export interface ExecutionOutcome {
 }
 
 export interface ExecutionRunInput {
-  scope: SuperEntryScope;
+  scope: SuperMomoScope;
   workspaceId: string;
   requestId: string;
   session: ExecutionSession;
-  target: SuperEntryTarget;
+  target: SuperMomoTarget;
   text: string;
-  attachments?: SuperEntryAttachmentRef[];
+  attachments?: SuperMomoAttachmentRef[];
   hooks: ExecutionHooks;
 }
 
@@ -69,16 +69,16 @@ export interface SteerResult {
 
 export interface StopResult {
   stopped: boolean;
-  status: SuperEntryRequestStatus | "completed" | "failed" | "unknown";
+  status: SuperMomoRequestStatus | "completed" | "failed" | "unknown";
 }
 
-export interface SuperEntryExecutor {
+export interface SuperMomoExecutor {
   createOrResolveSession(input: {
-    scope: SuperEntryScope;
+    scope: SuperMomoScope;
     workspaceId: string;
-    target: SuperEntryTarget;
+    target: SuperMomoTarget;
     /** Existing session to reuse explicitly. */
-    conversation?: SuperEntryConversationRef;
+    conversation?: SuperMomoConversationRef;
     /** Force a brand-new session. */
     newSession: boolean;
   }): Promise<ExecutionSession>;
@@ -96,7 +96,7 @@ export interface SuperEntryExecutor {
   resolveApproval(input: {
     workspaceId: string;
     session: ExecutionSession;
-    target: SuperEntryTarget;
+    target: SuperMomoTarget;
     approvalRequestId: string;
     decision: "approve" | "reject";
     hooks: ExecutionHooks;
@@ -105,34 +105,34 @@ export interface SuperEntryExecutor {
   probe(session: ExecutionSession, runId?: string): Promise<"running" | "completed" | "unknown">;
 }
 
-export function superEntryExternalUserId(scope: SuperEntryScope): string {
+export function superMomoExternalUserId(scope: SuperMomoScope): string {
   if (scope.kind === "app") {
-    return `super-entry:app:${encodeURIComponent(scope.workspaceId)}:${encodeURIComponent(scope.operatorId)}`;
+    return `super-momo:app:${encodeURIComponent(scope.workspaceId)}:${encodeURIComponent(scope.operatorId)}`;
   }
   return [
-    "super-entry", "bot", scope.channel, scope.instanceId, scope.chatId,
+    "super-momo", "bot", scope.channel, scope.instanceId, scope.chatId,
     scope.threadId ?? "", scope.senderId ?? ""
   ].map((part) => encodeURIComponent(part)).join(":");
 }
 
-function sessionToConversationRef(session: ExecutionSession): SuperEntryConversationRef {
+function sessionToConversationRef(session: ExecutionSession): SuperMomoConversationRef {
   return session.conversation;
 }
 
-export class RealSuperEntryExecutor implements SuperEntryExecutor {
+export class RealSuperMomoExecutor implements SuperMomoExecutor {
   private readonly orchestrator = getTurnOrchestrator();
 
   async createOrResolveSession(input: {
-    scope: SuperEntryScope;
+    scope: SuperMomoScope;
     workspaceId: string;
-    target: SuperEntryTarget;
-    conversation?: SuperEntryConversationRef;
+    target: SuperMomoTarget;
+    conversation?: SuperMomoConversationRef;
     newSession: boolean;
   }): Promise<ExecutionSession> {
     const runtime = getRuntime();
     const settings = runtime.getSettings();
     const sessions = runtime.sessions;
-    const externalUserId = superEntryExternalUserId(input.scope);
+    const externalUserId = superMomoExternalUserId(input.scope);
 
     if (input.target.kind === "agent") {
       requireEnabledAgent(settings, input.target.agentId);
@@ -149,7 +149,7 @@ export class RealSuperEntryExecutor implements SuperEntryExecutor {
           }
         }
       }
-      const created = sessions.createWebConversation(externalUserId, "internal:super-entry", input.target.agentId);
+      const created = sessions.createWebConversation(externalUserId, "internal:super-momo", input.target.agentId);
       return {
         conversation: { kind: "agent", agentId: input.target.agentId, sessionId: created.id, conversationId: created.id },
         conversationId: created.id, agentId: input.target.agentId, externalUserId,
@@ -172,7 +172,7 @@ export class RealSuperEntryExecutor implements SuperEntryExecutor {
         }
       }
     }
-    const created = sessions.createProjectConversation(input.target.projectId, externalUserId, "web", "internal:super-entry");
+    const created = sessions.createProjectConversation(input.target.projectId, externalUserId, "web", "internal:super-momo");
     return {
       conversation: { kind: "project", projectId: input.target.projectId, conversationId: created.id, sessionId: created.id },
       conversationId: created.id, projectId: input.target.projectId, externalUserId,
@@ -237,10 +237,10 @@ export class RealSuperEntryExecutor implements SuperEntryExecutor {
   }
 
   private async invokeRunner(input: {
-    runner: ReturnType<ReturnType<RealSuperEntryExecutor["runtimeFor"]>["pool"]["get"]>;
-    runtimeStore: ReturnType<RealSuperEntryExecutor["runtimeFor"]>;
+    runner: ReturnType<ReturnType<RealSuperMomoExecutor["runtimeFor"]>["pool"]["get"]>;
+    runtimeStore: ReturnType<RealSuperMomoExecutor["runtimeFor"]>;
     session: ExecutionSession;
-    target: SuperEntryTarget;
+    target: SuperMomoTarget;
     message: Record<string, unknown>;
     hooks: ExecutionHooks;
     stage: "run" | "resume";
@@ -414,8 +414,8 @@ export class RealSuperEntryExecutor implements SuperEntryExecutor {
     const snapshot = runner.snapshotActiveRun();
     if (!snapshot) {
       const cleared = input.runId
-        ? this.orchestrator.failRunIfRunning(input.runId, input.reason ?? "Stopped from super entry.")
-        : this.orchestrator.abortRunningTurnsForSession(input.session.conversationId, input.reason ?? "Stopped from super entry.") > 0;
+        ? this.orchestrator.failRunIfRunning(input.runId, input.reason ?? "Stopped from super momo.")
+        : this.orchestrator.abortRunningTurnsForSession(input.session.conversationId, input.reason ?? "Stopped from super momo.") > 0;
       return { stopped: cleared, status: cleared ? "cancelled" : "unknown" };
     }
     // Exact runId control: never stop a different run that reused the session.
@@ -432,7 +432,7 @@ export class RealSuperEntryExecutor implements SuperEntryExecutor {
   async resolveApproval(input: {
     workspaceId: string;
     session: ExecutionSession;
-    target: SuperEntryTarget;
+    target: SuperMomoTarget;
     approvalRequestId: string;
     decision: "approve" | "reject";
     hooks: ExecutionHooks;
@@ -512,8 +512,8 @@ export class RealSuperEntryExecutor implements SuperEntryExecutor {
   }
 }
 
-export function defaultSuperEntryExecutor(): SuperEntryExecutor {
-  return new RealSuperEntryExecutor();
+export function defaultSuperMomoExecutor(): SuperMomoExecutor {
+  return new RealSuperMomoExecutor();
 }
 
 export { sessionToConversationRef };

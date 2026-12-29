@@ -36,10 +36,10 @@ import {
 import { isFeishuGroupMessageTriggered, parseFeishuThreadScopeId, toFeishuInboundEvent } from "$lib/server/channels/feishu/message-intake.js";
 import { FeishuThreadRegistry } from "$lib/server/channels/feishu/threadRegistry.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
-import { isSuperEntryEnabled } from "$lib/server/superEntry/config.js";
-import { getSuperEntryService } from "$lib/server/superEntry/service.js";
-import type { ChannelDeliveryAdapter } from "$lib/server/superEntry/channelAdapter.js";
-import type { SuperEntryAttachmentRef } from "$lib/shared/superEntry.js";
+import { isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
+import { getSuperMomoService } from "$lib/server/superMomo/service.js";
+import type { ChannelDeliveryAdapter } from "$lib/server/superMomo/channelAdapter.js";
+import type { SuperMomoAttachmentRef } from "$lib/shared/superMomo.js";
 import { rebuildImageContentsFromAttachments } from "$lib/server/channels/shared/attachmentImageContents.js";
 import { FeishuCardActionCoordinator, normalizeFeishuWsCardActionEvent } from "$lib/server/channels/feishu/cardAction.js";
 import {
@@ -1280,7 +1280,7 @@ export class FeishuManager extends BaseChannelRuntime {
 
         if (
             event.chatType === "private" &&
-            isSuperEntryEnabled(this.getSettings(), "feishu", this.instanceId) &&
+            isSuperMomoEnabled(this.getSettings(), "feishu", this.instanceId) &&
             !event.text.trim().startsWith("/")
         ) {
             try {
@@ -1291,7 +1291,7 @@ export class FeishuManager extends BaseChannelRuntime {
                         return sent?.message_id ? { messageId: sent.message_id } : {};
                     }
                 };
-                await getSuperEntryService().ingestChannelInbound({
+                await getSuperMomoService().ingestChannelInbound({
                     scope: {
                         kind: "bot", channel: "feishu", instanceId: this.instanceId,
                         chatId, threadId: typeof message.thread_id === "string" ? message.thread_id : undefined,
@@ -1299,7 +1299,7 @@ export class FeishuManager extends BaseChannelRuntime {
                     },
                     sourceMessageId: `feishu:${chatId}:${messageId}`,
                     text: event.text,
-                    attachments: event.attachments.map((att, index): SuperEntryAttachmentRef => ({
+                    attachments: event.attachments.map((att, index): SuperMomoAttachmentRef => ({
                         kind: "attachment", id: `${messageId}:${index}`, name: att.original,
                         mediaType: att.mimeType ?? att.mediaType, sizeBytes: att.size
                     })),
@@ -1307,7 +1307,7 @@ export class FeishuManager extends BaseChannelRuntime {
                     operatorId: userId
                 });
             } catch (error) {
-                momError("feishu", "super_entry_inbound_failed", {
+                momError("feishu", "super_momo_inbound_failed", {
                     chatId, messageId, error: error instanceof Error ? error.message : String(error)
                 });
             }

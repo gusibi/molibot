@@ -9,7 +9,7 @@
   import MiniAppsLaunchpad from "../miniapps/MiniAppsLaunchpad.svelte";
   import PlansWorkspace from "../plans/PlansWorkspace.svelte";
   import BackgroundJobsWorkspace from "./BackgroundJobsWorkspace.svelte";
-  import SuperEntryWorkspace from "../superEntry/SuperEntryWorkspace.svelte";
+  import SuperMomoWorkspace from "../superMomo/SuperMomoWorkspace.svelte";
   import type { ChatWorkspacePane } from "./workspace";
 
   export let agents: DesktopAgentItem[] = [];
@@ -37,7 +37,7 @@
   export let onContinuePlan: (input: { planId: string; sessionId?: string; projectId?: string; resume: boolean }) => void = () => {};
   export let onOpenMemberSession: (input: { sessionId: string; agentId: string; title: string }) => void = () => {};
   export let onOpenBackgroundJobSession: (job: DesktopBackgroundJobItem) => void = () => {};
-  export let onOpenSuperEntrySession: (input: { conversationId: string; agentId?: string; projectId?: string }) => void = () => {};
+  export let onOpenSuperMomoSession: (input: { conversationId: string; agentId?: string; projectId?: string }) => void = () => {};
 
   interface AgentStudioProps {
     agents: DesktopAgentItem[];
@@ -63,7 +63,7 @@
     });
   }
 
-  $: workspaceTitle = pane === "superEntry" ? copy.superEntryNav : pane === "automations" ? copy.autoTasks : pane === "backgroundJobs" ? copy.backgroundJobsAllTitle : pane === "skills" ? copy.skillsSquare : pane === "memory" ? copy.memory : pane === "miniapps" ? copy.miniAppsNav : pane === "plans" ? copy.planBoardTitle : `${copy.agentsNav} · ${copy.agentOverview}`;
+  $: workspaceTitle = pane === "superMomo" ? copy.superMomoNav : pane === "automations" ? copy.autoTasks : pane === "backgroundJobs" ? copy.backgroundJobsAllTitle : pane === "skills" ? copy.skillsSquare : pane === "memory" ? copy.memory : pane === "miniapps" ? copy.miniAppsNav : pane === "plans" ? copy.planBoardTitle : `${copy.agentsNav} · ${copy.agentOverview}`;
   $: workspaceDescription = copy.agentStudioHint;
 </script>
 
@@ -86,8 +86,8 @@
       </div>
     {:else if pane === "automations"}
       <TasksSection presentation="workspace" onUnreadChange={onAutomationUnreadChange} />
-    {:else if pane === "superEntry"}
-      <SuperEntryWorkspace {copy} endpoint={serviceEndpoint ?? ""} {serviceReady} {formatTime} onOpenSession={onOpenSuperEntrySession} />
+    {:else if pane === "superMomo"}
+      <SuperMomoWorkspace {copy} endpoint={serviceEndpoint ?? ""} {serviceReady} {formatTime} onOpenSession={onOpenSuperMomoSession} />
     {:else if pane === "backgroundJobs"}
       <BackgroundJobsWorkspace {copy} endpoint={serviceEndpoint ?? ""} agentId={focusedAgentId} {formatTime} onOpenSession={onOpenBackgroundJobSession} />
     {:else if pane === "skills"}

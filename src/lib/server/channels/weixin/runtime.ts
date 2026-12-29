@@ -15,10 +15,10 @@ import type { MemoryGateway } from "$lib/server/memory/gateway.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
-import { isSuperEntryEnabled } from "$lib/server/superEntry/config.js";
-import { getSuperEntryService } from "$lib/server/superEntry/service.js";
-import type { ChannelDeliveryAdapter } from "$lib/server/superEntry/channelAdapter.js";
-import type { SuperEntryAttachmentRef } from "$lib/shared/superEntry.js";
+import { isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
+import { getSuperMomoService } from "$lib/server/superMomo/service.js";
+import type { ChannelDeliveryAdapter } from "$lib/server/superMomo/channelAdapter.js";
+import type { SuperMomoAttachmentRef } from "$lib/shared/superMomo.js";
 import { rebuildImageContentsFromAttachments } from "$lib/server/channels/shared/attachmentImageContents.js";
 import { InboundTaskCoordinator } from "$lib/server/channels/shared/inboundCoordinator.js";
 import { SqliteOutbox } from "$lib/server/channels/shared/outbox.js";
@@ -361,7 +361,7 @@ export class WeixinManager extends BaseChannelRuntime {
       return;
     }
 
-    if (isSuperEntryEnabled(this.getSettings(), "weixin", this.instanceId) && !text.trim().startsWith("/")) {
+    if (isSuperMomoEnabled(this.getSettings(), "weixin", this.instanceId) && !text.trim().startsWith("/")) {
       try {
         const adapter: ChannelDeliveryAdapter = {
           channel: "weixin",
@@ -371,14 +371,14 @@ export class WeixinManager extends BaseChannelRuntime {
             return {};
           }
         };
-        await getSuperEntryService().ingestChannelInbound({
+        await getSuperMomoService().ingestChannelInbound({
           scope: {
             kind: "bot", channel: "weixin", instanceId: this.instanceId,
             chatId, senderId: chatId, isGroup: false
           },
           sourceMessageId: `weixin:${chatId}:${messageId}`,
           text: text || (attachments.some((item) => item.isAudio) ? "(voice message received; transcription unavailable)" : "(attachment)"),
-          attachments: attachments.map((att, index): SuperEntryAttachmentRef => ({
+          attachments: attachments.map((att, index): SuperMomoAttachmentRef => ({
             kind: "attachment", id: `${messageId}:${index}`, name: att.original,
             mediaType: att.mimeType ?? att.mediaType, sizeBytes: att.size
           })),
@@ -386,7 +386,7 @@ export class WeixinManager extends BaseChannelRuntime {
           operatorId: chatId
         });
       } catch (error) {
-        momError("weixin", "super_entry_inbound_failed", {
+        momError("weixin", "super_momo_inbound_failed", {
           botId: this.instanceId, chatId, messageId,
           error: error instanceof Error ? error.message : String(error)
         });

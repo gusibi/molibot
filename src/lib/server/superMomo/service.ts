@@ -5,68 +5,68 @@ import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
 import { getProjectStore } from "$lib/server/projects/store.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { resolveRunnerChatId } from "$lib/server/web/runtimeContext.js";
-import { legalAgentIds, resolveSuperEntryAccess, resolveSuperEntryScope, findBotInstance, isTargetAllowed } from "./config.js";
-import type { SuperEntryAccess, SuperEntryScopeContext } from "./config.js";
-import type { ExecutionHooks, ExecutionOutcome, ExecutionSession, SteerResult, StopResult, SuperEntryExecutor } from "./executor.js";
-import { defaultSuperEntryExecutor, superEntryExternalUserId } from "./executor.js";
+import { legalAgentIds, resolveSuperMomoAccess, resolveSuperMomoScope, findBotInstance, isTargetAllowed } from "./config.js";
+import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
+import type { ExecutionHooks, ExecutionOutcome, ExecutionSession, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
+import { defaultSuperMomoExecutor, superMomoExternalUserId } from "./executor.js";
 import { buildMemoryContext, saveExplicitPreference, type PreferenceStoreLike } from "./memory.js";
-import { buildClarificationOptions, detectControlIntent, routeSuperEntryRequest, type RouterDecision } from "./router.js";
-import { searchSuperEntry, resolveLocalDayRange, type SuperEntrySearchDeps } from "./search.js";
+import { buildClarificationOptions, detectControlIntent, routeSuperMomoRequest, type RouterDecision } from "./router.js";
+import { searchSuperMomo, resolveLocalDayRange, type SuperMomoSearchDeps } from "./search.js";
 import {
-  SuperEntryStore,
-  superEntryScopeKey,
+  SuperMomoStore,
+  superMomoScopeKey,
   isGroupScope,
   sameSessionRef
 } from "./store.js";
-import type { SuperEntrySearchQuery, SuperEntrySearchResult } from "$lib/shared/superEntry.js";
+import type { SuperMomoSearchQuery, SuperMomoSearchResult } from "$lib/shared/superMomo.js";
 import type {
-  SuperEntryActivity,
-  SuperEntryAttachmentRef,
-  SuperEntryClarification,
-  SuperEntryConfigView,
-  SuperEntryConversationRef,
-  SuperEntryDelivery,
-  SuperEntryEvent,
-  SuperEntryFocusState,
-  SuperEntryMemoryContext,
-  SuperEntryMessage,
-  SuperEntryPage,
-  SuperEntryProjectProfile,
-  SuperEntryRequest,
-  SuperEntryRequestInput,
-  SuperEntryRequestStatus,
-  SuperEntryScope,
-  SuperEntryStateView,
-  SuperEntryTarget
-} from "$lib/shared/superEntry.js";
+  SuperMomoActivity,
+  SuperMomoAttachmentRef,
+  SuperMomoClarification,
+  SuperMomoConfigView,
+  SuperMomoConversationRef,
+  SuperMomoDelivery,
+  SuperMomoEvent,
+  SuperMomoFocusState,
+  SuperMomoMemoryContext,
+  SuperMomoMessage,
+  SuperMomoPage,
+  SuperMomoProjectProfile,
+  SuperMomoRequest,
+  SuperMomoRequestInput,
+  SuperMomoRequestStatus,
+  SuperMomoScope,
+  SuperMomoStateView,
+  SuperMomoTarget
+} from "$lib/shared/superMomo.js";
 import {
   formatClarificationText,
   type ChannelDeliveryAdapter
 } from "./channelAdapter.js";
 
-export const SUPER_ENTRY_CLARIFICATION_TTL_MS = 15 * 60 * 1000;
+export const SUPER_MOMO_CLARIFICATION_TTL_MS = 15 * 60 * 1000;
 
-export interface SuperEntrySubmitOptions {
+export interface SuperMomoSubmitOptions {
   adapter?: ChannelDeliveryAdapter;
 }
 
-export interface SuperEntrySubmitResult {
+export interface SuperMomoSubmitResult {
   ok: boolean;
-  request?: SuperEntryRequest;
+  request?: SuperMomoRequest;
   duplicate?: boolean;
   notice?: string;
   error?: string;
-  clarification?: SuperEntryClarification;
+  clarification?: SuperMomoClarification;
 }
 
-export interface SuperEntryServiceDeps {
-  store?: SuperEntryStore;
-  executor?: SuperEntryExecutor;
+export interface SuperMomoServiceDeps {
+  store?: SuperMomoStore;
+  executor?: SuperMomoExecutor;
   preferences?: PreferenceStoreLike | null;
   now?: () => Date;
-  searchDeps?: Omit<SuperEntrySearchDeps, "store">;
+  searchDeps?: Omit<SuperMomoSearchDeps, "store">;
   /** Test seams: injected live access/project lookups instead of the global runtime. */
-  resolveScopeContext?: (scope: SuperEntryScope) => SuperEntryScopeContext;
+  resolveScopeContext?: (scope: SuperMomoScope) => SuperMomoScopeContext;
   listProjects?: () => Array<{ id: string; name: string; instructions?: string }>;
   getProject?: (id: string) => { id: string; name: string; instructions?: string } | undefined;
   tasks?: import("./tasks.js").DurableTaskSummary[];
@@ -74,9 +74,9 @@ export interface SuperEntryServiceDeps {
 }
 
 interface ResolvedScope {
-  scope: SuperEntryScope;
+  scope: SuperMomoScope;
   scopeKey: string;
-  access: SuperEntryAccess;
+  access: SuperMomoAccess;
   workspaceId: string;
   operatorId: string;
   settings: ReturnType<typeof getRuntime>["getSettings"] extends () => infer S ? S : never;
@@ -85,7 +85,7 @@ interface ResolvedScope {
 interface RequestRuntime {
   resolved: ResolvedScope;
   adapter?: ChannelDeliveryAdapter;
-  artifacts: SuperEntryAttachmentRef[];
+  artifacts: SuperMomoAttachmentRef[];
   fragmentSeq: number;
   approvalDecision?: "approve" | "reject";
 }
@@ -100,23 +100,23 @@ function rawNormalized(value: string): string {
   return String(value ?? "").trim();
 }
 
-function terminalStatus(status: SuperEntryRequestStatus): boolean {
+function terminalStatus(status: SuperMomoRequestStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled" || status === "needs_verification";
 }
 
-function targetKeyOf(target: SuperEntryTarget | undefined): string {
+function targetKeyOf(target: SuperMomoTarget | undefined): string {
   if (!target) return "none";
   return target.kind === "project" ? `project:${target.projectId}` : `agent:${target.agentId}`;
 }
 
 function sessionFromRequest(
-  scope: SuperEntryScope,
-  request: SuperEntryRequest
+  scope: SuperMomoScope,
+  request: SuperMomoRequest
 ): ExecutionSession | null {
   const target = request.target;
   const conversationId = request.conversationId ?? request.sessionId;
   if (!target || !conversationId) return null;
-  const externalUserId = superEntryExternalUserId(scope);
+  const externalUserId = superMomoExternalUserId(scope);
   return {
     conversation: target.kind === "project"
       ? { kind: "project", projectId: target.projectId, conversationId, sessionId: conversationId }
@@ -129,34 +129,34 @@ function sessionFromRequest(
   };
 }
 
-function cloneRef(ref: SuperEntryConversationRef): SuperEntryConversationRef {
+function cloneRef(ref: SuperMomoConversationRef): SuperMomoConversationRef {
   return { ...ref };
 }
 
-export class SuperEntryService {
-  private storeInstance?: SuperEntryStore;
-  private executorInstance?: SuperEntryExecutor;
-  private readonly deps: SuperEntryServiceDeps;
+export class SuperMomoService {
+  private storeInstance?: SuperMomoStore;
+  private executorInstance?: SuperMomoExecutor;
+  private readonly deps: SuperMomoServiceDeps;
   private readonly inflight = new Map<string, InflightExecution>();
   private readonly runtimes = new Map<string, RequestRuntime>();
   private readonly scopeAdapters = new Map<string, ChannelDeliveryAdapter>();
   private reconcilePromise?: Promise<void>;
   private fragmentCounter = 0;
 
-  constructor(deps: SuperEntryServiceDeps = {}) {
+  constructor(deps: SuperMomoServiceDeps = {}) {
     this.deps = deps;
   }
 
-  get store(): SuperEntryStore {
+  get store(): SuperMomoStore {
     if (!this.storeInstance) {
-      this.storeInstance = this.deps.store ?? new SuperEntryStore();
+      this.storeInstance = this.deps.store ?? new SuperMomoStore();
     }
     return this.storeInstance;
   }
 
-  get executor(): SuperEntryExecutor {
+  get executor(): SuperMomoExecutor {
     if (!this.executorInstance) {
-      this.executorInstance = this.deps.executor ?? defaultSuperEntryExecutor();
+      this.executorInstance = this.deps.executor ?? defaultSuperMomoExecutor();
     }
     return this.executorInstance;
   }
@@ -165,8 +165,8 @@ export class SuperEntryService {
     return this.deps.now?.() ?? new Date();
   }
 
-  private resolveScope(scope: SuperEntryScope): ResolvedScope {
-    const resolvedContext = (this.deps.resolveScopeContext ?? resolveSuperEntryScope)(scope);
+  private resolveScope(scope: SuperMomoScope): ResolvedScope {
+    const resolvedContext = (this.deps.resolveScopeContext ?? resolveSuperMomoScope)(scope);
     const operatorId = scope.kind === "app" ? scope.operatorId : (scope.operatorId || scope.senderId || "owner");
     return {
       scope,
@@ -254,7 +254,7 @@ export class SuperEntryService {
     if (scopeKey.startsWith("app:")) {
       const parts = scopeKey.split(":");
       if (parts.length < 3) return null;
-      const scope: SuperEntryScope = {
+      const scope: SuperMomoScope = {
         kind: "app",
         operatorId: decodeURIComponent(parts[1]),
         workspaceId: decodeURIComponent(parts.slice(2).join(":"))
@@ -263,7 +263,7 @@ export class SuperEntryService {
     }
     const parts = scopeKey.split(":");
     if (parts[0] !== "bot" || parts.length < 6) return null;
-    const scope: SuperEntryScope = {
+    const scope: SuperMomoScope = {
       kind: "bot",
       channel: decodeURIComponent(parts[1]),
       instanceId: decodeURIComponent(parts[2]),
@@ -278,8 +278,8 @@ export class SuperEntryService {
     if (resolved.access.enabled && !resolved.access.bindingError) return;
     // Pending clarifications lose their validity immediately when the entry is disabled/revoked.
     this.store.invalidatePendingClarifications(resolved.scopeKey);
-    if (!resolved.access.enabled) throw new Error("super_entry_disabled");
-    throw new Error(resolved.access.bindingError || "super_entry_binding_error");
+    if (!resolved.access.enabled) throw new Error("super_momo_disabled");
+    throw new Error(resolved.access.bindingError || "super_momo_binding_error");
   }
 
   private projectCandidates(resolved: ResolvedScope) {
@@ -355,7 +355,7 @@ export class SuperEntryService {
     }
   }
 
-  getConfig(scope: SuperEntryScope): SuperEntryConfigView {
+  getConfig(scope: SuperMomoScope): SuperMomoConfigView {
     const resolved = this.resolveScope(scope);
     const projects = this.projectCandidates(resolved);
     const agents = this.agentCandidates(resolved);
@@ -376,14 +376,14 @@ export class SuperEntryService {
     };
   }
 
-  saveProjectProfile(scope: SuperEntryScope, input: { projectId: string; description?: string; aliases?: string[] }): SuperEntryProjectProfile {
+  saveProjectProfile(scope: SuperMomoScope, input: { projectId: string; description?: string; aliases?: string[] }): SuperMomoProjectProfile {
     const resolved = this.resolveScope(scope);
     const projectId = String(input.projectId ?? "").trim();
     if (!projectId) throw new Error("projectId is required");
     const project = this.deps.getProject ? this.deps.getProject(projectId) : getProjectStore().get(projectId);
     if (!project) throw new Error("Unknown project");
     if (resolved.scope.kind === "bot") {
-      if (!resolved.access.enabled || resolved.access.bindingError) throw new Error("super_entry_disabled");
+      if (!resolved.access.enabled || resolved.access.bindingError) throw new Error("super_momo_disabled");
       if (!resolved.access.projectIds.includes(projectId)) throw new Error("project_not_authorized");
     }
     return this.store.upsertProjectProfile(resolved.workspaceId, {
@@ -393,7 +393,7 @@ export class SuperEntryService {
     });
   }
 
-  async getState(scope: SuperEntryScope): Promise<SuperEntryStateView> {
+  async getState(scope: SuperMomoScope): Promise<SuperMomoStateView> {
     await this.ensureReconciled();
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
@@ -413,8 +413,8 @@ export class SuperEntryService {
     };
   }
 
-  private buildActiveSessions(scopeKey: string, requests: SuperEntryRequest[]): SuperEntryStateView["activeSessions"] {
-    const byKey = new Map<string, SuperEntryStateView["activeSessions"][number]>();
+  private buildActiveSessions(scopeKey: string, requests: SuperMomoRequest[]): SuperMomoStateView["activeSessions"] {
+    const byKey = new Map<string, SuperMomoStateView["activeSessions"][number]>();
     for (const request of requests) {
       if (!request.conversationId || !request.target) continue;
       if (request.parentRequestId && (request.action === "supplement" || request.action === "steer")) continue;
@@ -447,7 +447,7 @@ export class SuperEntryService {
     return [...byKey.values()];
   }
 
-  getHistory(scope: SuperEntryScope, options: { cursor?: string | null; limit?: number } = {}): SuperEntryPage {
+  getHistory(scope: SuperMomoScope, options: { cursor?: string | null; limit?: number } = {}): SuperMomoPage {
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
     const page = this.store.pageRequestGroups(resolved.scopeKey, options.cursor, options.limit ?? 50);
@@ -471,7 +471,7 @@ export class SuperEntryService {
     return { items: page.groups, nextCursor: page.nextCursor, hasMore: page.hasMore };
   }
 
-  listEvents(scope: SuperEntryScope, afterSeq = 0): SuperEntryEvent[] {
+  listEvents(scope: SuperMomoScope, afterSeq = 0): SuperMomoEvent[] {
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
     return this.store.listEvents(resolved.scopeKey, afterSeq, 500);
@@ -479,9 +479,9 @@ export class SuperEntryService {
 
   private async handleClarificationSelection(
     resolved: ResolvedScope,
-    input: SuperEntryRequestInput,
-    options: SuperEntrySubmitOptions
-  ): Promise<SuperEntrySubmitResult | null> {
+    input: SuperMomoRequestInput,
+    options: SuperMomoSubmitOptions
+  ): Promise<SuperMomoSubmitResult | null> {
     const nowIso = this.now().toISOString();
     const pending = this.store.listPendingClarifications(resolved.scopeKey, nowIso)
       .filter((item) => item.operatorId === resolved.operatorId || !item.operatorId);
@@ -511,7 +511,7 @@ export class SuperEntryService {
       }
       return null;
     }
-    let clarification: SuperEntryClarification | undefined;
+    let clarification: SuperMomoClarification | undefined;
     let optionId: string | undefined;
 
     if (input.clarificationOptionId) {
@@ -556,7 +556,7 @@ export class SuperEntryService {
           return { ok: false, notice: "有多个待澄清问题，请引用要取消的问题后再回复。", error: "ambiguous_clarification_cancel" };
         }
       } else {
-        const matches: Array<{ clarification: SuperEntryClarification; optionId: string }> = [];
+        const matches: Array<{ clarification: SuperMomoClarification; optionId: string }> = [];
         for (const item of pending) {
           for (const option of item.options) {
             const labelNorm = option.label.replace(/\s+/g, "").toLowerCase();
@@ -717,20 +717,20 @@ export class SuperEntryService {
     return { ok: true, request: this.store.getRequest(updated.id) ?? updated };
   }
 
-  async submit(input: SuperEntryRequestInput, options: SuperEntrySubmitOptions = {}): Promise<SuperEntrySubmitResult> {
+  async submit(input: SuperMomoRequestInput, options: SuperMomoSubmitOptions = {}): Promise<SuperMomoSubmitResult> {
     await this.ensureReconciled();
     if (input.scope.kind === "bot" && isGroupScope(input.scope)) {
-      return { ok: false, error: "group_scope_cannot_use_super_entry", notice: "群聊不能使用 MOMO 搜索或私聊。" };
+      return { ok: false, error: "group_scope_cannot_use_super_momo", notice: "群聊不能使用 MOMO 搜索或私聊。" };
     }
     const resolved = this.resolveScope(input.scope);
     let enabledError: string | null = null;
-    if (!resolved.access.enabled) enabledError = "super_entry_disabled";
+    if (!resolved.access.enabled) enabledError = "super_momo_disabled";
     else if (resolved.access.bindingError) enabledError = resolved.access.bindingError;
     if (enabledError) {
       this.store.invalidatePendingClarifications(resolved.scopeKey);
       return {
         ok: false, error: enabledError,
-        notice: enabledError === "super_entry_disabled"
+        notice: enabledError === "super_momo_disabled"
           ? "MOMO 未启用。"
           : "MOMO 配置无效，请在实例设置中修复 Agent 绑定。"
       };
@@ -798,7 +798,7 @@ export class SuperEntryService {
       limit: 100
     }).filter((request) => !(request.parentRequestId && (request.action === "supplement" || request.action === "steer")));
     const focus = this.store.getFocus(resolved.scopeKey);
-    const decision = await routeSuperEntryRequest({
+    const decision = await routeSuperMomoRequest({
       text,
       scope: resolved.scope.kind,
       access: resolved.access,
@@ -856,7 +856,7 @@ export class SuperEntryService {
           id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
           operatorId: resolved.operatorId, prompt: clarify.prompt,
           options: clarify.options, status: "pending",
-          expiresAt: new Date(this.now().getTime() + SUPER_ENTRY_CLARIFICATION_TTL_MS).toISOString(),
+          expiresAt: new Date(this.now().getTime() + SUPER_MOMO_CLARIFICATION_TTL_MS).toISOString(),
           candidateTargets: clarify.candidateTargets, createdAt: nowIso
         });
         const updated = this.store.updateRequest(request.id, { clarificationId: clarification.id })!;
@@ -1011,12 +1011,12 @@ export class SuperEntryService {
   private createBasicRequest(
     resolved: ResolvedScope,
     text: string,
-    input: SuperEntryRequestInput,
-    action: SuperEntryRequest["action"],
-    routeKind: SuperEntryRequest["routeKind"],
-    target: SuperEntryTarget | undefined,
-    status: SuperEntryRequestStatus
-  ): SuperEntryRequest {
+    input: SuperMomoRequestInput,
+    action: SuperMomoRequest["action"],
+    routeKind: SuperMomoRequest["routeKind"],
+    target: SuperMomoTarget | undefined,
+    status: SuperMomoRequestStatus
+  ): SuperMomoRequest {
     return this.store.createRequest({
       id: randomUUID(), scopeKey: resolved.scopeKey,
       sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
@@ -1028,7 +1028,7 @@ export class SuperEntryService {
     });
   }
 
-  private appendUserMessage(request: SuperEntryRequest, input: SuperEntryRequestInput): SuperEntryMessage {
+  private appendUserMessage(request: SuperMomoRequest, input: SuperMomoRequestInput): SuperMomoMessage {
     return this.store.appendMessage({
       id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
       conversationId: request.conversationId, role: "user", content: input.text,
@@ -1037,12 +1037,12 @@ export class SuperEntryService {
   }
 
   private mergeSupplementBeforeStart(
-    parent: SuperEntryRequest,
+    parent: SuperMomoRequest,
     text: string,
-    input: SuperEntryRequestInput,
+    input: SuperMomoRequestInput,
     resolved: ResolvedScope,
     runtime: RequestRuntime
-  ): SuperEntrySubmitResult {
+  ): SuperMomoSubmitResult {
     const nowIso = this.now().toISOString();
     // Request-version check: merge only while the parent is still queued.
     const freshParent = this.store.getRequest(parent.id);
@@ -1081,12 +1081,12 @@ export class SuperEntryService {
   }
 
   private async steerRunningRequest(
-    parent: SuperEntryRequest,
+    parent: SuperMomoRequest,
     text: string,
-    input: SuperEntryRequestInput,
+    input: SuperMomoRequestInput,
     resolved: ResolvedScope,
     runtime: RequestRuntime
-  ): Promise<SuperEntrySubmitResult> {
+  ): Promise<SuperMomoSubmitResult> {
     const nowIso = this.now().toISOString();
     const supplement = this.store.createRequest({
       id: randomUUID(), scopeKey: resolved.scopeKey,
@@ -1155,7 +1155,7 @@ export class SuperEntryService {
   }
 
   private async dispatchRequest(
-    request: SuperEntryRequest,
+    request: SuperMomoRequest,
     decision: RouterDecision,
     runtime: RequestRuntime
   ): Promise<void> {
@@ -1339,10 +1339,10 @@ export class SuperEntryService {
   }
 
   private async runAttempt(
-    request: SuperEntryRequest,
+    request: SuperMomoRequest,
     attemptId: string,
     session: ExecutionSession,
-    target: SuperEntryTarget,
+    target: SuperMomoTarget,
     runtime: RequestRuntime
   ): Promise<void> {
     const hooks = this.makeHooks(request.id, attemptId, runtime);
@@ -1401,10 +1401,10 @@ export class SuperEntryService {
       return;
     }
 
-    const status: SuperEntryRequestStatus = outcome.status === "completed"
+    const status: SuperMomoRequestStatus = outcome.status === "completed"
       ? (outcome.text ? "completed" : (outcome.incomplete ? "failed" : "completed"))
       : outcome.status;
-    const finalStatus: SuperEntryRequestStatus = outcome.status === "failed" ? "failed" : status;
+    const finalStatus: SuperMomoRequestStatus = outcome.status === "failed" ? "failed" : status;
     const error = finalStatus === "failed" ? outcome.error : (finalStatus === "cancelled" ? outcome.error : undefined);
     const attemptStatus = finalStatus === "completed" ? "completed"
       : finalStatus === "cancelled" ? "cancelled"
@@ -1571,11 +1571,11 @@ export class SuperEntryService {
 
   private async handleQuery(
     decision: RouterDecision,
-    input: SuperEntryRequestInput,
+    input: SuperMomoRequestInput,
     resolved: ResolvedScope,
     runtime: RequestRuntime,
-    activeRequests: SuperEntryRequest[]
-  ): Promise<SuperEntrySubmitResult> {
+    activeRequests: SuperMomoRequest[]
+  ): Promise<SuperMomoSubmitResult> {
     const nowIso = this.now().toISOString();
     const request = this.createBasicRequest(resolved, input.text, input, "query", decision.routeKind, decision.target, "completed");
     const updated = this.store.updateRequest(request.id, { completedAt: nowIso })!;
@@ -1630,7 +1630,7 @@ export class SuperEntryService {
       }
     } else {
       // History query uses the scoped search service, default main dialog only.
-      const searchResult = await searchSuperEntry({
+      const searchResult = await searchSuperMomo({
         scope: resolved.scope,
         query: input.text,
         limit: 5,
@@ -1668,11 +1668,11 @@ export class SuperEntryService {
 
   private async handleCorrection(
     decision: RouterDecision,
-    input: SuperEntryRequestInput,
+    input: SuperMomoRequestInput,
     resolved: ResolvedScope,
     runtime: RequestRuntime,
-    activeRequests: SuperEntryRequest[]
-  ): Promise<SuperEntrySubmitResult> {
+    activeRequests: SuperMomoRequest[]
+  ): Promise<SuperMomoSubmitResult> {
     const nowIso = this.now().toISOString();
     const text = String(input.text ?? "").trim();
     const old = decision.correctionOfRequestId ? this.store.getRequest(decision.correctionOfRequestId) : null;
@@ -1805,10 +1805,10 @@ export class SuperEntryService {
 
   private async stopActiveRequest(
     resolved: ResolvedScope,
-    request: SuperEntryRequest,
+    request: SuperMomoRequest,
     runtime: RequestRuntime,
     options: { suppressNotice?: boolean } = {}
-  ): Promise<{ stopped: boolean; unknown: boolean; request: SuperEntryRequest }> {
+  ): Promise<{ stopped: boolean; unknown: boolean; request: SuperMomoRequest }> {
     const nowIso = this.now().toISOString();
     this.store.appendEvent({
       scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
@@ -1909,9 +1909,9 @@ export class SuperEntryService {
   }
 
   async stopRequest(
-    scope: SuperEntryScope,
+    scope: SuperMomoScope,
     options: { requestId?: string; adapter?: ChannelDeliveryAdapter; sourceMessageId?: string } = {}
-  ): Promise<SuperEntrySubmitResult> {
+  ): Promise<SuperMomoSubmitResult> {
     await this.ensureReconciled();
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
@@ -1950,9 +1950,9 @@ export class SuperEntryService {
   }
 
   async decideApproval(
-    scope: SuperEntryScope,
+    scope: SuperMomoScope,
     input: { requestId?: string; approvalRequestId?: string; decision: "approve" | "reject"; adapter?: ChannelDeliveryAdapter; sourceMessageId?: string }
-  ): Promise<SuperEntrySubmitResult> {
+  ): Promise<SuperMomoSubmitResult> {
     await this.ensureReconciled();
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
@@ -2070,7 +2070,7 @@ export class SuperEntryService {
     return { ok: true, request: finalRequest };
   }
 
-  async waitForRequest(requestId: string, timeoutMs = 5000): Promise<SuperEntryRequest | null> {
+  async waitForRequest(requestId: string, timeoutMs = 5000): Promise<SuperMomoRequest | null> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const request = this.store.getRequest(requestId);
@@ -2084,15 +2084,15 @@ export class SuperEntryService {
     return this.store.getRequest(requestId);
   }
 
-  async search(input: SuperEntrySearchQuery & { scope: SuperEntryScope }): Promise<SuperEntrySearchResult> {
+  async search(input: SuperMomoSearchQuery & { scope: SuperMomoScope }): Promise<SuperMomoSearchResult> {
     await this.ensureReconciled();
     if (input.scope.kind === "bot" && isGroupScope(input.scope)) {
-      throw new Error("group_scope_cannot_use_super_entry");
+      throw new Error("group_scope_cannot_use_super_momo");
     }
     const resolved = this.resolveScope(input.scope);
     this.assertEnabled(resolved);
-    if (resolved.scope.kind === "bot" && !resolved.access.enabled) throw new Error("super_entry_disabled");
-    const result = await searchSuperEntry({ ...input, scope: resolved.scope }, {
+    if (resolved.scope.kind === "bot" && !resolved.access.enabled) throw new Error("super_momo_disabled");
+    const result = await searchSuperMomo({ ...input, scope: resolved.scope }, {
       store: this.store,
       now: () => this.now(),
       ...(this.deps.resolveScopeContext ? { resolveScopeContext: this.deps.resolveScopeContext } : {}),
@@ -2122,7 +2122,7 @@ export class SuperEntryService {
     };
   }
 
-  async memory(scope: SuperEntryScope): Promise<SuperEntryMemoryContext> {
+  async memory(scope: SuperMomoScope): Promise<SuperMomoMemoryContext> {
     await this.ensureReconciled();
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
@@ -2138,23 +2138,23 @@ export class SuperEntryService {
     });
   }
 
-  exportScope(scope: SuperEntryScope): Record<string, unknown> {
+  exportScope(scope: SuperMomoScope): Record<string, unknown> {
     const resolved = this.resolveScope(scope);
     if (resolved.scope.kind === "bot" && (!resolved.access.enabled || resolved.access.bindingError)) {
-      throw new Error(resolved.access.bindingError || "super_entry_disabled");
+      throw new Error(resolved.access.bindingError || "super_momo_disabled");
     }
     const data = this.store.exportScope(resolved.scopeKey);
     if (resolved.scope.kind === "app") return data;
     // Only derived records for currently allowed targets may leave the scope.
-    const requests = (data.requests as SuperEntryRequest[]).filter((request) => !request.target || isTargetAllowed(resolved.access, request.target));
+    const requests = (data.requests as SuperMomoRequest[]).filter((request) => !request.target || isTargetAllowed(resolved.access, request.target));
     const requestIds = new Set(requests.map((request) => request.id));
-    const messages = (data.messages as SuperEntryMessage[]).filter((message) => !message.requestId || requestIds.has(message.requestId));
+    const messages = (data.messages as SuperMomoMessage[]).filter((message) => !message.requestId || requestIds.has(message.requestId));
     const attempts = (data.attempts as Array<{ requestId: string }>).filter((attempt) => requestIds.has(attempt.requestId));
-    const activities = (data.activities as SuperEntryActivity[]).filter((activity) => !activity.requestId || requestIds.has(activity.requestId));
+    const activities = (data.activities as SuperMomoActivity[]).filter((activity) => !activity.requestId || requestIds.has(activity.requestId));
     return { ...data, requests, messages, attempts, activities };
   }
 
-  deleteScope(scope: SuperEntryScope): { deleted: true; messages: number; requests: number } {
+  deleteScope(scope: SuperMomoScope): { deleted: true; messages: number; requests: number } {
     const resolved = this.resolveScope(scope);
     if (resolved.scope.kind === "bot") {
       const instance = findBotInstance(resolved.settings, resolved.scope.channel, resolved.scope.instanceId);
@@ -2164,7 +2164,7 @@ export class SuperEntryService {
   }
 
   backup(destination?: string): { path: string } {
-    const target = destination ?? path.join(storagePaths.dataDir, "backups", `super-entry-${this.now().toISOString().replace(/[:.]/g, "-")}.sqlite`);
+    const target = destination ?? path.join(storagePaths.dataDir, "backups", `super-momo-${this.now().toISOString().replace(/[:.]/g, "-")}.sqlite`);
     this.store.backupTo(target);
     return { path: target };
   }
@@ -2173,20 +2173,20 @@ export class SuperEntryService {
     const target = destination ?? this.store.dbPath;
     const old = this.storeInstance;
     old?.close();
-    const restored = SuperEntryStore.restoreFrom(backupPath, target);
+    const restored = SuperMomoStore.restoreFrom(backupPath, target);
     this.storeInstance = restored;
     this.reconcilePromise = undefined;
     return { restored: true, path: target };
   }
 
   async ingestChannelInbound(input: {
-    scope: Extract<SuperEntryScope, { kind: "bot" }>;
+    scope: Extract<SuperMomoScope, { kind: "bot" }>;
     sourceMessageId: string;
     text: string;
-    attachments?: SuperEntryAttachmentRef[];
+    attachments?: SuperMomoAttachmentRef[];
     adapter: ChannelDeliveryAdapter;
     operatorId?: string;
-  }): Promise<SuperEntrySubmitResult> {
+  }): Promise<SuperMomoSubmitResult> {
     return this.submit({
       scope: input.scope,
       source: input.scope.channel,
@@ -2216,11 +2216,11 @@ export class SuperEntryService {
 
   private async deliverNotice(
     runtime: RequestRuntime,
-    request: SuperEntryRequest,
+    request: SuperMomoRequest,
     suffix: string,
     content: string,
     kind: "answer" | "notice" | "clarification",
-    clarification?: SuperEntryClarification
+    clarification?: SuperMomoClarification
   ): Promise<void> {
     const scope = runtime.resolved.scope;
     if (scope.kind !== "bot") return;
@@ -2273,13 +2273,13 @@ export class SuperEntryService {
   }
 }
 
-let sharedService: SuperEntryService | undefined;
+let sharedService: SuperMomoService | undefined;
 
-export function getSuperEntryService(): SuperEntryService {
-  if (!sharedService) sharedService = new SuperEntryService();
+export function getSuperMomoService(): SuperMomoService {
+  if (!sharedService) sharedService = new SuperMomoService();
   return sharedService;
 }
 
-export function setSuperEntryServiceForTests(service: SuperEntryService | undefined): void {
+export function setSuperMomoServiceForTests(service: SuperMomoService | undefined): void {
   sharedService = service;
 }

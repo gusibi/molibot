@@ -5,16 +5,16 @@ import { listAuthorizedConversationSources } from "$lib/server/sessions/conversa
 import { localDateKeyInTimeZone, normalizeTimeZone } from "$lib/server/time.js";
 import { toWebExternalUserId } from "$lib/server/web/identity.js";
 import type {
-  SuperEntryRequest,
-  SuperEntryScope,
-  SuperEntrySearchHit,
-  SuperEntrySearchQuery,
-  SuperEntrySearchResult,
-  SuperEntryTarget
-} from "$lib/shared/superEntry.js";
-import { resolveSuperEntryScope, type SuperEntryScopeContext } from "./config.js";
-import { isSuperEntryEnabled } from "./config.js";
-import { SuperEntryStore, superEntryScopeKey, isGroupScope } from "./store.js";
+  SuperMomoRequest,
+  SuperMomoScope,
+  SuperMomoSearchHit,
+  SuperMomoSearchQuery,
+  SuperMomoSearchResult,
+  SuperMomoTarget
+} from "$lib/shared/superMomo.js";
+import { resolveSuperMomoScope, type SuperMomoScopeContext } from "./config.js";
+import { isSuperMomoEnabled } from "./config.js";
+import { SuperMomoStore, superMomoScopeKey, isGroupScope } from "./store.js";
 import { listDurableTasks, type DurableTaskSummary } from "./tasks.js";
 
 const DATE_FILLER = /(昨天|今天|前天|上周|本周|最近|任务|进展|进度|完成情况|完成|情况|怎么样|如何|查询|查一下|帮我|搜索|找一下|记录|历史|的|了|吗|呢|一下|有哪些|什么)/g;
@@ -51,21 +51,21 @@ export function resolveLocalDayRange(day: "today" | "yesterday", timeZone: strin
   return { from: from.toISOString(), to: to.toISOString(), fromMs: from.getTime(), toMs: to.getTime() };
 }
 
-export interface SuperEntrySearchDeps {
-  store?: SuperEntryStore;
+export interface SuperMomoSearchDeps {
+  store?: SuperMomoStore;
   now?: () => Date;
-  resolveScopeContext?: (scope: SuperEntryScope) => SuperEntryScopeContext;
+  resolveScopeContext?: (scope: SuperMomoScope) => SuperMomoScopeContext;
   tasks?: DurableTaskSummary[];
   ordinaryIndex?: { search: ConversationSearchIndex["search"]; close?: () => void } | null;
   listTasks?: (input: { ownerId: string; statuses?: string[] }) => DurableTaskSummary[];
 }
 
-function operatorIdOf(scope: SuperEntryScope): string {
+function operatorIdOf(scope: SuperMomoScope): string {
   if (scope.kind === "app") return scope.operatorId;
   return scope.operatorId || scope.senderId || "owner";
 }
 
-function targetMatches(target: SuperEntryTarget | undefined, request: SuperEntryRequest | undefined): boolean {
+function targetMatches(target: SuperMomoTarget | undefined, request: SuperMomoRequest | undefined): boolean {
   if (!target) return true;
   if (!request?.target) return false;
   if (target.kind !== request.target.kind) return false;
@@ -74,7 +74,7 @@ function targetMatches(target: SuperEntryTarget | undefined, request: SuperEntry
     : request.target.kind === "agent" && target.agentId === request.target.agentId;
 }
 
-function taskVisible(task: DurableTaskSummary, scope: SuperEntryScope, projectIds: string[]): boolean {
+function taskVisible(task: DurableTaskSummary, scope: SuperMomoScope, projectIds: string[]): boolean {
   if (!task.projectId) return true;
   if (scope.kind === "app") return true;
   return projectIds.includes(task.projectId);
@@ -88,22 +88,22 @@ function tokenQueryMatches(query: string | undefined, text: string): boolean {
   return tokens.some((token) => haystack.includes(token.toLowerCase()));
 }
 
-export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: SuperEntrySearchDeps = {}): Promise<SuperEntrySearchResult> {
+export async function searchSuperMomo(input: SuperMomoSearchQuery, deps: SuperMomoSearchDeps = {}): Promise<SuperMomoSearchResult> {
   const scope = input.scope;
   if (scope.kind === "bot" && isGroupScope(scope)) {
     throw new Error("group_scope_cannot_search");
   }
-  const resolved = deps.resolveScopeContext ? deps.resolveScopeContext(scope) : resolveSuperEntryScope(scope);
+  const resolved = deps.resolveScopeContext ? deps.resolveScopeContext(scope) : resolveSuperMomoScope(scope);
   const settings = resolved.settings;
-  if (scope.kind === "bot" && (!isSuperEntryEnabled(settings, scope.channel, scope.instanceId) || !resolved.access.enabled)) {
-    throw new Error("super_entry_disabled");
+  if (scope.kind === "bot" && (!isSuperMomoEnabled(settings, scope.channel, scope.instanceId) || !resolved.access.enabled)) {
+    throw new Error("super_momo_disabled");
   }
   if (scope.kind === "bot" && !input.scope.timezone && !String(settings.timezone ?? "").trim()) {
-    // resolveSuperEntryScope fills the timezone used by day ranges.
+    // resolveSuperMomoScope fills the timezone used by day ranges.
   }
   if (resolved.access.bindingError) throw new Error(resolved.access.bindingError);
   const scopeKey = resolved.scopeKey;
-  const store = deps.store ?? new SuperEntryStore();
+  const store = deps.store ?? new SuperMomoStore();
   const now = deps.now?.() ?? new Date();
   const timezone = input.timezone || resolved.access.timezone;
 
@@ -132,7 +132,7 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   const messages = keywordQuery
     ? store.search({ scopeKeys: [scopeKey], query: keywordQuery, from, to, limit: 500 }).map((item) => item.message)
     : store.listMessagesInRange([scopeKey], { from, to, limit: 500 });
-  const messageHits: Array<SuperEntrySearchHit & { score: number }> = [];
+  const messageHits: Array<SuperMomoSearchHit & { score: number }> = [];
   for (const message of messages) {
     const request = message.requestId ? requestMap.get(message.requestId) : undefined;
     if (input.target && !targetMatches(input.target, request)) continue;
@@ -156,7 +156,7 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   }
 
   // ---- requests ----
-  const requestHits: SuperEntrySearchHit[] = [];
+  const requestHits: SuperMomoSearchHit[] = [];
   if (!input.type || input.type === "request" || input.type === "all") {
     for (const request of requests) {
       if (from && request.createdAt < from) continue;
@@ -199,7 +199,7 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   const visibleTasks = tasks
     .filter((task) => taskVisible(task, scope, projectIds))
     .filter((task) => !input.target || (input.target.kind === "project" ? !task.projectId || task.projectId === input.target.projectId : true));
-  const taskHits: SuperEntrySearchHit[] = [];
+  const taskHits: SuperMomoSearchHit[] = [];
   if (!input.type || input.type === "task" || input.type === "all") {
     for (const task of visibleTasks) {
       if (input.taskId && task.id !== input.taskId) continue;
@@ -220,7 +220,7 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   }
 
   // ---- approvals (from entry activities; pending approvals visible by scope) ----
-  const approvalHits: SuperEntrySearchHit[] = [];
+  const approvalHits: SuperMomoSearchHit[] = [];
   if (!input.type || input.type === "approval" || input.type === "all") {
     const activities = store.listActivities(scopeKey, { from, to, limit: 500 })
       .filter((item) => item.kind === "approval_requested" || item.kind === "approval_resolved");
@@ -244,7 +244,7 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   }
 
   // ---- artifacts (controlled refs on entry messages) ----
-  const artifactHits: SuperEntrySearchHit[] = [];
+  const artifactHits: SuperMomoSearchHit[] = [];
   if (!input.type || input.type === "artifact" || input.type === "all") {
     const all = messages;
     for (const message of all) {
@@ -271,13 +271,13 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   }
 
   // ---- ordinary conversation search only for explicit "ordinary"/"all" ----
-  const ordinaryHits: SuperEntrySearchHit[] = [];
+  const ordinaryHits: SuperMomoSearchHit[] = [];
   if (input.source === "ordinary" || input.source === "all") {
     try {
       const index = deps.ordinaryIndex ?? new ConversationSearchIndex(storagePaths.moryDbFile);
       const externalUserId = scope.kind === "app"
         ? toWebExternalUserId(scope.operatorId, scope.workspaceId)
-        : `super-entry:${superEntryScopeKey(scope)}`;
+        : `super-momo:${superMomoScopeKey(scope)}`;
       const sources = listAuthorizedConversationSources({
         botId: scope.kind === "app" ? "web" : scope.instanceId,
         channel: scope.kind === "app" ? "web" : scope.channel,
@@ -310,7 +310,7 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   }
 
   const seen = new Set<string>();
-  const merged: Array<SuperEntrySearchHit & { score?: number }> = [];
+  const merged: Array<SuperMomoSearchHit & { score?: number }> = [];
   for (const hit of [...messageHits, ...requestHits, ...taskHits, ...approvalHits, ...artifactHits, ...ordinaryHits]) {
     const key = `${hit.kind}:${hit.id}`;
     if (seen.has(key)) continue;
@@ -328,7 +328,7 @@ export async function searchSuperEntry(input: SuperEntrySearchQuery, deps: Super
   const page = merged.slice(offset, offset + limit).map(({ score: _score, ...hit }) => hit);
   const nextCursor = offset + limit < total ? String(offset + limit) : undefined;
 
-  let summary: SuperEntrySearchResult["summary"];
+  let summary: SuperMomoSearchResult["summary"];
   if (wantsSummary) {
     const asksCompletion = /完成|做完|结束了/.test(rawQuery);
     const completionEvidence = visibleTasks.filter((task) => {

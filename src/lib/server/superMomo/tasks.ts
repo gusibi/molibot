@@ -13,7 +13,7 @@ export interface DurableTaskSummary {
 
 /**
  * Read-only projection of durable executions/kanban tasks through the existing
- * store API. Super entry never creates or mutates durable tasks directly.
+ * store API. Super momo never creates or mutates durable tasks directly.
  */
 export function listDurableTasks(input: { ownerId: string; statuses?: string[]; store?: DurableExecutionStore }): DurableTaskSummary[] {
   const store = input.store ?? new DurableExecutionStore();

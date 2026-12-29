@@ -7,7 +7,7 @@
  * module and the Desktop client (and the simulated channel adapters).
  */
 
-export type SuperEntryScope =
+export type SuperMomoScope =
   | { kind: "app"; operatorId: string; workspaceId: string; timezone?: string }
   | {
       kind: "bot";
@@ -24,18 +24,18 @@ export type SuperEntryScope =
       timezone?: string;
     };
 
-export type SuperEntryTarget =
+export type SuperMomoTarget =
   | { kind: "agent"; agentId: string }
   | { kind: "project"; projectId: string };
 
-export type SuperEntryRouteKind =
+export type SuperMomoRouteKind =
   | "agent"
   | "project"
   | "default_agent"
   | "clarify"
   | "reject";
 
-export type SuperEntryRequestStatus =
+export type SuperMomoRequestStatus =
   | "queued"
   | "running"
   | "waiting_approval"
@@ -45,12 +45,12 @@ export type SuperEntryRequestStatus =
   | "cancelled"
   | "needs_verification";
 
-export type SuperEntryMessageRole = "user" | "assistant" | "notice" | "clarification";
+export type SuperMomoMessageRole = "user" | "assistant" | "notice" | "clarification";
 
-export type SuperEntryDeliveryStatus = "pending" | "sending" | "sent" | "failed" | "unknown";
+export type SuperMomoDeliveryStatus = "pending" | "sending" | "sent" | "failed" | "unknown";
 
 /** Request-level action decided by the deterministic routing engine. */
-export type SuperEntryAction =
+export type SuperMomoAction =
   | "start"
   | "independent"
   | "steer"
@@ -61,15 +61,15 @@ export type SuperEntryAction =
   | "clarify"
   | "reject";
 
-export interface SuperEntryRequestInput {
-  scope: SuperEntryScope;
+export interface SuperMomoRequestInput {
+  scope: SuperMomoScope;
   /** Stable inbound identifier used for idempotent dedupe (channel message id, or desktop message id). */
   sourceMessageId?: string;
   source?: "desktop" | "telegram" | "feishu" | "weixin" | "qq" | "web" | string;
   text: string;
-  attachments?: SuperEntryAttachmentRef[];
+  attachments?: SuperMomoAttachmentRef[];
   /** Explicit target requested by the user ("用 X Agent" / "打开 Y 项目"). */
-  explicitTarget?: SuperEntryTarget;
+  explicitTarget?: SuperMomoTarget;
   /** Explicit session reuse / new session phrase. */
   explicitSession?: string;
   /** Explicit conversation/session reference when the caller already selected one (Desktop). */
@@ -88,7 +88,7 @@ export interface SuperEntryRequestInput {
   clientRequestId?: string;
 }
 
-export interface SuperEntryAttachmentRef {
+export interface SuperMomoAttachmentRef {
   kind: "attachment" | "artifact" | "file";
   id: string;
   name?: string;
@@ -98,7 +98,7 @@ export interface SuperEntryAttachmentRef {
   ref?: string;
 }
 
-export interface SuperEntryConversationRef {
+export interface SuperMomoConversationRef {
   kind: "agent" | "project";
   agentId?: string;
   sessionId?: string;
@@ -106,13 +106,13 @@ export interface SuperEntryConversationRef {
   conversationId?: string;
 }
 
-export interface SuperEntryTargetResolution {
-  kind: SuperEntryRouteKind;
-  target?: SuperEntryTarget;
+export interface SuperMomoTargetResolution {
+  kind: SuperMomoRouteKind;
+  target?: SuperMomoTarget;
   agentId?: string;
   projectId?: string;
   /** Reuse an existing session when explicit or history-linked. */
-  session?: SuperEntryConversationRef;
+  session?: SuperMomoConversationRef;
   newSession?: boolean;
   /** Cross-project follow-up that must start a new linked session with minimal approved summary. */
   linkedFromSessionId?: string;
@@ -122,32 +122,32 @@ export interface SuperEntryTargetResolution {
   blockedReason?: string;
 }
 
-export interface SuperEntryClarificationOption {
+export interface SuperMomoClarificationOption {
   id: string;
   label: string;
   description?: string;
-  target?: SuperEntryTarget;
-  session?: SuperEntryConversationRef;
-  action?: SuperEntryAction;
+  target?: SuperMomoTarget;
+  session?: SuperMomoConversationRef;
+  action?: SuperMomoAction;
 }
 
-export interface SuperEntryClarification {
+export interface SuperMomoClarification {
   id: string;
   scopeKey: string;
   requestId: string;
   operatorId: string;
   prompt: string;
-  options: SuperEntryClarificationOption[];
+  options: SuperMomoClarificationOption[];
   selectedOptionId?: string;
   status: "pending" | "selected" | "cancelled" | "expired" | "invalid";
   expiresAt: string;
   createdAt: string;
   resolvedAt?: string;
   /** Immutable snapshot of candidates at creation time; revalidated on selection. */
-  candidateTargets: SuperEntryTarget[];
+  candidateTargets: SuperMomoTarget[];
 }
 
-export type SuperEntryActivityKind =
+export type SuperMomoActivityKind =
   | "request_routed"
   | "request_merged"
   | "request_steered"
@@ -163,25 +163,25 @@ export type SuperEntryActivityKind =
   | "recovery_verified"
   | "recovery_unknown";
 
-export interface SuperEntryActivity {
+export interface SuperMomoActivity {
   id: string;
   scopeKey: string;
   requestId?: string;
   conversationId?: string;
-  kind: SuperEntryActivityKind;
+  kind: SuperMomoActivityKind;
   summary: string;
   detail?: Record<string, unknown>;
   createdAt: string;
 }
 
-export interface SuperEntryDelivery {
+export interface SuperMomoDelivery {
   id: string;
   scopeKey: string;
   requestId: string;
   channel: string;
   chatId: string;
   threadId?: string;
-  status: SuperEntryDeliveryStatus;
+  status: SuperMomoDeliveryStatus;
   /** Stable idempotency key per source request/attempt/segment. */
   idempotencyKey: string;
   content: string;
@@ -191,12 +191,12 @@ export interface SuperEntryDelivery {
   updatedAt: string;
 }
 
-export interface SuperEntryAttempt {
+export interface SuperMomoAttempt {
   id: string;
   requestId: string;
   conversationId?: string;
   sessionId?: string;
-  target?: SuperEntryTarget;
+  target?: SuperMomoTarget;
   runId?: string;
   status: "running" | "waiting_approval" | "completed" | "failed" | "cancelled" | "needs_verification";
   approvalRequestId?: string;
@@ -209,18 +209,18 @@ export interface SuperEntryAttempt {
   sideEffects?: Array<{ kind: string; id?: string; target?: string; status?: "planned" | "started" | "completed" | "unknown" }>;
 }
 
-export interface SuperEntryRequest {
+export interface SuperMomoRequest {
   id: string;
   scopeKey: string;
   sourceMessageId?: string;
   source?: string;
   operatorId: string;
   text: string;
-  attachments?: SuperEntryAttachmentRef[];
-  action: SuperEntryAction;
-  routeKind: SuperEntryRouteKind;
-  target?: SuperEntryTarget;
-  status: SuperEntryRequestStatus;
+  attachments?: SuperMomoAttachmentRef[];
+  action: SuperMomoAction;
+  routeKind: SuperMomoRouteKind;
+  target?: SuperMomoTarget;
+  status: SuperMomoRequestStatus;
   conversationId?: string;
   sessionId?: string;
   agentId?: string;
@@ -241,41 +241,41 @@ export interface SuperEntryRequest {
   streamingText?: string;
 }
 
-export interface SuperEntryMessage {
+export interface SuperMomoMessage {
   id: string;
   scopeKey: string;
   requestId?: string;
   conversationId?: string;
-  role: SuperEntryMessageRole;
+  role: SuperMomoMessageRole;
   content: string;
-  attachments?: SuperEntryAttachmentRef[];
+  attachments?: SuperMomoAttachmentRef[];
   retention: "standard" | "no_memory" | "not_searchable" | "turn_only";
   createdAt: string;
   /** Set when the assistant answer was interrupted/partial. */
   incomplete?: boolean;
 }
 
-export interface SuperEntryTopic {
+export interface SuperMomoTopic {
   id: string;
   scopeKey: string;
   title: string;
   summary?: string;
-  conversationRef?: SuperEntryConversationRef;
+  conversationRef?: SuperMomoConversationRef;
   lastActivityAt: string;
   lastRemovedAt?: string;
 }
 
-export interface SuperEntryFocusState {
+export interface SuperMomoFocusState {
   /** Ordered recent distinct sessions (latest first), max 10. */
-  recentSessions: SuperEntryConversationRef[];
-  current?: SuperEntryConversationRef;
+  recentSessions: SuperMomoConversationRef[];
+  current?: SuperMomoConversationRef;
   /** Last committed event sequence; client cursors below this can reattach. */
   lastCommittedSeq: number;
   updatedAt: string;
 }
 
-export interface SuperEntryActiveSessionView {
-  conversationRef: SuperEntryConversationRef;
+export interface SuperMomoActiveSessionView {
+  conversationRef: SuperMomoConversationRef;
   agentId?: string;
   projectId?: string;
   title?: string;
@@ -285,34 +285,34 @@ export interface SuperEntryActiveSessionView {
   lastActivityAt: string;
 }
 
-export interface SuperEntryRequestGroup {
+export interface SuperMomoRequestGroup {
   /** First request in the group (by firstSendSeq). */
-  request: SuperEntryRequest;
-  supplements: SuperEntryRequest[];
-  messages: SuperEntryMessage[];
-  attempts: SuperEntryAttempt[];
-  clarification?: SuperEntryClarification;
+  request: SuperMomoRequest;
+  supplements: SuperMomoRequest[];
+  messages: SuperMomoMessage[];
+  attempts: SuperMomoAttempt[];
+  clarification?: SuperMomoClarification;
   pendingApproval?: { requestId: string; summary?: string; decisionStillValid: boolean };
   firstSendSeq: number;
 }
 
-export interface SuperEntryStateView {
-  scope: SuperEntryScope;
-  focus: SuperEntryFocusState;
-  activeSessions: SuperEntryActiveSessionView[];
-  requests: SuperEntryRequest[];
-  clarifications: SuperEntryClarification[];
+export interface SuperMomoStateView {
+  scope: SuperMomoScope;
+  focus: SuperMomoFocusState;
+  activeSessions: SuperMomoActiveSessionView[];
+  requests: SuperMomoRequest[];
+  clarifications: SuperMomoClarification[];
   /** Cursor for reconnecting to the event stream. */
   cursor: number;
 }
 
-export interface SuperEntryPage {
-  items: SuperEntryRequestGroup[];
+export interface SuperMomoPage {
+  items: SuperMomoRequestGroup[];
   nextCursor?: string;
   hasMore: boolean;
 }
 
-export interface SuperEntryEvent {
+export interface SuperMomoEvent {
   seq: number;
   scopeKey: string;
   type:
@@ -331,15 +331,15 @@ export interface SuperEntryEvent {
   createdAt: string;
 }
 
-export interface SuperEntryProjectProfile {
+export interface SuperMomoProjectProfile {
   projectId: string;
   description: string;
   aliases: string[];
   updatedAt: string;
 }
 
-export interface SuperEntryConfigView {
-  scope: SuperEntryScope;
+export interface SuperMomoConfigView {
+  scope: SuperMomoScope;
   allowed: {
     enabled: boolean;
     agentIds: string[];
@@ -352,8 +352,8 @@ export interface SuperEntryConfigView {
   agents: Array<{ id: string; name: string; description?: string }>;
 }
 
-export interface SuperEntrySearchQuery {
-  scope: SuperEntryScope;
+export interface SuperMomoSearchQuery {
+  scope: SuperMomoScope;
   query?: string;
   from?: string;
   to?: string;
@@ -361,8 +361,8 @@ export interface SuperEntrySearchQuery {
   /** "yesterday" resolves local midnight-to-midnight half-open interval in the scope timezone. */
   day?: "today" | "yesterday";
   type?: "message" | "task" | "approval" | "artifact" | "request" | "all";
-  target?: SuperEntryTarget;
-  /** Default only searches the super-entry mainland dialog; explicit source adds ordinary search. */
+  target?: SuperMomoTarget;
+  /** Default only searches the super-momo mainland dialog; explicit source adds ordinary search. */
   source?: "main" | "ordinary" | "all";
   taskId?: string;
   artifactId?: string;
@@ -370,7 +370,7 @@ export interface SuperEntrySearchQuery {
   cursor?: string;
 }
 
-export interface SuperEntrySearchHit {
+export interface SuperMomoSearchHit {
   id: string;
   kind: "message" | "task" | "approval" | "artifact" | "request";
   requestId?: string;
@@ -378,12 +378,12 @@ export interface SuperEntrySearchHit {
   title?: string;
   snippet: string;
   createdAt: string;
-  target?: SuperEntryTarget;
+  target?: SuperMomoTarget;
   meta?: Record<string, unknown>;
 }
 
-export interface SuperEntrySearchResult {
-  hits: SuperEntrySearchHit[];
+export interface SuperMomoSearchResult {
+  hits: SuperMomoSearchHit[];
   total: number;
   from?: string;
   to?: string;
@@ -398,33 +398,33 @@ export interface SuperEntrySearchResult {
   hasMore: boolean;
 }
 
-export interface SuperEntryMemoryContext {
-  shortTerm: SuperEntryMessage[];
+export interface SuperMomoMemoryContext {
+  shortTerm: SuperMomoMessage[];
   workingMemory: {
     projects: Array<{ id: string; name: string }>;
-    topics: SuperEntryTopic[];
+    topics: SuperMomoTopic[];
     activeTasks: Array<{ id: string; title: string; status: string; requestId?: string }>;
     pendingApprovals: Array<{ requestId: string; requestIdLabel?: string; summary?: string }>;
-    recentDeliveries: SuperEntryDelivery[];
+    recentDeliveries: SuperMomoDelivery[];
   };
   longTerm: Array<{ id: string; content: string; confirmed: boolean; scope?: string }>;
 }
 
 /** Phase 0 contract examples shared by tests and the channel adapter contract. */
-export interface SuperEntryContractExample {
+export interface SuperMomoContractExample {
   name: string;
-  inbound: SuperEntryRequestInput;
+  inbound: SuperMomoRequestInput;
   expected: {
-    action: SuperEntryAction;
-    status: SuperEntryRequestStatus;
-    routeKind?: SuperEntryRouteKind;
+    action: SuperMomoAction;
+    status: SuperMomoRequestStatus;
+    routeKind?: SuperMomoRouteKind;
     reason?: string;
     mergesIntoRequestId?: boolean;
     notice?: string;
   };
 }
 
-export const SUPER_ENTRY_CONTRACT_EXAMPLES: SuperEntryContractExample[] = [
+export const SUPER_MOMO_CONTRACT_EXAMPLES: SuperMomoContractExample[] = [
   {
     name: "supplement_merges_before_start",
     inbound: { scope: { kind: "app", operatorId: "owner", workspaceId: "default" }, sourceMessageId: "m-1", text: "查一下明天上海天气" },

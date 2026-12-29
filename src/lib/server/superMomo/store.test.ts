@@ -3,23 +3,23 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { SuperEntryStore, superEntryScopeKey, dedupeSessionRefs } from "./store.js";
-import type { SuperEntryRequest, SuperEntryScope } from "$lib/shared/superEntry.js";
+import { SuperMomoStore, superMomoScopeKey, dedupeSessionRefs } from "./store.js";
+import type { SuperMomoRequest, SuperMomoScope } from "$lib/shared/superMomo.js";
 
 function tempStore(t: { after(fn: () => void): void }) {
-  const dir = mkdtempSync(path.join(tmpdir(), "super-entry-store-"));
+  const dir = mkdtempSync(path.join(tmpdir(), "super-momo-store-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const store = new SuperEntryStore(path.join(dir, "super-entry.sqlite"));
+  const store = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
   t.after(() => store.close());
   return { dir, store };
 }
 
-function request(scopeKey: string, id: string, overrides: Partial<SuperEntryRequest> = {}): Omit<SuperEntryRequest, "firstSendSeq"> & { firstSendSeq?: number } {
+function request(scopeKey: string, id: string, overrides: Partial<SuperMomoRequest> = {}): Omit<SuperMomoRequest, "firstSendSeq"> & { firstSendSeq?: number } {
   const now = new Date().toISOString();
   return storeRequest(scopeKey, id, now, overrides);
 }
 
-function storeRequest(scopeKey: string, id: string, now: string, overrides: Partial<SuperEntryRequest> = {}): Omit<SuperEntryRequest, "firstSendSeq"> & { firstSendSeq?: number } {
+function storeRequest(scopeKey: string, id: string, now: string, overrides: Partial<SuperMomoRequest> = {}): Omit<SuperMomoRequest, "firstSendSeq"> & { firstSendSeq?: number } {
   return {
     id, scopeKey, operatorId: "owner", text: `task ${id}`, action: "start", routeKind: "agent",
     status: "queued", createdAt: now, updatedAt: now, ...overrides
@@ -91,7 +91,7 @@ test("store exports, deletes scope, and backup/restore preserves data", (t) => {
   assert.equal(store.exportScope(scopeKey).messages instanceof Array, true);
   assert.equal((store.exportScope(scopeKey).messages as unknown[]).length, 0);
 
-  const restored = SuperEntryStore.restoreFrom(backup, path.join(dir, "restored.sqlite"));
+  const restored = SuperMomoStore.restoreFrom(backup, path.join(dir, "restored.sqlite"));
   t.after(() => restored.close());
   assert.equal(restored.listMessages(scopeKey).length, 1);
   assert.equal(restored.listRequests({ scopeKey }).length, 1);
@@ -100,11 +100,11 @@ test("store exports, deletes scope, and backup/restore preserves data", (t) => {
 });
 
 test("scope keys isolate sender, thread and instance", () => {
-  const base: SuperEntryScope = { kind: "bot", channel: "telegram", instanceId: "i1", chatId: "c1", senderId: "u1" };
-  assert.notEqual(superEntryScopeKey(base), superEntryScopeKey({ ...base, senderId: "u2" }));
-  assert.notEqual(superEntryScopeKey(base), superEntryScopeKey({ ...base, threadId: "t1" }));
-  assert.notEqual(superEntryScopeKey(base), superEntryScopeKey({ ...base, instanceId: "i2" }));
-  assert.notEqual(superEntryScopeKey(base), superEntryScopeKey({ kind: "app", operatorId: "u1", workspaceId: "c1" }));
+  const base: SuperMomoScope = { kind: "bot", channel: "telegram", instanceId: "i1", chatId: "c1", senderId: "u1" };
+  assert.notEqual(superMomoScopeKey(base), superMomoScopeKey({ ...base, senderId: "u2" }));
+  assert.notEqual(superMomoScopeKey(base), superMomoScopeKey({ ...base, threadId: "t1" }));
+  assert.notEqual(superMomoScopeKey(base), superMomoScopeKey({ ...base, instanceId: "i2" }));
+  assert.notEqual(superMomoScopeKey(base), superMomoScopeKey({ kind: "app", operatorId: "u1", workspaceId: "c1" }));
 });
 
 test("clarifications expire and invalidate on scope", (t) => {

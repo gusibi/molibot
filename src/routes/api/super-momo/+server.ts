@@ -1,14 +1,14 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "@sveltejs/kit";
 import path from "node:path";
-import { getSuperEntryService } from "$lib/server/superEntry/service.js";
+import { getSuperMomoService } from "$lib/server/superMomo/service.js";
 import { resolveWorkspaceId } from "$lib/server/workspaces/store.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
-import type { SuperEntryRequestInput, SuperEntryScope, SuperEntrySearchQuery } from "$lib/shared/superEntry.js";
+import type { SuperMomoRequestInput, SuperMomoScope, SuperMomoSearchQuery } from "$lib/shared/superMomo.js";
 
 const headers = { "Cache-Control": "no-store" };
 
-function appScope(workspaceId?: string | null, operatorId?: string | null, timezone?: string | null): Extract<SuperEntryScope, { kind: "app" }> {
+function appScope(workspaceId?: string | null, operatorId?: string | null, timezone?: string | null): Extract<SuperMomoScope, { kind: "app" }> {
   return {
     kind: "app",
     operatorId: String(operatorId || "owner").trim() || "owner",
@@ -23,7 +23,7 @@ function errorResponse(error: unknown, status = 400) {
 }
 
 export const GET: RequestHandler = async ({ url }) => {
-  const service = getSuperEntryService();
+  const service = getSuperMomoService();
   const scope = appScope(url.searchParams.get("workspaceId"), "owner", url.searchParams.get("timezone"));
   const view = url.searchParams.get("view") || "state";
   try {
@@ -69,12 +69,12 @@ export const POST: RequestHandler = async ({ request, url }) => {
   try { body = (await request.json()) as Record<string, any>; }
   catch { return json({ ok: false, error: "Invalid JSON body" }, { status: 400, headers }); }
   const action = String(body.action ?? "");
-  const service = getSuperEntryService();
+  const service = getSuperMomoService();
   const scope = appScope(body.workspaceId ?? url.searchParams.get("workspaceId"), body.operatorId, body.timezone);
   try {
     switch (action) {
       case "submit": {
-        const input: SuperEntryRequestInput = {
+        const input: SuperMomoRequestInput = {
           scope,
           source: "desktop",
           sourceMessageId: body.sourceMessageId ? String(body.sourceMessageId) : undefined,
@@ -121,7 +121,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
         return json({ ok: true }, { headers });
       }
       case "search": {
-        const query: SuperEntrySearchQuery & { scope: SuperEntryScope } = {
+        const query: SuperMomoSearchQuery & { scope: SuperMomoScope } = {
           scope,
           query: body.query !== undefined ? String(body.query) : undefined,
           from: body.from ?? undefined,

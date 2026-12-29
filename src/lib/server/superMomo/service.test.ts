@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { SuperEntryStore, superEntryScopeKey } from "./store.js";
-import { SuperEntryService, type SuperEntryServiceDeps } from "./service.js";
-import type { SuperEntryAccess, SuperEntryScopeContext } from "./config.js";
-import type { ExecutionOutcome, ExecutionRunInput, ExecutionSession, SteerResult, StopResult, SuperEntryExecutor } from "./executor.js";
-import type { SuperEntryScope, SuperEntryTarget } from "$lib/shared/superEntry.js";
+import { SuperMomoStore, superMomoScopeKey } from "./store.js";
+import { SuperMomoService, type SuperMomoServiceDeps } from "./service.js";
+import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
+import type { ExecutionOutcome, ExecutionRunInput, ExecutionSession, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
+import type { SuperMomoScope, SuperMomoTarget } from "$lib/shared/superMomo.js";
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import type { RuntimeSettings } from "$lib/server/settings/schema.js";
 import { MemoryDeliveryAdapter } from "./channelAdapter.js";
@@ -19,7 +19,7 @@ interface PendingRun {
   stopped: boolean;
 }
 
-class FakeExecutor implements SuperEntryExecutor {
+class FakeExecutor implements SuperMomoExecutor {
   sessions: ExecutionSession[] = [];
   runs: ExecutionRunInput[] = [];
   runIds: string[] = [];
@@ -33,7 +33,7 @@ class FakeExecutor implements SuperEntryExecutor {
   probeResult: "running" | "completed" | "unknown" = "unknown";
   private seq = 0;
 
-  async createOrResolveSession(input: { target: SuperEntryTarget; conversation?: ExecutionSession["conversation"]; newSession: boolean }): Promise<ExecutionSession> {
+  async createOrResolveSession(input: { target: SuperMomoTarget; conversation?: ExecutionSession["conversation"]; newSession: boolean }): Promise<ExecutionSession> {
     const existing = input.conversation && !input.newSession
       ? this.sessions.find((s) => s.conversationId === (input.conversation!.conversationId ?? input.conversation!.sessionId))
       : undefined;
@@ -132,7 +132,7 @@ function testSettings(): RuntimeSettings {
         instances: [{
           id: "bot-1", name: "Bot", enabled: true, agentId: "default",
           credentials: { token: "unit-test-token" }, allowedChatIds: [],
-          superEntry: { enabled: true, allowedAgentIds: ["default", "writer"], allowedProjectIds: ["p1"] }
+          superMomo: { enabled: true, allowedAgentIds: ["default", "writer"], allowedProjectIds: ["p1"] }
         }]
       }
     }
@@ -140,9 +140,9 @@ function testSettings(): RuntimeSettings {
 }
 
 function harness(t: { after(fn: () => void): void }) {
-  const dir = mkdtempSync(path.join(tmpdir(), "super-entry-service-"));
+  const dir = mkdtempSync(path.join(tmpdir(), "super-momo-service-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const store = new SuperEntryStore(path.join(dir, "super-entry.sqlite"));
+  const store = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
   t.after(() => store.close());
   const executor = new FakeExecutor();
   const settings = testSettings();
@@ -151,29 +151,29 @@ function harness(t: { after(fn: () => void): void }) {
     { id: "p2", name: "Beta", instructions: "Beta 项目" }
   ];
   let clock = new Date("2026-06-15T04:00:00.000Z").getTime();
-  let appAccess: SuperEntryAccess = {
+  let appAccess: SuperMomoAccess = {
     enabled: true, agentIds: ["default", "writer"], projectIds: ["p1", "p2"],
     defaultAgentId: "default", timezone: "Asia/Shanghai"
   };
-  let botAccess: SuperEntryAccess = {
+  let botAccess: SuperMomoAccess = {
     enabled: true, channel: "telegram", instanceId: "bot-1", agentIds: ["default"], projectIds: ["p1"],
     defaultAgentId: "default", timezone: "Asia/Shanghai"
   };
-  let customBotAccess: SuperEntryAccess | undefined;
-  const resolveScopeContext = (scope: SuperEntryScope): SuperEntryScopeContext => {
+  let customBotAccess: SuperMomoAccess | undefined;
+  const resolveScopeContext = (scope: SuperMomoScope): SuperMomoScopeContext => {
     const access = scope.kind === "app"
       ? appAccess
       : (customBotAccess ?? botAccess);
     const normalized = scope.kind === "bot" ? { ...scope, timezone: access.timezone } : scope;
     const workspaceId = scope.kind === "app" ? scope.workspaceId : `bot:${scope.channel}:${scope.instanceId}`;
     return {
-      scopeKey: superEntryScopeKey(normalized),
+      scopeKey: superMomoScopeKey(normalized),
       access: scope.kind === "app" ? appAccess : access,
       workspaceId,
       settings
     };
   };
-  const service = new SuperEntryService({
+  const service = new SuperMomoService({
     store,
     executor,
     preferences: null,
@@ -184,18 +184,18 @@ function harness(t: { after(fn: () => void): void }) {
     getProject: (id) => projects.find((p) => p.id === id),
     tasks: []
   });
-  const appScope: SuperEntryScope = { kind: "app", operatorId: "owner", workspaceId: "ws-1" };
-  const botScope: SuperEntryScope = { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c-1", senderId: "u-1", isGroup: false };
+  const appScope: SuperMomoScope = { kind: "app", operatorId: "owner", workspaceId: "ws-1" };
+  const botScope: SuperMomoScope = { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c-1", senderId: "u-1", isGroup: false };
   return {
     dir, store, executor, service, appScope, botScope,
-    setAppAccess: (access: Partial<SuperEntryAccess>) => { appAccess = { ...appAccess, ...access }; },
-    setBotAccess: (access: SuperEntryAccess) => { botAccess = access; },
-    setCustomBotAccess: (access: SuperEntryAccess | undefined) => { customBotAccess = access; },
+    setAppAccess: (access: Partial<SuperMomoAccess>) => { appAccess = { ...appAccess, ...access }; },
+    setBotAccess: (access: SuperMomoAccess) => { botAccess = access; },
+    setCustomBotAccess: (access: SuperMomoAccess | undefined) => { customBotAccess = access; },
     advance: (ms: number) => { clock += ms; }
   };
 }
 
-async function submitAndWait(service: SuperEntryService, input: Parameters<SuperEntryService["submit"]>[0], options?: Parameters<SuperEntryService["submit"]>[1]) {
+async function submitAndWait(service: SuperMomoService, input: Parameters<SuperMomoService["submit"]>[0], options?: Parameters<SuperMomoService["submit"]>[1]) {
   const result = await service.submit(input, options);
   if (result.ok && result.request) {
     const settled = await service.waitForRequest(result.request.id, 1000);
@@ -214,11 +214,11 @@ test("submit creates request, routes default agent, commits focus, and dedupes b
   assert.equal(first.request?.target?.kind, "agent");
   const messages = h.store.listMessagesForRequest(first.request!.id);
   assert.ok(messages.some((m) => m.role === "assistant" && m.content.includes("done:")));
-  const focus = h.store.getFocus(superEntryScopeKey(h.appScope));
+  const focus = h.store.getFocus(superMomoScopeKey(h.appScope));
   assert.equal(focus.current?.agentId, "default");
   const dup = await h.service.submit({ scope: h.appScope, sourceMessageId: "m-1", text: "整理今天的会议记录" });
   assert.equal(dup.duplicate, true);
-  assert.equal(h.store.listRequests({ scopeKey: superEntryScopeKey(h.appScope) }).length, 1);
+  assert.equal(h.store.listRequests({ scopeKey: superMomoScopeKey(h.appScope) }).length, 1);
   assert.equal(h.executor.runs.length, 1);
 });
 
@@ -267,7 +267,7 @@ test("same-session requests are mutually exclusive and start after the active ru
 
 test("supplement on queued request merges before start; running steer accepted or rejected without replay", async (t) => {
   const h = harness(t);
-  const scopeKey = superEntryScopeKey(h.appScope);
+  const scopeKey = superMomoScopeKey(h.appScope);
   const queued = h.store.createRequest({
     id: "queued-1", scopeKey, operatorId: "owner", text: "尚未开始的请求", action: "start", routeKind: "agent",
     target: { kind: "agent", agentId: "default" }, status: "queued", agentId: "default", createdAt: new Date(h.store ? Date.now() : 0).toISOString()
@@ -364,7 +364,7 @@ test("correction stops and replaces active request; side effects or unknown bloc
 
 test("correction of queued request updates original in place", async (t) => {
   const h = harness(t);
-  const scopeKey = superEntryScopeKey(h.appScope);
+  const scopeKey = superMomoScopeKey(h.appScope);
   const queued = h.store.createRequest({
     id: "q-correct", scopeKey, operatorId: "owner", text: "旧内容", action: "start", routeKind: "agent",
     target: { kind: "agent", agentId: "default" }, status: "queued", agentId: "default", createdAt: new Date().toISOString()
@@ -391,7 +391,7 @@ test("clarification binds selection, cancel, expiry, and revocation", async (t) 
   const clar = clarify.clarification!;
   assert.ok(clar.options.length >= 2 && clar.options.length <= 3);
   assert.equal(clar.options.at(-1)?.id, "cancel");
-  assert.equal(h.store.getFocus(superEntryScopeKey(h.botScope)).current, undefined);
+  assert.equal(h.store.getFocus(superMomoScopeKey(h.botScope)).current, undefined);
 
   const chosen = await h.service.submit({ scope: h.botScope, text: "1" });
   assert.equal(chosen.ok, true);
@@ -446,20 +446,20 @@ test("disabled entry rejects, group scope rejects, and pending clarification inv
   h.setCustomBotAccess({ enabled: false, channel: "telegram", instanceId: "bot-1", agentIds: [], projectIds: [], timezone: "Asia/Shanghai" });
   const state = await h.service.getState(h.botScope).catch((error) => error);
   assert.ok(state instanceof Error);
-  assert.match((state as Error).message, /super_entry_disabled/);
+  assert.match((state as Error).message, /super_momo_disabled/);
   assert.equal(h.store.getClarification(ask.clarification!.id)?.status, "invalid");
   const rejected = await h.service.submit({ scope: h.botScope, text: "帮我写个总结" });
   assert.equal(rejected.ok, false);
-  assert.equal(rejected.error, "super_entry_disabled");
+  assert.equal(rejected.error, "super_momo_disabled");
 
   const group = await h.service.submit({ scope: { ...h.botScope, isGroup: true }, text: "搜索昨天" });
   assert.equal(group.ok, false);
-  assert.equal(group.error, "group_scope_cannot_use_super_entry");
+  assert.equal(group.error, "group_scope_cannot_use_super_momo");
 });
 
 test("crash reconciliation marks unknown unfinished runs and never replays", async (t) => {
   const h = harness(t);
-  const scopeKey = superEntryScopeKey(h.appScope);
+  const scopeKey = superMomoScopeKey(h.appScope);
   const request = h.store.createRequest({
     id: "crash-req", scopeKey, operatorId: "owner", text: "崩溃前的任务", action: "start", routeKind: "agent",
     target: { kind: "agent", agentId: "default" }, status: "running", agentId: "default",
@@ -481,7 +481,7 @@ test("crash reconciliation marks unknown unfinished runs and never replays", asy
 
 test("status query after restart marks running request unknown instead of assuming done", async (t) => {
   const h = harness(t);
-  const scopeKey = superEntryScopeKey(h.appScope);
+  const scopeKey = superMomoScopeKey(h.appScope);
   const request = h.store.createRequest({
     id: "stale-req", scopeKey, operatorId: "owner", text: "重启前的任务", action: "start", routeKind: "agent",
     target: { kind: "agent", agentId: "default" }, status: "running", agentId: "default",
@@ -527,7 +527,7 @@ test("bot receipts are idempotent deliveries to the original chat; failed delive
   assert.equal(adapter.sent[0].kind, "answer");
   assert.equal(adapter.sent[0].chatId, "c-1");
   assert.match(adapter.sent[0].text, /done:私聊任务/);
-  const scopeKey = superEntryScopeKey({ ...h.botScope, timezone: "Asia/Shanghai" });
+  const scopeKey = superMomoScopeKey({ ...h.botScope, timezone: "Asia/Shanghai" });
   const deliveries = h.store.listDeliveries(scopeKey, { requestId: result.request!.id });
   assert.equal(deliveries[0].status, "sent");
   assert.ok(deliveries[0].platformMessageId);

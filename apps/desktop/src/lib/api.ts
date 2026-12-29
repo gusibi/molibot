@@ -4,18 +4,18 @@ import { parseMiniAppDeepLink } from "@molibot/shared/miniappDeepLink";
 import { sanitizeA2uiSurface } from "@molibot/shared/a2ui/sanitize";
 import { sanitizeComputerUseActivityInfo, type ComputerUseLiveActivity, type DesktopComputerUseActivityResponse } from "@molibot/shared/computerUse";
 import type {
-  SuperEntryEvent,
-  SuperEntryMemoryContext,
-  SuperEntryPage,
-  SuperEntryProjectProfile,
-  SuperEntryRequest,
-  SuperEntryRequestInput,
-  SuperEntryScope,
-  SuperEntrySearchQuery,
-  SuperEntrySearchResult,
-  SuperEntryStateView,
-  SuperEntryConfigView
-} from "@molibot/shared/superEntry";
+  SuperMomoEvent,
+  SuperMomoMemoryContext,
+  SuperMomoPage,
+  SuperMomoProjectProfile,
+  SuperMomoRequest,
+  SuperMomoRequestInput,
+  SuperMomoScope,
+  SuperMomoSearchQuery,
+  SuperMomoSearchResult,
+  SuperMomoStateView,
+  SuperMomoConfigView
+} from "@molibot/shared/superMomo";
 import type {
   DesktopAgentsResponse,
   DesktopAgentActivityResponse,
@@ -5156,59 +5156,59 @@ export function desktopComputerUseScreenshotUrl(endpoint: string, key: string, v
   return serviceUrl(endpoint, `/api/desktop/computer-use/screenshot?${params.toString()}`);
 }
 
-export interface SuperEntryStateResponse {
-  state: SuperEntryStateView;
-  config: SuperEntryConfigView;
+export interface SuperMomoStateResponse {
+  state: SuperMomoStateView;
+  config: SuperMomoConfigView;
 }
 
-export async function loadSuperEntryState(endpoint: string, signal?: AbortSignal): Promise<SuperEntryStateResponse> {
-  const payload = await requestJson<{ ok: true } & SuperEntryStateResponse>(endpoint, "/api/super-entry?view=state", { signal });
+export async function loadSuperMomoState(endpoint: string, signal?: AbortSignal): Promise<SuperMomoStateResponse> {
+  const payload = await requestJson<{ ok: true } & SuperMomoStateResponse>(endpoint, "/api/super-momo?view=state", { signal });
   return { state: payload.state, config: payload.config };
 }
 
-export async function loadSuperEntryConfig(endpoint: string, signal?: AbortSignal): Promise<SuperEntryConfigView> {
-  return (await requestJson<{ ok: true; config: SuperEntryConfigView }>(endpoint, "/api/super-entry?view=config", { signal })).config;
+export async function loadSuperMomoConfig(endpoint: string, signal?: AbortSignal): Promise<SuperMomoConfigView> {
+  return (await requestJson<{ ok: true; config: SuperMomoConfigView }>(endpoint, "/api/super-momo?view=config", { signal })).config;
 }
 
-export async function loadSuperEntryHistory(endpoint: string, options: { cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<SuperEntryPage> {
+export async function loadSuperMomoHistory(endpoint: string, options: { cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<SuperMomoPage> {
   const params = new URLSearchParams({ view: "history", limit: String(options.limit ?? 50) });
   if (options.cursor) params.set("cursor", options.cursor);
-  return requestJson<{ ok: true } & SuperEntryPage>(endpoint, `/api/super-entry?${params.toString()}`, { signal });
+  return requestJson<{ ok: true } & SuperMomoPage>(endpoint, `/api/super-momo?${params.toString()}`, { signal });
 }
 
-export async function loadSuperEntryEvents(endpoint: string, afterSeq = 0, signal?: AbortSignal): Promise<SuperEntryEvent[]> {
+export async function loadSuperMomoEvents(endpoint: string, afterSeq = 0, signal?: AbortSignal): Promise<SuperMomoEvent[]> {
   const params = new URLSearchParams({ view: "events", afterSeq: String(Math.max(0, afterSeq)) });
-  return (await requestJson<{ ok: true; events: SuperEntryEvent[] }>(endpoint, `/api/super-entry?${params.toString()}`, { signal })).events;
+  return (await requestJson<{ ok: true; events: SuperMomoEvent[] }>(endpoint, `/api/super-momo?${params.toString()}`, { signal })).events;
 }
 
-export async function loadSuperEntryProfiles(endpoint: string, signal?: AbortSignal): Promise<SuperEntryProjectProfile[]> {
-  return (await requestJson<{ ok: true; profiles: SuperEntryProjectProfile[] }>(endpoint, "/api/super-entry?view=profiles", { signal })).profiles;
+export async function loadSuperMomoProfiles(endpoint: string, signal?: AbortSignal): Promise<SuperMomoProjectProfile[]> {
+  return (await requestJson<{ ok: true; profiles: SuperMomoProjectProfile[] }>(endpoint, "/api/super-momo?view=profiles", { signal })).profiles;
 }
 
-export async function loadSuperEntryMemory(endpoint: string, signal?: AbortSignal): Promise<SuperEntryMemoryContext> {
-  return (await requestJson<{ ok: true; memory: SuperEntryMemoryContext }>(endpoint, "/api/super-entry?view=memory", { signal })).memory;
+export async function loadSuperMomoMemory(endpoint: string, signal?: AbortSignal): Promise<SuperMomoMemoryContext> {
+  return (await requestJson<{ ok: true; memory: SuperMomoMemoryContext }>(endpoint, "/api/super-momo?view=memory", { signal })).memory;
 }
 
-export async function exportSuperEntryScope(endpoint: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
-  return (await requestJson<{ ok: true; export: Record<string, unknown> }>(endpoint, "/api/super-entry?view=export", { signal })).export;
+export async function exportSuperMomoScope(endpoint: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  return (await requestJson<{ ok: true; export: Record<string, unknown> }>(endpoint, "/api/super-momo?view=export", { signal })).export;
 }
 
-export interface SuperEntrySubmitWireRequest extends Omit<SuperEntryRequestInput, "scope" | "source"> {
+export interface SuperMomoSubmitWireRequest extends Omit<SuperMomoRequestInput, "scope" | "source"> {
   timezone?: string;
   clientRequestId?: string;
 }
 
-export interface SuperEntrySubmitResponse {
+export interface SuperMomoSubmitResponse {
   ok: boolean;
-  request?: SuperEntryRequest;
+  request?: SuperMomoRequest;
   duplicate?: boolean;
   notice?: string;
   error?: string;
-  clarification?: import("@molibot/shared/superEntry").SuperEntryClarification;
+  clarification?: import("@molibot/shared/superMomo").SuperMomoClarification;
 }
 
-export async function submitSuperEntry(endpoint: string, input: SuperEntrySubmitWireRequest, signal?: AbortSignal): Promise<SuperEntrySubmitResponse> {
-  return requestJson<SuperEntrySubmitResponse>(endpoint, "/api/super-entry", {
+export async function submitSuperMomo(endpoint: string, input: SuperMomoSubmitWireRequest, signal?: AbortSignal): Promise<SuperMomoSubmitResponse> {
+  return requestJson<SuperMomoSubmitResponse>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "submit", ...input, source: "desktop" }),
@@ -5216,30 +5216,30 @@ export async function submitSuperEntry(endpoint: string, input: SuperEntrySubmit
   });
 }
 
-export async function stopSuperEntry(endpoint: string, requestId?: string): Promise<SuperEntrySubmitResponse> {
-  return requestJson<SuperEntrySubmitResponse>(endpoint, "/api/super-entry", {
+export async function stopSuperMomo(endpoint: string, requestId?: string): Promise<SuperMomoSubmitResponse> {
+  return requestJson<SuperMomoSubmitResponse>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "stop", requestId })
   });
 }
 
-export async function decideSuperEntryApproval(
+export async function decideSuperMomoApproval(
   endpoint: string,
   input: { requestId?: string; approvalRequestId?: string; decision: "approve" | "reject" }
-): Promise<SuperEntrySubmitResponse> {
-  return requestJson<SuperEntrySubmitResponse>(endpoint, "/api/super-entry", {
+): Promise<SuperMomoSubmitResponse> {
+  return requestJson<SuperMomoSubmitResponse>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "approval", ...input })
   });
 }
 
-export async function saveSuperEntryProjectProfile(
+export async function saveSuperMomoProjectProfile(
   endpoint: string,
   input: { projectId: string; description?: string; aliases?: string[] }
-): Promise<SuperEntryProjectProfile> {
-  const payload = await requestJson<{ ok: true; profile: SuperEntryProjectProfile }>(endpoint, "/api/super-entry", {
+): Promise<SuperMomoProjectProfile> {
+  const payload = await requestJson<{ ok: true; profile: SuperMomoProjectProfile }>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "profile_save", ...input })
@@ -5247,20 +5247,20 @@ export async function saveSuperEntryProjectProfile(
   return payload.profile;
 }
 
-export async function deleteSuperEntryProjectProfile(endpoint: string, projectId: string): Promise<void> {
-  await requestJson(endpoint, "/api/super-entry", {
+export async function deleteSuperMomoProjectProfile(endpoint: string, projectId: string): Promise<void> {
+  await requestJson(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "profile_delete", projectId })
   });
 }
 
-export async function searchSuperEntry(
+export async function searchSuperMomo(
   endpoint: string,
-  query: Omit<SuperEntrySearchQuery, "scope">,
+  query: Omit<SuperMomoSearchQuery, "scope">,
   signal?: AbortSignal
-): Promise<SuperEntrySearchResult> {
-  return (await requestJson<{ ok: true; result: SuperEntrySearchResult }>(endpoint, "/api/super-entry", {
+): Promise<SuperMomoSearchResult> {
+  return (await requestJson<{ ok: true; result: SuperMomoSearchResult }>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "search", ...query }),
@@ -5268,24 +5268,24 @@ export async function searchSuperEntry(
   })).result;
 }
 
-export async function deleteSuperEntryScope(endpoint: string): Promise<void> {
-  await requestJson(endpoint, "/api/super-entry", {
+export async function deleteSuperMomoScope(endpoint: string): Promise<void> {
+  await requestJson(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "delete_scope" })
   });
 }
 
-export async function backupSuperEntry(endpoint: string): Promise<{ file: string }> {
-  return (await requestJson<{ ok: true; backup: { file: string } }>(endpoint, "/api/super-entry", {
+export async function backupSuperMomo(endpoint: string): Promise<{ file: string }> {
+  return (await requestJson<{ ok: true; backup: { file: string } }>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "backup" })
   })).backup;
 }
 
-export async function restoreSuperEntry(endpoint: string, file: string): Promise<{ file: string }> {
-  return (await requestJson<{ ok: true; backup: { file: string } }>(endpoint, "/api/super-entry", {
+export async function restoreSuperMomo(endpoint: string, file: string): Promise<{ file: string }> {
+  return (await requestJson<{ ok: true; backup: { file: string } }>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "restore", file })

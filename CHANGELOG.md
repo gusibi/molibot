@@ -1,11 +1,12 @@
 ## 2026-12-29 — MOMO V1：独立主对话、路由、并行执行与历史检索
 
-- **独立入口服务与数据库**：新增 `src/lib/server/superEntry/*` 与共享契约 `src/lib/shared/superEntry.ts`，独占 `super-entry.sqlite`（WAL / 备份恢复 / 导出删除 / FTS5 与词项表回退）；普通会话以 `internal:super-entry` 身份隔离并继续过滤内部来源；普通模式不初始化新库，关闭实例不读取入口库。设置新增实例级 `superEntry`（默认关闭、fail-closed），桌面渠道表单支持开关、允许 Agent 与项目 ID，临时库整对象保存 → 新建 store → 加载回归通过。
+- **独立入口服务与数据库**：新增 `src/lib/server/superMomo/*` 与共享契约 `src/lib/shared/superMomo.ts`，独占 `super-momo.sqlite`（WAL / 备份恢复 / 导出删除 / FTS5 与词项表回退）；普通会话以 `internal:super-momo` 身份隔离并继续过滤内部来源；普通模式不初始化新库，关闭实例不读取入口库。设置新增实例级 `superMomo`（默认关闭、fail-closed），桌面渠道表单支持开关、允许 Agent 与项目 ID，临时库整对象保存 → 新建 store → 加载回归通过。
+- **命名统一为 super-momo**：代码中的 `superEntry` / `super-entry` 标识、文件、CSS 类、设置键、数据库文件名与 API 路径统一改为 `super-momo`（`/api/super-momo`、`super-momo.sqlite`、`internal:super-momo`、`superMomo`）；面向用户的名称保持 `MOMO`。
 - **确定性路由与并行执行**：补充合并/插话（运行中精确 runId steer）、独立任务不同会话并行、同一会话互斥排队、显式目标/新开会话/纠正（副作用或未知结果不自动重放）、澄清绑定操作者与有效期（过期/迟到编号拒绝）、停止精确 runId、审批经原审批桥接续跑、崩溃或未知结果标记 `needs_verification` 且不重放；运行、交付与退回原聊天回执记录在入口库，交付幂等并区分失败与不确定。
 - **历史检索与三层记忆**：本地时区自然日 UTC 左闭右开、仅按真实完成时间判定“昨天完成”、任务进展证据与未知明确标注；短期 20 轮、工作记忆（焦点/10 话题/在办事项/待审批/最近投递）与 Mory 显式确认长期偏好；权限过滤与撤权即时隐藏先于计数与分页。
-- **桌面与渠道接线**：新增独立主对话工作区（历史分页、状态/来源/停止/审批/澄清、仅自动路由的共享输入区与新开会话选项、纠正/重试/打开原会话、检索、记忆、项目画像与数据备份/恢复），输入区复用 Agent / Project 共享 composer，全部经 `apps/desktop/src/lib/api.ts` 且 Tauri HTTP scope 覆盖 `/api/super-entry*`；Telegram / 飞书 / 微信在鉴权、去重与事件构建后、普通会话/队列写入前独占分流，失败只记录不回投普通聊天；飞书、微信、Telegram 群聊仍走原路径。
+- **桌面与渠道接线**：新增独立主对话工作区（历史分页、状态/来源/停止/审批/澄清、仅自动路由的共享输入区与新开会话选项、纠正/重试/打开原会话、检索、记忆、项目画像与数据备份/恢复），输入区复用 Agent / Project 共享 composer，全部经 `apps/desktop/src/lib/api.ts` 且 Tauri HTTP scope 覆盖 `/api/super-momo*`；工作区界面重做为发丝分隔的请求流（状态点、类型/目标/时间、内联澄清与审批区）、焦点与活跃会话侧栏，以及统一留白的检索/记忆/数据面板；Telegram / 飞书 / 微信在鉴权、去重与事件构建后、普通会话/队列写入前独占分流，失败只记录不回投普通聊天；飞书、微信、Telegram 群聊仍走原路径。
 
-验证：根 `tsc --noEmit` 0 错误；桌面 `svelte-check` 0 错误 0 警告；定向服务端（superEntry 存储/配置/路由/服务/检索/记忆/渠道适配 + 设置 round-trip + 桌面渠道 + 三渠道 runtime）与桌面守卫/导航/命令测试通过；未验证：真实 Provider / 真实渠道账号与卡片按钮回调、隔离实例冷启动与真实窗口走查、完整 Playwright / `pnpm verify:feature` / 原生套件；未重启运行中的服务。
+验证：根 `tsc --noEmit` 0 错误；桌面 `svelte-check` 0 错误 0 警告；定向服务端（superMomo 存储/配置/路由/服务/检索/记忆/渠道适配 + 设置 round-trip + 桌面渠道 + 三渠道 runtime）53 项、桌面源码守卫与 composer 守卫 378 项通过；MOMO 工作区在 Brutalism Night 下完成 1280 与 760 宽度的隔离渲染走查。未验证：真实 Provider / 真实渠道账号与卡片按钮回调、隔离实例冷启动与真实窗口走查、完整 Playwright / `pnpm verify:feature` / 原生套件（桌面测试的 cargo 阶段因本机 `~/.cargo/targets` 权限未执行）；未重启运行中的服务。
 
 ## 2026-12-29 — 测试门禁归零与「有更新待重启」构建身份检测
 

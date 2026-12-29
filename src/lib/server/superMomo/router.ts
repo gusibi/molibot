@@ -1,12 +1,12 @@
 import type {
-  SuperEntryAction,
-  SuperEntryClarificationOption,
-  SuperEntryConversationRef,
-  SuperEntryRequest,
-  SuperEntryRouteKind,
-  SuperEntryTarget
-} from "$lib/shared/superEntry.js";
-import type { SuperEntryAccess } from "./config.js";
+  SuperMomoAction,
+  SuperMomoClarificationOption,
+  SuperMomoConversationRef,
+  SuperMomoRequest,
+  SuperMomoRouteKind,
+  SuperMomoTarget
+} from "$lib/shared/superMomo.js";
+import type { SuperMomoAccess } from "./config.js";
 import { isTargetAllowed, allowedTargets } from "./config.js";
 
 export interface RouterProjectCandidate {
@@ -25,15 +25,15 @@ export interface RouterAgentCandidate {
 export interface RouterContext {
   text: string;
   scope: "app" | "bot";
-  access: SuperEntryAccess;
+  access: SuperMomoAccess;
   projects: RouterProjectCandidate[];
   agents: RouterAgentCandidate[];
-  focus?: SuperEntryConversationRef;
-  recentSessions: SuperEntryConversationRef[];
+  focus?: SuperMomoConversationRef;
+  recentSessions: SuperMomoConversationRef[];
   /** Requests queued/running/waiting approval/needs verification for this scope. */
-  activeRequests: SuperEntryRequest[];
-  pendingClarifications?: Array<{ id: string; requestId: string; options: Array<{ id: string; label: string; target?: SuperEntryTarget; session?: SuperEntryConversationRef }>; expiresAt: string }>;
-  explicitTarget?: SuperEntryTarget;
+  activeRequests: SuperMomoRequest[];
+  pendingClarifications?: Array<{ id: string; requestId: string; options: Array<{ id: string; label: string; target?: SuperMomoTarget; session?: SuperMomoConversationRef }>; expiresAt: string }>;
+  explicitTarget?: SuperMomoTarget;
   explicitConversationId?: string;
   explicitSession?: string;
   explicitTaskId?: string;
@@ -46,23 +46,23 @@ export interface RouterContext {
 
 export interface ModelClassifyInput {
   text: string;
-  allowedTargets: SuperEntryTarget[];
+  allowedTargets: SuperMomoTarget[];
   projectOptions: Array<{ id: string; name: string; description?: string }>;
   agentOptions: Array<{ id: string; name: string }>;
 }
 
 export interface ModelClassifyResult {
   intent: "new_task" | "follow_up" | "query" | "correct" | "independent" | "clarify";
-  target?: SuperEntryTarget;
+  target?: SuperMomoTarget;
   sessionId?: string;
   confidence?: number;
 }
 
 export interface RouterDecision {
-  action: SuperEntryAction;
-  routeKind: SuperEntryRouteKind;
-  target?: SuperEntryTarget;
-  session?: SuperEntryConversationRef;
+  action: SuperMomoAction;
+  routeKind: SuperMomoRouteKind;
+  target?: SuperMomoTarget;
+  session?: SuperMomoConversationRef;
   newSession?: boolean;
   independent?: boolean;
   linkedFromSessionId?: string;
@@ -76,8 +76,8 @@ export interface RouterDecision {
   queryKind?: "status" | "history" | "task_progress" | "completion";
   clarify?: {
     prompt: string;
-    options: SuperEntryClarificationOption[];
-    candidateTargets: SuperEntryTarget[];
+    options: SuperMomoClarificationOption[];
+    candidateTargets: SuperMomoTarget[];
   };
   usedModel?: boolean;
 }
@@ -188,25 +188,25 @@ function matchAgentByText(text: string, agents: RouterAgentCandidate[]): { match
   return { matches, explicit, marker };
 }
 
-function targetLabel(target: SuperEntryTarget, projects: RouterProjectCandidate[], agents: RouterAgentCandidate[]): string {
+function targetLabel(target: SuperMomoTarget, projects: RouterProjectCandidate[], agents: RouterAgentCandidate[]): string {
   if (target.kind === "project") {
     return projects.find((project) => project.id === target.projectId)?.name ?? target.projectId;
   }
   return agents.find((agent) => agent.id === target.agentId)?.name ?? target.agentId;
 }
 
-function targetKey(target: SuperEntryTarget): string {
+function targetKey(target: SuperMomoTarget): string {
   return target.kind === "project" ? `project:${target.projectId}` : `agent:${target.agentId}`;
 }
 
 export function buildClarificationOptions(
   context: RouterContext,
   reason: string
-): { prompt: string; options: SuperEntryClarificationOption[]; candidateTargets: SuperEntryTarget[] } {
+): { prompt: string; options: SuperMomoClarificationOption[]; candidateTargets: SuperMomoTarget[] } {
   const permitted = allowedTargets(context.access);
   // Prefer project candidates when the phrase refers to a project; otherwise include legal default(s).
   const wantsProject = /项目|project/i.test(context.text);
-  const candidates: SuperEntryTarget[] = [];
+  const candidates: SuperMomoTarget[] = [];
   if (wantsProject) {
     for (const projectId of context.access.projectIds) candidates.push({ kind: "project", projectId });
   }
@@ -215,7 +215,7 @@ export function buildClarificationOptions(
   }
   // At most two target options + cancel (spec: 2–3 visible options + cancel).
   const visible = candidates.slice(0, 2);
-  const options: SuperEntryClarificationOption[] = visible.map((target, index) => ({
+  const options: SuperMomoClarificationOption[] = visible.map((target, index) => ({
     id: `opt_${index + 1}`,
     label: target.kind === "project"
       ? `项目：${targetLabel(target, context.projects, context.agents)}`
@@ -225,7 +225,7 @@ export function buildClarificationOptions(
     action: "start"
   }));
   if (options.length === 0 && context.access.defaultAgentId && context.access.agentIds.includes(context.access.defaultAgentId)) {
-    const target: SuperEntryTarget = { kind: "agent", agentId: context.access.defaultAgentId };
+    const target: SuperMomoTarget = { kind: "agent", agentId: context.access.defaultAgentId };
     options.push({
       id: "opt_1", label: `Agent：${targetLabel(target, context.projects, context.agents)}`,
       target, action: "start"
@@ -238,13 +238,13 @@ export function buildClarificationOptions(
   return { prompt, options, candidateTargets: options.filter((option) => option.target).map((option) => option.target!) };
 }
 
-function targetFromSession(session: SuperEntryConversationRef): SuperEntryTarget | undefined {
+function targetFromSession(session: SuperMomoConversationRef): SuperMomoTarget | undefined {
   if (session.kind === "project" && session.projectId) return { kind: "project", projectId: session.projectId };
   if (session.kind === "agent" && session.agentId) return { kind: "agent", agentId: session.agentId };
   return undefined;
 }
 
-function activeForTarget(activeRequests: SuperEntryRequest[], target: SuperEntryTarget | undefined): SuperEntryRequest[] {
+function activeForTarget(activeRequests: SuperMomoRequest[], target: SuperMomoTarget | undefined): SuperMomoRequest[] {
   if (!target) return [];
   return activeRequests.filter((request) => {
     if (request.target?.kind !== target.kind) return false;
@@ -253,7 +253,7 @@ function activeForTarget(activeRequests: SuperEntryRequest[], target: SuperEntry
   });
 }
 
-function activeSameSession(activeRequests: SuperEntryRequest[], session: SuperEntryConversationRef | undefined): SuperEntryRequest | undefined {
+function activeSameSession(activeRequests: SuperMomoRequest[], session: SuperMomoConversationRef | undefined): SuperMomoRequest | undefined {
   if (!session) return undefined;
   return activeRequests.find((request) => {
     if (session.kind === "project") {
@@ -263,7 +263,7 @@ function activeSameSession(activeRequests: SuperEntryRequest[], session: SuperEn
   });
 }
 
-function parseExplicitTaskTarget(text: string, activeRequests: SuperEntryRequest[]): { request?: SuperEntryRequest; ambiguity?: boolean } {
+function parseExplicitTaskTarget(text: string, activeRequests: SuperMomoRequest[]): { request?: SuperMomoRequest; ambiguity?: boolean } {
   const match = TASK_ID_PATTERN.exec(text);
   if (!match) return {};
   const id = match[1];
@@ -273,14 +273,14 @@ function parseExplicitTaskTarget(text: string, activeRequests: SuperEntryRequest
   return {};
 }
 
-export async function routeSuperEntryRequest(context: RouterContext): Promise<RouterDecision> {
+export async function routeSuperMomoRequest(context: RouterContext): Promise<RouterDecision> {
   const text = normalizeText(context.text);
   const now = context.now ?? new Date().toISOString();
   const activeRequests = context.activeRequests ?? [];
   const access = context.access;
 
   if (!access.enabled) {
-    return { action: "reject", routeKind: "reject", reason: "super_entry_disabled", blockedReason: "MOMO 未启用。" };
+    return { action: "reject", routeKind: "reject", reason: "super_momo_disabled", blockedReason: "MOMO 未启用。" };
   }
   if (access.bindingError) {
     return {
@@ -300,7 +300,7 @@ export async function routeSuperEntryRequest(context: RouterContext): Promise<Ro
   // router only validates explicit inputs supplied here.
   // 2) Resolve explicit target from API or phrase.
   let conflict = false;
-  let mentionedTargets: SuperEntryTarget[] = [];
+  let mentionedTargets: SuperMomoTarget[] = [];
   if (context.explicitTarget) mentionedTargets.push(context.explicitTarget);
 
   const projects = context.projects.filter((project) => access.projectIds.includes(project.id));
@@ -341,10 +341,10 @@ export async function routeSuperEntryRequest(context: RouterContext): Promise<Ro
       clarify: buildClarificationOptions(context, "conflicting_targets")
     };
   }
-  let target: SuperEntryTarget | undefined = uniqueTargets[0];
+  let target: SuperMomoTarget | undefined = uniqueTargets[0];
 
   // Explicit conversation selection (Desktop): derive target and session.
-  let session: SuperEntryConversationRef | undefined;
+  let session: SuperMomoConversationRef | undefined;
   if (context.explicitConversationId) {
     const projectId = context.projects.find((project) => access.projectIds.includes(project.id) && text.includes(project.id))?.id;
     if (projectId) {
@@ -467,7 +467,7 @@ export async function routeSuperEntryRequest(context: RouterContext): Promise<Ro
       session = context.focus;
     } else if (reference && !context.focus) {
       // Could refer to recent session; if exactly one recent distinct session, reuse.
-      const allowedRecent = context.recentSessions.map(targetFromSession).filter((item): item is SuperEntryTarget => Boolean(item) && isTargetAllowed(access, item));
+      const allowedRecent = context.recentSessions.map(targetFromSession).filter((item): item is SuperMomoTarget => Boolean(item) && isTargetAllowed(access, item));
       const uniqueRecent = Array.from(new Map(allowedRecent.map((item) => [targetKey(item), item])).values());
       if (uniqueRecent.length === 1) {
         target = uniqueRecent[0];
@@ -519,7 +519,7 @@ export async function routeSuperEntryRequest(context: RouterContext): Promise<Ro
       clarify: buildClarificationOptions(context, "target_not_authorized")
     };
   }
-  const routeKind: SuperEntryRouteKind = target.kind === "project" ? "project" : "agent";
+  const routeKind: SuperMomoRouteKind = target.kind === "project" ? "project" : "agent";
 
   // 4) Query intent: history / status queries don't start execution.
   if (isQueryIntent(text)) {
@@ -560,7 +560,7 @@ export async function routeSuperEntryRequest(context: RouterContext): Promise<Ro
     };
   }
 
-  const activeSessionRef = (request: SuperEntryRequest): SuperEntryConversationRef | undefined => {
+  const activeSessionRef = (request: SuperMomoRequest): SuperMomoConversationRef | undefined => {
     if (!request.conversationId) return undefined;
     return request.target?.kind === "project"
       ? { kind: "project", projectId: request.target.projectId, conversationId: request.conversationId, sessionId: request.sessionId ?? request.conversationId }
@@ -628,7 +628,7 @@ export async function routeSuperEntryRequest(context: RouterContext): Promise<Ro
 
 export { routeKindForTarget };
 
-function routeKindForTarget(target: SuperEntryTarget | undefined): SuperEntryRouteKind {
+function routeKindForTarget(target: SuperMomoTarget | undefined): SuperMomoRouteKind {
   if (!target) return "default_agent";
   return target.kind === "project" ? "project" : "agent";
 }

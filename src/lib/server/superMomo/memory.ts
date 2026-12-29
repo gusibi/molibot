@@ -4,11 +4,11 @@ import type { MemoryGateway } from "$lib/server/memory/gateway.js";
 import { ownerNamespace } from "$lib/server/memory/namespaces.js";
 import type { MemoryScope } from "$lib/server/memory/types.js";
 import type {
-  SuperEntryMemoryContext,
-  SuperEntryScope
-} from "$lib/shared/superEntry.js";
-import type { SuperEntryStore } from "./store.js";
-import type { SuperEntryAccess } from "./config.js";
+  SuperMomoMemoryContext,
+  SuperMomoScope
+} from "$lib/shared/superMomo.js";
+import type { SuperMomoStore } from "./store.js";
+import type { SuperMomoAccess } from "./config.js";
 import { listDurableTasks, type DurableTaskSummary } from "./tasks.js";
 
 export interface PreferenceStoreLike {
@@ -28,10 +28,10 @@ export function defaultPreferenceStore(): PreferenceStoreLike | null {
   }
 }
 
-export function memoryScopeForSuperEntry(input: {
-  scope: SuperEntryScope;
+export function memoryScopeForSuperMomo(input: {
+  scope: SuperMomoScope;
   scopeKey: string;
-  access: SuperEntryAccess;
+  access: SuperMomoAccess;
   operatorId: string;
   agentId?: string;
   projectId?: string;
@@ -55,9 +55,9 @@ export function memoryScopeForSuperEntry(input: {
  * One-off corrections and inferred facts never enter this path.
  */
 export async function saveExplicitPreference(input: {
-  scope: SuperEntryScope;
+  scope: SuperMomoScope;
   scopeKey: string;
-  access: SuperEntryAccess;
+  access: SuperMomoAccess;
   operatorId: string;
   content: string;
   requestId: string;
@@ -70,7 +70,7 @@ export async function saveExplicitPreference(input: {
   if (!content) return { saved: false, reason: "empty_preference" };
   const gateway = input.store === undefined ? defaultPreferenceStore() : input.store;
   if (!gateway || !gateway.isEnabled()) return { saved: false, reason: "memory_disabled" };
-  const memoryScope = memoryScopeForSuperEntry(input);
+  const memoryScope = memoryScopeForSuperMomo(input);
   const namespace = ownerNamespace(memoryScope.ownerId);
   const now = new Date().toISOString();
   try {
@@ -79,11 +79,11 @@ export async function saveExplicitPreference(input: {
         namespace,
         domain: "owner",
         type: "user_preference",
-        subject: "super-entry 用户偏好",
+        subject: "super-momo 用户偏好",
         path: "",
         value: content,
         confidence: 1,
-        reason: "super_entry_explicit_confirmed_preference",
+        reason: "super_momo_explicit_confirmed_preference",
         sources: [{
           channel: memoryScope.channel,
           sessionId: input.conversationId ?? input.requestId,
@@ -93,7 +93,7 @@ export async function saveExplicitPreference(input: {
         layer: "long_term"
       });
       if (candidate?.id) {
-        const confirmed = await gateway.confirmCandidate(candidate.id, { reason: "super_entry_explicit_confirmed_preference" });
+        const confirmed = await gateway.confirmCandidate(candidate.id, { reason: "super_momo_explicit_confirmed_preference" });
         if (confirmed) return { saved: true, memoryId: confirmed.confirmedMemoryId ?? candidate.id, reason: "confirmed_candidate" };
       }
     }
@@ -105,7 +105,7 @@ export async function saveExplicitPreference(input: {
         type: "user_preference",
         verificationStatus: "confirmed",
         layer: "long_term",
-        reason: "super_entry_explicit_confirmed_preference"
+        reason: "super_momo_explicit_confirmed_preference"
       });
       if (record) return { saved: true, memoryId: record.id, reason: "added" };
     }
@@ -116,15 +116,15 @@ export async function saveExplicitPreference(input: {
 }
 
 export async function buildMemoryContext(input: {
-  scope: SuperEntryScope;
+  scope: SuperMomoScope;
   scopeKey: string;
-  access: SuperEntryAccess;
+  access: SuperMomoAccess;
   operatorId: string;
-  store: SuperEntryStore;
+  store: SuperMomoStore;
   preferenceStore?: PreferenceStoreLike | null;
   tasks?: DurableTaskSummary[];
   projects?: Array<{ id: string; name: string }>;
-}): Promise<SuperEntryMemoryContext> {
+}): Promise<SuperMomoMemoryContext> {
   const store = input.store;
   const shortTerm = store.listShortTermMessages(input.scopeKey, 20);
   const activeRequests = store.listRequests({ scopeKey: input.scopeKey, statuses: ["queued", "running", "waiting_approval", "needs_verification", "needs_clarification"], limit: 100 });
@@ -157,7 +157,7 @@ export async function buildMemoryContext(input: {
       tasks = [];
     }
   }
-  const activeTasks: SuperEntryMemoryContext["workingMemory"]["activeTasks"] = tasks
+  const activeTasks: SuperMomoMemoryContext["workingMemory"]["activeTasks"] = tasks
     .filter((task) => !isTerminalTaskStatus(task.status))
     .filter((task) => !task.projectId || input.scope.kind === "app" || input.access.projectIds.includes(task.projectId))
     .slice(0, 20)
@@ -173,9 +173,9 @@ export async function buildMemoryContext(input: {
   }
 
   const gateway = input.preferenceStore === undefined ? defaultPreferenceStore() : input.preferenceStore;
-  let longTerm: SuperEntryMemoryContext["longTerm"] = [];
+  let longTerm: SuperMomoMemoryContext["longTerm"] = [];
   if (gateway && gateway.isEnabled()) {
-    const memoryScope = memoryScopeForSuperEntry({
+    const memoryScope = memoryScopeForSuperMomo({
       scope: input.scope,
       scopeKey: input.scopeKey,
       access: input.access,

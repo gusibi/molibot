@@ -43,10 +43,10 @@ import {
   type TelegramChatAction
 } from "$lib/server/channels/telegram/formatting.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
-import { isSuperEntryEnabled } from "$lib/server/superEntry/config.js";
-import { getSuperEntryService } from "$lib/server/superEntry/service.js";
-import type { ChannelDeliveryAdapter } from "$lib/server/superEntry/channelAdapter.js";
-import type { SuperEntryAttachmentRef } from "$lib/shared/superEntry.js";
+import { isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
+import { getSuperMomoService } from "$lib/server/superMomo/service.js";
+import type { ChannelDeliveryAdapter } from "$lib/server/superMomo/channelAdapter.js";
+import type { SuperMomoAttachmentRef } from "$lib/shared/superMomo.js";
 import { imageContentFromSavedAttachment, rebuildImageContentsFromAttachments } from "$lib/server/channels/shared/attachmentImageContents.js";
 import { sendVoiceWithFallback } from "$lib/server/channels/shared/audio.js";
 import { InboundTaskCoordinator } from "$lib/server/channels/shared/inboundCoordinator.js";
@@ -1024,10 +1024,10 @@ export class TelegramManager extends BaseChannelRuntime {
 
     // Super-entry shunt: after channel auth/dedupe and event construction,
     // before any ordinary log/session/queue mutation. Disabled instances never
-    // touch the super-entry store.
+    // touch the super-momo store.
     if (
       event.chatType === "private" &&
-      isSuperEntryEnabled(this.getSettings(), "telegram", this.instanceId) &&
+      isSuperMomoEnabled(this.getSettings(), "telegram", this.instanceId) &&
       (!event.text.trim().startsWith("/") || /^\/stop(?:\s|$)/i.test(event.text.trim()))
     ) {
       try {
@@ -1041,7 +1041,7 @@ export class TelegramManager extends BaseChannelRuntime {
             return { messageId: String(sent.message_id) };
           }
         };
-        await getSuperEntryService().ingestChannelInbound({
+        await getSuperMomoService().ingestChannelInbound({
           scope: {
             kind: "bot", channel: "telegram", instanceId: this.instanceId,
             chatId, threadId: messageThreadId ? String(messageThreadId) : undefined,
@@ -1049,7 +1049,7 @@ export class TelegramManager extends BaseChannelRuntime {
           },
           sourceMessageId: `telegram:${chatId}:${event.messageId}`,
           text: event.text,
-          attachments: event.attachments.map((att, index): SuperEntryAttachmentRef => ({
+          attachments: event.attachments.map((att, index): SuperMomoAttachmentRef => ({
             kind: "attachment", id: `${event.messageId}:${index}`, name: att.original,
             mediaType: att.mimeType ?? att.mediaType, sizeBytes: att.size
           })),
@@ -1057,7 +1057,7 @@ export class TelegramManager extends BaseChannelRuntime {
           operatorId: userId
         });
       } catch (error) {
-        momError("telegram", "super_entry_inbound_failed", {
+        momError("telegram", "super_momo_inbound_failed", {
           chatId, messageId, error: error instanceof Error ? error.message : String(error)
         });
       }

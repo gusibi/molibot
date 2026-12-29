@@ -43,9 +43,9 @@ test("desktop HTTP scope covers every /api route the desktop calls", () => {
 
 test("desktop HTTP scope covers the MOMO API with query parameters", () => {
   for (const host of ["127.0.0.1", "localhost"]) {
-    assert.ok(allowedUrls.has(`http://${host}:*/api/super-entry*`));
+    assert.ok(allowedUrls.has(`http://${host}:*/api/super-momo*`));
     assert.ok(scopePatterns(host).some((pattern) =>
-      patternMatches("/api/super-entry?view=state", pattern)
+      patternMatches("/api/super-momo?view=state", pattern)
     ));
   }
 });

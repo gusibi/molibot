@@ -1,5 +1,5 @@
 import { resolveChannelIdleCompaction, type ChannelInstanceSettings, type RuntimeSettings } from "$lib/server/settings/schema";
-import { sanitizeChannelInstanceDisplaySettings, sanitizeChannelInstanceIdleCompactionSettings, sanitizeChannelSuperEntrySettings } from "$lib/server/settings/sanitize";
+import { sanitizeChannelInstanceDisplaySettings, sanitizeChannelInstanceIdleCompactionSettings, sanitizeChannelSuperMomoSettings } from "$lib/server/settings/sanitize";
 import type {
   DesktopChannelDisplaySettings,
   DesktopChannelGroup,
@@ -48,10 +48,10 @@ export function buildDesktopChannelInstance(
     configuredSecrets: policy.secret.filter((key) => String(credentials[key] ?? "").trim().length > 0),
     display: instance.display ?? null,
     idleCompaction: resolveChannelIdleCompaction(channel, instance.idleCompaction),
-    ...(instance.superEntry ? { superEntry: {
-      enabled: instance.superEntry.enabled === true,
-      allowedAgentIds: [...(instance.superEntry.allowedAgentIds ?? [])],
-      allowedProjectIds: [...(instance.superEntry.allowedProjectIds ?? [])]
+    ...(instance.superMomo ? { superMomo: {
+      enabled: instance.superMomo.enabled === true,
+      allowedAgentIds: [...(instance.superMomo.allowedAgentIds ?? [])],
+      allowedProjectIds: [...(instance.superMomo.allowedProjectIds ?? [])]
     } } : {})
   };
 }
@@ -105,17 +105,17 @@ export function saveDesktopChannelInstance(settings: RuntimeSettings, request: D
           request.idleCompaction ? sanitizeChannelInstanceIdleCompactionSettings(request.idleCompaction, channel) : undefined
         )
       : current?.idleCompaction;
-  const superEntry = request.superEntry === undefined
-    ? current?.superEntry
-    : request.superEntry === null
+  const superMomo = request.superMomo === undefined
+    ? current?.superMomo
+    : request.superMomo === null
       ? undefined
-      : sanitizeChannelSuperEntrySettings({
-          enabled: request.superEntry.enabled === true,
-          allowedAgentIds: request.superEntry.allowedAgentIds ?? current?.superEntry?.allowedAgentIds ?? [],
-          allowedProjectIds: request.superEntry.allowedProjectIds ?? current?.superEntry?.allowedProjectIds ?? []
+      : sanitizeChannelSuperMomoSettings({
+          enabled: request.superMomo.enabled === true,
+          allowedAgentIds: request.superMomo.allowedAgentIds ?? current?.superMomo?.allowedAgentIds ?? [],
+          allowedProjectIds: request.superMomo.allowedProjectIds ?? current?.superMomo?.allowedProjectIds ?? []
         });
-  const { superEntry: _previousSuperEntry, ...currentBase } = current ?? {};
-  void _previousSuperEntry;
+  const { superMomo: _previousSuperMomo, ...currentBase } = current ?? {};
+  void _previousSuperMomo;
   const next: ChannelInstanceSettings = {
     ...currentBase,
     id,
@@ -127,7 +127,7 @@ export function saveDesktopChannelInstance(settings: RuntimeSettings, request: D
     allowedChatIds: Array.from(new Set((request.allowedChatIds ?? []).map((value) => String(value).trim()).filter(Boolean))),
     display: sanitizeChannelInstanceDisplaySettings(request.display),
     ...(resolvedIdleCompaction ? { idleCompaction: resolvedIdleCompaction } : {}),
-    ...(superEntry ? { superEntry } : {})
+    ...(superMomo ? { superMomo } : {})
   };
   if (channel === "web") {
     delete next.idleCompaction;

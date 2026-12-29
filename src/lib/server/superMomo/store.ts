@@ -4,27 +4,27 @@ import { DatabaseSync } from "node:sqlite";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { tokenizeConversationSearch } from "$lib/server/sessions/conversationSearch.js";
 import type {
-  SuperEntryActivity,
-  SuperEntryAttempt,
-  SuperEntryClarification,
-  SuperEntryConversationRef,
-  SuperEntryDelivery,
-  SuperEntryEvent,
-  SuperEntryFocusState,
-  SuperEntryMessage,
-  SuperEntryProjectProfile,
-  SuperEntryRequest,
-  SuperEntryRequestGroup,
-  SuperEntryRequestStatus,
-  SuperEntryScope,
-  SuperEntryTopic
-} from "$lib/shared/superEntry.js";
+  SuperMomoActivity,
+  SuperMomoAttempt,
+  SuperMomoClarification,
+  SuperMomoConversationRef,
+  SuperMomoDelivery,
+  SuperMomoEvent,
+  SuperMomoFocusState,
+  SuperMomoMessage,
+  SuperMomoProjectProfile,
+  SuperMomoRequest,
+  SuperMomoRequestGroup,
+  SuperMomoRequestStatus,
+  SuperMomoScope,
+  SuperMomoTopic
+} from "$lib/shared/superMomo.js";
 
-export const SUPER_ENTRY_PAGE_SIZE = 50;
-export const SUPER_ENTRY_FOCUS_HISTORY_LIMIT = 10;
-export const SUPER_ENTRY_SHORT_TERM_TURNS = 20;
+export const SUPER_MOMO_PAGE_SIZE = 50;
+export const SUPER_MOMO_FOCUS_HISTORY_LIMIT = 10;
+export const SUPER_MOMO_SHORT_TERM_TURNS = 20;
 
-export function superEntryScopeKey(scope: SuperEntryScope): string {
+export function superMomoScopeKey(scope: SuperMomoScope): string {
   if (scope.kind === "app") {
     return `app:${encodeURIComponent(scope.operatorId)}:${encodeURIComponent(scope.workspaceId)}`;
   }
@@ -38,8 +38,8 @@ export function superEntryScopeKey(scope: SuperEntryScope): string {
   ].map((part) => encodeURIComponent(part)).join(":");
 }
 
-/** Group chats must not search or DM through the super entry. */
-export function isGroupScope(scope: SuperEntryScope): boolean {
+/** Group chats must not search or DM through the super momo. */
+export function isGroupScope(scope: SuperMomoScope): boolean {
   if (scope.kind !== "bot") return false;
   if (scope.isGroup === true) return true;
   return scope.chatId.startsWith("group:") || scope.chatId.startsWith("group/") || scope.chatId.startsWith("-");
@@ -56,15 +56,15 @@ interface RequestRow {
   streaming_text: string | null;
 }
 
-function requestFromRow(row: RequestRow): SuperEntryRequest {
+function requestFromRow(row: RequestRow): SuperMomoRequest {
   return {
     id: row.id, scopeKey: row.scope_key,
     sourceMessageId: row.source_message_id ?? undefined, source: row.source ?? undefined,
     operatorId: row.operator_id, text: row.text,
     attachments: row.attachments_json ? JSON.parse(row.attachments_json) : undefined,
-    action: row.action as SuperEntryRequest["action"], routeKind: row.route_kind as SuperEntryRequest["routeKind"],
+    action: row.action as SuperMomoRequest["action"], routeKind: row.route_kind as SuperMomoRequest["routeKind"],
     target: row.target_json ? JSON.parse(row.target_json) : undefined,
-    status: row.status as SuperEntryRequestStatus,
+    status: row.status as SuperMomoRequestStatus,
     conversationId: row.conversation_id ?? undefined, sessionId: row.session_id ?? undefined,
     agentId: row.agent_id ?? undefined, projectId: row.project_id ?? undefined,
     parentRequestId: row.parent_request_id ?? undefined, independent: Boolean(row.independent),
@@ -75,7 +75,7 @@ function requestFromRow(row: RequestRow): SuperEntryRequest {
   };
 }
 
-function messageFromRow(row: any): SuperEntryMessage {
+function messageFromRow(row: any): SuperMomoMessage {
   return {
     id: row.id, scopeKey: row.scope_key, requestId: row.request_id ?? undefined,
     conversationId: row.conversation_id ?? undefined, role: row.role, content: row.content,
@@ -84,7 +84,7 @@ function messageFromRow(row: any): SuperEntryMessage {
   };
 }
 
-function attemptFromRow(row: any): SuperEntryAttempt {
+function attemptFromRow(row: any): SuperMomoAttempt {
   return {
     id: row.id, requestId: row.request_id, conversationId: row.conversation_id ?? undefined,
     sessionId: row.session_id ?? undefined, target: row.target_json ? JSON.parse(row.target_json) : undefined,
@@ -95,7 +95,7 @@ function attemptFromRow(row: any): SuperEntryAttempt {
   };
 }
 
-function clarificationFromRow(row: any): SuperEntryClarification {
+function clarificationFromRow(row: any): SuperMomoClarification {
   return {
     id: row.id, scopeKey: row.scope_key, requestId: row.request_id, operatorId: row.operator_id,
     prompt: row.prompt, options: JSON.parse(row.options_json), selectedOptionId: row.selected_option_id ?? undefined,
@@ -104,7 +104,7 @@ function clarificationFromRow(row: any): SuperEntryClarification {
   };
 }
 
-function deliveryFromRow(row: any): SuperEntryDelivery {
+function deliveryFromRow(row: any): SuperMomoDelivery {
   return {
     id: row.id, scopeKey: row.scope_key, requestId: row.request_id, channel: row.channel,
     chatId: row.chat_id, threadId: row.thread_id ?? undefined, status: row.status,
@@ -114,7 +114,7 @@ function deliveryFromRow(row: any): SuperEntryDelivery {
   };
 }
 
-function topicFromRow(row: any): SuperEntryTopic {
+function topicFromRow(row: any): SuperMomoTopic {
   return {
     id: row.id, scopeKey: row.scope_key, title: row.title, summary: row.summary ?? undefined,
     conversationRef: row.conversation_ref_json ? JSON.parse(row.conversation_ref_json) : undefined,
@@ -124,7 +124,7 @@ function topicFromRow(row: any): SuperEntryTopic {
 
 export interface ListMessagesOptions { requestId?: string; conversationId?: string; limit?: number; before?: string; }
 export interface RequestFilter {
-  scopeKey: string; statuses?: SuperEntryRequestStatus[]; conversationId?: string;
+  scopeKey: string; statuses?: SuperMomoRequestStatus[]; conversationId?: string;
   parentRequestId?: string; limit?: number;
 }
 export interface SearchStoreInput {
@@ -132,17 +132,17 @@ export interface SearchStoreInput {
   requestIds?: string[]; conversationIds?: string[];
   roles?: Array<"user" | "assistant" | "notice" | "clarification">; limit?: number;
 }
-export interface SearchStoreHit { message: SuperEntryMessage; rank: number; }
+export interface SearchStoreHit { message: SuperMomoMessage; rank: number; }
 
 const MESSAGE_RETENTION = new Set(["standard", "no_memory", "not_searchable", "turn_only"]);
 
-export class SuperEntryStore {
+export class SuperMomoStore {
   readonly dbPath: string;
   private readonly db: DatabaseSync;
   private readonly fts5Enabled: boolean;
   private closed = false;
 
-  constructor(dbPath: string = storagePaths.superEntryDbFile) {
+  constructor(dbPath: string = storagePaths.superMomoDbFile) {
     this.dbPath = dbPath;
     if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
@@ -274,7 +274,7 @@ export class SuperEntryStore {
     }
   }
 
-  appendEvent(input: Omit<SuperEntryEvent, "seq" | "createdAt"> & { createdAt?: string }): SuperEntryEvent {
+  appendEvent(input: Omit<SuperMomoEvent, "seq" | "createdAt"> & { createdAt?: string }): SuperMomoEvent {
     const createdAt = input.createdAt ?? new Date().toISOString();
     const result = this.db.prepare(`INSERT INTO entry_events(scope_key, type, request_id, conversation_id, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?)`).run(
@@ -286,7 +286,7 @@ export class SuperEntryStore {
     return { ...input, seq, createdAt };
   }
 
-  listEvents(scopeKey: string, afterSeq = 0, limit = 500): SuperEntryEvent[] {
+  listEvents(scopeKey: string, afterSeq = 0, limit = 500): SuperMomoEvent[] {
     const rows = this.db.prepare(`SELECT * FROM entry_events WHERE scope_key = ? AND seq > ? ORDER BY seq ASC LIMIT ?`)
       .all(scopeKey, afterSeq, limit) as any[];
     return rows.map((row) => ({
@@ -301,7 +301,7 @@ export class SuperEntryStore {
     return Number(row.seq);
   }
 
-  createRequest(input: Omit<SuperEntryRequest, "firstSendSeq" | "createdAt" | "updatedAt"> & { firstSendSeq?: number; createdAt?: string; updatedAt?: string }): SuperEntryRequest {
+  createRequest(input: Omit<SuperMomoRequest, "firstSendSeq" | "createdAt" | "updatedAt"> & { firstSendSeq?: number; createdAt?: string; updatedAt?: string }): SuperMomoRequest {
     const now = input.createdAt ?? new Date().toISOString();
     const firstSendSeq = input.firstSendSeq ?? this.nextRequestSeq(input.scopeKey);
     this.db.prepare(`INSERT INTO entry_requests
@@ -317,22 +317,22 @@ export class SuperEntryStore {
     return this.getRequest(input.id)!;
   }
 
-  getRequest(id: string): SuperEntryRequest | null {
+  getRequest(id: string): SuperMomoRequest | null {
     const row = this.db.prepare("SELECT * FROM entry_requests WHERE id = ?").get(id) as unknown as RequestRow | undefined;
     return row ? requestFromRow(row) : null;
   }
 
-  getRequestBySource(scopeKey: string, sourceMessageId: string): SuperEntryRequest | null {
+  getRequestBySource(scopeKey: string, sourceMessageId: string): SuperMomoRequest | null {
     const row = this.db.prepare("SELECT * FROM entry_requests WHERE scope_key = ? AND source_message_id = ?")
       .get(scopeKey, sourceMessageId) as unknown as RequestRow | undefined;
     return row ? requestFromRow(row) : null;
   }
 
-  updateRequest(id: string, patch: Partial<Pick<SuperEntryRequest,
+  updateRequest(id: string, patch: Partial<Pick<SuperMomoRequest,
     "status" | "conversationId" | "sessionId" | "agentId" | "projectId" | "parentRequestId" |
     "independent" | "waitingReason" | "error" | "clarificationId" | "approvalRequestId" |
     "completedAt" | "streamingText" | "action" | "routeKind" | "target" | "text"
-  >>): SuperEntryRequest | null {
+  >>): SuperMomoRequest | null {
     const current = this.getRequest(id);
     if (!current) return null;
     const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
@@ -347,7 +347,7 @@ export class SuperEntryStore {
     return this.getRequest(id);
   }
 
-  listRequests(filter: RequestFilter): SuperEntryRequest[] {
+  listRequests(filter: RequestFilter): SuperMomoRequest[] {
     const where = ["scope_key = ?"];
     const params: any[] = [filter.scopeKey];
     if (filter.statuses?.length) {
@@ -361,16 +361,16 @@ export class SuperEntryStore {
     return rows.map(requestFromRow);
   }
 
-  listRequestsByStatuses(statuses: SuperEntryRequestStatus[], limit = 500): SuperEntryRequest[] {
+  listRequestsByStatuses(statuses: SuperMomoRequestStatus[], limit = 500): SuperMomoRequest[] {
     const rows = this.db.prepare(`SELECT * FROM entry_requests WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY first_send_seq ASC LIMIT ?`)
       .all(...statuses, limit) as unknown as RequestRow[];
     return rows.map(requestFromRow);
   }
 
-  pageRequestGroups(scopeKey: string, cursor?: string | null, limit = SUPER_ENTRY_PAGE_SIZE): {
-    groups: SuperEntryRequestGroup[]; nextCursor?: string; hasMore: boolean;
+  pageRequestGroups(scopeKey: string, cursor?: string | null, limit = SUPER_MOMO_PAGE_SIZE): {
+    groups: SuperMomoRequestGroup[]; nextCursor?: string; hasMore: boolean;
   } {
-    const pageSize = Math.max(1, Math.min(SUPER_ENTRY_PAGE_SIZE, limit));
+    const pageSize = Math.max(1, Math.min(SUPER_MOMO_PAGE_SIZE, limit));
     const params: any[] = [scopeKey];
     const cursorSeq = cursor ? Number(cursor) : NaN;
     let cursorSql = "AND parent_request_id IS NULL";
@@ -387,7 +387,7 @@ export class SuperEntryStore {
     return { groups, nextCursor, hasMore };
   }
 
-  buildRequestGroup(request: SuperEntryRequest): SuperEntryRequestGroup {
+  buildRequestGroup(request: SuperMomoRequest): SuperMomoRequestGroup {
     const childRows = this.db.prepare("SELECT * FROM entry_requests WHERE scope_key = ? AND parent_request_id = ? ORDER BY first_send_seq ASC")
       .all(request.scopeKey, request.id) as unknown as RequestRow[];
     return {
@@ -401,10 +401,10 @@ export class SuperEntryStore {
     };
   }
 
-  appendMessage(input: Omit<SuperEntryMessage, "createdAt" | "retention"> & { retention?: SuperEntryMessage["retention"]; createdAt?: string }): SuperEntryMessage {
+  appendMessage(input: Omit<SuperMomoMessage, "createdAt" | "retention"> & { retention?: SuperMomoMessage["retention"]; createdAt?: string }): SuperMomoMessage {
     const retention = input.retention && MESSAGE_RETENTION.has(input.retention) ? input.retention : "standard";
     const createdAt = input.createdAt ?? new Date().toISOString();
-    const message: SuperEntryMessage = { ...input, retention, createdAt, incomplete: input.incomplete || undefined };
+    const message: SuperMomoMessage = { ...input, retention, createdAt, incomplete: input.incomplete || undefined };
     this.tx(() => {
       this.db.prepare(`INSERT INTO entry_messages
         (id, scope_key, request_id, conversation_id, role, content, attachments_json, retention, incomplete, created_at)
@@ -420,7 +420,7 @@ export class SuperEntryStore {
     return message;
   }
 
-  updateMessageContent(id: string, patch: { content?: string; incomplete?: boolean; retention?: SuperEntryMessage["retention"] }): SuperEntryMessage | null {
+  updateMessageContent(id: string, patch: { content?: string; incomplete?: boolean; retention?: SuperMomoMessage["retention"] }): SuperMomoMessage | null {
     const existing = this.getMessage(id);
     if (!existing) return null;
     const retention = patch.retention && MESSAGE_RETENTION.has(patch.retention) ? patch.retention : existing.retention;
@@ -437,7 +437,7 @@ export class SuperEntryStore {
     return this.getMessage(id);
   }
 
-  private indexMessage(message: SuperEntryMessage): void {
+  private indexMessage(message: SuperMomoMessage): void {
     if (!message.content.trim()) return;
     const tokens = tokenizeConversationSearch(message.content);
     if (this.fts5Enabled) {
@@ -453,12 +453,12 @@ export class SuperEntryStore {
     this.db.prepare("DELETE FROM entry_message_terms WHERE message_id = ?").run(messageId);
   }
 
-  getMessage(id: string): SuperEntryMessage | null {
+  getMessage(id: string): SuperMomoMessage | null {
     const row = this.db.prepare("SELECT * FROM entry_messages WHERE id = ?").get(id) as any;
     return row ? messageFromRow(row) : null;
   }
 
-  listMessages(scopeKey: string, options: ListMessagesOptions = {}): SuperEntryMessage[] {
+  listMessages(scopeKey: string, options: ListMessagesOptions = {}): SuperMomoMessage[] {
     const where = ["scope_key = ?"];
     const params: any[] = [scopeKey];
     if (options.requestId) { where.push("request_id = ?"); params.push(options.requestId); }
@@ -469,12 +469,12 @@ export class SuperEntryStore {
     return rows.map(messageFromRow);
   }
 
-  listMessagesForRequest(requestId: string): SuperEntryMessage[] {
+  listMessagesForRequest(requestId: string): SuperMomoMessage[] {
     const rows = this.db.prepare("SELECT * FROM entry_messages WHERE request_id = ? ORDER BY created_at ASC, rowid ASC").all(requestId) as any[];
     return rows.map(messageFromRow);
   }
 
-  listShortTermMessages(scopeKey: string, turns = SUPER_ENTRY_SHORT_TERM_TURNS): SuperEntryMessage[] {
+  listShortTermMessages(scopeKey: string, turns = SUPER_MOMO_SHORT_TERM_TURNS): SuperMomoMessage[] {
     const rows = this.db.prepare(`SELECT * FROM entry_messages WHERE scope_key = ?
       ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(scopeKey, turns * 8) as any[];
     const messages = rows.map(messageFromRow).reverse();
@@ -532,7 +532,7 @@ export class SuperEntryStore {
     return rows.map((row) => ({ message: messageFromRow(row), rank: Number(row.rank ?? 0) }));
   }
 
-  listMessagesInRange(scopeKeys: string[], range: { from?: string; to?: string; limit?: number }): SuperEntryMessage[] {
+  listMessagesInRange(scopeKeys: string[], range: { from?: string; to?: string; limit?: number }): SuperMomoMessage[] {
     if (scopeKeys.length === 0) return [];
     const where = [`scope_key IN (${scopeKeys.map(() => "?").join(",")})`, "retention = 'standard'"];
     const params: any[] = [...scopeKeys];
@@ -543,7 +543,7 @@ export class SuperEntryStore {
     return rows.map(messageFromRow);
   }
 
-  createAttempt(input: Omit<SuperEntryAttempt, "startedAt" | "updatedAt"> & { startedAt?: string; updatedAt?: string }): SuperEntryAttempt {
+  createAttempt(input: Omit<SuperMomoAttempt, "startedAt" | "updatedAt"> & { startedAt?: string; updatedAt?: string }): SuperMomoAttempt {
     const now = input.startedAt ?? new Date().toISOString();
     this.db.prepare(`INSERT INTO entry_attempts
       (id, request_id, conversation_id, session_id, target_json, run_id, status, approval_request_id, approval_status, started_at, updated_at, completed_at, error, side_effects_json)
@@ -556,9 +556,9 @@ export class SuperEntryStore {
     return this.getAttempt(input.id)!;
   }
 
-  updateAttempt(id: string, patch: Partial<Pick<SuperEntryAttempt,
+  updateAttempt(id: string, patch: Partial<Pick<SuperMomoAttempt,
     "status" | "runId" | "approvalRequestId" | "approvalStatus" | "completedAt" | "error" | "sideEffects" | "conversationId" | "sessionId"
-  >>): SuperEntryAttempt | null {
+  >>): SuperMomoAttempt | null {
     const existing = this.getAttempt(id);
     if (!existing) return null;
     const next = { ...existing, ...patch, updatedAt: new Date().toISOString() };
@@ -570,22 +570,22 @@ export class SuperEntryStore {
     return this.getAttempt(id);
   }
 
-  getAttempt(id: string): SuperEntryAttempt | null {
+  getAttempt(id: string): SuperMomoAttempt | null {
     const row = this.db.prepare("SELECT * FROM entry_attempts WHERE id = ?").get(id) as any;
     return row ? attemptFromRow(row) : null;
   }
 
-  listAttempts(requestId: string): SuperEntryAttempt[] {
+  listAttempts(requestId: string): SuperMomoAttempt[] {
     const rows = this.db.prepare("SELECT * FROM entry_attempts WHERE request_id = ? ORDER BY started_at ASC").all(requestId) as any[];
     return rows.map(attemptFromRow);
   }
 
-  listUnfinishedAttempts(): SuperEntryAttempt[] {
+  listUnfinishedAttempts(): SuperMomoAttempt[] {
     const rows = this.db.prepare("SELECT * FROM entry_attempts WHERE status IN ('running','waiting_approval','needs_verification') ORDER BY started_at ASC").all() as any[];
     return rows.map(attemptFromRow);
   }
 
-  addActivity(input: Omit<SuperEntryActivity, "createdAt"> & { createdAt?: string }): SuperEntryActivity {
+  addActivity(input: Omit<SuperMomoActivity, "createdAt"> & { createdAt?: string }): SuperMomoActivity {
     const createdAt = input.createdAt ?? new Date().toISOString();
     this.db.prepare(`INSERT INTO entry_activities(id, scope_key, request_id, conversation_id, kind, summary, detail_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
@@ -595,7 +595,7 @@ export class SuperEntryStore {
     return { ...input, createdAt };
   }
 
-  listActivities(scopeKey: string, options: { requestId?: string; from?: string; to?: string; limit?: number } = {}): SuperEntryActivity[] {
+  listActivities(scopeKey: string, options: { requestId?: string; from?: string; to?: string; limit?: number } = {}): SuperMomoActivity[] {
     const where = ["scope_key = ?"];
     const params: any[] = [scopeKey];
     if (options.requestId) { where.push("request_id = ?"); params.push(options.requestId); }
@@ -610,7 +610,7 @@ export class SuperEntryStore {
     }));
   }
 
-  createClarification(input: Omit<SuperEntryClarification, "createdAt"> & { createdAt?: string }): SuperEntryClarification {
+  createClarification(input: Omit<SuperMomoClarification, "createdAt"> & { createdAt?: string }): SuperMomoClarification {
     const createdAt = input.createdAt ?? new Date().toISOString();
     this.db.prepare(`INSERT INTO entry_clarifications
       (id, scope_key, request_id, operator_id, prompt, options_json, selected_option_id, status, expires_at, created_at, resolved_at, candidate_targets_json)
@@ -622,25 +622,25 @@ export class SuperEntryStore {
     return { ...input, createdAt };
   }
 
-  getClarification(id: string): SuperEntryClarification | null {
+  getClarification(id: string): SuperMomoClarification | null {
     const row = this.db.prepare("SELECT * FROM entry_clarifications WHERE id = ?").get(id) as any;
     return row ? clarificationFromRow(row) : null;
   }
 
-  listClarifications(scopeKey: string, limit = 100): SuperEntryClarification[] {
+  listClarifications(scopeKey: string, limit = 100): SuperMomoClarification[] {
     const rows = this.db.prepare("SELECT * FROM entry_clarifications WHERE scope_key = ? ORDER BY created_at DESC LIMIT ?")
       .all(scopeKey, Math.max(1, Math.min(500, limit))) as any[];
     return rows.map(clarificationFromRow);
   }
 
-  getClarificationByRequest(requestId: string): SuperEntryClarification | null {
+  getClarificationByRequest(requestId: string): SuperMomoClarification | null {
     const row = this.db.prepare("SELECT * FROM entry_clarifications WHERE request_id = ? ORDER BY created_at DESC LIMIT 1").get(requestId) as any;
     return row ? clarificationFromRow(row) : null;
   }
 
-  listPendingClarifications(scopeKey: string, now = new Date().toISOString()): SuperEntryClarification[] {
+  listPendingClarifications(scopeKey: string, now = new Date().toISOString()): SuperMomoClarification[] {
     const rows = this.db.prepare("SELECT * FROM entry_clarifications WHERE scope_key = ? AND status = 'pending' ORDER BY created_at ASC").all(scopeKey) as any[];
-    const out: SuperEntryClarification[] = [];
+    const out: SuperMomoClarification[] = [];
     for (const row of rows) {
       const item = clarificationFromRow(row);
       if (item.expiresAt <= now) {
@@ -652,7 +652,7 @@ export class SuperEntryStore {
     return out;
   }
 
-  updateClarification(id: string, patch: Partial<Pick<SuperEntryClarification, "status" | "selectedOptionId" | "resolvedAt">>): SuperEntryClarification | null {
+  updateClarification(id: string, patch: Partial<Pick<SuperMomoClarification, "status" | "selectedOptionId" | "resolvedAt">>): SuperMomoClarification | null {
     const existing = this.getClarification(id);
     if (!existing) return null;
     const next = { ...existing, ...patch };
@@ -667,7 +667,7 @@ export class SuperEntryStore {
     return Number(result.changes ?? 0);
   }
 
-  ensureDelivery(input: Omit<SuperEntryDelivery, "createdAt" | "updatedAt" | "status"> & { status?: SuperEntryDelivery["status"]; createdAt?: string }): { delivery: SuperEntryDelivery; created: boolean } {
+  ensureDelivery(input: Omit<SuperMomoDelivery, "createdAt" | "updatedAt" | "status"> & { status?: SuperMomoDelivery["status"]; createdAt?: string }): { delivery: SuperMomoDelivery; created: boolean } {
     const existing = this.db.prepare("SELECT * FROM entry_deliveries WHERE idempotency_key = ?").get(input.idempotencyKey) as any;
     if (existing) return { delivery: deliveryFromRow(existing), created: false };
     const now = input.createdAt ?? new Date().toISOString();
@@ -682,7 +682,7 @@ export class SuperEntryStore {
     return { delivery: deliveryFromRow(row), created: true };
   }
 
-  updateDelivery(id: string, patch: Partial<Pick<SuperEntryDelivery, "status" | "platformMessageId" | "error" | "content">>): SuperEntryDelivery | null {
+  updateDelivery(id: string, patch: Partial<Pick<SuperMomoDelivery, "status" | "platformMessageId" | "error" | "content">>): SuperMomoDelivery | null {
     const row = this.db.prepare("SELECT * FROM entry_deliveries WHERE id = ?").get(id) as any;
     if (!row) return null;
     const existing = deliveryFromRow(row);
@@ -692,7 +692,7 @@ export class SuperEntryStore {
     return deliveryFromRow(this.db.prepare("SELECT * FROM entry_deliveries WHERE id = ?").get(id) as any);
   }
 
-  listDeliveries(scopeKey: string, options: { statuses?: SuperEntryDelivery["status"][]; requestId?: string; limit?: number } = {}): SuperEntryDelivery[] {
+  listDeliveries(scopeKey: string, options: { statuses?: SuperMomoDelivery["status"][]; requestId?: string; limit?: number } = {}): SuperMomoDelivery[] {
     const where = ["scope_key = ?"];
     const params: any[] = [scopeKey];
     if (options.statuses?.length) {
@@ -705,10 +705,10 @@ export class SuperEntryStore {
     return rows.map(deliveryFromRow);
   }
 
-  getFocus(scopeKey: string): SuperEntryFocusState {
+  getFocus(scopeKey: string): SuperMomoFocusState {
     const row = this.db.prepare("SELECT state_json FROM entry_focus WHERE scope_key = ?").get(scopeKey) as { state_json: string } | undefined;
     if (!row) return { recentSessions: [], lastCommittedSeq: 0, updatedAt: new Date().toISOString() };
-    const parsed = JSON.parse(row.state_json) as Partial<SuperEntryFocusState>;
+    const parsed = JSON.parse(row.state_json) as Partial<SuperMomoFocusState>;
     return {
       recentSessions: Array.isArray(parsed.recentSessions) ? parsed.recentSessions : [],
       current: parsed.current,
@@ -717,11 +717,11 @@ export class SuperEntryStore {
     };
   }
 
-  updateFocus(scopeKey: string, updater: (state: SuperEntryFocusState) => SuperEntryFocusState): SuperEntryFocusState {
+  updateFocus(scopeKey: string, updater: (state: SuperMomoFocusState) => SuperMomoFocusState): SuperMomoFocusState {
     const next = updater(this.getFocus(scopeKey));
-    const state: SuperEntryFocusState = {
+    const state: SuperMomoFocusState = {
       ...next,
-      recentSessions: dedupeSessionRefs(next.recentSessions).slice(0, SUPER_ENTRY_FOCUS_HISTORY_LIMIT),
+      recentSessions: dedupeSessionRefs(next.recentSessions).slice(0, SUPER_MOMO_FOCUS_HISTORY_LIMIT),
       updatedAt: new Date().toISOString()
     };
     this.db.prepare(`INSERT INTO entry_focus(scope_key, state_json, updated_at) VALUES (?, ?, ?)
@@ -730,7 +730,7 @@ export class SuperEntryStore {
     return state;
   }
 
-  commitFocus(scopeKey: string, session: SuperEntryConversationRef): SuperEntryFocusState {
+  commitFocus(scopeKey: string, session: SuperMomoConversationRef): SuperMomoFocusState {
     return this.updateFocus(scopeKey, (state) => ({
       ...state,
       current: session,
@@ -738,13 +738,13 @@ export class SuperEntryStore {
     }));
   }
 
-  getDefaultSession(scopeKey: string, targetKey: string): SuperEntryConversationRef | null {
+  getDefaultSession(scopeKey: string, targetKey: string): SuperMomoConversationRef | null {
     const row = this.db.prepare("SELECT conversation_ref_json FROM entry_default_sessions WHERE scope_key = ? AND target_key = ?")
       .get(scopeKey, targetKey) as { conversation_ref_json: string } | undefined;
     return row ? JSON.parse(row.conversation_ref_json) : null;
   }
 
-  setDefaultSession(scopeKey: string, targetKey: string, ref: SuperEntryConversationRef): SuperEntryConversationRef {
+  setDefaultSession(scopeKey: string, targetKey: string, ref: SuperMomoConversationRef): SuperMomoConversationRef {
     this.db.prepare(`INSERT INTO entry_default_sessions(scope_key, target_key, conversation_ref_json, updated_at)
       VALUES (?, ?, ?, ?) ON CONFLICT(scope_key, target_key) DO UPDATE SET
       conversation_ref_json = excluded.conversation_ref_json, updated_at = excluded.updated_at`)
@@ -752,13 +752,13 @@ export class SuperEntryStore {
     return ref;
   }
 
-  listTopics(scopeKey: string, limit = 10): SuperEntryTopic[] {
+  listTopics(scopeKey: string, limit = 10): SuperMomoTopic[] {
     const rows = this.db.prepare(`SELECT * FROM entry_topics WHERE scope_key = ? AND last_removed_at IS NULL
       ORDER BY last_activity_at DESC LIMIT ?`).all(scopeKey, limit) as any[];
     return rows.map(topicFromRow);
   }
 
-  upsertTopic(input: SuperEntryTopic): void {
+  upsertTopic(input: SuperMomoTopic): void {
     this.db.prepare(`INSERT INTO entry_topics(id, scope_key, title, summary, conversation_ref_json, last_activity_at, last_removed_at)
       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
       title = excluded.title, summary = excluded.summary, conversation_ref_json = excluded.conversation_ref_json,
@@ -777,7 +777,7 @@ export class SuperEntryStore {
       .run(new Date().toISOString(), scopeKey, `%${conversationId}%`);
   }
 
-  listProjectProfiles(workspaceId: string): SuperEntryProjectProfile[] {
+  listProjectProfiles(workspaceId: string): SuperMomoProjectProfile[] {
     const rows = this.db.prepare("SELECT * FROM entry_project_profiles WHERE workspace_id = ? ORDER BY project_id ASC").all(workspaceId) as any[];
     return rows.map((row) => ({
       projectId: row.project_id, description: row.description ?? "",
@@ -785,7 +785,7 @@ export class SuperEntryStore {
     }));
   }
 
-  upsertProjectProfile(workspaceId: string, profile: { projectId: string; description?: string; aliases?: string[] }): SuperEntryProjectProfile {
+  upsertProjectProfile(workspaceId: string, profile: { projectId: string; description?: string; aliases?: string[] }): SuperMomoProjectProfile {
     const now = new Date().toISOString();
     const existing = this.db.prepare("SELECT * FROM entry_project_profiles WHERE workspace_id = ? AND project_id = ?")
       .get(workspaceId, profile.projectId) as any;
@@ -812,7 +812,7 @@ export class SuperEntryStore {
     this.db.prepare("VACUUM INTO ?").run(destination);
   }
 
-  static restoreFrom(backupPath: string, destination: string = storagePaths.superEntryDbFile): SuperEntryStore {
+  static restoreFrom(backupPath: string, destination: string = storagePaths.superMomoDbFile): SuperMomoStore {
     if (!existsSync(backupPath)) throw new Error("Backup file does not exist.");
     if (backupPath === destination) throw new Error("Backup path must differ from the restore destination.");
     mkdirSync(dirname(destination), { recursive: true });
@@ -821,7 +821,7 @@ export class SuperEntryStore {
       const side = `${destination}${suffix}`;
       if (existsSync(side)) rmSync(side, { force: true });
     }
-    return new SuperEntryStore(destination);
+    return new SuperMomoStore(destination);
   }
 
   exportScope(scopeKey: string): Record<string, unknown> {
@@ -885,8 +885,8 @@ export class SuperEntryStore {
   }
 }
 
-export function dedupeSessionRefs(refs: SuperEntryConversationRef[]): SuperEntryConversationRef[] {
-  const out: SuperEntryConversationRef[] = [];
+export function dedupeSessionRefs(refs: SuperMomoConversationRef[]): SuperMomoConversationRef[] {
+  const out: SuperMomoConversationRef[] = [];
   for (const ref of refs) {
     if (!ref) continue;
     if (!out.some((item) => sameSessionRef(item, ref))) out.push(ref);
@@ -894,7 +894,7 @@ export function dedupeSessionRefs(refs: SuperEntryConversationRef[]): SuperEntry
   return out;
 }
 
-export function sameSessionRef(a: SuperEntryConversationRef | undefined, b: SuperEntryConversationRef | undefined): boolean {
+export function sameSessionRef(a: SuperMomoConversationRef | undefined, b: SuperMomoConversationRef | undefined): boolean {
   if (!a || !b) return false;
   return a.kind === b.kind
     && (a.sessionId ?? "") === (b.sessionId ?? "")
@@ -903,7 +903,7 @@ export function sameSessionRef(a: SuperEntryConversationRef | undefined, b: Supe
     && (a.projectId ?? "") === (b.projectId ?? "");
 }
 
-export function sessionRefKey(ref: SuperEntryConversationRef): string {
+export function sessionRefKey(ref: SuperMomoConversationRef): string {
   return ref.kind === "project"
     ? `project:${ref.projectId ?? ""}:${ref.conversationId ?? ref.sessionId ?? ""}`
     : `agent:${ref.agentId ?? ""}:${ref.sessionId ?? ref.conversationId ?? ""}`;

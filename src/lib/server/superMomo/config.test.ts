@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import type { RuntimeSettings } from "$lib/server/settings/schema.js";
-import { resolveSuperEntryAccess, isTargetAllowed, allowedTargets, resolveScopeTimezone } from "./config.js";
+import { resolveSuperMomoAccess, isTargetAllowed, allowedTargets, resolveScopeTimezone } from "./config.js";
 
 function settings(overrides: Partial<RuntimeSettings> = {}): RuntimeSettings {
   return {
@@ -19,7 +19,7 @@ function settings(overrides: Partial<RuntimeSettings> = {}): RuntimeSettings {
           {
             id: "bot-1", name: "Bot", enabled: true, agentId: "default",
             credentials: { token: "x" }, allowedChatIds: [],
-            superEntry: { enabled: true, allowedAgentIds: ["writer", "default", "disabled", "deleted"], allowedProjectIds: ["p1", "missing", "deleted-project"] }
+            superMomo: { enabled: true, allowedAgentIds: ["writer", "default", "disabled", "deleted"], allowedProjectIds: ["p1", "missing", "deleted-project"] }
           },
           {
             id: "bot-off", name: "Off", enabled: true, agentId: "default",
@@ -32,8 +32,8 @@ function settings(overrides: Partial<RuntimeSettings> = {}): RuntimeSettings {
   } as RuntimeSettings;
 }
 
-test("bot super entry defaults off and non-configured instance grants nothing", () => {
-  const access = resolveSuperEntryAccess({
+test("bot super momo defaults off and non-configured instance grants nothing", () => {
+  const access = resolveSuperMomoAccess({
     settings: settings(),
     scope: { kind: "bot", channel: "telegram", instanceId: "bot-off", chatId: "c1", senderId: "u1" },
     projectIds: ["p1"]
@@ -44,8 +44,8 @@ test("bot super entry defaults off and non-configured instance grants nothing", 
   assert.equal(isTargetAllowed(access, { kind: "agent", agentId: "default" }), false);
 });
 
-test("bot super entry filters agent access to live enabled agents and live projects", () => {
-  const access = resolveSuperEntryAccess({
+test("bot super momo filters agent access to live enabled agents and live projects", () => {
+  const access = resolveSuperMomoAccess({
     settings: settings(),
     scope: { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c1", senderId: "u1" },
     projectIds: ["p1", "p2"]
@@ -64,7 +64,7 @@ test("bot binding errors fail closed instead of falling back", () => {
   const base = settings();
   const instance = base.channels.telegram.instances[0];
   instance.agentId = "deleted";
-  const invalid = resolveSuperEntryAccess({
+  const invalid = resolveSuperMomoAccess({
     settings: base,
     scope: { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c1" },
     projectIds: ["p1"]
@@ -75,7 +75,7 @@ test("bot binding errors fail closed instead of falling back", () => {
 
   const unknownSettings = settings();
   unknownSettings.channels.telegram.instances[0].agentId = "ghost";
-  const unknown = resolveSuperEntryAccess({
+  const unknown = resolveSuperMomoAccess({
     settings: unknownSettings,
     scope: { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c1" },
     projectIds: []
@@ -83,8 +83,8 @@ test("bot binding errors fail closed instead of falling back", () => {
   assert.match(unknown.bindingError ?? "", /invalid_agent_binding:ghost/);
 
   const onlyUnavailable = settings();
-  onlyUnavailable.channels.telegram.instances[0].superEntry = { enabled: true, allowedAgentIds: ["disabled"], allowedProjectIds: [] };
-  const none = resolveSuperEntryAccess({
+  onlyUnavailable.channels.telegram.instances[0].superMomo = { enabled: true, allowedAgentIds: ["disabled"], allowedProjectIds: [] };
+  const none = resolveSuperMomoAccess({
     settings: onlyUnavailable,
     scope: { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c1" },
     projectIds: []
@@ -95,8 +95,8 @@ test("bot binding errors fail closed instead of falling back", () => {
 
 test("bound default agent is excluded when allowedAgentIds omits it", () => {
   const custom = settings();
-  custom.channels.telegram.instances[0].superEntry = { enabled: true, allowedAgentIds: ["writer"], allowedProjectIds: [] };
-  const access = resolveSuperEntryAccess({
+  custom.channels.telegram.instances[0].superMomo = { enabled: true, allowedAgentIds: ["writer"], allowedProjectIds: [] };
+  const access = resolveSuperMomoAccess({
     settings: custom,
     scope: { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c1" },
     projectIds: []
@@ -106,7 +106,7 @@ test("bound default agent is excluded when allowedAgentIds omits it", () => {
 });
 
 test("app scope exposes legal agents and all live projects", () => {
-  const access = resolveSuperEntryAccess({
+  const access = resolveSuperMomoAccess({
     settings: settings(),
     scope: { kind: "app", operatorId: "owner", workspaceId: "default" },
     projectIds: ["p1", "p2"]
@@ -120,13 +120,13 @@ test("app scope exposes legal agents and all live projects", () => {
 test("revocation applies immediately to a fresh resolution", () => {
   const live = settings();
   const scope = { kind: "bot" as const, channel: "telegram", instanceId: "bot-1", chatId: "c1" };
-  const before = resolveSuperEntryAccess({ settings: live, scope, projectIds: ["p1"] });
+  const before = resolveSuperMomoAccess({ settings: live, scope, projectIds: ["p1"] });
   assert.deepEqual(before.projectIds, ["p1"]);
-  const after = resolveSuperEntryAccess({ settings: live, scope, projectIds: [] });
+  const after = resolveSuperMomoAccess({ settings: live, scope, projectIds: [] });
   assert.deepEqual(after.projectIds, []);
   const inst = live.channels.telegram.instances[0];
-  inst.superEntry = { enabled: false, allowedAgentIds: inst.superEntry!.allowedAgentIds, allowedProjectIds: inst.superEntry!.allowedProjectIds };
-  const disabled = resolveSuperEntryAccess({ settings: live, scope, projectIds: ["p1"] });
+  inst.superMomo = { enabled: false, allowedAgentIds: inst.superMomo!.allowedAgentIds, allowedProjectIds: inst.superMomo!.allowedProjectIds };
+  const disabled = resolveSuperMomoAccess({ settings: live, scope, projectIds: ["p1"] });
   assert.equal(disabled.enabled, false);
 });
 

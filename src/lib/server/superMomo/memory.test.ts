@@ -3,15 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { SuperEntryStore, superEntryScopeKey } from "./store.js";
-import { buildMemoryContext, saveExplicitPreference, memoryScopeForSuperEntry, type PreferenceStoreLike } from "./memory.js";
-import type { SuperEntryAccess } from "./config.js";
-import type { SuperEntryScope } from "$lib/shared/superEntry.js";
+import { SuperMomoStore, superMomoScopeKey } from "./store.js";
+import { buildMemoryContext, saveExplicitPreference, memoryScopeForSuperMomo, type PreferenceStoreLike } from "./memory.js";
+import type { SuperMomoAccess } from "./config.js";
+import type { SuperMomoScope } from "$lib/shared/superMomo.js";
 
 function setup(t: { after(fn: () => void): void }) {
-  const dir = mkdtempSync(path.join(tmpdir(), "super-entry-memory-"));
+  const dir = mkdtempSync(path.join(tmpdir(), "super-momo-memory-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const store = new SuperEntryStore(path.join(dir, "super-entry.sqlite"));
+  const store = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
   t.after(() => store.close());
   return store;
 }
@@ -42,11 +42,11 @@ class FakeGateway implements PreferenceStoreLike {
   }
 }
 
-const access: SuperEntryAccess = {
+const access: SuperMomoAccess = {
   enabled: true, agentIds: ["default"], projectIds: ["p1"], defaultAgentId: "default", timezone: "UTC"
 };
-const scope: SuperEntryScope = { kind: "app", operatorId: "owner", workspaceId: "ws" };
-const scopeKey = superEntryScopeKey(scope);
+const scope: SuperMomoScope = { kind: "app", operatorId: "owner", workspaceId: "ws" };
+const scopeKey = superMomoScopeKey(scope);
 
 test("three-layer memory context bounds short-term 20 turns, 10 topics, active tasks and explicit preferences", async (t) => {
   const store = setup(t);
@@ -124,7 +124,7 @@ test("explicit preference writes only through confirmed Mory candidate and falls
   assert.equal(gateway.candidates[0].input.layer, "long_term");
   assert.equal(gateway.candidates[0].input.confidence, 1);
   assert.equal(gateway.candidates[0].input.namespace, "owner:owner");
-  assert.equal(gateway.candidates[0].input.reason, "super_entry_explicit_confirmed_preference");
+  assert.equal(gateway.candidates[0].input.reason, "super_momo_explicit_confirmed_preference");
   assert.deepEqual(gateway.confirms, ["cand-1"]);
   assert.equal(gateway.adds.length, 0);
 
@@ -148,16 +148,16 @@ test("explicit preference writes only through confirmed Mory candidate and falls
   assert.equal(viaAdd.saved, true);
   assert.equal(viaAdd.memoryId, "added-1");
   assert.equal(fallbackAdds[0].input.verificationStatus, "confirmed");
-  assert.equal(fallbackAdds[0].input.reason, "super_entry_explicit_confirmed_preference");
+  assert.equal(fallbackAdds[0].input.reason, "super_momo_explicit_confirmed_preference");
 });
 
 test("memory scope namespaces owner and scope correctly", () => {
-  const app = memoryScopeForSuperEntry({ scope, scopeKey, access, operatorId: "owner", agentId: "default", conversationId: "c" });
+  const app = memoryScopeForSuperMomo({ scope, scopeKey, access, operatorId: "owner", agentId: "default", conversationId: "c" });
   assert.equal(app.channel, "web");
   assert.equal(app.externalUserId, scopeKey);
   assert.equal(app.ownerId, "owner");
   assert.equal(app.agentId, "default");
-  const bot = memoryScopeForSuperEntry({
+  const bot = memoryScopeForSuperMomo({
     scope: { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c1", senderId: "u1" },
     scopeKey: "bot:key", access, operatorId: "u1", projectId: "p1"
   });

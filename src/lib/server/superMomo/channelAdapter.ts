@@ -1,4 +1,4 @@
-import type { SuperEntryClarification } from "$lib/shared/superEntry.js";
+import type { SuperMomoClarification } from "$lib/shared/superMomo.js";
 
 export interface ChannelSendTextInput {
   chatId: string;
@@ -17,16 +17,16 @@ export interface ChannelSendResult {
 /**
  * Cross-channel receipt contract. Channel layers only translate formats and
  * send; routing, dedupe, receipts, clarification binding and recovery stay in
- * the shared super-entry service.
+ * the shared super-momo service.
  */
 export interface ChannelDeliveryAdapter {
   channel: string;
   sendText(input: ChannelSendTextInput): Promise<ChannelSendResult | void>;
-  sendClarification?(input: ChannelSendTextInput & { clarification: SuperEntryClarification }): Promise<ChannelSendResult | void>;
+  sendClarification?(input: ChannelSendTextInput & { clarification: SuperMomoClarification }): Promise<ChannelSendResult | void>;
 }
 
 /** Plain-text clarification fallback shared by all channels (2–3 options + cancel). */
-export function formatClarificationText(clarification: Pick<SuperEntryClarification, "prompt" | "options">): string {
+export function formatClarificationText(clarification: Pick<SuperMomoClarification, "prompt" | "options">): string {
   const lines = [clarification.prompt];
   clarification.options.forEach((option, index) => {
     const suffix = option.description ? ` — ${option.description}` : "";

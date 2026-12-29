@@ -1,4 +1,4 @@
-export type ChatWorkspacePane = "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "superEntry";
+export type ChatWorkspacePane = "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "superMomo";
 
 export function openWorkspacePaneState(pane: Exclude<ChatWorkspacePane, "chat">): {
   workspacePane: Exclude<ChatWorkspacePane, "chat">;

@@ -1420,9 +1420,9 @@ export function sanitizeChannelInstanceIdleCompactionSettings(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export function sanitizeChannelSuperEntrySettings(
+export function sanitizeChannelSuperMomoSettings(
   input: unknown
-): ChannelInstanceSettings["superEntry"] {
+): ChannelInstanceSettings["superMomo"] {
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
   const raw = input as Record<string, unknown>;
   const normalizeIds = (value: unknown): string[] => Array.isArray(value)
@@ -1449,7 +1449,7 @@ export function sanitizeSingleChannelInstance(input: unknown, channel?: string):
       .filter(([credKey, credValue]) => Boolean(credKey) && Boolean(credValue))
   );
   const idleCompaction = sanitizeChannelInstanceIdleCompactionSettings(item.idleCompaction, channel);
-  const superEntry = sanitizeChannelSuperEntrySettings(item.superEntry);
+  const superMomo = sanitizeChannelSuperMomoSettings(item.superMomo);
   return {
     id,
     name: String(item.name ?? "").trim() || id,
@@ -1462,7 +1462,7 @@ export function sanitizeSingleChannelInstance(input: unknown, channel?: string):
     permissionMode: PERMISSION_MODES.includes(item.permissionMode as PermissionMode) ? (item.permissionMode as PermissionMode) : undefined,
     display: item.display ? sanitizeChannelInstanceDisplaySettings(item.display) : undefined,
     ...(idleCompaction ? { idleCompaction } : {}),
-    ...(superEntry ? { superEntry } : {})
+    ...(superMomo ? { superMomo } : {})
   };
 }
 
@@ -1479,7 +1479,7 @@ function sanitizeChannels(
       {
         instances: (value?.instances ?? []).map((instance) => {
           const idleCompaction = sanitizeChannelInstanceIdleCompactionSettings(instance.idleCompaction, key);
-          const superEntry = sanitizeChannelSuperEntrySettings(instance.superEntry);
+          const superMomo = sanitizeChannelSuperMomoSettings(instance.superMomo);
           return {
             ...instance,
             agentId: normalizeChannelAgentId(instance.agentId),
@@ -1487,7 +1487,7 @@ function sanitizeChannels(
             allowedChatIds: [...(instance.allowedChatIds ?? [])],
             display: instance.display ? sanitizeChannelInstanceDisplaySettings(instance.display) : undefined,
             ...(idleCompaction ? { idleCompaction } : {}),
-            ...(superEntry ? { superEntry } : {})
+            ...(superMomo ? { superMomo } : {})
           };
         })
       }

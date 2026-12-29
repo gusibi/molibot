@@ -48,7 +48,7 @@
     roomsEditLabel,
     roomsDeleteLabel,
     onOpenAutoTasks,
-    onOpenSuperEntry = () => {},
+    onOpenSuperMomo = () => {},
     onOpenSkills,
     onOpenMemory,
     onOpenSettings,
@@ -78,7 +78,7 @@
     conversationsExpanded: boolean;
     projectsExpanded: boolean;
     roomsExpanded: boolean;
-    activeWorkspacePane?: "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "superEntry";
+    activeWorkspacePane?: "chat" | "automations" | "backgroundJobs" | "skills" | "memory" | "agents" | "miniapps" | "plans" | "superMomo";
     automationUnreadCount?: number;
     expandedChannels: Record<string, boolean>;
     channelItems: Record<string, DesktopConversationItem[]>;
@@ -103,7 +103,7 @@
     roomsEditLabel: string;
     roomsDeleteLabel: string;
     onOpenAutoTasks: () => void;
-    onOpenSuperEntry?: () => void;
+    onOpenSuperMomo?: () => void;
     onOpenSkills: () => void;
     onOpenMemory: () => void;
     onOpenPlans?: () => void;
@@ -131,7 +131,7 @@
   } = $props();
 
   const workspaceItems = $derived([
-    { key: "superEntry", label: copy.superEntryNav, icon: Compass, active: activeWorkspacePane === "superEntry", badge: 0, onSelect: onOpenSuperEntry },
+    { key: "superMomo", label: copy.superMomoNav, icon: Compass, active: activeWorkspacePane === "superMomo", badge: 0, onSelect: onOpenSuperMomo },
     { key: "automations", label: copy.autoTasks, icon: SendClock, active: activeWorkspacePane === "automations", badge: automationUnreadCount, onSelect: onOpenAutoTasks },
     { key: "skills", label: copy.skillsSquare, icon: RulerPen, active: activeWorkspacePane === "skills", badge: 0, onSelect: onOpenSkills }
   ]);

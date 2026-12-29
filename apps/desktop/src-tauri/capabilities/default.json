@@ -179,7 +179,7 @@
           "url": "http://127.0.0.1:*/api/settings/plugins/contract*"
         },
         {
-          "url": "http://127.0.0.1:*/api/super-entry*"
+          "url": "http://127.0.0.1:*/api/super-momo*"
         },
         {
           "url": "http://127.0.0.1:*/api/desktop/external-sessions"
@@ -374,7 +374,7 @@
           "url": "http://localhost:*/api/settings/plugins/contract*"
         },
         {
-          "url": "http://localhost:*/api/super-entry*"
+          "url": "http://localhost:*/api/super-momo*"
         },
         {
           "url": "http://localhost:*/api/desktop/external-sessions"

@@ -4,9 +4,9 @@ import {
   formatClarificationText,
   MemoryDeliveryAdapter
 } from "./channelAdapter.js";
-import type { SuperEntryClarification } from "$lib/shared/superEntry.js";
+import type { SuperMomoClarification } from "$lib/shared/superMomo.js";
 
-function clarification(): Pick<SuperEntryClarification, "prompt" | "options"> {
+function clarification(): Pick<SuperMomoClarification, "prompt" | "options"> {
   return {
     prompt: "请选择要使用的账号或项目",
     options: [

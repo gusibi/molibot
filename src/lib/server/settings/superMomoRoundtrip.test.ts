@@ -6,12 +6,12 @@ import test from "node:test";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { defaultRuntimeSettings } from "./defaults.js";
 import { SettingsStore } from "./store.js";
-import { sanitizeChannelSuperEntrySettings, sanitizeSettings } from "./sanitize.js";
+import { sanitizeChannelSuperMomoSettings, sanitizeSettings } from "./sanitize.js";
 import { buildDesktopChannelInstance, saveDesktopChannelInstance } from "$lib/server/app/desktopChannels.js";
 import type { RuntimeSettings } from "./schema.js";
 
-test("channel superEntry settings survive save -> new store -> load round-trip", (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), "molibot-super-entry-settings-"));
+test("channel superMomo settings survive save -> new store -> load round-trip", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "molibot-super-momo-settings-"));
   const original = { ...storagePaths };
   storagePaths.settingsFile = path.join(root, "settings.json");
   storagePaths.settingsDbFile = path.join(root, "settings.sqlite");
@@ -26,7 +26,7 @@ test("channel superEntry settings survive save -> new store -> load round-trip",
         instances: [{
           id: "tg-main", name: "Main", enabled: true, agentId: "default",
           credentials: { token: "secret-token" }, allowedChatIds: ["chat-1"],
-          superEntry: { enabled: true, allowedAgentIds: [" default ", "writer", "writer"], allowedProjectIds: ["p1"] }
+          superMomo: { enabled: true, allowedAgentIds: [" default ", "writer", "writer"], allowedProjectIds: ["p1"] }
         }]
       }
     }
@@ -35,7 +35,7 @@ test("channel superEntry settings survive save -> new store -> load round-trip",
 
   const loaded = new SettingsStore().load();
   const instance = loaded.channels.telegram?.instances?.find((item) => item.id === "tg-main");
-  assert.deepEqual(instance?.superEntry, {
+  assert.deepEqual(instance?.superMomo, {
     enabled: true,
     allowedAgentIds: ["default", "writer"],
     allowedProjectIds: ["p1"]
@@ -43,28 +43,28 @@ test("channel superEntry settings survive save -> new store -> load round-trip",
   assert.equal(instance?.credentials.token, "secret-token");
 
   const view = buildDesktopChannelInstance(instance!, "telegram");
-  assert.deepEqual(view.superEntry, { enabled: true, allowedAgentIds: ["default", "writer"], allowedProjectIds: ["p1"] });
+  assert.deepEqual(view.superMomo, { enabled: true, allowedAgentIds: ["default", "writer"], allowedProjectIds: ["p1"] });
   assert.equal(JSON.stringify(view).includes("secret-token"), false);
 
   // Partial desktop updates preserve existing lists; explicit null clears the config.
   const runtimeLike = { agents: [{ id: "default", name: "Default", description: "", enabled: true }] } as unknown as RuntimeSettings;
   const cleared = saveDesktopChannelInstance({ ...runtimeLike, channels: { telegram: { instances: [instance!] } } } as RuntimeSettings, {
     channel: "telegram", id: "tg-main", name: "Main", enabled: true, agentId: "default",
-    allowedChatIds: ["chat-1"], permissionMode: null, fields: { streamOutput: "true" }, superEntry: null
+    allowedChatIds: ["chat-1"], permissionMode: null, fields: { streamOutput: "true" }, superMomo: null
   });
-  assert.equal(cleared[0].superEntry, undefined);
+  assert.equal(cleared[0].superMomo, undefined);
   const toggled = saveDesktopChannelInstance({ ...runtimeLike, channels: { telegram: { instances: [cleared[0]] } } } as RuntimeSettings, {
     channel: "telegram", id: "tg-main", name: "Main", enabled: true, agentId: "default",
-    allowedChatIds: ["chat-1"], permissionMode: null, fields: { streamOutput: "true" }, superEntry: { enabled: true }
+    allowedChatIds: ["chat-1"], permissionMode: null, fields: { streamOutput: "true" }, superMomo: { enabled: true }
   });
-  assert.deepEqual(toggled[0].superEntry, { enabled: true, allowedAgentIds: [], allowedProjectIds: [] });
+  assert.deepEqual(toggled[0].superMomo, { enabled: true, allowedAgentIds: [], allowedProjectIds: [] });
 });
 
-test("superEntry sanitize fails closed when disabled or malformed", () => {
-  assert.equal(sanitizeChannelSuperEntrySettings(undefined), undefined);
-  assert.equal(sanitizeChannelSuperEntrySettings([]), undefined);
-  assert.deepEqual(sanitizeChannelSuperEntrySettings({}), { enabled: false, allowedAgentIds: [], allowedProjectIds: [] });
-  assert.deepEqual(sanitizeChannelSuperEntrySettings({ enabled: "true", allowedAgentIds: "default", allowedProjectIds: [null, " p1 ", "p1"] }), {
+test("superMomo sanitize fails closed when disabled or malformed", () => {
+  assert.equal(sanitizeChannelSuperMomoSettings(undefined), undefined);
+  assert.equal(sanitizeChannelSuperMomoSettings([]), undefined);
+  assert.deepEqual(sanitizeChannelSuperMomoSettings({}), { enabled: false, allowedAgentIds: [], allowedProjectIds: [] });
+  assert.deepEqual(sanitizeChannelSuperMomoSettings({ enabled: "true", allowedAgentIds: "default", allowedProjectIds: [null, " p1 ", "p1"] }), {
     enabled: false, allowedAgentIds: [], allowedProjectIds: ["p1"]
   });
 });

@@ -131,8 +131,8 @@
       <AgentAvatar name={agentMap.get(inst.agentId)?.name ?? inst.name} src={agentMap.get(inst.agentId)?.avatar ?? ""} />
       <div class="profile-info">
         <strong>{inst.name}</strong>
-        <p class="directory-description">{session.text.channelLinkedAgent}: {agentMap.get(inst.agentId)?.name ?? (inst.agentId || session.text.noLinkedAgent)}{#if inst.display && channel !== WEB_CHANNEL} · {session.text.channelDisplayCustom}{/if}{#if channel !== WEB_CHANNEL && inst.idleCompaction?.enabled} · <span class="directory-compaction-badge">{session.text.channelIdleCompactionBadge.replace("{duration}", formatIdleMinutes(inst.idleCompaction.idleMinutes)).replace("{tokens}", formatTokenCount(inst.idleCompaction.minContextTokens))}</span>{/if}{#if channel !== WEB_CHANNEL && inst.superEntry?.enabled} · <span class="directory-compaction-badge">{session.text.superEntryBadge}</span>{/if}</p>
-        <details class="directory-row-details"><summary>{session.text.directoryDetails}</summary><dl><div><dt>ID</dt><dd><code>{inst.id}</code></dd></div><div><dt>Agent ID</dt><dd><code>{inst.agentId || "—"}</code></dd></div>{#if channel !== WEB_CHANNEL}<div><dt>{session.text.channelAllowedChats}</dt><dd>{inst.allowedChatCount}</dd></div><div><dt>{session.text.channelIdleCompactionDetail}</dt><dd>{inst.idleCompaction?.enabled ? formatCompactionSummary(inst.idleCompaction.idleMinutes, inst.idleCompaction.minContextTokens) : session.text.channelIdleCompactionDisabledLabel}</dd></div><div><dt>{session.text.superEntrySection}</dt><dd>{inst.superEntry?.enabled ? session.text.superEntryEnabledSummary : session.text.superEntryDisabled}</dd></div>{/if}<div><dt>{session.text.channelPermissionMode}</dt><dd>{inst.permissionMode === null ? session.text.agentPermissionModeInherit : { plan: session.text.permissionModePlan, manual: session.text.permissionModeManual, accept_edits: session.text.permissionModeAcceptEdits, auto: session.text.permissionModeAuto }[inst.permissionMode]}</dd></div></dl></details>
+        <p class="directory-description">{session.text.channelLinkedAgent}: {agentMap.get(inst.agentId)?.name ?? (inst.agentId || session.text.noLinkedAgent)}{#if inst.display && channel !== WEB_CHANNEL} · {session.text.channelDisplayCustom}{/if}{#if channel !== WEB_CHANNEL && inst.idleCompaction?.enabled} · <span class="directory-compaction-badge">{session.text.channelIdleCompactionBadge.replace("{duration}", formatIdleMinutes(inst.idleCompaction.idleMinutes)).replace("{tokens}", formatTokenCount(inst.idleCompaction.minContextTokens))}</span>{/if}{#if channel !== WEB_CHANNEL && inst.superMomo?.enabled} · <span class="directory-compaction-badge">{session.text.superMomoBadge}</span>{/if}</p>
+        <details class="directory-row-details"><summary>{session.text.directoryDetails}</summary><dl><div><dt>ID</dt><dd><code>{inst.id}</code></dd></div><div><dt>Agent ID</dt><dd><code>{inst.agentId || "—"}</code></dd></div>{#if channel !== WEB_CHANNEL}<div><dt>{session.text.channelAllowedChats}</dt><dd>{inst.allowedChatCount}</dd></div><div><dt>{session.text.channelIdleCompactionDetail}</dt><dd>{inst.idleCompaction?.enabled ? formatCompactionSummary(inst.idleCompaction.idleMinutes, inst.idleCompaction.minContextTokens) : session.text.channelIdleCompactionDisabledLabel}</dd></div><div><dt>{session.text.superMomoSection}</dt><dd>{inst.superMomo?.enabled ? session.text.superMomoEnabledSummary : session.text.superMomoDisabled}</dd></div>{/if}<div><dt>{session.text.channelPermissionMode}</dt><dd>{inst.permissionMode === null ? session.text.agentPermissionModeInherit : { plan: session.text.permissionModePlan, manual: session.text.permissionModeManual, accept_edits: session.text.permissionModeAcceptEdits, auto: session.text.permissionModeAuto }[inst.permissionMode]}</dd></div></dl></details>
       </div>
       <div class="settings-row-actions">
         <span class="directory-enabled-state" data-enabled={inst.enabled}><i aria-hidden="true"></i>{inst.enabled ? session.text.providerEnabled : session.text.providerDisabled}</span>
@@ -328,34 +328,34 @@
           <p class="compaction-foot-note">{session.text.channelIdleCompactionOffHint}</p>
         {/if}
       </section>
-      <section class="channel-compaction-card" data-enabled={channelsStore.channelEdit.superEntry.enabled ? "true" : "false"} aria-label={session.text.superEntrySection}>
+      <section class="channel-compaction-card" data-enabled={channelsStore.channelEdit.superMomo.enabled ? "true" : "false"} aria-label={session.text.superMomoSection}>
         <header class="channel-compaction-head">
           <div class="channel-compaction-copy">
             <div class="channel-compaction-title-row">
-              <strong>{session.text.superEntrySection}</strong>
-              <span class="channel-compaction-pill" data-enabled={channelsStore.channelEdit.superEntry.enabled ? "true" : "false"}><i aria-hidden="true"></i>{channelsStore.channelEdit.superEntry.enabled ? session.text.superEntryEnabledSummary : session.text.superEntryDisabled}</span>
+              <strong>{session.text.superMomoSection}</strong>
+              <span class="channel-compaction-pill" data-enabled={channelsStore.channelEdit.superMomo.enabled ? "true" : "false"}><i aria-hidden="true"></i>{channelsStore.channelEdit.superMomo.enabled ? session.text.superMomoEnabledSummary : session.text.superMomoDisabled}</span>
             </div>
-            <p>{session.text.superEntryHint}</p>
+            <p>{session.text.superMomoHint}</p>
           </div>
-          <SettingsSwitch checked={channelsStore.channelEdit.superEntry.enabled} ariaLabel={session.text.superEntryEnable} onCheckedChange={(checked) => updateChannelEdit((draft) => ({ ...draft, superEntry: { ...draft.superEntry, enabled: checked } }))} />
+          <SettingsSwitch checked={channelsStore.channelEdit.superMomo.enabled} ariaLabel={session.text.superMomoEnable} onCheckedChange={(checked) => updateChannelEdit((draft) => ({ ...draft, superMomo: { ...draft.superMomo, enabled: checked } }))} />
         </header>
-        {#if channelsStore.channelEdit.superEntry.enabled}
+        {#if channelsStore.channelEdit.superMomo.enabled}
           <div class="settings-form">
-            <SettingsField label={session.text.superEntryAllowedAgents} wide>
+            <SettingsField label={session.text.superMomoAllowedAgents} wide>
               <div class="inline-check-list">
                 {#each agentsStore.agents?.items.filter((agent) => agent.enabled) ?? [] as agent (agent.id)}
-                  <label class="inline-check"><input type="checkbox" checked={channelsStore.channelEdit.superEntry.allowedAgentIds.includes(agent.id)} onchange={(event) => { const checked = (event.currentTarget as HTMLInputElement).checked; updateChannelEdit((draft) => ({ ...draft, superEntry: { ...draft.superEntry, allowedAgentIds: checked ? [...draft.superEntry.allowedAgentIds, agent.id] : draft.superEntry.allowedAgentIds.filter((id) => id !== agent.id) } })); }} /> {agent.name}</label>
+                  <label class="inline-check"><input type="checkbox" checked={channelsStore.channelEdit.superMomo.allowedAgentIds.includes(agent.id)} onchange={(event) => { const checked = (event.currentTarget as HTMLInputElement).checked; updateChannelEdit((draft) => ({ ...draft, superMomo: { ...draft.superMomo, allowedAgentIds: checked ? [...draft.superMomo.allowedAgentIds, agent.id] : draft.superMomo.allowedAgentIds.filter((id) => id !== agent.id) } })); }} /> {agent.name}</label>
                 {/each}
               </div>
-              <small>{session.text.superEntryAllowedAgentsHint}</small>
+              <small>{session.text.superMomoAllowedAgentsHint}</small>
             </SettingsField>
-            <SettingsField label={session.text.superEntryAllowedProjects} wide>
-              <textarea rows="2" value={channelsStore.channelEdit.superEntry.allowedProjectIds.join("\n")} placeholder={session.text.superEntryAllowedProjectsPlaceholder} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, superEntry: { ...draft.superEntry, allowedProjectIds: (event.currentTarget as HTMLTextAreaElement).value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean) } }))}></textarea>
-              <small>{session.text.superEntryAllowedProjectsHint}</small>
+            <SettingsField label={session.text.superMomoAllowedProjects} wide>
+              <textarea rows="2" value={channelsStore.channelEdit.superMomo.allowedProjectIds.join("\n")} placeholder={session.text.superMomoAllowedProjectsPlaceholder} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, superMomo: { ...draft.superMomo, allowedProjectIds: (event.currentTarget as HTMLTextAreaElement).value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean) } }))}></textarea>
+              <small>{session.text.superMomoAllowedProjectsHint}</small>
             </SettingsField>
           </div>
         {:else}
-          <p class="compaction-foot-note">{session.text.superEntryOffHint}</p>
+          <p class="compaction-foot-note">{session.text.superMomoOffHint}</p>
         {/if}
       </section>
       <div class="provider-editor-toolbar"><strong>{session.text.channelCredentials}</strong>{#if channelsStore.channelEdit.channel === "feishu"}<button class="secondary-button" type="button" disabled={channelsStore.testing} onclick={() => void testChannelEditor()}>{channelsStore.testing ? session.text.loading : session.text.channelTest}</button>{/if}</div>
