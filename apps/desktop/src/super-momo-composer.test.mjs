@@ -13,3 +13,15 @@ test("MOMO reuses the shared Agent/Project composer with auto routing only", () 
   assert.doesNotMatch(workspace, /targetMode|superMomoTargetAgent|superMomoTargetProject|super-momo-composer/);
   assert.match(inputArea, /export let showModelMenu = true/);
 });
+
+const workspaces = readFileSync(new URL("./workspaces.css", import.meta.url), "utf8");
+
+test("MOMO workspace keeps a quiet feed aligned with the shared composer", () => {
+  assert.match(workspace, /class="super-momo-feed"/);
+  assert.match(workspace, /class="super-momo-entry"/);
+  assert.match(workspace, /class="super-momo-prompt"/);
+  assert.match(workspace, /class="super-momo-rail"/);
+  assert.doesNotMatch(workspace, /super-momo-card/);
+  assert.match(workspaces, /\.super-momo-stream \{[^}]*padding: 24px clamp\(20px, 5%, 56px\) 40px;/s);
+  assert.match(workspaces, /\.super-momo-feed \{[^}]*max-width: var\(--message-content-width\);/s);
+});
