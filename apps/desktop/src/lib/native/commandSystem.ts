@@ -233,7 +233,7 @@ const definitions: CommandDefinition[] = [
   {
     id: "workspace.superEntry",
     label: (locale) => translator(locale).superEntryNav,
-    keywords: ["super entry", "super-entry", "超级入口", "主对话", "路由", "并行"],
+    keywords: ["MOMO", "momo", "主对话", "路由", "并行"],
     scope: "workspace"
   },
   {

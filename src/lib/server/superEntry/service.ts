@@ -720,7 +720,7 @@ export class SuperEntryService {
   async submit(input: SuperEntryRequestInput, options: SuperEntrySubmitOptions = {}): Promise<SuperEntrySubmitResult> {
     await this.ensureReconciled();
     if (input.scope.kind === "bot" && isGroupScope(input.scope)) {
-      return { ok: false, error: "group_scope_cannot_use_super_entry", notice: "群聊不能使用超级入口搜索或私聊。" };
+      return { ok: false, error: "group_scope_cannot_use_super_entry", notice: "群聊不能使用 MOMO 搜索或私聊。" };
     }
     const resolved = this.resolveScope(input.scope);
     let enabledError: string | null = null;
@@ -731,8 +731,8 @@ export class SuperEntryService {
       return {
         ok: false, error: enabledError,
         notice: enabledError === "super_entry_disabled"
-          ? "超级入口未启用。"
-          : "超级入口配置无效，请在实例设置中修复 Agent 绑定。"
+          ? "MOMO 未启用。"
+          : "MOMO 配置无效，请在实例设置中修复 Agent 绑定。"
       };
     }
     this.reconcilePendingClarifications(resolved);
@@ -881,7 +881,7 @@ export class SuperEntryService {
       }
       case "reject": {
         const nowIso = this.now().toISOString();
-        const notice = decision.blockedReason ?? "该请求无法通过超级入口执行。";
+        const notice = decision.blockedReason ?? "该请求无法通过 MOMO 执行。";
         const request = this.store.createRequest({
           id: randomUUID(), scopeKey: resolved.scopeKey,
           sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),

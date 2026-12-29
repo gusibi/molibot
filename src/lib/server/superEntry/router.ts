@@ -280,16 +280,16 @@ export async function routeSuperEntryRequest(context: RouterContext): Promise<Ro
   const access = context.access;
 
   if (!access.enabled) {
-    return { action: "reject", routeKind: "reject", reason: "super_entry_disabled", blockedReason: "超级入口未启用。" };
+    return { action: "reject", routeKind: "reject", reason: "super_entry_disabled", blockedReason: "MOMO 未启用。" };
   }
   if (access.bindingError) {
     return {
       action: "reject", routeKind: "reject", reason: `binding_error:${access.bindingError}`,
       blockedReason: access.bindingError.startsWith("invalid_agent_binding")
-        ? `入口绑定的 Agent 不可用（${access.bindingError}）。请在实例设置中修复绑定后再使用超级入口。`
+        ? `入口绑定的 Agent 不可用（${access.bindingError}）。请在实例设置中修复绑定后再使用 MOMO。`
         : access.bindingError === "no_legal_agents"
-          ? "实例允许的 Agent 列表中没有可用 Agent，请在实例设置中修复后再使用超级入口。"
-          : "入口配置无效，请在实例设置中修复后再使用超级入口。"
+          ? "实例允许的 Agent 列表中没有可用 Agent，请在实例设置中修复后再使用 MOMO。"
+          : "入口配置无效，请在实例设置中修复后再使用 MOMO。"
     };
   }
   if (!text && !context.selectedClarificationOptionId) {
