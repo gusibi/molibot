@@ -22,13 +22,13 @@ function patternMatches(path, pattern) {
   return new RegExp(`^${escaped}$`).test(path);
 }
 
-// Root-cause guard for the recurring class: a `/api/settings/...` route the
-// desktop calls but leaves out of the Tauri HTTP scope fails at runtime with
-// "url not allowed on the configured scope". Scan every settings route in the
+// Root-cause guard for the recurring class: an `/api/...` route the desktop
+// calls but leaves out of the Tauri HTTP scope fails at runtime with
+// "url not allowed on the configured scope". Scan every API route in the
 // desktop sources (quoted or template literal) and require both hosts to cover it.
-test("desktop HTTP scope covers every /api/settings route the desktop calls", () => {
+test("desktop HTTP scope covers every /api route the desktop calls", () => {
   const sources = `${apiSource}\n${appSource}`;
-  const routes = new Set([...sources.matchAll(/\/api\/settings\/[A-Za-z0-9/_.-]*/g)].map((match) => match[0]));
+  const routes = new Set([...sources.matchAll(/(?:["'`]|\$\{[^}]*\})(\/api\/[A-Za-z0-9/_.-]*)/g)].map((match) => match[1]));
   assert.ok(routes.size > 0);
   for (const host of ["127.0.0.1", "localhost"]) {
     const patterns = scopePatterns(host);
@@ -38,6 +38,15 @@ test("desktop HTTP scope covers every /api/settings route the desktop calls", ()
         `${route} is missing from the ${host} desktop HTTP scope`
       );
     }
+  }
+});
+
+test("desktop HTTP scope covers the MOMO API with query parameters", () => {
+  for (const host of ["127.0.0.1", "localhost"]) {
+    assert.ok(allowedUrls.has(`http://${host}:*/api/super-entry*`));
+    assert.ok(scopePatterns(host).some((pattern) =>
+      patternMatches("/api/super-entry?view=state", pattern)
+    ));
   }
 });
 

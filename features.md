@@ -2,7 +2,7 @@
 
 - **独立模块边界**：`src/lib/server/superEntry/` 拥有入口服务、存储、确定性路由、执行适配、历史检索、记忆投影与渠道回执契约，使用独立 `super-entry.sqlite` 与 `internal:super-entry` 普通会话身份；未修改 Agent Loop、Runner、RunnerPool、TurnOrchestrator、原队列、审批恢复、普通 Session 存储与 Mory 内核。
 - **入口能力**：补充在首次启动前合并、运行中按精确 runId 插话；独立请求不同会话并行，同一会话互斥排队；显式目标/新开会话/纠正/停止/审批/澄清（2–3 选项 + 取消、操作者与时效绑定）；未知结果与崩溃对账标记 `needs_verification` 且不自动重放；三层记忆只把明确确认偏好写入 Mory；按用户时区检索并按权限过滤后分页计数。
-- **入口与界面**：桌面新增「MOMO」工作区（主对话、目标选择、新开会话、纠正/重试/打开原会话、历史检索、记忆、项目画像、导出/备份/恢复/删除），API 全经 `apps/desktop/src/lib/api.ts`；渠道实例设置新增 MOMO 开关与允许目标；Telegram / 飞书 / 微信启用实例在普通链路前分流，关闭实例完全走原链。
+- **入口与界面**：桌面新增「MOMO」工作区（主对话、新开会话、纠正/重试/打开原会话、历史检索、记忆、项目画像、导出/备份/恢复/删除），主对话输入区复用 Agent / Project 共享输入组件且仅保留自动路由，API 全经 `apps/desktop/src/lib/api.ts`；渠道实例设置新增 MOMO 开关与允许目标；Telegram / 飞书 / 微信启用实例在普通链路前分流，关闭实例完全走原链。
 
 验证：根类型检查 0 错误、桌面 `svelte-check` 0 错误 0 警告；定向 superEntry 服务端测试（存储、配置、路由、服务、检索、记忆、渠道适配）、设置 round-trip、桌面渠道、三渠道 runtime、桌面 workspace/command 测试与 `api-transport-guard` / `chat-ui` 守卫通过。边界：真实 Provider / 真实渠道账号与平台卡片回调、隔离实例冷启动与真实窗口走查、完整 Playwright / `pnpm verify:feature` / 原生套件未验证；未重启运行中的服务。
 

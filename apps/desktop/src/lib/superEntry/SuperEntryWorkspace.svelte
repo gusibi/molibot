@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { Translation } from "../i18n";
   import type {
     SuperEntryConfigView,
@@ -14,6 +15,9 @@
   import Magnifier from "reicon-svelte/icons/Magnifier";
   import Refresh from "reicon-svelte/icons/Refresh";
   import ChatHeader from "../chat/ChatHeader.svelte";
+  import ChatInputArea from "../chat/ChatInputArea.svelte";
+  import { inferAttachmentKind } from "../chat/composerAttachments";
+  import { shouldSubmitComposer } from "../chat/composerInput";
   import Button from "../components/ui/Button.svelte";
   import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
@@ -64,9 +68,7 @@
   let notice = $state("");
   let actionError = $state("");
   let composerText = $state("");
-  let composerEl = $state<HTMLTextAreaElement | null>(null);
-  let targetMode = $state<"auto" | "agent" | "project">("auto");
-  let targetId = $state("");
+  let chatInputArea = $state<ChatInputArea | null>(null);
   let newSession = $state(false);
   let sending = $state(false);
   let stoppingId = $state("");
@@ -110,22 +112,6 @@
   const activeRequests = $derived(
     (stateView?.requests ?? []).filter((item) => ["queued", "running", "waiting_approval", "needs_verification", "needs_clarification"].includes(item.status))
   );
-  const allowedAgentOptions = $derived(
-    (configView?.agents ?? [])
-      .filter((agent) => !configView?.allowed.agentIds.length || configView.allowed.agentIds.includes(agent.id))
-      .map((agent) => ({ value: agent.id, label: agent.name }))
-  );
-  const allowedProjectOptions = $derived(
-    (configView?.projects ?? [])
-      .filter((project) => configView?.allowed.projectIds.includes(project.id))
-      .map((project) => ({ value: project.id, label: project.name }))
-  );
-  const targetModeOptions = $derived([
-    { value: "auto", label: copy.superEntryTargetAuto },
-    { value: "agent", label: copy.superEntryTargetAgent },
-    { value: "project", label: copy.superEntryTargetProject }
-  ]);
-  const targetOptions = $derived(targetMode === "agent" ? allowedAgentOptions : targetMode === "project" ? allowedProjectOptions : []);
 
   function flash(message: string): void {
     notice = message;
@@ -273,16 +259,10 @@
     sending = true;
     actionError = "";
     try {
-      const explicitTarget = targetMode === "agent"
-        ? (targetId || allowedAgentOptions[0]?.value ? { kind: "agent" as const, agentId: targetId || allowedAgentOptions[0]?.value || "" } : undefined)
-        : targetMode === "project"
-          ? (targetId || allowedProjectOptions[0]?.value ? { kind: "project" as const, projectId: targetId || allowedProjectOptions[0]?.value || "" } : undefined)
-          : undefined;
       const result = await submitSuperEntry(endpoint, {
         sourceMessageId: newClientMessageId("msg"),
         text,
         timezone: currentTimezone(),
-        ...(explicitTarget ? { explicitTarget } : {}),
         ...(newSession ? { explicitSession: "new" } : {})
       });
       if (!result.ok) {
@@ -299,18 +279,9 @@
     }
   }
 
-  function changeTargetMode(mode: "auto" | "agent" | "project"): void {
-    targetMode = mode;
-    targetId = mode === "agent"
-      ? (allowedAgentOptions[0]?.value ?? "")
-      : mode === "project"
-        ? (allowedProjectOptions[0]?.value ?? "")
-        : "";
-  }
-
   function beginCorrection(request: SuperEntryRequest): void {
     composerText = `纠正：${request.text.slice(0, 120)}`;
-    composerEl?.focus();
+    void tick().then(() => chatInputArea?.focusInput());
   }
 
   async function retryRequest(request: SuperEntryRequest): Promise<void> {
@@ -737,49 +708,53 @@
             {/if}
           {/if}
         </div>
-        <form class="super-entry-composer" onsubmit={(event) => { event.preventDefault(); void submitComposer(); }}>
-          {#if actionError}<p class="super-entry-error-text" role="alert">{actionError}</p>{/if}
-          <div class="super-entry-composer-controls">
-            <SelectControl
-              value={targetMode}
-              ariaLabel={copy.superEntryTargetLabel}
-              options={targetModeOptions}
-              onChange={(value) => changeTargetMode(value as typeof targetMode)}
-            />
-            {#if targetMode !== "auto"}
-              <SelectControl
-                value={targetId || targetOptions[0]?.value || ""}
-                ariaLabel={copy.superEntryTargetLabel}
-                options={targetOptions}
-                onChange={(value) => (targetId = value)}
+        <ChatInputArea
+          bind:this={chatInputArea}
+          bind:value={composerText}
+          {copy}
+          placeholder={copy.superEntryComposerPlaceholder}
+          disabled={!available || sending}
+          canSend={available && !sending && Boolean(composerText.trim())}
+          modelReady={true}
+          showModelMenu={false}
+          showFileTool={false}
+          showRecordingTool={false}
+          fileToolDisabled={true}
+          recordingToolDisabled={true}
+          error={actionError}
+          editorKey="super-entry"
+          onSend={() => void submitComposer()}
+          onStop={() => {}}
+          onKeydown={(event) => {
+            if (shouldSubmitComposer(event)) {
+              event.preventDefault();
+              void submitComposer();
+            }
+          }}
+          onAddFiles={() => {}}
+          onToggleRecording={() => {}}
+          onFinishRecording={() => {}}
+          onRemoveQueued={() => {}}
+          onRemoveFile={() => {}}
+          onDismissError={() => (actionError = "")}
+          onDismissRecordingError={() => {}}
+          onOpenSettings={() => {}}
+          onChangeModel={() => {}}
+          onChangeThinking={() => {}}
+          inferAttachmentKind={inferAttachmentKind}
+        >
+          <svelte:fragment slot="mention">
+            <span class="super-entry-route-mode">{copy.superEntryTargetAuto}</span>
+            <label class="super-entry-new-session">
+              <input
+                type="checkbox"
+                checked={newSession}
+                onchange={(event) => (newSession = (event.currentTarget as HTMLInputElement).checked)}
               />
-            {/if}
-            <label class="super-entry-checkbox">
-              <input type="checkbox" checked={newSession} onchange={(event) => (newSession = (event.currentTarget as HTMLInputElement).checked)} />
               <span>{copy.superEntryNewSession}</span>
             </label>
-          </div>
-          <div class="super-entry-composer-row">
-            <textarea
-              bind:this={composerEl}
-              rows="2"
-              value={composerText}
-              placeholder={copy.superEntryComposerPlaceholder}
-              aria-label={copy.superEntryComposerPlaceholder}
-              disabled={!available || sending}
-              oninput={(event) => (composerText = (event.currentTarget as HTMLTextAreaElement).value)}
-              onkeydown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-                  event.preventDefault();
-                  void submitComposer();
-                }
-              }}
-            ></textarea>
-            <Button variant="primary" type="submit" disabled={!available || sending || !composerText.trim()}>
-              {sending ? copy.superEntrySending : copy.superEntrySend}
-            </Button>
-          </div>
-        </form>
+          </svelte:fragment>
+        </ChatInputArea>
       </div>
 
       <aside class="super-entry-rail" aria-label={copy.superEntryActiveSessions}>

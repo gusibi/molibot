@@ -76,6 +76,7 @@
   export let showSettingsAction = false;
   export let showFileTool = true;
   export let showRecordingTool = true;
+  export let showModelMenu = true;
   export let fileToolDisabled = false;
   export let recordingToolDisabled = false;
   export let inferAttachmentKind: (file: File) => "image" | "audio" | "video" | "file";
@@ -435,21 +436,23 @@
       {/if}
     </div>
     <div class="composer-selectors" slot="selectors">
-      <ComposerModelMenu
-        {copy}
-        {modelOptions}
-        {activeModelKey}
-        {activeModelLabel}
-        {activeModelTitle}
-        {changingModel}
-        {thinkingLevel}
-        {thinkingLevelOptions}
-        {thinkingLevelLabel}
-        {autoAvailable}
-        disabled={sending || modelOptions.length === 0}
-        {onChangeModel}
-        {onChangeThinking}
-      />
+      {#if showModelMenu}
+        <ComposerModelMenu
+          {copy}
+          {modelOptions}
+          {activeModelKey}
+          {activeModelLabel}
+          {activeModelTitle}
+          {changingModel}
+          {thinkingLevel}
+          {thinkingLevelOptions}
+          {thinkingLevelLabel}
+          {autoAvailable}
+          disabled={sending || modelOptions.length === 0}
+          {onChangeModel}
+          {onChangeThinking}
+        />
+      {/if}
     </div>
     <svelte:fragment slot="action">
       {#if showRecordingTool}

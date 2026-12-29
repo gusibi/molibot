@@ -1929,30 +1929,40 @@
 .super-entry-approval p { margin: 0; color: var(--label-secondary); line-height: 1.55; }
 .super-entry-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .super-entry-more { display: flex; justify-content: center; padding: 8px 0 4px; }
-.super-entry-composer {
+.super-entry-dialog-main > .composer-wrap {
   flex: none;
-  padding: 12px 20px 16px;
-  border-top: 1px solid var(--separator);
-  background: var(--control-bg);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
-.super-entry-composer-row { display: flex; align-items: flex-end; gap: 10px; }
-.super-entry-composer textarea {
-  flex: 1;
-  min-width: 0;
-  resize: vertical;
-  max-height: 220px;
-  padding: 10px 12px;
-  border: 1px solid var(--control-border);
-  border-radius: var(--rounded-sm);
-  background: var(--control-bg);
-  color: var(--label-primary);
-  font: inherit;
-  line-height: 1.5;
+.super-entry-route-mode {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--rounded-full);
+  background: var(--fill);
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  white-space: nowrap;
 }
-.super-entry-composer textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; border-color: var(--accent); }
+.super-entry-new-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.super-entry-new-session:hover {
+  background: var(--fill);
+}
+.super-entry-new-session input {
+  margin: 0;
+  accent-color: var(--accent);
+}
 .super-entry-rail {
   display: flex;
   flex-direction: column;
@@ -2099,6 +2109,3 @@
   .super-entry-intro { flex-direction: column; align-items: flex-start; }
 }
 .super-entry-card-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.super-entry-composer-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.super-entry-checkbox { display: inline-flex; align-items: center; gap: 6px; color: var(--label-secondary); font-size: var(--fs-workspace-meta); }
-.super-entry-checkbox input { accent-color: var(--accent); }
