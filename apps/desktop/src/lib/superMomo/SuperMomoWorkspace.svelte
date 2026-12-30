@@ -176,16 +176,37 @@
     }
   }
 
-  function targetLabel(target?: SuperMomoTarget): string {
-    if (!target) return "";
-    return target.kind === "agent" ? `${copy.superMomoRouteAgent} · ${target.agentId}` : `${copy.superMomoRouteProject} · ${target.projectId}`;
+  function agentName(agentId?: string): string {
+    if (!agentId) return "";
+    return configView?.agents.find((agent) => agent.id === agentId)?.name ?? agentId;
   }
 
-  function requestTargetLabel(request: SuperMomoRequest): string {
-    if (request.target) return targetLabel(request.target);
-    if (request.projectId) return `${copy.superMomoRouteProject} · ${request.projectId}`;
-    if (request.agentId) return `${copy.superMomoRouteAgent} · ${request.agentId}`;
-    return "";
+  function projectName(projectId?: string): string {
+    if (!projectId) return "";
+    return configView?.projects.find((project) => project.id === projectId)?.name ?? projectId;
+  }
+
+  function targetName(target?: SuperMomoTarget): string {
+    if (!target) return "";
+    return target.kind === "project" ? projectName(target.projectId) : agentName(target.agentId);
+  }
+
+  function targetLabel(target?: SuperMomoTarget): string {
+    if (!target) return "";
+    const kind = target.kind === "project" ? copy.superMomoRouteProject : copy.superMomoRouteAgent;
+    return `${kind} · ${targetName(target)}`;
+  }
+
+  function requestRouteLabel(request: SuperMomoRequest): string {
+    const target = request.target
+      ?? (request.projectId
+        ? { kind: "project" as const, projectId: request.projectId }
+        : request.agentId
+          ? { kind: "agent" as const, agentId: request.agentId }
+          : undefined);
+    const kind = routeLabel(request.routeKind);
+    const name = targetName(target);
+    return name ? `${kind} · ${name}` : kind;
   }
 
   function isActive(status: SuperMomoRequest["status"]): boolean {
@@ -193,8 +214,8 @@
   }
 
   function conversationLabel(ref: { kind?: string; agentId?: string; projectId?: string; sessionId?: string; conversationId?: string }): string {
-    if (ref.kind === "project") return `${copy.superMomoRouteProject} · ${ref.projectId ?? ref.sessionId ?? ""}`;
-    return `${copy.superMomoRouteAgent} · ${ref.agentId ?? ref.sessionId ?? ""}`;
+    if (ref.kind === "project") return `${copy.superMomoRouteProject} · ${projectName(ref.projectId) || ref.sessionId || ""}`;
+    return `${copy.superMomoRouteAgent} · ${agentName(ref.agentId) || ref.sessionId || ""}`;
   }
 
   function currentFocusId(): string {
@@ -637,7 +658,7 @@
                   <header class="super-momo-entry-head">
                     <div class="super-momo-entry-meta">
                       <span class="super-momo-status" data-status={group.request.status}><i aria-hidden="true"></i>{requestStatusLabel(group.request.status)}</span>
-                      <span class="super-momo-entry-route">{routeLabel(group.request.routeKind)}{#if requestTargetLabel(group.request)} · {requestTargetLabel(group.request)}{/if}</span>
+                      <span class="super-momo-entry-route">{requestRouteLabel(group.request)}</span>
                       <span class="super-momo-entry-action">{actionLabel(group.request.action)}</span>
                       <time datetime={group.request.createdAt}>{formatTime(group.request.createdAt)}</time>
                     </div>

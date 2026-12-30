@@ -10,7 +10,14 @@ import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
 import type { ExecutionHooks, ExecutionOutcome, ExecutionSession, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
 import { defaultSuperMomoExecutor, superMomoExternalUserId } from "./executor.js";
 import { buildMemoryContext, saveExplicitPreference, type PreferenceStoreLike } from "./memory.js";
-import { buildClarificationOptions, detectControlIntent, routeSuperMomoRequest, type RouterDecision } from "./router.js";
+import {
+  buildClarificationOptions,
+  detectControlIntent,
+  routeSuperMomoRequest,
+  type ModelClassifyInput,
+  type RouterDecision
+} from "./router.js";
+import { classifySuperMomoRoute, type SuperMomoRouteClassifier } from "./routeClassifier.js";
 import { searchSuperMomo, resolveLocalDayRange, type SuperMomoSearchDeps } from "./search.js";
 import {
   SuperMomoStore,
@@ -71,6 +78,8 @@ export interface SuperMomoServiceDeps {
   getProject?: (id: string) => { id: string; name: string; instructions?: string } | undefined;
   tasks?: import("./tasks.js").DurableTaskSummary[];
   stopWaitMs?: number;
+  /** Test seam: inject the semantic route classifier; null disables model routing. */
+  routeClassifier?: SuperMomoRouteClassifier | null;
 }
 
 interface ResolvedScope {
@@ -292,8 +301,9 @@ export class SuperMomoService {
         return {
           id: project.id,
           name: project.name,
-          description: profile?.description ?? project.instructions ?? "",
-          aliases: profile?.aliases ?? []
+          description: profile?.description ?? "",
+          aliases: profile?.aliases ?? [],
+          routingDescription: profile?.description ?? ""
         };
       });
   }
@@ -798,6 +808,10 @@ export class SuperMomoService {
       limit: 100
     }).filter((request) => !(request.parentRequestId && (request.action === "supplement" || request.action === "steer")));
     const focus = this.store.getFocus(resolved.scopeKey);
+    const routeClassifier = this.deps.routeClassifier === null
+      ? undefined
+      : (this.deps.routeClassifier
+        ?? ((classifyInput: ModelClassifyInput) => classifySuperMomoRoute(classifyInput, { settings: resolved.settings })));
     const decision = await routeSuperMomoRequest({
       text,
       scope: resolved.scope.kind,
@@ -817,7 +831,8 @@ export class SuperMomoService {
       explicitTaskId: input.explicitTaskId,
       selectedClarificationOptionId: input.clarificationOptionId,
       operatorId: resolved.operatorId,
-      now: this.now().toISOString()
+      now: this.now().toISOString(),
+      ...(routeClassifier ? { classifyWithModel: routeClassifier } : {})
     });
 
     // Explicit preference declaration is stored long-term only through the explicit Mory path.
@@ -1000,7 +1015,8 @@ export class SuperMomoService {
         }
         this.store.addActivity({
           id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
-          summary: `路由到 ${decision.routeKind}：${decision.reason}`, detail: { reason: decision.reason, target: decision.target }, createdAt: nowIso
+          summary: `路由到 ${decision.routeKind}：${decision.reason}`,
+          detail: { reason: decision.reason, target: decision.target, ...(decision.usedModel ? { usedModel: true } : {}) }, createdAt: nowIso
         });
         await this.dispatchRequest(request, decision, runtime);
         return { ok: true, request: this.store.getRequest(request.id) ?? request };

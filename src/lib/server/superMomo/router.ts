@@ -14,6 +14,8 @@ export interface RouterProjectCandidate {
   name: string;
   description?: string;
   aliases?: string[];
+  /** Public routing description only; full project instructions are never sent to the classifier. */
+  routingDescription?: string;
 }
 
 export interface RouterAgentCandidate {
@@ -47,8 +49,8 @@ export interface RouterContext {
 export interface ModelClassifyInput {
   text: string;
   allowedTargets: SuperMomoTarget[];
-  projectOptions: Array<{ id: string; name: string; description?: string }>;
-  agentOptions: Array<{ id: string; name: string }>;
+  projectOptions: Array<{ id: string; name: string; description?: string; aliases?: string[] }>;
+  agentOptions: Array<{ id: string; name: string; description?: string }>;
 }
 
 export interface ModelClassifyResult {
@@ -148,7 +150,7 @@ function matchProjectByText(
   const query = marker ? lower(marker) : lowered;
   for (const project of projects) {
     const names = [project.id, project.name, ...(project.aliases ?? [])].map(lower).filter(Boolean);
-    const description = lower(project.description ?? "");
+    const description = lower(project.routingDescription ?? project.description ?? "");
     const direct = names.some((name) => name && (query === name || query.includes(name) || lowered.includes(name)));
     // Description words only qualify a project when the phrase explicitly says 项目/project
     // or uses the "在 X 项目" marker; plain words must not claim ownership.
@@ -483,6 +485,7 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
       }
     }
   }
+  let usedModel = false;
   if (!target) {
     // Missing referent with explicit "那个/它/刚才" should clarify instead of guessing.
     if (!isQueryIntent(text) && REFERENCE_PATTERN.test(text) && /(那个|它|刚才那个|上面那个|该任务|该会话)/.test(text) && !/(这个项目|项目)/.test(text)) {
@@ -491,26 +494,72 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
         clarify: buildClarificationOptions(context, "missing_referent")
       };
     }
-    const fallbackAgent = access.defaultAgentId
-      ?? (context.scope === "app" && access.agentIds.length === 1 ? access.agentIds[0] : undefined);
-    if (!fallbackAgent) {
-      // Generic ambiguous fallback across multiple agents without a bound/default.
-      if (access.agentIds.length > 1 && context.scope === "bot") {
+    // Rules above cover explicit targets, references and active requests. When
+    // no deterministic rule has picked a target, ask the bounded structured
+    // classifier once using only authorized public candidate descriptions.
+    const permitted = allowedTargets(access);
+    if (context.classifyWithModel && permitted.length > 1) {
+      let classified: ModelClassifyResult | null = null;
+      try {
+        classified = await context.classifyWithModel({
+          text,
+          allowedTargets: permitted,
+          projectOptions: projects.map((project) => ({
+            id: project.id,
+            name: project.name,
+            description: project.routingDescription ?? project.description,
+            aliases: project.aliases
+          })),
+          agentOptions: agents.map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+            description: agent.description
+          }))
+        });
+      } catch {
+        classified = null;
+      }
+      if (classified?.intent === "clarify") {
         return {
-          action: "clarify", routeKind: "clarify", reason: "ambiguous_default_agent",
-          clarify: buildClarificationOptions(context, "ambiguous_default_agent")
+          action: "clarify", routeKind: "clarify", reason: "semantic_routing_ambiguous",
+          usedModel: true,
+          clarify: buildClarificationOptions(context, "semantic_routing_ambiguous")
         };
       }
-      if (access.agentIds.length > 0) {
-        target = { kind: "agent", agentId: access.agentIds[0] };
+      if (classified?.target) {
+        if (!isTargetAllowed(access, classified.target)) {
+          return {
+            action: "clarify", routeKind: "clarify", reason: "semantic_target_not_authorized",
+            usedModel: true,
+            clarify: buildClarificationOptions(context, "semantic_target_not_authorized")
+          };
+        }
+        target = classified.target;
+        usedModel = true;
+      }
+    }
+    if (!target) {
+      const fallbackAgent = access.defaultAgentId
+        ?? (context.scope === "app" && access.agentIds.length === 1 ? access.agentIds[0] : undefined);
+      if (!fallbackAgent) {
+        // Generic ambiguous fallback across multiple agents without a bound/default.
+        if (access.agentIds.length > 1 && context.scope === "bot") {
+          return {
+            action: "clarify", routeKind: "clarify", reason: "ambiguous_default_agent",
+            clarify: buildClarificationOptions(context, "ambiguous_default_agent")
+          };
+        }
+        if (access.agentIds.length > 0) {
+          target = { kind: "agent", agentId: access.agentIds[0] };
+        } else {
+          return {
+            action: "reject", routeKind: "reject", reason: "no_authorized_target",
+            blockedReason: "当前入口没有可用的 Agent 或项目，请先在设置中授权。"
+          };
+        }
       } else {
-        return {
-          action: "reject", routeKind: "reject", reason: "no_authorized_target",
-          blockedReason: "当前入口没有可用的 Agent 或项目，请先在设置中授权。"
-        };
+        target = { kind: "agent", agentId: fallbackAgent };
       }
-    } else {
-      target = { kind: "agent", agentId: fallbackAgent };
     }
   }
   if (!isTargetAllowed(access, target)) {
@@ -526,7 +575,8 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     return {
       action: "query", routeKind, target,
       queryKind: STATUS_QUERY_PATTERN.test(text) ? "status" : "history",
-      reason: STATUS_QUERY_PATTERN.test(text) ? "status_query" : "history_query"
+      reason: STATUS_QUERY_PATTERN.test(text) ? "status_query" : "history_query",
+      ...(usedModel ? { usedModel: true } : {})
     };
   }
 
@@ -544,7 +594,8 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     }
     return {
       action: "correct", routeKind, target, session,
-      correctionOfRequestId: active.id, reason: "correction_of_active_request"
+      correctionOfRequestId: active.id, reason: "correction_of_active_request",
+      ...(usedModel ? { usedModel: true } : {})
     };
   }
 
@@ -556,7 +607,8 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     return {
       action: "new_session", routeKind, target, newSession: true,
       linkedFromSessionId: reference ? linkedFrom : undefined,
-      reason: "explicit_new_session"
+      reason: "explicit_new_session",
+      ...(usedModel ? { usedModel: true } : {})
     };
   }
 
@@ -573,12 +625,14 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
       if (mergeIntent && !independentIntent) {
         return {
           action: "supplement", routeKind, target, session,
-          mergesIntoRequestId: active.id, reason: "merges_into_pending_request"
+          mergesIntoRequestId: active.id, reason: "merges_into_pending_request",
+          ...(usedModel ? { usedModel: true } : {})
         };
       }
       return {
         action: "independent", routeKind, target, independent: true,
-        newSession: true, reason: "independent_request_while_pending"
+        newSession: true, reason: "independent_request_while_pending",
+        ...(usedModel ? { usedModel: true } : {})
       };
     }
     // A busy implicit session with no history dependency starts an independent session;
@@ -589,27 +643,30 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
         if (active.status === "running" && mergeIntent) {
           return {
             action: "steer", routeKind, target, session: activeSessionRef(active) ?? session,
-            mergesIntoRequestId: active.id, reason: "steer_running_same_target"
+            mergesIntoRequestId: active.id, reason: "steer_running_same_target",
+            ...(usedModel ? { usedModel: true } : {})
           };
         }
         return {
           action: "start", routeKind, target, session: activeSessionRef(active) ?? session,
           waitForRequestId: active.id, waitingReason: "waiting_for_session",
-          reason: "wait_for_dependent_request"
+          reason: "wait_for_dependent_request",
+          ...(usedModel ? { usedModel: true } : {})
         };
       }
       return {
         action: "independent", routeKind, target, independent: true,
-        newSession: true, reason: "busy_implicit_session_independent"
+        newSession: true, reason: "busy_implicit_session_independent",
+        ...(usedModel ? { usedModel: true } : {})
       };
     }
   }
 
   if (reference && session) {
-    return { action: "start", routeKind, target, session, reason: "follow_up_existing_session" };
+    return { action: "start", routeKind, target, session, reason: "follow_up_existing_session", ...(usedModel ? { usedModel: true } : {}) };
   }
   if (SUPPLEMENT_PATTERN.test(text) && active) {
-    return { action: "supplement", routeKind, target, mergesIntoRequestId: active.id, reason: "supplement_request" };
+    return { action: "supplement", routeKind, target, mergesIntoRequestId: active.id, reason: "supplement_request", ...(usedModel ? { usedModel: true } : {}) };
   }
 
   // 6) Optional single structured classifier only when deterministic rules are genuinely ambiguous.
@@ -622,7 +679,8 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     action: defaultSession ? "start" : "start",
     routeKind, target, session: defaultSession,
     newSession: !defaultSession,
-    reason: target.kind === "project" ? "project_routed" : "agent_routed"
+    reason: target.kind === "project" ? "project_routed" : (usedModel && target.kind === "agent" ? "semantic_agent_routed" : "agent_routed"),
+    ...(usedModel ? { usedModel: true } : {})
   };
 }
 

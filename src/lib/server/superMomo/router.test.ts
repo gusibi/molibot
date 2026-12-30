@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { routeSuperMomoRequest, detectControlIntent, type RouterContext } from "./router.js";
+import { routeSuperMomoRequest, detectControlIntent, type ModelClassifyInput, type RouterContext } from "./router.js";
 import type { SuperMomoAccess } from "./config.js";
 import type { SuperMomoRequest } from "$lib/shared/superMomo.js";
 
@@ -176,4 +176,94 @@ test("disabled or binding error rejects with safe notice", async () => {
   const broken = await routeSuperMomoRequest(context({ access: { ...botAccess, bindingError: "no_legal_agents", agentIds: [] } }));
   assert.equal(broken.action, "reject");
   assert.match(broken.blockedReason ?? "", /没有可用 Agent/);
+});
+
+test("semantic classifier selects an authorized domain agent once with public descriptions", async () => {
+  const access: SuperMomoAccess = {
+    ...appAccess,
+    agentIds: ["default", "buffett", "value-research"],
+    projectIds: ["p1"],
+    defaultAgentId: "default"
+  };
+  let calls = 0;
+  let seen: ModelClassifyInput | undefined;
+  const decision = await routeSuperMomoRequest(context({
+    scope: "app",
+    access,
+    text: "你帮我看一下,今天的恒生科技还有希望吗?",
+    agents: [
+      { id: "default", name: "Momo", description: "通用助手" },
+      { id: "buffett", name: "Buffett", description: "专注价值投资与港美股市场研究" },
+      { id: "value-research", name: "价值投资研究员", description: "公司基本面与估值研究" }
+    ],
+    projects: [{
+      id: "p1", name: "运营项目", description: "完整的私有项目指令，不应发送给分类器",
+      routingDescription: "负责品牌 A 的小红书账号运营", aliases: ["品牌A"]
+    }],
+    classifyWithModel: async (input) => {
+      calls += 1;
+      seen = input;
+      return { intent: "new_task", target: { kind: "agent", agentId: "buffett" }, confidence: 0.92 };
+    }
+  }));
+  assert.equal(calls, 1);
+  assert.equal(decision.action, "start");
+  assert.deepEqual(decision.target, { kind: "agent", agentId: "buffett" });
+  assert.equal(decision.reason, "semantic_agent_routed");
+  assert.equal(decision.usedModel, true);
+  assert.ok(seen);
+  assert.deepEqual(seen.allowedTargets.map((target) => target.kind === "agent" ? target.agentId : target.projectId),
+    ["default", "buffett", "value-research", "p1"]);
+  assert.match(seen.agentOptions.find((agent) => agent.id === "buffett")?.description ?? "", /价值投资/);
+  assert.equal(seen.projectOptions.find((project) => project.id === "p1")?.description, "负责品牌 A 的小红书账号运营");
+  assert.doesNotMatch(JSON.stringify(seen), /完整的私有项目指令/);
+});
+
+test("explicit agent mention keeps precedence and never calls the classifier", async () => {
+  let calls = 0;
+  const decision = await routeSuperMomoRequest(context({
+    scope: "app",
+    access: { ...appAccess, agentIds: ["default", "buffett"], defaultAgentId: "default" },
+    text: "让 Buffett 看一下今天的行情",
+    agents: [
+      { id: "default", name: "Momo", description: "通用助手" },
+      { id: "buffett", name: "Buffett", description: "价值投资研究" }
+    ],
+    classifyWithModel: async () => {
+      calls += 1;
+      return { intent: "new_task", target: { kind: "agent", agentId: "default" }, confidence: 0.99 };
+    }
+  }));
+  assert.equal(calls, 0);
+  assert.deepEqual(decision.target, { kind: "agent", agentId: "buffett" });
+  assert.equal(decision.usedModel, undefined);
+});
+
+test("semantic classifier invalid target clarifies and classifier failure falls back to default", async () => {
+  const access: SuperMomoAccess = { ...appAccess, agentIds: ["default", "buffett"], defaultAgentId: "default" };
+  const unauthorized = await routeSuperMomoRequest(context({
+    scope: "app", access, text: "今天恒生科技走势怎么样",
+    agents: [{ id: "default", name: "Momo" }, { id: "buffett", name: "Buffett", description: "投资" }],
+    classifyWithModel: async () => ({ intent: "new_task", target: { kind: "agent", agentId: "ghost" }, confidence: 0.9 })
+  }));
+  assert.equal(unauthorized.action, "clarify");
+  assert.equal(unauthorized.reason, "semantic_target_not_authorized");
+  assert.equal(unauthorized.usedModel, true);
+
+  const ambiguous = await routeSuperMomoRequest(context({
+    scope: "app", access, text: "今天恒生科技走势怎么样",
+    agents: [{ id: "default", name: "Momo" }, { id: "buffett", name: "Buffett", description: "投资" }],
+    classifyWithModel: async () => ({ intent: "clarify", confidence: 0.7 })
+  }));
+  assert.equal(ambiguous.action, "clarify");
+  assert.equal(ambiguous.reason, "semantic_routing_ambiguous");
+
+  const failed = await routeSuperMomoRequest(context({
+    scope: "app", access, text: "今天恒生科技走势怎么样",
+    agents: [{ id: "default", name: "Momo" }, { id: "buffett", name: "Buffett", description: "投资" }],
+    classifyWithModel: async () => { throw new Error("model timeout"); }
+  }));
+  assert.equal(failed.action, "start");
+  assert.deepEqual(failed.target, { kind: "agent", agentId: "default" });
+  assert.equal(failed.usedModel, undefined);
 });

@@ -25,3 +25,11 @@ test("MOMO workspace keeps a quiet feed aligned with the shared composer", () =>
   assert.match(workspaces, /\.super-momo-stream \{[^}]*padding: 24px clamp\(20px, 5%, 56px\) 40px;/s);
   assert.match(workspaces, /\.super-momo-feed \{[^}]*max-width: var\(--message-content-width\);/s);
 });
+
+test("MOMO route metadata shows the configured target name without repeating the kind", () => {
+  assert.match(workspace, /function agentName\(agentId\?: string\): string/);
+  assert.match(workspace, /configView\?\.agents\.find\(\(agent\) => agent\.id === agentId\)\?\.name \?\? agentId/);
+  assert.match(workspace, /function requestRouteLabel\(request: SuperMomoRequest\): string/);
+  assert.match(workspace, /<span class="super-momo-entry-route">\{requestRouteLabel\(group\.request\)\}<\/span>/);
+  assert.doesNotMatch(workspace, /routeLabel\(group\.request\.routeKind\)\}\{#if requestTargetLabel/);
+});

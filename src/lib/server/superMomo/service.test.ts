@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { SuperMomoStore, superMomoScopeKey } from "./store.js";
 import { SuperMomoService, type SuperMomoServiceDeps } from "./service.js";
+import type { SuperMomoRouteClassifier } from "./routeClassifier.js";
+import type { ModelClassifyInput } from "./router.js";
 import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
 import type { ExecutionOutcome, ExecutionRunInput, ExecutionSession, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
 import type { SuperMomoScope, SuperMomoTarget } from "$lib/shared/superMomo.js";
@@ -123,8 +125,10 @@ function testSettings(): RuntimeSettings {
     ...defaultRuntimeSettings,
     timezone: "UTC",
     agents: [
-      { id: "default", name: "Default", enabled: true, description: "" },
-      { id: "writer", name: "Writer", enabled: true, description: "" }
+      { id: "default", name: "Momo", enabled: true, description: "通用助手" },
+      { id: "writer", name: "Writer", enabled: true, description: "写作与内容整理" },
+      { id: "buffett", name: "Buffett", enabled: true, description: "专注价值投资与港美股市场研究" },
+      { id: "value-research", name: "价值投资研究员", enabled: true, description: "公司基本面与估值研究" }
     ],
     channels: {
       ...defaultRuntimeSettings.channels,
@@ -139,7 +143,10 @@ function testSettings(): RuntimeSettings {
   } as RuntimeSettings;
 }
 
-function harness(t: { after(fn: () => void): void }) {
+function harness(
+  t: { after(fn: () => void): void },
+  options: { routeClassifier?: SuperMomoRouteClassifier | null } = {}
+) {
   const dir = mkdtempSync(path.join(tmpdir(), "super-momo-service-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
@@ -182,7 +189,8 @@ function harness(t: { after(fn: () => void): void }) {
     resolveScopeContext,
     listProjects: () => projects,
     getProject: (id) => projects.find((p) => p.id === id),
-    tasks: []
+    tasks: [],
+    routeClassifier: options.routeClassifier === undefined ? null : options.routeClassifier
   });
   const appScope: SuperMomoScope = { kind: "app", operatorId: "owner", workspaceId: "ws-1" };
   const botScope: SuperMomoScope = { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c-1", senderId: "u-1", isGroup: false };
@@ -544,4 +552,49 @@ test("bot receipts are idempotent deliveries to the original chat; failed delive
   const query = await h.service.submit({ scope: h.botScope, text: "刚才那个任务完成了吗" });
   assert.equal(query.ok, true);
   assert.match(query.notice ?? "", /任务已完成/);
+});
+
+test("semantic routing dispatches an investment question to the specialized Agent", async (t) => {
+  let seen: ModelClassifyInput | undefined;
+  const h = harness(t, {
+    routeClassifier: async (input) => {
+      seen = input;
+      return { intent: "new_task", target: { kind: "agent", agentId: "buffett" }, confidence: 0.93 };
+    }
+  });
+  h.setAppAccess({ agentIds: ["default", "writer", "buffett", "value-research"] });
+  const result = await submitAndWait(h.service, {
+    scope: h.appScope,
+    text: "你帮我看一下,今天的恒生科技还有希望吗?"
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.request?.status, "completed");
+  assert.deepEqual(result.request?.target, { kind: "agent", agentId: "buffett" });
+  assert.equal(result.request?.agentId, "buffett");
+  assert.equal(h.executor.runs.length, 1);
+  assert.equal(h.executor.runs[0].session.agentId, "buffett");
+  assert.ok(seen?.agentOptions.some((agent) => agent.id === "buffett" && /价值投资/.test(agent.description ?? "")));
+  // Full project instructions are never exposed to the classifier.
+  assert.equal(seen?.projectOptions.find((project) => project.id === "p1")?.description, "");
+  const routed = h.store.listActivities(superMomoScopeKey(h.appScope), { requestId: result.request!.id })
+    .find((activity) => activity.kind === "request_routed");
+  assert.equal(routed?.detail?.usedModel, true);
+  assert.deepEqual(routed?.detail?.target, { kind: "agent", agentId: "buffett" });
+});
+
+test("semantic classifier failure degrades to the default Agent without failing the request", async (t) => {
+  const h = harness(t, {
+    routeClassifier: async () => {
+      throw new Error("route model timed out");
+    }
+  });
+  h.setAppAccess({ agentIds: ["default", "buffett"] });
+  const result = await submitAndWait(h.service, {
+    scope: h.appScope,
+    text: "你帮我看一下,今天的恒生科技还有希望吗?"
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.request?.status, "completed");
+  assert.deepEqual(result.request?.target, { kind: "agent", agentId: "default" });
+  assert.equal(h.executor.runs[0].session.agentId, "default");
 });
