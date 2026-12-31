@@ -1833,6 +1833,39 @@ export class SuperMomoService {
     if (state.closed) return;
     this.closeLiveReplyState(state, { clearSummary: true, status: "closed" });
     state.deliveryDisabled = true;
+    const priorWrite = state.currentWrite;
+    const retraction = (async () => {
+      if (priorWrite) await priorWrite;
+      const scope = state.resolved.scope;
+      const request = this.store.getRequest(state.requestId);
+      if (!request || scope.kind !== "bot" || state.terminalText) return;
+      const messageId = state.botBinding?.messageId;
+      const published = state.lastPublishedText;
+      if (!messageId || !published) return;
+      const text = formatStagedRetraction();
+      if (published === text) return;
+      const adapter = this.liveAdapter(state);
+      if (!adapter?.canEdit || !adapter.editText) return;
+      try {
+        const result = await adapter.editText({
+          chatId: scope.chatId,
+          threadId: scope.threadId,
+          messageId,
+          text,
+          idempotencyKey: `${state.resolved.scopeKey}:${state.requestId}:live-retract:${state.summaryVersion}`
+        });
+        if (result && result.uncertain) return;
+        state.lastPublishedText = text;
+        if (state.closed && state.terminalText) {
+          await this.repairTerminalWrite(state, adapter, scope, state.requestId);
+        }
+      } catch {
+        // Withdrawing the invalidated temporary content is best effort; the final delivery still owns the binding.
+      }
+    })().catch(() => {}).finally(() => {
+      if (state.currentWrite === retraction) state.currentWrite = undefined;
+    });
+    state.currentWrite = retraction;
   }
 
   private handleLiveEvidence(
@@ -2109,10 +2142,10 @@ export class SuperMomoService {
 
   private async drainLiveDelivery(state: LiveReplyRuntimeState): Promise<void> {
     if (state.writingDelivery || state.closed || state.deliveryDisabled) return;
+    if (state.rateLimitTimer) return;
     const item = state.pendingDelivery;
     if (!item) return;
     state.pendingDelivery = undefined;
-    if (state.rateLimitTimer) return;
     if (item.version !== state.summaryVersion) return;
     if (item.kind === "summary" && (state.paused || state.mainTextVisible)) return;
     if (item.kind === "retraction" && !state.botBinding) return;
@@ -2123,11 +2156,12 @@ export class SuperMomoService {
       return;
     }
     state.writingDelivery = true;
-    const write = this.performLiveDelivery(state, item)
+    let write: Promise<void>;
+    write = this.performLiveDelivery(state, item)
       .catch(() => {})
       .finally(() => {
         state.writingDelivery = false;
-        state.currentWrite = undefined;
+        if (state.currentWrite === write) state.currentWrite = undefined;
         if (state.pendingDelivery && !state.closed && !state.deliveryDisabled && !state.rateLimitTimer) {
           void this.drainLiveDelivery(state);
         }
@@ -2186,6 +2220,9 @@ export class SuperMomoService {
           });
           state.botBinding = { messageId: result.messageId };
           state.lastPublishedText = formatted;
+          if (state.closed && state.terminalText) {
+            await this.repairTerminalWrite(state, adapter, scope, request.id);
+          }
         } catch (error) {
           const uncertain = Boolean((error as { uncertain?: boolean } | null)?.uncertain);
           const message = error instanceof Error ? error.message : String(error);
@@ -3449,6 +3486,12 @@ export class SuperMomoService {
     }
     const liveState = this.liveStates.get(request.id);
     const row = this.store.getLiveReply(request.id);
+    if (liveState && liveState.currentWrite && !liveState.botBinding && row?.bindingStatus === "sending") {
+      // A first staged send is still unresolved after the bounded wait. Keep the
+      // terminal content on the state so that if it lands late, that message is
+      // immediately repaired instead of leaving a staged summary behind.
+      liveState.terminalText = content;
+    }
     const stagedBinding = liveState?.botBinding
       ?? (row?.bindingStatus === "bound" && row.platformMessageId
         ? { messageId: row.platformMessageId }

@@ -371,9 +371,17 @@ test("live summary inputs are permission-filtered and redacted; outputs reject b
   assert.doesNotMatch(prompts.systemPrompt, /核对报价/);
   assert.equal(sanitizeSummaryOutput("   "), null);
   assert.equal(sanitizeSummaryOutput("我计划继续搜索更多资料"), null);
+  assert.equal(sanitizeSummaryOutput("正在为您搜索相关信息"), null);
+  assert.equal(sanitizeSummaryOutput("接下来我会继续查找更多资料"), null);
+  assert.equal(sanitizeSummaryOutput("目前正在核对报价，等待结果。"), null);
+  assert.equal(sanitizeSummaryOutput("进度：已完成第一阶段，接下来会继续分析。"), null);
+  assert.equal(sanitizeSummaryOutput("任务已经完成，甲更便宜。"), null);
+  assert.equal(sanitizeSummaryOutput("所有工作全部完成。"), null);
   assert.equal(sanitizeSummaryOutput("任务已完成，甲更便宜。"), null);
+  assert.equal(sanitizeSummaryOutput("请批准该操作。"), null);
   assert.equal(sanitizeSummaryOutput("可以执行删除操作，建议批准。"), null);
   assert.equal(sanitizeSummaryOutput("甲含运费，乙未列运费。", "甲含运费，乙未列运费。"), null);
+  assert.equal(sanitizeSummaryOutput("发现甲含运费，正在核对乙的价格。"), "发现甲含运费，正在核对乙的价格。");
   assert.equal(sanitizeSummaryOutput("甲含运费，乙未列运费。"), "甲含运费，乙未列运费。");
   assert.doesNotMatch(redactEvidenceText("/Users/alice/demo sk-abcdefgh12345678"), /alice|abcdefgh/);
   const unsupported = liveSettings({
@@ -785,6 +793,41 @@ test("MR-07: final answer always wins over in-flight or late summaries", async (
   assert.equal(h2.store.getRequest(id2)?.liveSummary, undefined);
 });
 
+test("MR-07b: a staged message whose first send resolves after the final answer is repaired instead of left stale", async (t) => {
+  const h = createHarness(t, {
+    sheet: { firstCheckMs: 8, minIntervalMs: 15, editWaitMs: 25 },
+    transport: () => "阶段性摘要第一版：甲含运费。"
+  });
+  class LateSendAdapter extends MemoryDeliveryAdapter {
+    liveSendGate?: Promise<void>;
+    liveSendHits = 0;
+    override async sendText(input: Parameters<MemoryDeliveryAdapter["sendText"]>[0]) {
+      if (this.liveSendGate && input.idempotencyKey.endsWith(":live")) {
+        this.liveSendHits += 1;
+        await this.liveSendGate;
+      }
+      return super.sendText(input);
+    }
+  }
+  const adapter = new LateSendAdapter("telegram");
+  let releaseSend!: () => void;
+  adapter.liveSendGate = new Promise<void>((resolve) => { releaseSend = resolve; });
+  const started = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:late-first-send", text: "首次摘要发送很慢"
+  }, { adapter });
+  const id = started.request!.id;
+  h.executor.emitEvidence(id, { id: "web:late-send", toolName: "web_search", summary: "证据：甲含运费" });
+  await until(() => adapter.liveSendHits === 1, 1200, "staged first send in flight");
+  h.executor.complete(id, { text: "完整最终答案" });
+  assert.equal((await h.service.waitForRequest(id, 1200))?.status, "completed");
+  assert.ok(adapter.sent.some((item) => item.text === "完整最终答案"));
+  releaseSend();
+  await until(() => adapter.liveSendHits === 1 && [...adapter.visible.values()].length >= 2
+    && [...adapter.visible.values()].every((text) => text === "完整最终答案"), 1200, "late staged send repaired to final");
+  await sleep(20);
+  assert.doesNotMatch([...adapter.visible.values()].join("\n"), /阶段性摘要/);
+});
+
 test("MR-08a: approval pauses summaries, resumes with fresh identity and keeps one message position", async (t) => {
   const h = createHarness(t, {
     sheet: { firstCheckMs: 8, minIntervalMs: 15 },
@@ -1038,6 +1081,32 @@ test("MR-09b: model switch and access revocation abort in-flight summaries and r
   assert.equal(h2.store.getLiveReply(id2)?.status, "closed");
 });
 
+test("MR-09c: disabling or switching after a staged summary withdraws the invalid temporary content", async (t) => {
+  const h = createHarness(t, { sheet: { firstCheckMs: 5, minIntervalMs: 10 } });
+  const adapter = new MemoryDeliveryAdapter("telegram");
+  const started = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:withdraw", text: "切换后失效摘要"
+  }, { adapter });
+  const id = started.request!.id;
+  h.executor.emitEvidence(id, { id: "web:wd-1", toolName: "web_search", summary: "证据：甲含运费" });
+  await until(() => adapter.sent.length === 1, 1200, "staged summary visible");
+  assert.match(adapter.sent[0].text, /^阶段性摘要：/);
+  assert.equal(h.spy.calls.length, 1);
+
+  h.setSettings(liveSettings({ enabled: false }));
+  h.executor.emitEvidence(id, { id: "web:wd-2", toolName: "web_search", summary: "证据：补充信息" });
+  await until(() => [...adapter.visible.values()].some((text) => text.includes("原结论已失效")), 1200, "withdrawn summary retracted");
+  assert.equal(h.spy.calls.length, 1);
+  assert.equal(adapter.sent.length, 1);
+  assert.match(adapter.edits.at(-1)?.text ?? "", /^阶段性摘要：\n原结论已失效/);
+
+  h.executor.complete(id, { text: "正式最终答案" });
+  assert.equal((await h.service.waitForRequest(id, 1200))?.status, "completed");
+  assert.equal([...adapter.visible.values()][0], "正式最终答案");
+  assert.equal(adapter.sent.length, 1);
+  assert.equal(adapter.edits.at(-1)?.text, "正式最终答案");
+});
+
 test("MR-10a: non-editable channel never calls the summary model and still receives one final answer", async (t) => {
   const h = createHarness(t, { sheet: { firstCheckMs: 6, minIntervalMs: 12 } });
   const adapter = new MemoryDeliveryAdapter("telegram", undefined, { canEdit: false });
@@ -1091,6 +1160,37 @@ test("MR-10b: summary edit rate limits coalesce to the latest version without ex
   assert.equal(adapter.edits.at(-1)?.messageId, [...adapter.visible.keys()][0]);
   assert.match(adapter.edits.at(-1)?.text ?? "", /版本4/);
   assert.doesNotMatch([...adapter.visible.values()].join("\n"), /版本2|版本3/);
+});
+
+test("MR-10e: a newer summary published while a rate-limit retry timer is pending is not dropped", async (t) => {
+  const h = createHarness(t, {
+    sheet: { firstCheckMs: 5, minIntervalMs: 10, rateLimitRetryMs: 80, maxCalls: 8 },
+    transport: (input) => {
+      const payload = JSON.parse(input.userPrompt);
+      const latest = payload.newEvidence.at(-1)?.text ?? "";
+      const match = /版本(\d+)/.exec(latest);
+      return `摘要内容：版本${match?.[1] ?? "?"}已确认。`;
+    }
+  });
+  const adapter = new MemoryDeliveryAdapter("telegram");
+  const started = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:rate-limit-pending", text: "限流期间新摘要"
+  }, { adapter });
+  const id = started.request!.id;
+  h.executor.emitEvidence(id, { id: "web:rlp-1", toolName: "web_search", summary: "证据版本1" });
+  await until(() => adapter.visible.values().next().value?.includes("版本1") === true, 1200, "first summary");
+
+  adapter.editRateLimitNext = 1;
+  adapter.editRateLimitRetryAfterMs = 80;
+  h.executor.emitEvidence(id, { id: "web:rlp-2", toolName: "web_search", summary: "证据版本2" });
+  await until(() => h.store.getRequest(id)?.liveSummary?.includes("版本2") === true, 1200, "second summary persisted");
+  await sleep(10);
+  h.executor.emitEvidence(id, { id: "web:rlp-3", toolName: "web_search", summary: "证据版本3" });
+  await until(() => h.store.getRequest(id)?.liveSummary?.includes("版本3") === true, 1200, "third summary persisted while rate-limited");
+  await sleep(10);
+  await until(() => adapter.visible.values().next().value?.includes("版本3") === true, 1200, "latest summary delivered after rate-limit timer");
+  assert.equal(adapter.sent.length, 1);
+  assert.match(adapter.edits.at(-1)?.text ?? "", /版本3/);
 });
 
 test("MR-10c: deleted staged message fails deterministically and sends one clearly labeled final answer", async (t) => {

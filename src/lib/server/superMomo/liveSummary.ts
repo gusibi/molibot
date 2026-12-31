@@ -255,10 +255,12 @@ export function sanitizeSummaryOutput(raw: unknown, previousSummary?: string): s
   if (!text) return null;
   if (!/[\p{L}\p{N}]/u.test(text)) return null;
   if (text.length > LIVE_SUMMARY_MAX_CHARS) return null;
-  if (/^(?:我)?(?:正在|已开始|开始|准备|计划|即将|下一步|接下来|继续|将)(?:继续|进一步|先|再)?(搜索|查询|分析|处理|执行|整理|检查|读取|汇总|研究|核对|验证)/u.test(text)
-    && !/(发现|显示|显示为|结果|表明|确认|得到|查到)/u.test(text)) return null;
-  if (/(整体任务|全部任务|全部工作|整个任务)[^。！？\n]{0,8}(完成|结束)|任务已(全部)?完成|已(全部)?完成(该|此|这个)?任务/u.test(text)) return null;
-  if (/(?:(?:建议|请求|已|将会?|可以)(?:批准|拒绝)|批准(?:该|此)?操作|拒绝(?:该|此)?操作|将请求路由|切换路由至|已完成路由)/u.test(text)) return null;
+  const planOnly = /(?:正在|继续|进一步|接下来|下一步|随后|稍后|马上|即将|计划|准备|打算|着手|开始|已开始|会|将|先|再)[^。！？\n]{0,18}(?:搜索|查询|查找|检索|分析|处理|执行|整理|检查|读取|汇总|研究|核对|验证|确认|查看|浏览|获取|收集|排查|修复|运行|测试|编写|生成|等待)/u.test(text)
+    || /(?:进度|阶段进展)\s*[:：]/u.test(text);
+  const hasFinding = /(?:发现|显示|表明|显示为|结果(?:是|为|显示|表明)|查明|查到|找到|核实到|已核实|已确认|确认了|确认结果|确认[：:]|获知|得知)/u.test(text);
+  if (planOnly && !hasFinding) return null;
+  if (/(?<![子分])(?:整体任务|全部任务|全部工作|整个任务|任务|工作|目标)[^。！？\n]{0,8}(?:已经?|全部|顺利)?(?:完成|结束|做完)|已(?:经)?(?:全部)?完成(?:该|此|这个|整个|全部|所有)?(?:任务|工作)|(?:全部|所有)(?:任务|工作|内容)?(?:已经?)?(?:完成|结束)|大功告成/u.test(text)) return null;
+  if (/(?:建议|请求|已|将会?|可以|请)(?:批准|拒绝|同意)|批准(?:该|此)?操作|拒绝(?:该|此)?操作|审批(?:已)?(?:通过|批准|拒绝)|将请求路由|切换路由至|已完成路由/u.test(text)) return null;
   if (previousSummary && normalizeSummaryKey(text) === normalizeSummaryKey(previousSummary)) return null;
   return text;
 }

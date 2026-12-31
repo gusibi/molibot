@@ -4,7 +4,7 @@ App 的 MOMO 与超级入口 Bot 私聊支持按请求归位的长任务动态�
 
 摘要仅在 App 请求原位以「阶段性摘要」标签展示；主模型出现可见正文或进入待审批/澄清时暂停并清除，旧结论被新证据推翻时先撤回失效内容再核对。Bot 在 Telegram 与飞书复用单条可编辑消息并串行写入，限流合并最新版，迟到编辑不能覆盖终态；微信等无编辑能力渠道不调用总结模型并只交付完整答案，超长结果沿用分段/附件交付并显式标识；发送结果不明不猜测、不盲目重发；服务重启保留绑定并进入待核对而不是重放工具或重建消息。摘要不进入普通消息、搜索、导出、长期记忆或后续模型上下文，终态清除临时文本，只保留恢复绑定、版本、计数与脱敏时序。持久化只新增可空列 `entry_requests.live_summary` 与新表 `entry_live_replies`，启动时幂等补列/建表；旧库自动兼容、旧版本可忽略新增结构回退，旧配置默认关闭，升级前沿用现有数据库备份流程。
 
-桌面新增设置分区（展示额外用量、传输内容、当前模型与关闭思考能力告警）、实时摘要展示与视口外完成跳转提示；API 走 `lib/api.ts` 并已登记 Tauri HTTP scope。证据：`src/lib/server/superMomo/liveReply.test.ts` 25 项覆盖 MR-01..MR-15，设置 round-trip 测试，`superMomo` 服务端相关测试 65 项，根 `pnpm check`、桌面 `svelte-check` 0 错误 0 警告，桌面 HTTP scope/API 守卫与 MOMO 结构测试 21 项通过。边界：未运行完整 Playwright UI、`pnpm verify:feature`、原生套件与隔离实例冷启动走查；真实 Provider、真实渠道编辑与限流未验证。
+桌面新增设置分区（展示额外用量、传输内容、当前模型与关闭思考能力告警）、实时摘要展示与视口外完成跳转提示；API 走 `lib/api.ts` 并已登记 Tauri HTTP scope。证据：`src/lib/server/superMomo/liveReply.test.ts` 28 项覆盖 MR-01..MR-15 及迟到首次发送、限流期间最新摘要与切换/关闭撤下，设置 round-trip 测试，superMomo 与相关渠道测试 214 项，根 `pnpm check`、桌面 `svelte-check`（4275 文件）0 错误 0 警告，桌面 HTTP scope/API/设置导航与 MOMO 结构测试 25 项通过。边界：未运行完整 Playwright UI、`pnpm verify:feature`、原生套件与隔离实例冷启动走查；真实 Provider、真实渠道编辑与限流未验证。
 
 ## 2026-12-29 — MOMO V1（独立主对话、路由、并行与历史检索）
 
