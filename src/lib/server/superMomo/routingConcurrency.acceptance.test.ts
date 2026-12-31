@@ -919,6 +919,12 @@ test("supplemental: failed or cancelled parent blocks dependent waiter without a
   assert.match(blocked2?.error ?? "", /取消.*未自动开始/);
   assert.equal(h.executor.runs.length, 2);
   assert.equal(h.executor.sessions.length, 2);
+  const direct = await h.service.submit({ scope: h.appScope, text: "依赖结果继续" });
+  assert.equal(direct.request?.status, "needs_verification");
+  assert.equal(direct.request?.waitingReason, "dependency_cancelled");
+  assert.match(direct.request?.error ?? "", /取消.*未自动开始/);
+  assert.equal(h.executor.runs.length, 2);
+  assert.equal(h.executor.sessions.length, 2);
   void mode;
 });
 
@@ -942,6 +948,41 @@ test("supplemental: restart during routing marks routing request and bound waite
     assert.equal(request.waitingReason, "routing_interrupted");
     assert.match(request.error ?? "", /未自动重放/);
   }
+  for (const id of ["routing-parent", "routing-waiter"]) {
+    assert.equal(h.store.getRequest(id)?.timings?.completedAt, now);
+  }
+  assert.equal(h.executor.sessions.length, 0);
+  assert.equal(h.executor.runs.length, 0);
+});
+
+test("supplemental: reconcile releases queued dependency chains after a parent already failed", async (t) => {
+  const h = harness(t, { routeClassifier: null });
+  const scopeKey = superMomoScopeKey(h.appScope);
+  const now = "2026-06-15T04:00:00.000Z";
+  h.store.createRequest({
+    id: "failed-parent", scopeKey, operatorId: "owner", text: "失败的父任务", action: "start", routeKind: "agent",
+    target: { kind: "agent", agentId: "buffett" }, status: "failed", conversationId: "conv-failed",
+    sessionId: "conv-failed", agentId: "buffett", createdAt: now, completedAt: now,
+    timings: { receivedAt: now, completedAt: now }
+  });
+  h.store.createRequest({
+    id: "orphan-waiter", scopeKey, operatorId: "owner", text: "等待依赖", action: "start", routeKind: "agent",
+    target: { kind: "agent", agentId: "buffett" }, status: "queued",
+    waitingReason: "waiting_for_request:failed-parent", createdAt: now
+  });
+  h.store.createRequest({
+    id: "chained-waiter", scopeKey, operatorId: "owner", text: "等待依赖的依赖", action: "start", routeKind: "agent",
+    target: { kind: "agent", agentId: "buffett" }, status: "queued",
+    waitingReason: "waiting_for_request:orphan-waiter", createdAt: now
+  });
+  await h.service.reconcile();
+  const first = await h.service.waitForRequest("orphan-waiter", 1000);
+  const second = await h.service.waitForRequest("chained-waiter", 1000);
+  assert.equal(first?.status, "needs_verification");
+  assert.equal(first?.waitingReason, "dependency_failed");
+  assert.equal(first?.timings?.completedAt, now);
+  assert.equal(second?.status, "needs_verification");
+  assert.equal(second?.waitingReason, "dependency_unknown");
   assert.equal(h.executor.sessions.length, 0);
   assert.equal(h.executor.runs.length, 0);
 });

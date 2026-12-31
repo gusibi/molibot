@@ -90,6 +90,23 @@ test("a named Agent is selected and a missing App default asks for clarification
   assert.equal(app.reason, "ambiguous_default_agent");
 });
 
+test("a dependent request targeting an already failed parent is blocked instead of starting", async () => {
+  const now = new Date().toISOString();
+  const failedParent: SuperMomoRequest = {
+    id: "failed-parent", scopeKey: "s", operatorId: "owner", text: "失败的原任务", action: "start", routeKind: "agent",
+    target: { kind: "agent", agentId: "writer" }, status: "failed", agentId: "writer",
+    conversationId: "conv-failed", sessionId: "conv-failed", createdAt: now, updatedAt: now, completedAt: now, firstSendSeq: 1
+  };
+  const decision = await routeSuperMomoRequest(context({
+    scope: "app", access: appAccess, text: "基于刚才的结果继续", recentRequests: [failedParent],
+    classifyWithModel: async () => ({ intent: "dependent", requestId: failedParent.id })
+  }));
+  assert.equal(decision.action, "start");
+  assert.equal(decision.blockedDependency, "failed");
+  assert.equal(decision.reason, "dependency_failed");
+  assert.equal(decision.session, undefined);
+});
+
 test("running request on same target: plain new task runs independently, reference waits", async () => {
   const active = activeRequest();
   const independent = await routeSuperMomoRequest(context({ activeRequests: [active], text: "再帮我查一下天气" }));

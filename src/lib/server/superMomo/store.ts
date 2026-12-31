@@ -350,10 +350,30 @@ export class SuperMomoStore {
   }
 
   interruptRouting(now: string): void {
-    this.db.prepare(`UPDATE entry_requests SET status='needs_verification', waiting_reason='routing_interrupted',
-      error='路由中断，未自动重放。', completed_at=?, updated_at=?
+    const rows = this.db.prepare(`SELECT id, timings_json FROM entry_requests
       WHERE status='queued' AND (waiting_reason='routing' OR waiting_reason IN
-        (SELECT 'waiting_for_request:' || id FROM entry_requests WHERE waiting_reason='routing'))`).run(now, now);
+        (SELECT 'waiting_for_request:' || id FROM entry_requests WHERE waiting_reason='routing'))`)
+      .all() as Array<{ id: string; timings_json: string | null }>;
+    if (rows.length === 0) return;
+    this.tx(() => {
+      this.db.prepare(`UPDATE entry_requests SET status='needs_verification', waiting_reason='routing_interrupted',
+        error='路由中断，未自动重放。', completed_at=?, updated_at=?
+        WHERE status='queued' AND (waiting_reason='routing' OR waiting_reason IN
+          (SELECT 'waiting_for_request:' || id FROM entry_requests WHERE waiting_reason='routing'))`).run(now, now);
+      const updateTimings = this.db.prepare("UPDATE entry_requests SET timings_json = ? WHERE id = ?");
+      for (const row of rows) {
+        const current = row.timings_json ? JSON.parse(row.timings_json) : {};
+        updateTimings.run(JSON.stringify({ ...current, completedAt: now }), row.id);
+      }
+    });
+  }
+
+  listDependencyWaiters(limit = 500): SuperMomoRequest[] {
+    const rows = this.db.prepare(`SELECT * FROM entry_requests
+      WHERE status='queued' AND (instr(waiting_reason, 'waiting_for_request:') = 1
+        OR instr(waiting_reason, 'waiting_for_session:') = 1)
+      ORDER BY first_send_seq ASC LIMIT ?`).all(Math.max(1, Math.min(500, limit))) as unknown as RequestRow[];
+    return rows.map(requestFromRow);
   }
 
   mergeQueuedMessage(parentId: string, inboundId: string, now: string) {

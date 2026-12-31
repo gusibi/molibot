@@ -93,6 +93,8 @@ export interface RouterDecision {
   correctionOfRequestId?: string;
   stopRequestId?: string;
   waitForRequestId?: string;
+  /** A dependent request whose source task already ended without a reliable result. */
+  blockedDependency?: "failed" | "cancelled" | "unknown";
   queryKind?: "status" | "history" | "task_progress" | "completion" | "subject";
   clarify?: {
     prompt: string;
@@ -264,6 +266,14 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     });
   }
   const newSession = context.explicitSession === "new" || intent === "new_session";
+  if (parent && !newSession && intent === "dependent"
+    && (parent.status === "failed" || parent.status === "cancelled" || parent.status === "needs_verification")) {
+    const blocked = parent.status === "failed" ? "failed" : parent.status === "cancelled" ? "cancelled" : "unknown";
+    return {
+      action: "start", routeKind: parent.target?.kind ?? "default_agent", target: parent.target,
+      blockedDependency: blocked, reason: `dependency_${blocked}`, usedModel
+    };
+  }
   let session = parent && activeSessionRef(parent);
   if (context.explicitConversationId) {
     session = [focus, ...context.recentSessions, ...recent.map(activeSessionRef)].find(ref =>
