@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { routeSuperMomoRequest, detectControlIntent, type ModelClassifyInput, type RouterContext } from "./router.js";
+import { routeSuperMomoRequest, type ModelClassifyInput, type RouterContext } from "./router.js";
 import type { SuperMomoAccess } from "./config.js";
 import type { SuperMomoRequest } from "$lib/shared/superMomo.js";
 
@@ -43,14 +43,14 @@ test("default agent routing for plain text in bot scope", async () => {
 });
 
 test("explicit project phrase routes to authorized project", async () => {
-  const decision = await routeSuperMomoRequest(context({ text: "在 Alpha 项目里整理需求" }));
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "new_task", target: { kind: "project", projectId: "p1" } }), text: "在 Alpha 项目里整理需求" }));
   assert.equal(decision.action, "start");
   assert.equal(decision.routeKind, "project");
   assert.deepEqual(decision.target, { kind: "project", projectId: "p1" });
 });
 
 test("private project reference without authorized match requires clarification, never guesses", async () => {
-  const decision = await routeSuperMomoRequest(context({ text: "打开那个私有项目的文件" }));
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "private_project" }), text: "打开那个私有项目的文件" }));
   assert.equal(decision.action, "clarify");
   assert.equal(decision.routeKind, "clarify");
   assert.equal(decision.reason, "private_project_requires_authorized_target");
@@ -61,23 +61,23 @@ test("private project reference without authorized match requires clarification,
 });
 
 test("project mention not authorized asks instead of cross-project access", async () => {
-  const decision = await routeSuperMomoRequest(context({ text: "在 Beta 项目里查一下" }));
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "unknown_project" }), text: "在 Beta 项目里查一下" }));
   assert.equal(decision.action, "clarify");
   assert.equal(decision.reason, "project_not_authorized_or_unknown");
 });
 
 test("conflicting project and agent targets clarify", async () => {
   const access = { ...appAccess, agentIds: ["default", "writer"] };
-  const decision = await routeSuperMomoRequest(context({
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "clarify" }),
     scope: "app", access, text: "用 Writer 在 Alpha 项目里写"
   }));
   assert.equal(decision.action, "clarify");
-  assert.equal(decision.reason, "conflicting_targets");
+  assert.equal(decision.reason, "semantic_routing_ambiguous");
 });
 
-test("explicit agent routing and app multi-agent fallback", async () => {
-  const decision = await routeSuperMomoRequest(context({ text: "让 Writer 写一份总结", access: { ...botAccess, agentIds: ["default", "writer"] } }));
-  assert.equal(decision.action, "start");
+test("a named Agent is selected and a missing App default asks for clarification", async () => {
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "new_task", target: { kind: "agent", agentId: "writer" } }), text: "让 Writer 写一份总结", access: { ...botAccess, agentIds: ["default", "writer"] } }));
+  assert.equal(decision.action, "new_session");
   assert.deepEqual(decision.target, { kind: "agent", agentId: "writer" });
 
   const botMulti = { ...botAccess, agentIds: ["default", "writer"], defaultAgentId: undefined };
@@ -86,8 +86,8 @@ test("explicit agent routing and app multi-agent fallback", async () => {
   assert.equal(ambiguous.reason, "ambiguous_default_agent");
 
   const app = await routeSuperMomoRequest(context({ scope: "app", access: { ...appAccess, defaultAgentId: undefined }, text: "帮我写个总结" }));
-  assert.equal(app.action, "start");
-  assert.equal(app.target?.kind, "agent");
+  assert.equal(app.action, "clarify");
+  assert.equal(app.reason, "ambiguous_default_agent");
 });
 
 test("running request on same target: plain new task runs independently, reference waits", async () => {
@@ -97,7 +97,7 @@ test("running request on same target: plain new task runs independently, referen
   assert.equal(independent.independent, true);
   assert.equal(independent.newSession, true);
 
-  const waiting = await routeSuperMomoRequest(context({ activeRequests: [active], text: "继续刚才的任务" }));
+  const waiting = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "dependent", requestId: active.id }), activeRequests: [active], text: "继续刚才的任务" }));
   assert.equal(waiting.action, "start");
   assert.equal(waiting.waitForRequestId, active.id);
   assert.equal(waiting.waitingReason, "waiting_for_session");
@@ -105,7 +105,7 @@ test("running request on same target: plain new task runs independently, referen
 
 test("queued request merges supplement before start and independent intent starts parallel", async () => {
   const queued = activeRequest({ status: "queued", action: "start" });
-  const merge = await routeSuperMomoRequest(context({ activeRequests: [queued], text: "补充一下要包含图表" }));
+  const merge = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "supplement", requestId: queued.id }), activeRequests: [queued], text: "补充一下要包含图表" }));
   assert.equal(merge.action, "supplement");
   assert.equal(merge.mergesIntoRequestId, queued.id);
 
@@ -116,19 +116,19 @@ test("queued request merges supplement before start and independent intent start
 
 test("steer vs supplement on running request and explicit task follow-up", async () => {
   const active = activeRequest({ id: "abcd1234" });
-  const steer = await routeSuperMomoRequest(context({ activeRequests: [active], text: "改成只看最近的记录" }));
+  const steer = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "supplement", requestId: active.id }), activeRequests: [active], text: "改成只看最近的记录" }));
   assert.equal(steer.action, "steer");
   assert.equal(steer.mergesIntoRequestId, active.id);
 
-  const status = await routeSuperMomoRequest(context({ activeRequests: [active], text: "任务 abcd1234 进度怎么样了" }));
+  const status = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "query", requestId: active.id, queryKind: "status" }), activeRequests: [active], text: "任务 abcd1234 进度怎么样了" }));
   assert.equal(status.action, "query");
   assert.equal(status.queryKind, "status");
 
-  const follow = await routeSuperMomoRequest(context({ activeRequests: [active], text: "任务 abcd1234 再补充导出 CSV" }));
-  assert.equal(follow.action, "supplement");
+  const follow = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "supplement", requestId: active.id }), activeRequests: [active], text: "任务 abcd1234 再补充导出 CSV" }));
+  assert.equal(follow.action, "steer");
   assert.equal(follow.mergesIntoRequestId, active.id);
 
-  const newSession = await routeSuperMomoRequest(context({ text: "新开一个会话写周报" }));
+  const newSession = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "new_session" }), text: "新开一个会话写周报" }));
   assert.equal(newSession.action, "new_session");
   assert.equal(newSession.newSession, true);
 
@@ -144,29 +144,31 @@ test("steer vs supplement on running request and explicit task follow-up", async
 });
 
 test("correction without active request asks for clarification", async () => {
-  const decision = await routeSuperMomoRequest(context({ text: "不对，你理解错了，重做" }));
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "correct" }), text: "不对，你理解错了，重做" }));
   assert.equal(decision.action, "clarify");
   assert.equal(decision.reason, "correction_without_target_request");
 });
 
 test("focus reference follows focused project; missing referent clarifies", async () => {
   const focus = { kind: "project" as const, projectId: "p1", conversationId: "c1", sessionId: "c1" };
-  const decision = await routeSuperMomoRequest(context({ text: "在这个基础上继续做", focus, recentSessions: [focus] }));
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "follow_up" }), text: "在这个基础上继续做", focus, recentSessions: [focus] }));
   assert.equal(decision.action, "start");
   assert.deepEqual(decision.target, { kind: "project", projectId: "p1" });
   assert.equal(decision.session?.conversationId, "c1");
 
-  const missing = await routeSuperMomoRequest(context({ text: "把那个再改一下" }));
+  const missing = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "follow_up" }), text: "把那个再改一下" }));
   assert.equal(missing.action, "clarify");
   assert.equal(missing.reason, "missing_referent");
 });
 
-test("control intents detect stop/approve/reject/cancel", () => {
-  assert.deepEqual(detectControlIntent("停止"), { kind: "stop" });
-  assert.deepEqual(detectControlIntent("approve"), { kind: "approve" });
-  assert.deepEqual(detectControlIntent("拒绝"), { kind: "reject_approval" });
-  assert.deepEqual(detectControlIntent("取消", true), { kind: "cancel_clarification" });
-  assert.equal(detectControlIntent("取消", false), null);
+test("identical text follows model intent, including controls", async () => {
+  for (const intent of ["stop", "approve", "reject_approval", "generic"] as const) {
+    const decision = await routeSuperMomoRequest(context({
+      text: "停止", activeRequests: [activeRequest()],
+      classifyWithModel: async () => ({ intent, requestId: intent === "generic" ? undefined : "req-active" })
+    }));
+    assert.equal(decision.control?.intent, intent === "generic" ? undefined : intent);
+  }
 });
 
 test("disabled or binding error rejects with safe notice", async () => {
@@ -207,19 +209,19 @@ test("semantic classifier selects an authorized domain agent once with public de
     }
   }));
   assert.equal(calls, 1);
-  assert.equal(decision.action, "start");
+  assert.equal(decision.action, "new_session");
   assert.deepEqual(decision.target, { kind: "agent", agentId: "buffett" });
   assert.equal(decision.reason, "semantic_agent_routed");
   assert.equal(decision.usedModel, true);
   assert.ok(seen);
   assert.deepEqual(seen.allowedTargets.map((target) => target.kind === "agent" ? target.agentId : target.projectId),
-    ["default", "buffett", "value-research", "p1"]);
+    ["buffett", "value-research", "p1"]);
   assert.match(seen.agentOptions.find((agent) => agent.id === "buffett")?.description ?? "", /价值投资/);
   assert.equal(seen.projectOptions.find((project) => project.id === "p1")?.description, "负责品牌 A 的小红书账号运营");
   assert.doesNotMatch(JSON.stringify(seen), /完整的私有项目指令/);
 });
 
-test("explicit agent mention keeps precedence and never calls the classifier", async () => {
+test("named Agent is resolved by the model", async () => {
   let calls = 0;
   const decision = await routeSuperMomoRequest(context({
     scope: "app",
@@ -231,15 +233,15 @@ test("explicit agent mention keeps precedence and never calls the classifier", a
     ],
     classifyWithModel: async () => {
       calls += 1;
-      return { intent: "new_task", target: { kind: "agent", agentId: "default" }, confidence: 0.99 };
+      return { intent: "new_task", target: { kind: "agent", agentId: "buffett" }, confidence: 0.99 };
     }
   }));
-  assert.equal(calls, 0);
+  assert.equal(calls, 1);
   assert.deepEqual(decision.target, { kind: "agent", agentId: "buffett" });
-  assert.equal(decision.usedModel, undefined);
+  assert.equal(decision.usedModel, true);
 });
 
-test("semantic classifier invalid target clarifies and classifier failure falls back to default", async () => {
+test("invalid or ambiguous targets clarify while classifier failures fall back", async () => {
   const access: SuperMomoAccess = { ...appAccess, agentIds: ["default", "buffett"], defaultAgentId: "default" };
   const unauthorized = await routeSuperMomoRequest(context({
     scope: "app", access, text: "今天恒生科技走势怎么样",
@@ -264,6 +266,123 @@ test("semantic classifier invalid target clarifies and classifier failure falls 
     classifyWithModel: async () => { throw new Error("model timeout"); }
   }));
   assert.equal(failed.action, "start");
+  assert.equal(failed.reason, "semantic_routing_default");
   assert.deepEqual(failed.target, { kind: "agent", agentId: "default" });
   assert.equal(failed.usedModel, undefined);
+});
+
+test("a named target never steers another Agent's focused run", async () => {
+  const active = activeRequest();
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "new_task", target: { kind: "agent", agentId: "writer" } }),
+    scope: "app", access: appAccess, text: "让Writer助手只做摘要",
+    focus: { kind: "agent", agentId: active.agentId, conversationId: active.conversationId, sessionId: active.sessionId },
+    activeRequests: [active]
+  }));
+  assert.deepEqual(decision.target, { kind: "agent", agentId: "writer" });
+  assert.equal(decision.action, "new_session");
+  assert.equal(decision.mergesIntoRequestId, undefined);
+});
+
+test("an ambiguous reference lists the matching conversations even under one Agent", async () => {
+  const recentSessions = ["conv-1", "conv-2"].map((conversationId) => ({
+    kind: "agent" as const, agentId: "writer", conversationId
+  }));
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "ambiguous_session" }),
+    scope: "app", access: appAccess, text: "继续刚才的分析", recentSessions
+  }));
+  assert.equal(decision.action, "clarify");
+  assert.deepEqual(decision.clarify?.options.flatMap((option) => option.session ? [option.session] : []), recentSessions);
+});
+
+test("an unambiguous unit conversion can use the default assistant during a routing outage", async () => {
+  const decision = await routeSuperMomoRequest(context({
+    scope: "app", access: appAccess, text: "一公里等于多少米？", classifyWithModel: async () => null
+  }));
+  assert.equal(decision.action, "start");
+  assert.deepEqual(decision.target, { kind: "agent", agentId: "default" });
+});
+
+test("editing a selected request ignores incidental Agent names in the correction text", async () => {
+  const decision = await routeSuperMomoRequest(context({
+    scope: "app", access: appAccess, text: "在署名里保留 Writer",
+    correction: { requestId: "original", target: { kind: "agent", agentId: "default" } }
+  }));
+  assert.equal(decision.action, "correct");
+  assert.equal(decision.correctionOfRequestId, "original");
+  assert.deepEqual(decision.target, { kind: "agent", agentId: "default" });
+});
+
+test("classification outages use context state without interpreting words", async () => {
+  for (const text of ["什么是光合作用？", "What is photosynthesis?"]) {
+    const decision = await routeSuperMomoRequest(context({
+      scope: "app", access: appAccess, text, classifyWithModel: async () => null
+    }));
+    assert.equal(decision.action, "start");
+    assert.deepEqual(decision.target, { kind: "agent", agentId: "default" });
+  }
+  const dependent = await routeSuperMomoRequest(context({
+    scope: "app", access: appAccess, text: "What is my account balance?", activeRequests: [activeRequest()], classifyWithModel: async () => null
+  }));
+  assert.equal(dependent.action, "clarify");
+});
+
+test("a general Agent project engineering question is not a project selector", async () => {
+  const decision = await routeSuperMomoRequest(context({
+    scope: "app",
+    access: { ...appAccess, defaultAgentId: "default", agentIds: ["default"] },
+    text: "Agent 项目有哪些技术要点和容易掉进去的坑",
+    focus: { kind: "project", projectId: "p1", conversationId: "other-project" },
+    classifyWithModel: async () => null
+  }));
+  assert.equal(decision.action, "start");
+  assert.deepEqual(decision.target, { kind: "agent", agentId: "default" });
+});
+
+test("a general engineering question can select a technical Agent alongside public Project candidates", async () => {
+  const decision = await routeSuperMomoRequest(context({
+    scope: "app",
+    access: { ...appAccess, defaultAgentId: "default", agentIds: ["default", "writer"] },
+    text: "Agent 项目有哪些技术要点和容易掉进去的坑",
+    classifyWithModel: async (input) => {
+      assert.equal(input.projectOptions.length, 2);
+      assert.ok(input.allowedTargets.some((target) => target.kind === "agent"));
+      return { intent: "new_task", target: { kind: "agent", agentId: "writer" } };
+    }
+  }));
+  assert.deepEqual(decision.target, { kind: "agent", agentId: "writer" });
+});
+
+test("an unauthorized explicit project never offers another project or a default execution", async () => {
+  const decision = await routeSuperMomoRequest(context({ classifyWithModel: async () => ({ intent: "unknown_project" }), text: "在 Beta 项目里查一下" }));
+  assert.equal(decision.reason, "project_not_authorized_or_unknown");
+  assert.deepEqual(decision.clarify?.candidateTargets, []);
+});
+
+test("semantic continuity reuses the focused conversation only when selected", async () => {
+  const focus = { kind: "agent" as const, agentId: "writer", conversationId: "conv-analysis" };
+  const base = {
+    scope: "app" as const, access: appAccess, focus, focusRequestText: "帮我分析长鑫存储和中芯国际",
+    text: "毛利率差距呢？"
+  };
+  const related = await routeSuperMomoRequest(context({
+    ...base, classifyWithModel: async (input) => {
+      assert.equal(input.focusRequestText, base.focusRequestText);
+      return { intent: "follow_up", confidence: 0.95 };
+    }
+  }));
+  assert.deepEqual(related.session, focus);
+  const unrelated = await routeSuperMomoRequest(context({
+    ...base, text: "帮我写一份旅行攻略",
+    classifyWithModel: async () => ({ intent: "new_task", target: { kind: "agent", agentId: "writer" }, confidence: 0.9 })
+  }));
+  assert.equal(unrelated.session, undefined);
+  const fresh = await routeSuperMomoRequest(context({
+    ...base, explicitSession: "new",
+    classifyWithModel: async (input) => {
+      assert.equal(input.focusRequestText, undefined);
+      return { intent: "generic", confidence: 0.9 };
+    }
+  }));
+  assert.equal(fresh.session, undefined);
+  assert.equal(fresh.newSession, true);
 });

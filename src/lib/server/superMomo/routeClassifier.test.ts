@@ -57,14 +57,15 @@ test("classifier maps a model choice to the authorized target and validates conf
   const lowConfidence = await classifySuperMomoRoute(input, {
     provider: { async decide() { return { level: buffettKey, confidence: 0.2 }; } }
   });
-  assert.equal(lowConfidence, null);
+  assert.equal(lowConfidence?.intent, "new_task");
+  assert.deepEqual(lowConfidence?.target, { kind: "agent", agentId: "buffett" });
 });
 
-test("classifier treats none as no semantic match and clarify as a clarification request", async () => {
+test("classifier distinguishes a generic request from routing failure and clarify as a clarification request", async () => {
   const none = await classifySuperMomoRoute(input, {
     provider: { async decide() { return { level: "none", confidence: 0.9 }; } }
   });
-  assert.equal(none, null);
+  assert.deepEqual(none, { intent: "generic", confidence: 0.9 });
 
   const clarify = await classifySuperMomoRoute(input, {
     provider: { async decide() { return { level: "clarify", confidence: 0.7 }; } }
@@ -97,4 +98,114 @@ test("classifier degrades safely on unknown choices, errors, invalid confidence,
     }
   });
   assert.equal(timeout, null);
+});
+
+test("classifier fails over to the next provider on request errors or malformed choices within one deadline", async () => {
+  const { choices } = buildSuperMomoRouteQuestion(input);
+  const buffettKey = [...choices.entries()].find(([, target]) => target.kind === "agent" && target.agentId === "buffett")![0];
+  let firstCalls = 0;
+  let secondCalls = 0;
+  const failing: DecisionProvider = {
+    async decide() {
+      firstCalls += 1;
+      throw new Error("HTTP 400");
+    }
+  };
+  const malformed: DecisionProvider = {
+    async decide() {
+      return { level: "not-a-choice", confidence: 0.99 };
+    }
+  };
+  const valid: DecisionProvider = {
+    async decide() {
+      secondCalls += 1;
+      return { level: buffettKey, confidence: 0.88 };
+    }
+  };
+  assert.deepEqual(await classifySuperMomoRoute(input, { providers: [failing, valid] }), {
+    intent: "new_task",
+    target: { kind: "agent", agentId: "buffett" },
+    confidence: 0.88
+  });
+  assert.equal(firstCalls, 1);
+  assert.equal(secondCalls, 1);
+
+  const malformedRecovered = await classifySuperMomoRoute(input, { providers: [malformed, valid] });
+  assert.equal(malformedRecovered?.intent, "new_task");
+});
+
+test("classifier does not mask valid low-confidence decisions with failover and stops at the shared deadline", async () => {
+  const { choices } = buildSuperMomoRouteQuestion(input);
+  const buffettKey = [...choices.entries()].find(([, target]) => target.kind === "agent" && target.agentId === "buffett")![0];
+  let fallbackCalls = 0;
+  const lowConfidence = await classifySuperMomoRoute(input, {
+    providers: [
+      { async decide() { return { level: buffettKey, confidence: 0.2 }; } },
+      { async decide() { fallbackCalls += 1; return { level: buffettKey, confidence: 0.9 }; } }
+    ]
+  });
+  assert.equal(lowConfidence?.intent, "new_task");
+  assert.deepEqual(lowConfidence?.target, { kind: "agent", agentId: "buffett" });
+  assert.equal(fallbackCalls, 0);
+
+  let timedOutFallbackCalls = 0;
+  const timedOut = await classifySuperMomoRoute(input, {
+    timeoutMs: 15,
+    providers: [
+      {
+        decide: ({ signal }) => new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        })
+      },
+      { async decide() { timedOutFallbackCalls += 1; return { level: buffettKey, confidence: 0.9 }; } }
+    ]
+  });
+  assert.equal(timedOut, null);
+  assert.equal(timedOutFallbackCalls, 0);
+});
+
+test("classifier enforces the deadline even when a provider ignores the abort signal", async () => {
+  let fallbackCalls = 0;
+  const result = await classifySuperMomoRoute(input, {
+    timeoutMs: 15,
+    providers: [
+      { decide: () => new Promise(() => {}) },
+      { async decide() { fallbackCalls += 1; return { level: "none", confidence: 0.9 }; } }
+    ]
+  });
+  assert.equal(result, null);
+  assert.equal(fallbackCalls, 0);
+});
+
+test("uncertain Project and continuation decisions require clarification", async () => {
+  const project = await classifySuperMomoRoute(input, {
+    provider: { async decide() { return { level: "p0", confidence: 0.3 }; } }
+  });
+  assert.equal(project?.intent, "clarify");
+  const provider: DecisionProvider = { async decide() { return { level: "continue", confidence: 0.9 }; } };
+  assert.equal(await classifySuperMomoRoute(input, { provider }), null);
+  const contextualInput = { ...input, focusRequestText: "帮我分析港股" };
+  assert.match(buildSuperMomoRouteQuestion(contextualInput).context.state, /帮我分析港股/);
+  assert.equal((await classifySuperMomoRoute(contextualInput, { provider }))?.intent, "follow_up");
+  const uncertain = await classifySuperMomoRoute(contextualInput, {
+    provider: { async decide() { return { level: "continue", confidence: 0.3 }; } }
+  });
+  assert.equal(uncertain?.intent, "clarify");
+});
+
+test("decision keys bind to submitted source IDs and card options without interpreting message text", async () => {
+  const state: ModelClassifyInput = {
+    ...input, text: "停止",
+    requests: [{ id: "pending", status: "queued", waitingReason: "routing", text: "原始请求", firstSendSeq: 1 }],
+    clarifications: [{ id: "card-a", requestId: "req", expiresAt: "2030-01-01", options: [{ id: "opt", label: "甲" }] }]
+  };
+  for (const [level, result] of [
+    ["supplement0", { intent: "supplement", requestId: "pending" }],
+    ["continue0", { intent: "dependent", requestId: "pending" }],
+    ["card0_0", { intent: "select", clarificationId: "card-a", optionId: "opt" }],
+    ["yesterday_completion", { intent: "query", queryKind: "completion", day: "yesterday" }]
+  ] as const) {
+    const provider: DecisionProvider = { async decide() { return { level, confidence: 0.99 }; } };
+    assert.deepEqual(await classifySuperMomoRoute(state, { provider }), { ...result, confidence: 0.99 });
+  }
 });

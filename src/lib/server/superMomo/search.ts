@@ -13,11 +13,11 @@ import type {
   SuperMomoTarget
 } from "$lib/shared/superMomo.js";
 import { resolveSuperMomoScope, type SuperMomoScopeContext } from "./config.js";
-import { isSuperMomoEnabled } from "./config.js";
+import { isTargetAllowed, isSuperMomoEnabled } from "./config.js";
 import { SuperMomoStore, superMomoScopeKey, isGroupScope } from "./store.js";
 import { listDurableTasks, type DurableTaskSummary } from "./tasks.js";
 
-const DATE_FILLER = /(昨天|今天|前天|上周|本周|最近|任务|进展|进度|完成情况|完成|情况|怎么样|如何|查询|查一下|帮我|搜索|找一下|记录|历史|的|了|吗|呢|一下|有哪些|什么)/g;
+
 
 export function localMidnightUtc(dateKey: string, timeZone: string): Date {
   const [year, month, day] = dateKey.split("-").map(Number);
@@ -52,6 +52,8 @@ export function resolveLocalDayRange(day: "today" | "yesterday", timeZone: strin
 }
 
 export interface SuperMomoSearchDeps {
+  completionOnly?: boolean;
+  excludeRequestId?: string;
   store?: SuperMomoStore;
   now?: () => Date;
   resolveScopeContext?: (scope: SuperMomoScope) => SuperMomoScopeContext;
@@ -108,22 +110,23 @@ export async function searchSuperMomo(input: SuperMomoSearchQuery, deps: SuperMo
   const timezone = input.timezone || resolved.access.timezone;
 
   const rawQuery = String(input.query ?? "").trim();
-  let day = input.day;
-  if (!day) {
-    if (/昨天/.test(rawQuery)) day = "yesterday";
-    else if (/今天/.test(rawQuery)) day = "today";
-  }
+  const day = input.day;
   const range = day ? resolveLocalDayRange(day, timezone, now) : undefined;
   const from = range?.from ?? (input.from ? new Date(input.from).toISOString() : undefined);
   const to = range?.to ?? (input.to ? new Date(input.to).toISOString() : undefined);
 
-  const wantsTask = input.type === "task" || /任务|进展|进度|完成/.test(rawQuery);
-  const cleanedQuery = rawQuery.replace(DATE_FILLER, " ").replace(/\s+/g, " ").trim();
-  const keywordQuery = cleanedQuery && !/^(任务|进展|进度|完成|完成情况)$/.test(cleanedQuery) ? cleanedQuery : "";
-  const wantsSummary = Boolean(day || wantsTask) && /任务|进展|进度|完成|昨天|今天|历史|记录/.test(rawQuery);
-
-  const requests = store.listRequests({ scopeKey, limit: 500 });
-  const requestMap = new Map(requests.map((request) => [request.id, request]));
+  const wantsTask = input.type === "task";
+  const wantsSummary = Boolean(day || wantsTask);
+  const keywordQuery = rawQuery;
+  const wantsRequestHits = !input.type || input.type === "request" || input.type === "all";
+  // Push date/keyword/task filters into SQL so older matches are not hidden behind the latest 500 rows.
+  const requests = wantsRequestHits
+    ? store.listRequests({
+      scopeKey, from, to, query: rawQuery,
+      ...(input.taskId ? { requestId: input.taskId } : {}),
+      limit: 500
+    })
+    : [];
   const projectIds = resolved.access.projectIds;
   const scopeForTasks = scope.kind === "app" ? scope : { ...scope, kind: "bot" as const };
   void scopeForTasks;
@@ -132,51 +135,11 @@ export async function searchSuperMomo(input: SuperMomoSearchQuery, deps: SuperMo
   const messages = keywordQuery
     ? store.search({ scopeKeys: [scopeKey], query: keywordQuery, from, to, limit: 500 }).map((item) => item.message)
     : store.listMessagesInRange([scopeKey], { from, to, limit: 500 });
-  const messageHits: Array<SuperMomoSearchHit & { score: number }> = [];
-  for (const message of messages) {
-    const request = message.requestId ? requestMap.get(message.requestId) : undefined;
-    if (input.target && !targetMatches(input.target, request)) continue;
-    if (input.type === "request" || input.type === "task" || input.type === "approval" || input.type === "artifact") continue;
-    const body = message.content;
-    let score = 0;
-    if (rawQuery && body.toLowerCase().includes(rawQuery.toLowerCase())) score -= 100;
-    if (rawQuery && body.includes(cleanedQuery)) score -= 50;
-    messageHits.push({
-      id: message.id,
-      kind: "message",
-      requestId: message.requestId,
-      conversationId: message.conversationId,
-      title: message.role === "assistant" ? "主对话回复" : "主对话消息",
-      snippet: body.length > 300 ? `${body.slice(0, 297)}...` : body,
-      createdAt: message.createdAt,
-      target: request?.target,
-      meta: { source: "main", role: message.role, ...(message.incomplete ? { incomplete: true } : {}) },
-      score
-    });
-  }
 
-  // ---- requests ----
-  const requestHits: SuperMomoSearchHit[] = [];
-  if (!input.type || input.type === "request" || input.type === "all") {
-    for (const request of requests) {
-      if (from && request.createdAt < from) continue;
-      if (to && request.createdAt >= to) continue;
-      if (input.target && !targetMatches(input.target, request)) continue;
-      if (!tokenQueryMatches(keywordQuery || rawQuery.replace(DATE_FILLER, " ").trim(), request.text)) continue;
-      if (input.taskId && request.id !== input.taskId) continue;
-      requestHits.push({
-        id: `request:${request.id}`,
-        kind: "request",
-        requestId: request.id,
-        conversationId: request.conversationId,
-        title: request.action,
-        snippet: request.text.slice(0, 240),
-        createdAt: request.createdAt,
-        target: request.target,
-        meta: { status: request.status, action: request.action }
-      });
-    }
-  }
+  // ---- approvals (loaded before target filtering so their request targets resolve) ----
+  const approvalActivities = (!input.type || input.type === "approval" || input.type === "all")
+    ? store.listActivities(scopeKey, { from, to, kinds: ["approval_requested", "approval_resolved"], limit: 500 })
+    : [];
 
   // ---- tasks (durable/kanban + request-backed) ----
   const tasks: DurableTaskSummary[] = deps.tasks ?? (() => {
@@ -199,14 +162,123 @@ export async function searchSuperMomo(input: SuperMomoSearchQuery, deps: SuperMo
   const visibleTasks = tasks
     .filter((task) => taskVisible(task, scope, projectIds))
     .filter((task) => !input.target || (input.target.kind === "project" ? !task.projectId || task.projectId === input.target.projectId : true));
+
+  const completionOnly = deps.completionOnly === true;
+  const completionRequests = completionOnly
+    ? store.listRequests({
+      scopeKey, statuses: ["completed"],
+      ...(from ? { completedFrom: from } : {}), ...(to ? { completedTo: to } : {}),
+      limit: 500
+    }).filter((request) => {
+      if (request.id === deps.excludeRequestId) return false;
+      if (request.parentRequestId || request.action === "query" || request.action === "supplement" || request.action === "steer") return false;
+      if (request.target && !isTargetAllowed(resolved.access, request.target)) return false;
+      const terminalAt = request.completedAt ?? request.createdAt;
+      if (from && terminalAt < from) return false;
+      if (to && terminalAt >= to) return false;
+      return true;
+    })
+    : [];
+  const requestMap = new Map<string, SuperMomoRequest>();
+  for (const request of requests) requestMap.set(request.id, request);
+  for (const request of completionRequests) if (!requestMap.has(request.id)) requestMap.set(request.id, request);
+  const referencedRequestIds = new Set<string>();
+  for (const message of messages) if (message.requestId) referencedRequestIds.add(message.requestId);
+  for (const activity of approvalActivities) if (activity.requestId) referencedRequestIds.add(activity.requestId);
+  for (const task of visibleTasks) referencedRequestIds.add(task.id);
+  for (const request of store.getRequestsByIds([...referencedRequestIds], scopeKey)) {
+    if (!requestMap.has(request.id)) requestMap.set(request.id, request);
+  }
+
+  const messageHits: Array<SuperMomoSearchHit & { score: number }> = [];
+  for (const message of messages) {
+    if (deps.excludeRequestId && message.requestId === deps.excludeRequestId) continue;
+    const request = message.requestId ? requestMap.get(message.requestId) : undefined;
+    if (deps.excludeRequestId && request?.action === "query") continue;
+    if (completionOnly && (request?.status !== "completed" || request?.action === "query"
+      || request?.action === "supplement" || request?.action === "steer")) continue;
+    if (input.target && !targetMatches(input.target, request)) continue;
+    if (input.type === "request" || input.type === "task" || input.type === "approval" || input.type === "artifact") continue;
+    const body = message.content;
+    let score = 0;
+    if (rawQuery && body.toLowerCase().includes(rawQuery.toLowerCase())) score -= 100;
+
+    messageHits.push({
+      id: message.id,
+      kind: "message",
+      requestId: message.requestId,
+      conversationId: message.conversationId,
+      title: message.role === "assistant" ? "主对话回复" : "主对话消息",
+      snippet: body.length > 300 ? `${body.slice(0, 297)}...` : body,
+      createdAt: message.createdAt,
+      target: request?.target,
+      meta: { source: "main", role: message.role, ...(message.incomplete ? { incomplete: true } : {}) },
+      score
+    });
+  }
+
+  // ---- requests ----
+  const requestHits: SuperMomoSearchHit[] = [];
+  if (wantsRequestHits) {
+    for (const request of requests) {
+      if (request.id === deps.excludeRequestId) continue;
+      if (completionOnly && (request.status !== "completed" || request.parentRequestId
+        || request.action === "query" || request.action === "supplement" || request.action === "steer")) continue;
+      if (request.target && !isTargetAllowed(resolved.access, request.target)) continue;
+      if (deps.excludeRequestId && (request.action === "query" || request.operatorId !== operatorIdOf(scope))) continue;
+      if (from && request.createdAt < from) continue;
+      if (to && request.createdAt >= to) continue;
+      if (input.target && !targetMatches(input.target, request)) continue;
+      if (!tokenQueryMatches(rawQuery, request.text)) continue;
+      if (input.taskId && request.id !== input.taskId) continue;
+      requestHits.push({
+        id: `request:${request.id}`,
+        kind: "request",
+        requestId: request.id,
+        conversationId: request.conversationId,
+        title: request.action,
+        snippet: request.text.slice(0, 240),
+        createdAt: request.createdAt,
+        target: request.target,
+        meta: { status: request.status, action: request.action }
+      });
+    }
+  }
+
   const taskHits: SuperMomoSearchHit[] = [];
   if (!input.type || input.type === "task" || input.type === "all") {
+    if (completionOnly) {
+      for (const request of completionRequests) {
+        if (input.taskId && request.id !== input.taskId) continue;
+        if (input.target && !targetMatches(input.target, request)) continue;
+        const answer = [...store.listMessagesForRequest(request.id)].reverse().find((message) => message.role === "assistant")?.content ?? "";
+        if (!tokenQueryMatches(rawQuery, `${request.text} ${answer}`)) continue;
+        const terminalAt = request.completedAt ?? request.createdAt;
+        taskHits.push({
+          id: `request-task:${request.id}`,
+          kind: "task",
+          requestId: request.id,
+          conversationId: request.conversationId,
+          title: request.text.slice(0, 80),
+          snippet: (answer || request.text).slice(0, 240),
+          createdAt: terminalAt,
+          target: request.target,
+          meta: { status: "completed", source: "main", terminalAt }
+        });
+      }
+    }
     for (const task of visibleTasks) {
       if (input.taskId && task.id !== input.taskId) continue;
-      const createdInRange = (!from || task.createdAt >= from) && (!to || task.createdAt < to);
-      const updatedInRange = (!from || task.updatedAt >= from) && (!to || task.updatedAt < to);
-      if ((from || to) && !createdInRange && !updatedInRange) continue;
-      if (!tokenQueryMatches(keywordQuery || rawQuery.replace(DATE_FILLER, " ").trim(), `${task.title} ${task.goal} ${task.status}`)) continue;
+      if (completionOnly) {
+        if (!task.terminalAt) continue;
+        if (from && task.terminalAt < from) continue;
+        if (to && task.terminalAt >= to) continue;
+      } else {
+        const createdInRange = (!from || task.createdAt >= from) && (!to || task.createdAt < to);
+        const updatedInRange = (!from || task.updatedAt >= from) && (!to || task.updatedAt < to);
+        if ((from || to) && !createdInRange && !updatedInRange) continue;
+      }
+      if (!tokenQueryMatches(rawQuery, `${task.title} ${task.goal} ${task.status}`)) continue;
       taskHits.push({
         id: `task:${task.id}`,
         kind: "task",
@@ -219,16 +291,13 @@ export async function searchSuperMomo(input: SuperMomoSearchQuery, deps: SuperMo
     }
   }
 
-  // ---- approvals (from entry activities; pending approvals visible by scope) ----
   const approvalHits: SuperMomoSearchHit[] = [];
   if (!input.type || input.type === "approval" || input.type === "all") {
-    const activities = store.listActivities(scopeKey, { from, to, limit: 500 })
-      .filter((item) => item.kind === "approval_requested" || item.kind === "approval_resolved");
-    for (const activity of activities) {
+    for (const activity of approvalActivities) {
       if (input.taskId && activity.requestId !== input.taskId) continue;
       const request = activity.requestId ? requestMap.get(activity.requestId) : undefined;
       if (input.target && !targetMatches(input.target, request)) continue;
-      if (!tokenQueryMatches(keywordQuery || rawQuery.replace(DATE_FILLER, " ").trim(), activity.summary)) continue;
+      if (!tokenQueryMatches(rawQuery, activity.summary)) continue;
       approvalHits.push({
         id: `approval:${activity.id}`,
         kind: "approval",
@@ -254,7 +323,7 @@ export async function searchSuperMomo(input: SuperMomoSearchQuery, deps: SuperMo
         const request = message.requestId ? requestMap.get(message.requestId) : undefined;
         if (input.target && !targetMatches(input.target, request)) continue;
         const label = `${attachment.name ?? attachment.id} ${attachment.mediaType ?? ""}`.trim();
-        if (!tokenQueryMatches(keywordQuery || rawQuery.replace(DATE_FILLER, " ").trim(), label)) continue;
+        if (!tokenQueryMatches(rawQuery, label)) continue;
         artifactHits.push({
           id: `artifact:${attachment.id}`,
           kind: "artifact",
@@ -330,30 +399,40 @@ export async function searchSuperMomo(input: SuperMomoSearchQuery, deps: SuperMo
 
   let summary: SuperMomoSearchResult["summary"];
   if (wantsSummary) {
-    const asksCompletion = /完成|做完|结束了/.test(rawQuery);
-    const completionEvidence = visibleTasks.filter((task) => {
+    const asksCompletion = completionOnly;
+    const completionTaskEvidence = visibleTasks.filter((task) => {
       if (!task.terminalAt) return false;
       if (from && task.terminalAt < from) return false;
       if (to && task.terminalAt >= to) return false;
       if (input.taskId && task.id !== input.taskId) return false;
       return true;
-    });
+    }).map((task) => ({
+      title: task.title,
+      status: task.status,
+      requestId: requestMap.get(task.id)?.id
+    }));
+    const completionRequestEvidence = completionRequests
+      .filter((request) => !input.taskId || request.id === input.taskId)
+      .filter((request) => !input.target || targetMatches(input.target, request))
+      .map((request) => ({ title: request.text.slice(0, 80), status: request.status, requestId: request.id }));
     const progressEvidence = visibleTasks.filter((task) => {
       const updatedInRange = (!from || task.updatedAt >= from) && (!to || task.updatedAt < to);
       const createdInRange = (!from || task.createdAt >= from) && (!to || task.createdAt < to);
       if (!updatedInRange && !createdInRange) return false;
       if (input.taskId && task.id !== input.taskId) return false;
       return true;
-    });
-    const evidence = asksCompletion ? completionEvidence : progressEvidence;
+    }).map((task) => ({ title: task.title, status: task.status, requestId: requestMap.get(task.id)?.id }));
+    const evidence = asksCompletion
+      ? [...completionTaskEvidence, ...completionRequestEvidence]
+      : progressEvidence;
     const label = day === "yesterday" ? "昨天" : day === "today" ? "今天" : "该时间段";
     const evidenceRequestIds = evidence
-      .map((task) => requests.find((request) => request.id === task.id)?.id)
+      .map((item) => item.requestId)
       .filter((id): id is string => Boolean(id));
     if (evidence.length > 0) {
       summary = {
         kind: asksCompletion ? "completion" : "task_progress",
-        text: `${label}${asksCompletion ? "完成" : "有进度记录"}的已授权任务：${evidence.map((task) => `${task.title}（${task.status}）`).join("；")}`,
+        text: `${label}${asksCompletion ? "完成" : "有进度记录"}的已授权任务：${evidence.map((item) => `${item.title}（${item.status}）`).join("；")}`,
         evidenceRequestIds
       };
     } else {

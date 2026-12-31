@@ -1,23 +1,25 @@
+import { SUPER_MOMO_CONTINUE_DEFAULT_OPTION } from "$lib/shared/superMomo.js";
 import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
-import { getProjectStore } from "$lib/server/projects/store.js";
+import { getProjectStore, type ProjectRecord } from "$lib/server/projects/store.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { resolveRunnerChatId } from "$lib/server/web/runtimeContext.js";
-import { legalAgentIds, resolveSuperMomoAccess, resolveSuperMomoScope, findBotInstance, isTargetAllowed } from "./config.js";
+import { resolveSuperMomoAccess, resolveSuperMomoScope, findBotInstance, isTargetAllowed } from "./config.js";
 import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
 import type { ExecutionHooks, ExecutionOutcome, ExecutionSession, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
 import { defaultSuperMomoExecutor, superMomoExternalUserId } from "./executor.js";
 import { buildMemoryContext, saveExplicitPreference, type PreferenceStoreLike } from "./memory.js";
 import {
   buildClarificationOptions,
-  detectControlIntent,
   routeSuperMomoRequest,
   type ModelClassifyInput,
   type RouterDecision
 } from "./router.js";
 import { classifySuperMomoRoute, type SuperMomoRouteClassifier } from "./routeClassifier.js";
+import { generateAgentRoutingProfile, generateRoutingProfile } from "./agentRoutingProfile.js";
 import { searchSuperMomo, resolveLocalDayRange, type SuperMomoSearchDeps } from "./search.js";
 import {
   SuperMomoStore,
@@ -29,8 +31,12 @@ import type { SuperMomoSearchQuery, SuperMomoSearchResult } from "$lib/shared/su
 import type {
   SuperMomoActivity,
   SuperMomoAttachmentRef,
+  SuperMomoBackupInfo,
   SuperMomoClarification,
   SuperMomoConfigView,
+  SuperMomoAppRoutingConfig,
+  SuperMomoAgentRoutingOption,
+  SuperMomoAgentRoutingProfile,
   SuperMomoConversationRef,
   SuperMomoDelivery,
   SuperMomoEvent,
@@ -40,8 +46,10 @@ import type {
   SuperMomoPage,
   SuperMomoProjectProfile,
   SuperMomoRequest,
+  SuperMomoRequestGroup,
   SuperMomoRequestInput,
   SuperMomoRequestStatus,
+  SuperMomoRequestTimings,
   SuperMomoScope,
   SuperMomoStateView,
   SuperMomoTarget
@@ -50,6 +58,8 @@ import {
   formatClarificationText,
   type ChannelDeliveryAdapter
 } from "./channelAdapter.js";
+
+const APP_ROUTING_AGENT_LIMIT = 5;
 
 export const SUPER_MOMO_CLARIFICATION_TTL_MS = 15 * 60 * 1000;
 
@@ -75,7 +85,7 @@ export interface SuperMomoServiceDeps {
   /** Test seams: injected live access/project lookups instead of the global runtime. */
   resolveScopeContext?: (scope: SuperMomoScope) => SuperMomoScopeContext;
   listProjects?: () => Array<{ id: string; name: string; instructions?: string }>;
-  getProject?: (id: string) => { id: string; name: string; instructions?: string } | undefined;
+  getProject?: (id: string) => Pick<ProjectRecord, "id" | "name" | "instructions" | "customCommands"> | undefined;
   tasks?: import("./tasks.js").DurableTaskSummary[];
   stopWaitMs?: number;
   /** Test seam: inject the semantic route classifier; null disables model routing. */
@@ -97,7 +107,18 @@ interface RequestRuntime {
   artifacts: SuperMomoAttachmentRef[];
   fragmentSeq: number;
   approvalDecision?: "approve" | "reject";
+  streamText?: string;
+  streamDelta?: string;
+  streamReplace?: boolean;
+  streamDirty?: boolean;
+  streamTimer?: ReturnType<typeof setTimeout>;
+  streamingClosed?: boolean;
+  /** True once firstContentAt has been recorded for this runtime (actual model output only). */
+  firstContentRecorded?: boolean;
 }
+
+/** Coalesce high-frequency model deltas into bounded streaming persistence. */
+export const SUPER_MOMO_STREAM_FLUSH_MS = 100;
 
 interface InflightExecution {
   attemptId: string;
@@ -105,8 +126,15 @@ interface InflightExecution {
   promise: Promise<void>;
 }
 
-function rawNormalized(value: string): string {
-  return String(value ?? "").trim();
+type AdmittedInput = SuperMomoRequestInput & { inboundId: string };
+
+type DependencyOutcome = "completed" | "failed" | "cancelled" | "unknown";
+
+function dependencyOutcomeOf(status: SuperMomoRequestStatus): DependencyOutcome {
+  if (status === "completed") return "completed";
+  if (status === "failed") return "failed";
+  if (status === "cancelled") return "cancelled";
+  return "unknown";
 }
 
 function terminalStatus(status: SuperMomoRequestStatus): boolean {
@@ -149,6 +177,8 @@ export class SuperMomoService {
   private readonly inflight = new Map<string, InflightExecution>();
   private readonly runtimes = new Map<string, RequestRuntime>();
   private readonly scopeAdapters = new Map<string, ChannelDeliveryAdapter>();
+  private readonly profileGenerations = new Map<string, Promise<SuperMomoAgentRoutingProfile>>();
+  private readonly savingAppRouting = new Set<string>();
   private reconcilePromise?: Promise<void>;
   private fragmentCounter = 0;
 
@@ -187,6 +217,15 @@ export class SuperMomoService {
     };
   }
 
+  private routingScope(resolved: ResolvedScope, confirmed?: string[] | null): ResolvedScope {
+    if (resolved.scope.kind !== "app") return resolved;
+    const { access, scopeKey } = resolved;
+    const saved = confirmed === undefined ? this.store.getAppRoutingAgentIds(scopeKey) : confirmed;
+    const agentIds = (saved ?? []).filter((id) => access.agentIds.includes(id) && id !== access.defaultAgentId);
+    if (access.defaultAgentId) agentIds.unshift(access.defaultAgentId);
+    return { ...resolved, access: { ...access, agentIds } };
+  }
+
   private async ensureReconciled(): Promise<void> {
     if (!this.reconcilePromise) this.reconcilePromise = this.reconcile();
     await this.reconcilePromise;
@@ -196,6 +235,7 @@ export class SuperMomoService {
   async reconcile(): Promise<void> {
     const attempts = this.store.listUnfinishedAttempts();
     const now = this.now().toISOString();
+    this.store.interruptRouting(now);
     for (const attempt of attempts) {
       const request = this.store.getRequest(attempt.requestId);
       if (!request) continue;
@@ -237,7 +277,8 @@ export class SuperMomoService {
         waitingReason: "unknown_result_after_restart",
         error,
         streamingText: undefined,
-        completedAt: now
+        completedAt: now,
+        timings: { completedAt: now }
       });
       this.store.appendMessage({
         id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
@@ -255,6 +296,7 @@ export class SuperMomoService {
         createdAt: now
       });
       this.runtimes.delete(request.id);
+      await this.releaseWaiters(scope, request.id, "unknown");
     }
   }
 
@@ -294,27 +336,43 @@ export class SuperMomoService {
   private projectCandidates(resolved: ResolvedScope) {
     const projects = this.deps.listProjects ? this.deps.listProjects() : getProjectStore().list();
     const profiles = new Map(this.store.listProjectProfiles(resolved.workspaceId).map((profile) => [profile.projectId, profile]));
+    const generated = this.store.listProjectRoutingProfiles(resolved.workspaceId);
     return projects
       .filter((project) => resolved.scope.kind === "app" || resolved.access.projectIds.includes(project.id))
       .map((project) => {
         const profile = profiles.get(project.id);
+        const routingProfile = generated.get(project.id);
         return {
           id: project.id,
           name: project.name,
-          description: profile?.description ?? "",
+          description: routingProfile?.description ?? profile?.description ?? "",
           aliases: profile?.aliases ?? [],
-          routingDescription: profile?.description ?? ""
+          routingDescription: routingProfile?.description ?? profile?.description ?? "",
+          ...(routingProfile ? { routingProfile } : {})
         };
       });
   }
 
-  private agentCandidates(resolved: ResolvedScope) {
-    const ids = resolved.scope.kind === "app" ? new Set(legalAgentIds(resolved.settings)) : new Set(resolved.access.agentIds);
-    return resolved.settings.agents.filter((agent) => ids.has(agent.id)).map((agent) => ({
-      id: agent.id,
-      name: agent.name,
-      description: agent.description
-    }));
+  private agentCandidates(resolved: ResolvedScope): Array<SuperMomoAgentRoutingOption & {
+    useWhen?: string; avoidWhen?: string; aliases?: string[];
+  }> {
+    const ids = new Set(resolved.access.agentIds);
+    const profiles = resolved.scope.kind === "app" ? this.store.listAppAgentRoutingProfiles(resolved.scopeKey) : undefined;
+    return resolved.settings.agents.filter((agent) => ids.has(agent.id)).map((agent) => {
+      const routingProfile = profiles?.get(agent.id);
+      if (!routingProfile) return { id: agent.id, name: agent.name, description: agent.description };
+      return {
+        id: agent.id, name: routingProfile.name, description: routingProfile.description,
+        useWhen: routingProfile.useWhen, avoidWhen: routingProfile.avoidWhen,
+        aliases: [agent.name], routingProfile
+      };
+    });
+  }
+
+  private agentOptions(resolved: ResolvedScope): SuperMomoAgentRoutingOption[] {
+    return this.agentCandidates(resolved).map(({ id, name, description, routingProfile }) =>
+      ({ id, name, description, ...(routingProfile ? { routingProfile } : {}) })
+    );
   }
 
   private reconcilePendingClarifications(resolved: ResolvedScope): void {
@@ -326,7 +384,9 @@ export class SuperMomoService {
         const request = this.store.getRequest(clarification.requestId);
         if (request && request.status === "needs_clarification") {
           const error = "澄清问题已过期，请重新发起请求。";
-          this.store.updateRequest(request.id, { status: "failed", error, waitingReason: "clarification_expired", completedAt: nowIso });
+          this.store.updateRequest(request.id, {
+            status: "failed", error, waitingReason: "clarification_expired", completedAt: nowIso, timings: { completedAt: nowIso }
+          });
           this.store.appendMessage({
             id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id, role: "notice",
             content: error, retention: "standard", createdAt: nowIso
@@ -339,6 +399,7 @@ export class SuperMomoService {
             scopeKey: request.scopeKey, type: "clarification_resolved", requestId: request.id,
             payload: { clarificationId: clarification.id, status: "expired" }, createdAt: nowIso
           });
+          void this.releaseWaiters(resolved, request.id, "failed");
         }
       }
     }
@@ -352,7 +413,10 @@ export class SuperMomoService {
       const request = this.store.getRequest(clarification.requestId);
       if (request && request.status === "needs_clarification") {
         const error = "可选的入口目标权限已变化，请重新发起请求。";
-        this.store.updateRequest(request.id, { status: "failed", error, waitingReason: "clarification_invalidated", completedAt: this.now().toISOString() });
+        const at = this.now().toISOString();
+        this.store.updateRequest(request.id, {
+          status: "failed", error, waitingReason: "clarification_invalidated", completedAt: at, timings: { completedAt: at }
+        });
         this.store.appendMessage({
           id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id, role: "notice",
           content: error, retention: "standard", createdAt: this.now().toISOString()
@@ -361,29 +425,132 @@ export class SuperMomoService {
           scopeKey: request.scopeKey, type: "request_updated", requestId: request.id,
           payload: { status: "failed", reason: "clarification_invalidated" }, createdAt: this.now().toISOString()
         });
+        void this.releaseWaiters(resolved, request.id, "failed");
       }
     }
   }
 
   getConfig(scope: SuperMomoScope): SuperMomoConfigView {
     const resolved = this.resolveScope(scope);
-    const projects = this.projectCandidates(resolved);
-    const agents = this.agentCandidates(resolved);
-    const visibleProjects = resolved.scope.kind === "app"
-      ? projects
-      : projects;
+    const appRouting = scope.kind === "app" ? this.appRoutingConfig(resolved) : undefined;
+    const { access } = this.routingScope(resolved, appRouting?.confirmedAgentIds);
     return {
       scope,
+      ...(appRouting ? { appRouting } : {}),
       allowed: {
-        enabled: resolved.access.enabled,
-        agentIds: [...resolved.access.agentIds],
-        projectIds: [...resolved.access.projectIds],
-        defaultAgentId: resolved.access.defaultAgentId,
-        bindingError: resolved.access.bindingError
+        enabled: access.enabled,
+        agentIds: [...access.agentIds],
+        projectIds: [...access.projectIds],
+        defaultAgentId: access.defaultAgentId,
+        bindingError: access.bindingError
       },
-      projects: visibleProjects,
-      agents
+      projects: this.projectCandidates(resolved),
+      agents: this.agentOptions({ ...resolved, access })
     };
+  }
+
+  private appRoutingConfig(resolved: ResolvedScope): SuperMomoAppRoutingConfig {
+    const eligibleAgents = this.agentOptions(resolved).filter((agent) => agent.id !== resolved.access.defaultAgentId);
+    const ranked = [...eligibleAgents].sort((a, b) =>
+      Number(Boolean(b.description?.trim())) - Number(Boolean(a.description?.trim())) || a.id.localeCompare(b.id)
+    );
+    const descriptions = new Set<string>();
+    const distinct = ranked.filter((agent) => {
+      const description = agent.description?.trim().replace(/\s+/g, " ").toLowerCase();
+      if (!description || descriptions.has(description)) return false;
+      descriptions.add(description);
+      return true;
+    });
+    const recommendedAgentIds = [...new Set([...distinct, ...ranked].map((agent) => agent.id))].slice(0, APP_ROUTING_AGENT_LIMIT);
+    return {
+      confirmedAgentIds: this.store.getAppRoutingAgentIds(resolved.scopeKey),
+      recommendedAgentIds,
+      eligibleAgents
+    };
+  }
+
+  private requireAppRoutingAgent(resolved: ResolvedScope, agentId: string) {
+    const agent = resolved.settings.agents.find((candidate) => candidate.id === agentId);
+    if (!agent || agentId === resolved.access.defaultAgentId || !isTargetAllowed(resolved.access, { kind: "agent", agentId })) {
+      throw new Error("app_routing_agent_unavailable");
+    }
+    return agent;
+  }
+
+  async initializeAppRoutingProfile(scope: SuperMomoScope, agentId: string, refresh = false): Promise<SuperMomoAgentRoutingProfile> {
+    if (scope.kind !== "app") throw new Error("app_routing_requires_app_scope");
+    const resolved = this.resolveScope(scope);
+    const agent = this.requireAppRoutingAgent(resolved, agentId);
+    const key = JSON.stringify([resolved.scopeKey, agentId]);
+    const inflight = this.profileGenerations.get(key);
+    if (inflight) return inflight;
+    const cached = this.store.listAppAgentRoutingProfiles(resolved.scopeKey).get(agentId);
+    if (cached && !refresh) return cached;
+
+    const pending = generateAgentRoutingProfile({ agent, settings: resolved.settings, workspaceId: resolved.workspaceId })
+      .then((content) => {
+        this.requireAppRoutingAgent(this.resolveScope(scope), agentId);
+        const profile = { ...content, updatedAt: this.now().toISOString() };
+        this.store.saveAppAgentRoutingProfile(resolved.scopeKey, agentId, profile);
+        return profile;
+      })
+      .finally(() => this.profileGenerations.delete(key));
+    this.profileGenerations.set(key, pending);
+    return pending;
+  }
+
+  async saveAppRouting(scope: SuperMomoScope, agentIds: string[]): Promise<SuperMomoAppRoutingConfig> {
+    if (scope.kind !== "app") throw new Error("app_routing_requires_app_scope");
+    const resolved = this.resolveScope(scope);
+    if (agentIds.length > APP_ROUTING_AGENT_LIMIT || new Set(agentIds).size !== agentIds.length) {
+      throw new Error("app_routing_requires_at_most_five_distinct_agents");
+    }
+    for (const id of agentIds) this.requireAppRoutingAgent(resolved, id);
+    if (this.savingAppRouting.has(resolved.scopeKey)) throw new Error("app_routing_save_in_progress");
+    this.savingAppRouting.add(resolved.scopeKey);
+    try {
+      const results = await Promise.allSettled(agentIds.map((id) => this.initializeAppRoutingProfile(scope, id)));
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+      const fresh = this.resolveScope(scope);
+      for (const id of agentIds) this.requireAppRoutingAgent(fresh, id);
+      this.store.saveAppRoutingAgentIds(fresh.scopeKey, agentIds);
+      return this.appRoutingConfig(fresh);
+    } finally {
+      this.savingAppRouting.delete(resolved.scopeKey);
+    }
+  }
+
+  async initializeProjectRoutingProfile(scope: SuperMomoScope, projectId: string, refresh = false): Promise<SuperMomoAgentRoutingProfile> {
+    if (scope.kind !== "app") throw new Error("app_routing_requires_app_scope");
+    const resolved = this.resolveScope(scope);
+    const getProject = this.deps.getProject ?? ((id: string) => getProjectStore().get(id));
+    const project = getProject(projectId);
+    const target = { kind: "project", projectId } as const;
+    if (!project || !isTargetAllowed(resolved.access, target)) throw new Error("project_not_authorized");
+
+    const key = JSON.stringify(["project", resolved.workspaceId, projectId]);
+    const inflight = this.profileGenerations.get(key);
+    if (inflight) return inflight;
+    const cached = this.store.listProjectRoutingProfiles(resolved.workspaceId).get(projectId);
+    if (cached && !refresh) return cached;
+    const legacy = this.store.listProjectProfiles(resolved.workspaceId).find((profile) => profile.projectId === projectId);
+    const pending = generateRoutingProfile(resolved.settings, "Project", {
+      id: projectId,
+      existingLabel: project.name.slice(0, 80),
+      existingSummary: legacy?.description.slice(0, 400),
+      aliases: legacy?.aliases.slice(0, 8).map((alias) => alias.slice(0, 80)),
+      commands: project.customCommands?.slice(0, 8).map(({ name, description }) => ({
+        name: name.slice(0, 80), description: description?.slice(0, 160)
+      }))
+    }).then((content) => {
+      if (!getProject(projectId) || !isTargetAllowed(this.resolveScope(scope).access, target)) throw new Error("project_not_authorized");
+      const profile = { ...content, updatedAt: this.now().toISOString() };
+      this.store.saveProjectRoutingProfile(resolved.workspaceId, projectId, profile);
+      return profile;
+    }).finally(() => this.profileGenerations.delete(key));
+    this.profileGenerations.set(key, pending);
+    return pending;
   }
 
   saveProjectProfile(scope: SuperMomoScope, input: { projectId: string; description?: string; aliases?: string[] }): SuperMomoProjectProfile {
@@ -457,11 +624,25 @@ export class SuperMomoService {
     return [...byKey.values()];
   }
 
-  getHistory(scope: SuperMomoScope, options: { cursor?: string | null; limit?: number } = {}): SuperMomoPage {
+  getHistory(scope: SuperMomoScope, options: { cursor?: string | null; limit?: number; watch?: string[] } = {}): SuperMomoPage {
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
+    this.reconcilePendingClarifications(resolved);
     const page = this.store.pageRequestGroups(resolved.scopeKey, options.cursor, options.limit ?? 50);
-    for (const group of page.groups) {
+    const watchedItems: SuperMomoRequestGroup[] = [];
+    const pageIds = new Set(page.groups.map((group) => group.request.id));
+    const watchIds = [...new Set(options.watch ?? [])].filter((id) => !pageIds.has(id));
+    if (watchIds.length > 0) {
+      const byId = new Map(this.store.getRequestsByIds(watchIds, resolved.scopeKey).map((request) => [request.id, request]));
+      const watchedRequests = watchIds
+        .map((id) => byId.get(id))
+        .filter((request): request is SuperMomoRequest =>
+          Boolean(request) && request!.scopeKey === resolved.scopeKey && !request!.parentRequestId);
+      watchedItems.push(...this.store.buildRequestGroups(watchedRequests));
+    }
+    const groups = [...page.groups, ...watchedItems];
+    for (const group of groups) {
+      groups.push(...(group.corrections ?? []));
       const request = group.request;
       if (!request) continue;
       if (request.status === "waiting_approval") {
@@ -478,7 +659,7 @@ export class SuperMomoService {
         group.pendingApproval = { requestId: request.id, summary: attempt?.approvalRequestId ? `approval:${attempt.approvalRequestId}` : undefined, decisionStillValid };
       }
     }
-    return { items: page.groups, nextCursor: page.nextCursor, hasMore: page.hasMore };
+    return { items: page.groups, watchedItems, nextCursor: page.nextCursor, hasMore: page.hasMore };
   }
 
   listEvents(scope: SuperMomoScope, afterSeq = 0): SuperMomoEvent[] {
@@ -495,44 +676,20 @@ export class SuperMomoService {
     const nowIso = this.now().toISOString();
     const pending = this.store.listPendingClarifications(resolved.scopeKey, nowIso)
       .filter((item) => item.operatorId === resolved.operatorId || !item.operatorId);
-    const text = String(input.text ?? "").trim();
-    const normalized = text.replace(/^[「“"'\[(（\s]+|[」”"'\]）)\s。.!！]+$/g, "");
-    if (pending.length === 0) {
-      const explicitId = input.clarificationOptionId || input.clarificationId;
-      const latest = this.store.listClarifications(resolved.scopeKey, 10);
-      if (explicitId) {
-        const [maybeClar, maybeOpt] = String(explicitId).includes(":") ? String(explicitId).split(":", 2) : [undefined, String(explicitId)];
-        const matched = (maybeClar ? latest.find((item) => item.id === maybeClar) : undefined)
-          ?? latest.find((item) => item.options.some((option) => option.id === maybeOpt));
-        if (matched) {
-          return { ok: false, request: this.store.getRequest(matched.requestId) ?? undefined, notice: "该澄清问题已过期或已处理，请重新发起请求。", error: matched.status === "expired" ? "clarification_expired" : "clarification_not_pending" };
-        }
-        return null;
-      }
-      const latestExpired = latest.find((item) => item.status === "expired" || item.status === "selected" || item.status === "cancelled" || item.status === "invalid");
-      const looksLikeReply = /^(\d+|取消|不用了|算了|cancel)$/i.test(normalized)
-        || Boolean(latestExpired && latestExpired.options.some((option) => {
-          const label = option.label.replace(/\s+/g, "").toLowerCase();
-          const reply = normalized.replace(/\s+/g, "").toLowerCase();
-          return label && reply && (reply === label || reply.includes(label) || label.includes(reply));
-        }));
-      if (latestExpired && looksLikeReply) {
-        return { ok: false, request: this.store.getRequest(latestExpired.requestId) ?? undefined, notice: "该澄清问题已过期或已处理，请重新发起请求。", error: "clarification_expired" };
-      }
-      return null;
-    }
     let clarification: SuperMomoClarification | undefined;
     let optionId: string | undefined;
 
     if (input.clarificationOptionId) {
       const raw = String(input.clarificationOptionId).trim();
       const [maybeClar, maybeOpt] = raw.includes(":") ? raw.split(":", 2) : [undefined, raw];
-      if (maybeClar) {
-        const found = this.store.getClarification(maybeClar);
-        if (found && found.scopeKey === resolved.scopeKey) {
-          clarification = found;
-          optionId = maybeOpt;
+      const explicitId = maybeClar ?? input.clarificationId;
+      if (explicitId) {
+        const found = this.store.getClarification(explicitId);
+        if (!found || found.scopeKey !== resolved.scopeKey || (found.operatorId && found.operatorId !== resolved.operatorId)) {
+          return { ok: false, notice: "该澄清问题已失效，请重新选择。", error: "invalid_clarification_option" };
         }
+        clarification = found;
+        optionId = maybeOpt;
       } else {
         const matches = pending.filter((item) => item.options.some((option) => option.id === raw));
         if (matches.length === 1) {
@@ -541,94 +698,25 @@ export class SuperMomoService {
         } else if (matches.length > 1) {
           return { ok: false, notice: "存在多个待澄清选项，请引用完整选项后再选择。", error: "ambiguous_clarification_option" };
         } else {
-          const resolvedClar = pending.find((item) => item.id === input.clarificationId);
-          if (resolvedClar) {
-            clarification = resolvedClar;
-            optionId = raw;
-          } else {
-            return { ok: false, notice: "该选项已失效或不存在，请重新选择。", error: "invalid_clarification_option" };
-          }
-        }
-      }
-    } else if (input.clarificationId && normalized) {
-      clarification = pending.find((item) => item.id === input.clarificationId);
-    }
-
-    if (!clarification) {
-      // Text selection: exact option label, quoted option, or numeric index.
-      const isCancel = /^(取消|不用了|算了|cancel)$/i.test(normalized);
-      if (isCancel) {
-        const matches = pending.filter((item) => item.options.some((option) => option.id === "cancel" || option.label === "取消"));
-        if (matches.length === 1) {
-          clarification = matches[0];
-          optionId = matches[0].options.find((option) => option.id === "cancel" || option.label === "取消")?.id;
-        } else if (matches.length > 1) {
-          return { ok: false, notice: "有多个待澄清问题，请引用要取消的问题后再回复。", error: "ambiguous_clarification_cancel" };
-        }
-      } else {
-        const matches: Array<{ clarification: SuperMomoClarification; optionId: string }> = [];
-        for (const item of pending) {
-          for (const option of item.options) {
-            const labelNorm = option.label.replace(/\s+/g, "").toLowerCase();
-            const textNorm = normalized.replace(/\s+/g, "").toLowerCase();
-            if (labelNorm && (textNorm === labelNorm || textNorm.includes(labelNorm) || labelNorm.includes(textNorm))) {
-              matches.push({ clarification: item, optionId: option.id });
-            }
-          }
-        }
-        const indexMatch = /^(\d+)$/.exec(normalized);
-        if (matches.length === 0 && indexMatch) {
-          const index = Number(indexMatch[1]);
-          for (const item of pending) {
-            const option = item.options[index - 1];
-            if (option) matches.push({ clarification: item, optionId: option.id });
-          }
-        }
-        if (matches.length === 1) {
-          clarification = matches[0].clarification;
-          optionId = matches[0].optionId;
-          if (clarification.operatorId && clarification.operatorId !== resolved.operatorId) {
-            return { ok: false, notice: "该澄清问题不属于当前操作者，无法选择。", error: "clarification_operator_mismatch" };
-          }
-        } else if (matches.length > 1) {
-          return { ok: false, notice: "存在多个待澄清问题，请引用完整选项后再选择。", error: "ambiguous_clarification_selection" };
-        } else if (indexMatch) {
-          return { ok: false, notice: "序号无对应选项，请重新选择或回复「取消」。", error: "invalid_clarification_selection" };
+          return { ok: false, notice: "该选项已失效或不存在，请重新选择。", error: "invalid_clarification_option" };
         }
       }
     }
-    if (!clarification) {
-      // Never route a late reply to an expired/resolved clarification as a brand-new task.
-      const recent = this.store.listClarifications(resolved.scopeKey, 10).filter((item) =>
-        item.status !== "pending" && item.expiresAt > new Date(this.now().getTime() - 30 * 60 * 1000).toISOString()
-      );
-      const explicitId = input.clarificationOptionId || input.clarificationId;
-      const looksLikeSelection = Boolean(explicitId)
-        || /^(\d+|取消|不用了|算了|cancel)$/i.test(rawNormalized(normalized))
-        || recent.some((item) => item.options.some((option) => {
-          const label = option.label.replace(/\s+/g, "").toLowerCase();
-          return label && (normalized.replace(/\s+/g, "").toLowerCase().includes(label) || label.includes(normalized.replace(/\s+/g, "").toLowerCase()));
-        }));
-      if (looksLikeSelection && recent.length > 0) {
-        return { ok: false, error: "clarification_expired_or_resolved", notice: "该澄清问题已过期或已处理，请重新发起请求。" };
-      }
-      return null;
-    }
-
-    // Dedupe selection by source message id so repeated deliveries are idempotent.
-    if (input.sourceMessageId) {
-      const existing = this.store.getRequestBySource(resolved.scopeKey, input.sourceMessageId);
-      if (existing) return { ok: true, request: existing, duplicate: true };
-    }
-
+    if (!clarification) return null;
     if (clarification.status !== "pending") {
-      return { ok: false, request: this.store.getRequest(clarification.requestId) ?? undefined, notice: "该澄清问题已失效或已处理。", error: "clarification_not_pending" };
+      const error = clarification.status === "expired" ? "clarification_expired"
+        : clarification.status === "invalid" ? "clarification_target_unauthorized" : "clarification_not_pending";
+      return { ok: false, request: this.store.getRequest(clarification.requestId) ?? undefined, notice: "该澄清问题已失效或已处理。", error };
     }
     if (clarification.expiresAt <= nowIso) {
       this.store.updateClarification(clarification.id, { status: "expired", resolvedAt: nowIso });
       const request = this.store.getRequest(clarification.requestId);
       if (request) {
-        this.store.updateRequest(request.id, { status: "failed", error: "澄清问题已过期，请重新发起请求。", waitingReason: "clarification_expired", completedAt: nowIso });
+        this.store.updateRequest(request.id, {
+          status: "failed", error: "澄清问题已过期，请重新发起请求。", waitingReason: "clarification_expired",
+          completedAt: nowIso, timings: { completedAt: nowIso }
+        });
+        await this.releaseWaiters(resolved, request.id, "failed");
       }
       return { ok: false, request: request ?? undefined, notice: "该澄清问题已过期，请重新发起请求。", error: "clarification_expired" };
     }
@@ -652,10 +740,11 @@ export class SuperMomoService {
     if (options.adapter) this.scopeAdapters.set(resolved.scopeKey, options.adapter);
 
     if (option.action === "reject" || option.id === "cancel" || !option.target) {
-      if (option.id === "cancel" || /取消/.test(option.label) || option.action === "reject") {
+      if (option.id === "cancel" || option.action === "reject") {
         this.store.updateClarification(clarification.id, { status: "cancelled", selectedOptionId: option.id, resolvedAt: nowIso });
         const updated = this.store.updateRequest(request.id, {
-          status: "cancelled", waitingReason: "clarification_cancelled", completedAt: nowIso, error: undefined
+          status: "cancelled", waitingReason: "clarification_cancelled", completedAt: nowIso, error: undefined,
+          timings: { completedAt: nowIso }
         })!;
         const notice = "已取消，不创建会话，也不改变当前焦点。";
         this.store.appendMessage({
@@ -671,6 +760,7 @@ export class SuperMomoService {
           payload: { clarificationId: clarification.id, selectedOptionId: option.id, status: "cancelled" }, createdAt: nowIso
         });
         await this.deliverNotice(runtime, updated, "clarification_cancelled", notice, "notice");
+        await this.releaseWaiters(resolved, request.id, "cancelled");
         return { ok: true, request: updated, notice };
       }
     }
@@ -678,10 +768,13 @@ export class SuperMomoService {
     if (!selectedTarget) {
       return { ok: false, request, notice: "该选项缺少目标，请重新选择。", error: "clarification_option_missing_target" };
     }
-    if (!isTargetAllowed(resolved.access, selectedTarget)) {
+    const defaultChanged = option.id === SUPER_MOMO_CONTINUE_DEFAULT_OPTION
+      && (selectedTarget.kind !== "agent" || selectedTarget.agentId !== resolved.access.defaultAgentId);
+    if (defaultChanged || !isTargetAllowed(resolved.access, selectedTarget)) {
       this.store.updateClarification(clarification.id, { status: "invalid", selectedOptionId: option.id, resolvedAt: nowIso });
       const updated = this.store.updateRequest(request.id, {
-        status: "failed", error: "所选目标已无权访问，请重新发起请求。", waitingReason: "clarification_target_unauthorized", completedAt: nowIso
+        status: "failed", error: "所选目标已无权访问，请重新发起请求。", waitingReason: "clarification_target_unauthorized",
+        completedAt: nowIso, timings: { completedAt: nowIso }
       })!;
       const notice = "所选目标已无权访问，请重新发起请求。";
       this.store.appendMessage({
@@ -693,6 +786,7 @@ export class SuperMomoService {
         payload: { clarificationId: clarification.id, selectedOptionId: option.id, status: "invalid" }, createdAt: nowIso
       });
       await this.deliverNotice(runtime, updated, "clarification_invalid", notice, "notice");
+      await this.releaseWaiters(resolved, request.id, "failed");
       return { ok: false, request: updated, notice, error: "clarification_target_unauthorized" };
     }
 
@@ -732,7 +826,7 @@ export class SuperMomoService {
     if (input.scope.kind === "bot" && isGroupScope(input.scope)) {
       return { ok: false, error: "group_scope_cannot_use_super_momo", notice: "群聊不能使用 MOMO 搜索或私聊。" };
     }
-    const resolved = this.resolveScope(input.scope);
+    let resolved = this.routingScope(this.resolveScope(input.scope));
     let enabledError: string | null = null;
     if (!resolved.access.enabled) enabledError = "super_momo_disabled";
     else if (resolved.access.bindingError) enabledError = resolved.access.bindingError;
@@ -757,9 +851,55 @@ export class SuperMomoService {
       return { ok: false, error: "empty_request", notice: "消息内容为空。" };
     }
 
-    const selection = await this.handleClarificationSelection(resolved, input, options);
-    if (selection) return selection;
+    const correctionId = input.correctionOfRequestId;
+    const previous = correctionId ? this.store.getRequest(correctionId) : null;
+    if (correctionId && (!previous || previous.scopeKey !== resolved.scopeKey
+      || previous.operatorId !== resolved.operatorId || !isTargetAllowed(resolved.access, previous.target))) {
+      return { ok: false, notice: "这条请求已找不到或无法访问，请重新选择。", error: "correction_request_unavailable" };
+    }
+    if (input.clarificationOptionId) return (await this.handleClarificationSelection(resolved, input, options))!;
+    const admittedAt = this.now().toISOString();
+    const admitted = this.store.admitMessage({
+      id: randomUUID(), scopeKey: resolved.scopeKey, operatorId: resolved.operatorId,
+      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
+      text: input.text, attachments: input.attachments, action: "start", routeKind: "default_agent",
+      status: "queued", waitingReason: "routing", createdAt: admittedAt,
+      timings: { receivedAt: admittedAt }
+    });
+    if (admitted.duplicate) return { ok: true, ...admitted };
+    const inboundId = admitted.request.id;
+    try {
+      const result = await this.processInbound({ ...input, inboundId }, options, resolved, admitted.request, previous);
+      if (this.store.getRequest(inboundId)?.waitingReason === "routing") {
+        const settledAt = this.now().toISOString();
+        this.store.updateRequest(inboundId, {
+          action: "query", status: result.ok ? "completed" : "failed", waitingReason: undefined,
+          error: result.ok ? undefined : result.notice, completedAt: settledAt,
+          timings: { completedAt: settledAt }
+        });
+      }
+      const settled = this.store.getRequest(inboundId);
+      if (settled && !settled.conversationId && terminalStatus(settled.status)) {
+        await this.releaseWaiters(resolved, inboundId, dependencyOutcomeOf(settled.status));
+      }
+      return result;
+    } catch (error) {
+      if (this.store.getRequest(inboundId)?.waitingReason === "routing") {
+        const failedAt = this.now().toISOString();
+        this.store.updateRequest(inboundId, {
+          status: "failed", waitingReason: "routing_failed", completedAt: failedAt,
+          timings: { completedAt: failedAt }
+        });
+        await this.releaseWaiters(resolved, inboundId, "unknown");
+      }
+      throw error;
+    }
+  }
 
+  private async processInbound(input: AdmittedInput, options: SuperMomoSubmitOptions, resolved: ResolvedScope,
+    inbound: SuperMomoRequest, previous: SuperMomoRequest | null,
+    priorMetrics?: { routeMs: number; modelCalls: number; modelMs: number }): Promise<SuperMomoSubmitResult> {
+    const text = inbound.text;
     const runtime: RequestRuntime = {
       resolved,
       adapter: options.adapter,
@@ -769,49 +909,41 @@ export class SuperMomoService {
     if (options.adapter) this.scopeAdapters.set(resolved.scopeKey, options.adapter);
 
     const pending = this.store.listPendingClarifications(resolved.scopeKey, this.now().toISOString());
-    const control = detectControlIntent(text, pending.length > 0);
-    if (control) {
-      if (control.kind === "cancel_clarification") {
-        const nowIso = this.now().toISOString();
-        if (pending.length === 0) return { ok: true, notice: "当前没有待取消的澄清问题。" };
-        if (pending.length > 1) return { ok: false, error: "ambiguous_clarification_cancel", notice: "有多个待澄清问题，请引用要取消的问题。" };
-        const item = pending[0];
-        this.store.updateClarification(item.id, { status: "cancelled", resolvedAt: nowIso });
-        const request = this.store.getRequest(item.requestId);
-        if (request) {
-          const updated = this.store.updateRequest(request.id, { status: "cancelled", waitingReason: "clarification_cancelled", completedAt: nowIso })!;
-          this.store.appendEvent({
-            scopeKey: resolved.scopeKey, type: "clarification_resolved", requestId: request.id,
-            payload: { clarificationId: item.id, status: "cancelled" }, createdAt: nowIso
-          });
-          return { ok: true, request: updated, notice: "已取消澄清，不创建会话，也不改变当前焦点。" };
-        }
-        return { ok: true, notice: "已取消澄清。" };
-      }
-      if (control.kind === "stop") {
-        const result = await this.stopRequest(input.scope, { requestId: input.clarificationId, adapter: options.adapter, sourceMessageId: input.sourceMessageId });
-        return result;
-      }
-      if (control.kind === "approve" || control.kind === "reject_approval") {
-        return this.decideApproval(input.scope, {
-          decision: control.kind === "approve" ? "approve" : "reject",
-          adapter: options.adapter,
-          approvalRequestId: input.clarificationOptionId,
-          sourceMessageId: input.sourceMessageId
-        });
-      }
-    }
-
     const activeRequests = this.store.listRequests({
       scopeKey: resolved.scopeKey,
       statuses: ["queued", "running", "waiting_approval"],
       limit: 100
-    }).filter((request) => !(request.parentRequestId && (request.action === "supplement" || request.action === "steer")));
+    }).filter((request) => request.firstSendSeq < inbound.firstSendSeq && request.operatorId === resolved.operatorId && !(request.parentRequestId && (request.action === "supplement" || request.action === "steer")));
     const focus = this.store.getFocus(resolved.scopeKey);
     const routeClassifier = this.deps.routeClassifier === null
       ? undefined
       : (this.deps.routeClassifier
         ?? ((classifyInput: ModelClassifyInput) => classifySuperMomoRoute(classifyInput, { settings: resolved.settings })));
+    let modelCalls = 0;
+    let modelMs = 0;
+    const timedClassifier = routeClassifier
+      ? async (classifyInput: ModelClassifyInput) => {
+        modelCalls += 1;
+        const startedAt = Date.now();
+        try {
+          return await routeClassifier(classifyInput);
+        } finally {
+          modelMs += Date.now() - startedAt;
+        }
+      }
+      : undefined;
+    const focusAgent = focus.current?.kind === "agent" ? focus.current.agentId : undefined;
+    const focusConversation = focus.current?.conversationId ?? focus.current?.sessionId;
+    const focusedRequest = routeClassifier && focusConversation && focusAgent && resolved.access.agentIds.includes(focusAgent)
+      ? this.store.listRequests({
+        scopeKey: resolved.scopeKey, conversationId: focusConversation,
+        statuses: ["running", "waiting_approval", "completed"], limit: 1
+      })[0]
+      : undefined;
+    const focusRequestText = focusedRequest?.operatorId === resolved.operatorId
+      && focusedRequest?.target?.kind === "agent" && focusedRequest.target.agentId === focusAgent
+      ? focusedRequest.text : undefined;
+    const routeStartedAt = Date.now();
     const decision = await routeSuperMomoRequest({
       text,
       scope: resolved.scope.kind,
@@ -819,9 +951,13 @@ export class SuperMomoService {
       projects: this.projectCandidates(resolved),
       agents: this.agentCandidates(resolved),
       focus: focus.current,
+      focusRequestText,
       recentSessions: focus.recentSessions,
       activeRequests,
-      pendingClarifications: pending.map((item) => ({
+      recentRequests: this.store.listRequests({ scopeKey: resolved.scopeKey, statuses: ["completed", "failed", "cancelled", "needs_verification"], limit: 50 })
+        .filter(r => r.firstSendSeq < inbound.firstSendSeq && r.action !== "query" && r.action !== "steer" && r.action !== "supplement" && !!r.conversationId),
+      pendingClarifications: pending.filter(item => (!item.operatorId || item.operatorId === resolved.operatorId)
+        && (!input.clarificationId || input.clarificationId === item.id)).map((item) => ({
         id: item.id, requestId: item.requestId, expiresAt: item.expiresAt,
         options: item.options.map((option) => ({ id: option.id, label: option.label, target: option.target, session: option.session }))
       })),
@@ -829,21 +965,80 @@ export class SuperMomoService {
       explicitConversationId: input.explicitConversationId,
       explicitSession: input.explicitSession,
       explicitTaskId: input.explicitTaskId,
+      ...(previous?.target ? { correction: { requestId: previous.id, target: previous.target } } : {}),
       selectedClarificationOptionId: input.clarificationOptionId,
       operatorId: resolved.operatorId,
       now: this.now().toISOString(),
-      ...(routeClassifier ? { classifyWithModel: routeClassifier } : {})
+      ...(timedClassifier ? { classifyWithModel: timedClassifier } : {})
     });
+    const accumulatedModelCalls = modelCalls + (priorMetrics?.modelCalls ?? 0);
+    const accumulatedModelMs = modelMs + (priorMetrics?.modelMs ?? 0);
+    const routeMs = Math.max(0, Date.now() - routeStartedAt) + (priorMetrics?.routeMs ?? 0);
+    const routingMetrics = {
+      routeMs,
+      ...(accumulatedModelCalls > 0 ? { modelCalls: accumulatedModelCalls, modelMs: accumulatedModelMs } : {})
+    };
+
+    resolved = this.routingScope(this.resolveScope(input.scope));
+    runtime.resolved = resolved;
+    const fresh = this.store.getRequest(inbound.id);
+    if (!fresh || fresh.status !== "queued" || fresh.waitingReason !== "routing") {
+      return { ok: false, error: "routing_cancelled", notice: "请求已取消或已处理。" };
+    }
+    if (fresh.text !== text) {
+      return this.processInbound(input, options, resolved, fresh, previous, {
+        routeMs, modelCalls: accumulatedModelCalls, modelMs: accumulatedModelMs
+      });
+    }
+    const routedAt = this.now().toISOString();
+    this.store.updateRequest(inbound.id, {
+      timings: {
+        routedAt, routeMs,
+        ...(accumulatedModelCalls > 0 ? { modelCalls: accumulatedModelCalls, modelMs: accumulatedModelMs } : {})
+      }
+    });
+    const notice = "执行目标已不可用，请重新选择。";
+    if (!resolved.access.enabled || resolved.access.bindingError ||
+      (decision.target && !isTargetAllowed(resolved.access, decision.target)) ||
+      decision.clarify?.candidateTargets.some((target) => !isTargetAllowed(resolved.access, target))) {
+      await this.deliverRawNotice(runtime, input.sourceMessageId ?? randomUUID(), notice);
+      return { ok: false, error: "target_unauthorized", notice };
+    }
+
+    const control = decision.control;
+    if (control) {
+      if (control.intent === "select" && control.optionId && control.clarificationId &&
+          pending.some(card => card.id === control.clarificationId && card.options.some(o => o.id === control.optionId))) {
+        return (await this.handleClarificationSelection(resolved, {
+          ...input, clarificationId: control.clarificationId, clarificationOptionId: control.optionId
+        }, options))!;
+      }
+      const parent = activeRequests.find(r => r.id === control.requestId);
+      if (!parent || (parent.waitingReason !== "routing" && !isTargetAllowed(resolved.access, parent.target))) {
+        return { ok: false, error: "invalid_control_target", notice: "无法确定操作对应的任务。" };
+      }
+      if (control.intent === "stop") return this.stopRequest(input.scope, {
+        requestId: parent.id, adapter: options.adapter, sourceMessageId: input.sourceMessageId
+      });
+      if (control.intent === "approve" && parent.approvalRequestId) {
+        return { ok: false, request: parent, error: "approval_confirmation_required", notice: "请在对应任务的审批卡片上确认授权。" };
+      }
+      if (control.intent === "reject_approval" && parent.approvalRequestId) {
+        return this.decideApproval(input.scope, { requestId: parent.id, approvalRequestId: parent.approvalRequestId,
+          decision: "reject", adapter: options.adapter, sourceMessageId: input.sourceMessageId });
+      }
+      return { ok: false, error: "invalid_control", notice: "该操作已不可用。" };
+    }
 
     // Explicit preference declaration is stored long-term only through the explicit Mory path.
-    if (/^(记住|请记住|我的偏好是|以后都)/.test(text) && decision.routeKind !== "clarify" && decision.routeKind !== "reject") {
+    if (decision.savePreference && decision.routeKind !== "clarify" && decision.routeKind !== "reject") {
       await saveExplicitPreference({
         scope: resolved.scope,
         scopeKey: resolved.scopeKey,
         access: resolved.access,
         operatorId: resolved.operatorId,
         content: text,
-        requestId: input.sourceMessageId ?? randomUUID(),
+        requestId: input.inboundId,
         agentId: decision.target?.kind === "agent" ? decision.target.agentId : undefined,
         projectId: decision.target?.kind === "project" ? decision.target.projectId : undefined,
         store: this.deps.preferences
@@ -859,33 +1054,44 @@ export class SuperMomoService {
           focus: focus.current, recentSessions: focus.recentSessions,
           activeRequests, operatorId: resolved.operatorId
         }, decision.reason);
+        if (input.correctionOfRequestId) {
+          return { ok: false, notice: clarify.prompt, error: decision.reason };
+        }
+        const choices = clarify.options.map((option) => {
+          const conversationId = option.session?.conversationId ?? option.session?.sessionId;
+          if (!conversationId) return option;
+          const recent = this.store.listRequests({ scopeKey: resolved.scopeKey, conversationId, limit: 1 })[0];
+          if (!recent || targetKeyOf(recent.target) !== targetKeyOf(option.target)) return option;
+          const summary = recent.text.replace(/\s+/g, " ").trim();
+          const title = summary.length > 44 ? `${summary.slice(0, 44)}…` : summary;
+          const time = new Date(recent.createdAt).toLocaleString("zh-CN", {
+            month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
+          });
+          return {
+            ...option, label: `${option.label} · ${title} · ${time}`,
+            sessionTitle: title, sessionUpdatedAt: recent.createdAt
+          };
+        });
         const nowIso = this.now().toISOString();
-        const request = this.store.createRequest({
-          id: randomUUID(), scopeKey: resolved.scopeKey,
-          sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
-          operatorId: resolved.operatorId, text, attachments: input.attachments,
+        const request = this.finishRouting(input, {
           action: "clarify", routeKind: "clarify", status: "needs_clarification",
           waitingReason: decision.reason, createdAt: nowIso
         });
         const clarification = this.store.createClarification({
           id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
           operatorId: resolved.operatorId, prompt: clarify.prompt,
-          options: clarify.options, status: "pending",
+          options: choices, status: "pending",
           expiresAt: new Date(this.now().getTime() + SUPER_MOMO_CLARIFICATION_TTL_MS).toISOString(),
           candidateTargets: clarify.candidateTargets, createdAt: nowIso
         });
         const updated = this.store.updateRequest(request.id, { clarificationId: clarification.id })!;
-        this.store.appendMessage({
-          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "user",
-          content: text, attachments: input.attachments, retention: "standard", createdAt: nowIso
-        });
         this.store.appendMessage({
           id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "clarification",
           content: formatClarificationText(clarification), retention: "standard", createdAt: nowIso
         });
         this.store.addActivity({
           id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
-          summary: `需要澄清：${decision.reason}`, detail: { clarificationId: clarification.id }, createdAt: nowIso
+          summary: `需要澄清：${decision.reason}`, detail: { clarificationId: clarification.id, ...routingMetrics }, createdAt: nowIso
         });
         this.store.appendEvent({
           scopeKey: resolved.scopeKey, type: "clarification_created", requestId: request.id,
@@ -897,16 +1103,10 @@ export class SuperMomoService {
       case "reject": {
         const nowIso = this.now().toISOString();
         const notice = decision.blockedReason ?? "该请求无法通过 MOMO 执行。";
-        const request = this.store.createRequest({
-          id: randomUUID(), scopeKey: resolved.scopeKey,
-          sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
-          operatorId: resolved.operatorId, text, attachments: input.attachments,
+        const request = this.finishRouting(input, {
           action: "reject", routeKind: "reject", status: "failed",
-          error: notice, waitingReason: decision.reason, completedAt: nowIso, createdAt: nowIso
-        });
-        this.store.appendMessage({
-          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "user",
-          content: text, attachments: input.attachments, retention: "standard", createdAt: nowIso
+          error: notice, waitingReason: decision.reason, completedAt: nowIso, createdAt: nowIso,
+          timings: { completedAt: nowIso }
         });
         this.store.appendMessage({
           id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
@@ -927,24 +1127,23 @@ export class SuperMomoService {
         return this.handleQuery(decision, input, resolved, runtime, activeRequests);
       }
       case "correct": {
-        return this.handleCorrection(decision, input, resolved, runtime, activeRequests);
+        return this.handleCorrection(decision, input, resolved, runtime);
       }
       case "supplement":
       case "steer": {
         const targetRequestId = decision.mergesIntoRequestId;
         const parent = targetRequestId ? this.store.getRequest(targetRequestId) : null;
-        if (!parent) {
-          const request = this.createBasicRequest(resolved, text, input, "start", decision.routeKind, decision.target, "queued");
-          this.appendUserMessage(request, input);
-          const restartDecision: RouterDecision = { ...decision, action: "start", mergesIntoRequestId: undefined, newSession: true, session: undefined, reason: "parent_missing" };
-          await this.dispatchRequest(request, restartDecision, runtime);
-          return { ok: true, request: this.store.getRequest(request.id) ?? request };
+        if (!parent) return { ok: false, error: "parent_missing", notice: "找不到原请求，未另开会话。" };
+        if (parent.scopeKey !== resolved.scopeKey || parent.operatorId !== resolved.operatorId
+          || (parent.waitingReason !== "routing" && (!isTargetAllowed(resolved.access, parent.target)
+            || (decision.target && targetKeyOf(parent.target) !== targetKeyOf(decision.target))))) {
+          return { ok: false, notice: "原任务的去向已变更，请确认后重新发送。", error: "request_target_changed" };
         }
         if (parent.status === "queued") {
           if (decision.action === "steer") {
             // Race: parent hasn't started run yet -> supplement merges before start.
           }
-          return this.mergeSupplementBeforeStart(parent, text, input, resolved, runtime);
+          return this.mergeSupplementBeforeStart(parent, input, resolved);
         }
         if (parent.status === "running") {
           return this.steerRunningRequest(parent, text, input, resolved, runtime);
@@ -952,7 +1151,6 @@ export class SuperMomoService {
         if (parent.status === "waiting_approval") {
           const nowIso = this.now().toISOString();
           const request = this.createBasicRequest(resolved, text, input, "supplement", decision.routeKind, parent.target ?? decision.target, "queued");
-          this.appendUserMessage(request, input);
           const waiting = this.store.updateRequest(request.id, {
             waitingReason: `waiting_for_request:${parent.id}`, conversationId: parent.conversationId, sessionId: parent.sessionId,
             agentId: parent.agentId, projectId: parent.projectId
@@ -965,7 +1163,6 @@ export class SuperMomoService {
         }
         // Parent already ended: explicit task follow-up continues in the source session.
         const request = this.createBasicRequest(resolved, text, input, "start", decision.routeKind, parent.target ?? decision.target, "queued");
-        this.appendUserMessage(request, input);
         const parentSession = parent.target && parent.conversationId
           ? (parent.target.kind === "project"
             ? { kind: "project" as const, projectId: parent.target.projectId, conversationId: parent.conversationId, sessionId: parent.sessionId ?? parent.conversationId }
@@ -983,10 +1180,7 @@ export class SuperMomoService {
       default: {
         const action = decision.action === "independent" || decision.action === "new_session" ? decision.action : "start";
         const nowIso = this.now().toISOString();
-        const request = this.store.createRequest({
-          id: randomUUID(), scopeKey: resolved.scopeKey,
-          sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
-          operatorId: resolved.operatorId, text, attachments: input.attachments,
+        const request = this.finishRouting(input, {
           action, routeKind: decision.routeKind, target: decision.target,
           status: "queued", independent: Boolean(decision.independent),
           waitingReason: decision.waitForRequestId ? `waiting_for_request:${decision.waitForRequestId}` : undefined,
@@ -996,8 +1190,7 @@ export class SuperMomoService {
           projectId: decision.target?.kind === "project" ? decision.target.projectId : undefined,
           createdAt: nowIso
         });
-        this.appendUserMessage(request, input);
-        if (!decision.target) {
+        if (!decision.target && !decision.waitForRequestId) {
           const updated = this.store.updateRequest(request.id, { status: "needs_clarification", waitingReason: "missing_target" })!;
           return { ok: true, request: updated, notice: "无法确定执行目标。" };
         }
@@ -1008,15 +1201,20 @@ export class SuperMomoService {
             summary: `等待依赖请求完成：${decision.waitForRequestId}`, detail: { waitingFor: decision.waitForRequestId }, createdAt: nowIso
           });
           this.store.appendEvent({
-            scopeKey: resolved.scopeKey, type: "request_created", requestId: request.id,
+            scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
             payload: { status: "queued", waitingReason: updated.waitingReason, target: decision.target }, createdAt: nowIso
           });
+          const parent = this.store.getRequest(decision.waitForRequestId);
+          if (parent && terminalStatus(parent.status)) {
+            await this.releaseWaiters(resolved, parent.id, dependencyOutcomeOf(parent.status), updated.id);
+            return { ok: true, request: this.store.getRequest(updated.id) ?? updated };
+          }
           return { ok: true, request: updated, notice: "该会话当前有请求在执行，已排队等待它完成（仅等待该请求）。" };
         }
         this.store.addActivity({
           id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
           summary: `路由到 ${decision.routeKind}：${decision.reason}`,
-          detail: { reason: decision.reason, target: decision.target, ...(decision.usedModel ? { usedModel: true } : {}) }, createdAt: nowIso
+          detail: { reason: decision.reason, target: decision.target, ...(decision.usedModel ? { usedModel: true } : {}), ...routingMetrics }, createdAt: nowIso
         });
         await this.dispatchRequest(request, decision, runtime);
         return { ok: true, request: this.store.getRequest(request.id) ?? request };
@@ -1024,19 +1222,23 @@ export class SuperMomoService {
     }
   }
 
+  private finishRouting(
+    input: AdmittedInput,
+    patch: Partial<Omit<SuperMomoRequest, "timings">> & { timings?: Partial<SuperMomoRequestTimings> }
+  ): SuperMomoRequest {
+    return this.store.updateRequest(input.inboundId, { waitingReason: undefined, ...patch })!;
+  }
+
   private createBasicRequest(
     resolved: ResolvedScope,
     text: string,
-    input: SuperMomoRequestInput,
+    input: AdmittedInput,
     action: SuperMomoRequest["action"],
     routeKind: SuperMomoRequest["routeKind"],
     target: SuperMomoTarget | undefined,
     status: SuperMomoRequestStatus
   ): SuperMomoRequest {
-    return this.store.createRequest({
-      id: randomUUID(), scopeKey: resolved.scopeKey,
-      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
-      operatorId: resolved.operatorId, text, attachments: input.attachments,
+    return this.finishRouting(input, {
       action, routeKind, target, status,
       agentId: target?.kind === "agent" ? target.agentId : undefined,
       projectId: target?.kind === "project" ? target.projectId : undefined,
@@ -1044,82 +1246,48 @@ export class SuperMomoService {
     });
   }
 
-  private appendUserMessage(request: SuperMomoRequest, input: SuperMomoRequestInput): SuperMomoMessage {
-    return this.store.appendMessage({
-      id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
-      conversationId: request.conversationId, role: "user", content: input.text,
-      attachments: input.attachments, retention: "standard", createdAt: this.now().toISOString()
-    });
-  }
-
   private mergeSupplementBeforeStart(
     parent: SuperMomoRequest,
-    text: string,
-    input: SuperMomoRequestInput,
-    resolved: ResolvedScope,
-    runtime: RequestRuntime
+    input: AdmittedInput,
+    resolved: ResolvedScope
   ): SuperMomoSubmitResult {
     const nowIso = this.now().toISOString();
-    // Request-version check: merge only while the parent is still queued.
-    const freshParent = this.store.getRequest(parent.id);
-    if (!freshParent || freshParent.status !== "queued") {
-      return {
-        ok: false, request: freshParent ?? undefined,
-        error: "supplement_merge_race",
-        notice: "原请求已开始执行，补充未能合并；请重新发送。"
-      };
-    }
-    const supplement = this.store.createRequest({
-      id: randomUUID(), scopeKey: resolved.scopeKey,
-      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
-      operatorId: resolved.operatorId, text, attachments: input.attachments,
-      action: "supplement", routeKind: freshParent.routeKind, target: freshParent.target,
-      status: "queued", parentRequestId: freshParent.id,
-      waitingReason: "merged_before_start",
-      conversationId: freshParent.conversationId, sessionId: freshParent.sessionId,
-      agentId: freshParent.agentId, projectId: freshParent.projectId,
-      createdAt: nowIso
-    });
-    this.appendUserMessage(supplement, input);
-    const mergedText = `${freshParent.text}\n${text}`;
-    this.store.updateRequest(freshParent.id, { text: mergedText });
+    const merged = this.store.mergeQueuedMessage(parent.id, input.inboundId, nowIso);
+    if (!merged) return { ok: false, error: "supplement_merge_race", notice: "原请求状态已变更，补充未合并。" };
+    const { supplement, mergedText } = merged;
+    this.store.updateRequest(supplement.id, { timings: { completedAt: nowIso } });
     this.store.addActivity({
-      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: freshParent.id,
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: parent.id,
       kind: "request_merged", summary: "补充已合并到未开始的请求",
-      detail: { supplementRequestId: supplement.id, version: freshParent.updatedAt }, createdAt: nowIso
+      detail: { supplementRequestId: supplement.id, version: parent.updatedAt }, createdAt: nowIso
     });
     this.store.appendEvent({
-      scopeKey: resolved.scopeKey, type: "request_updated", requestId: freshParent.id,
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: parent.id,
       payload: { mergedSupplementId: supplement.id, text: mergedText }, createdAt: nowIso
     });
-    void runtime;
     return { ok: true, request: supplement, notice: "补充已合并到尚未开始的请求。" };
   }
 
   private async steerRunningRequest(
     parent: SuperMomoRequest,
     text: string,
-    input: SuperMomoRequestInput,
+    input: AdmittedInput,
     resolved: ResolvedScope,
     runtime: RequestRuntime
   ): Promise<SuperMomoSubmitResult> {
     const nowIso = this.now().toISOString();
-    const supplement = this.store.createRequest({
-      id: randomUUID(), scopeKey: resolved.scopeKey,
-      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
-      operatorId: resolved.operatorId, text, attachments: input.attachments,
+    const supplement = this.finishRouting(input, {
       action: "steer", routeKind: parent.routeKind, target: parent.target,
       status: "queued", parentRequestId: parent.id,
       conversationId: parent.conversationId, sessionId: parent.sessionId,
       agentId: parent.agentId, projectId: parent.projectId,
       createdAt: nowIso
     });
-    this.appendUserMessage(supplement, input);
     const session = sessionFromRequest(resolved.scope, parent);
     if (!session) {
       const updated = this.store.updateRequest(supplement.id, {
         status: "needs_verification", error: "原请求缺少会话信息，无法注入补充。",
-        waitingReason: "steer_unknown_session", completedAt: nowIso
+        waitingReason: "steer_unknown_session", completedAt: nowIso, timings: { completedAt: nowIso }
       })!;
       const notice = "无法确认原任务会话，补充未注入，也未自动重放；请重新发送。";
       this.store.appendMessage({
@@ -1139,7 +1307,8 @@ export class SuperMomoService {
     if (!steer.accepted) {
       const updated = this.store.updateRequest(supplement.id, {
         status: "needs_verification", error: "原任务已结束或无法接收补充，未自动重放。",
-        waitingReason: "steer_not_accepted", completedAt: nowIso
+        waitingReason: "steer_not_accepted", completedAt: nowIso,
+        timings: { completedAt: nowIso }
       })!;
       const notice = "原任务已结束或无法接收补充，补充未生效；未自动重放，请重新发送。";
       this.store.appendMessage({
@@ -1156,7 +1325,7 @@ export class SuperMomoService {
     }
     const updated = this.store.updateRequest(supplement.id, {
       status: "completed", waitingReason: "steered_accepted_consumption_unknown",
-      completedAt: nowIso
+      completedAt: nowIso, timings: { completedAt: nowIso }
     })!;
     this.store.addActivity({
       id: randomUUID(), scopeKey: resolved.scopeKey, requestId: parent.id,
@@ -1175,13 +1344,15 @@ export class SuperMomoService {
     decision: RouterDecision,
     runtime: RequestRuntime
   ): Promise<void> {
-    const resolved = runtime.resolved;
+    const resolved = this.routingScope(this.resolveScope(runtime.resolved.scope));
+    runtime.resolved = resolved;
     const target = decision.target ?? request.target;
     const nowIso = this.now().toISOString();
-    if (!target || !isTargetAllowed(resolved.access, target)) {
+    const rejectUnauthorized = async () => {
       const notice = "执行目标无权访问，请重新选择目标。";
       this.store.updateRequest(request.id, {
-        status: "failed", error: notice, waitingReason: "target_unauthorized", completedAt: nowIso, streamingText: undefined
+        status: "failed", error: notice, waitingReason: "target_unauthorized", completedAt: nowIso, streamingText: undefined,
+        timings: { completedAt: nowIso }
       });
       this.store.appendMessage({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
@@ -1192,6 +1363,10 @@ export class SuperMomoService {
         payload: { status: "failed", reason: "target_unauthorized" }, createdAt: nowIso
       });
       await this.deliverNotice(runtime, request, "target_unauthorized", notice, "notice");
+      await this.releaseWaiters(resolved, request.id, "failed");
+    };
+    if (!target || !isTargetAllowed(resolved.access, target)) {
+      await rejectUnauthorized();
       return;
     }
     const forceNew = decision.action === "new_session" || decision.action === "independent";
@@ -1201,6 +1376,7 @@ export class SuperMomoService {
       chosenConversation = this.store.getDefaultSession(resolved.scopeKey, targetKey) ?? undefined;
     }
     let session: ExecutionSession;
+    let sessionCreated = false;
     try {
       session = await this.executor.createOrResolveSession({
         scope: resolved.scope,
@@ -1209,6 +1385,7 @@ export class SuperMomoService {
         conversation: chosenConversation,
         newSession: forceNew || !chosenConversation
       });
+      sessionCreated = sessionCreated || (session.created ?? (forceNew || !chosenConversation));
       // Concurrent first requests may both start without a default session.
       // The loser must adopt the committed default instead of leaking an extra
       // orphan session and running twice in parallel.
@@ -1223,13 +1400,15 @@ export class SuperMomoService {
             conversation: existingDefault,
             newSession: false
           });
+          sessionCreated = sessionCreated || (session.created ?? false);
         }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const notice = `无法准备执行会话：${message}`;
       this.store.updateRequest(request.id, {
-        status: "failed", error: notice, waitingReason: "session_prepare_failed", completedAt: nowIso
+        status: "failed", error: notice, waitingReason: "session_prepare_failed", completedAt: nowIso,
+        timings: { completedAt: nowIso, sessionCreated }
       });
       this.store.appendMessage({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
@@ -1240,6 +1419,12 @@ export class SuperMomoService {
         payload: { status: "failed", error: message }, createdAt: nowIso
       });
       await this.deliverNotice(runtime, request, "session_prepare_failed", notice, "notice");
+      await this.releaseWaiters(resolved, request.id, "failed");
+      return;
+    }
+    runtime.resolved = this.routingScope(this.resolveScope(resolved.scope));
+    if (!isTargetAllowed(runtime.resolved.access, target)) {
+      await rejectUnauthorized();
       return;
     }
     const wasNew = !chosenConversation || forceNew;
@@ -1255,7 +1440,8 @@ export class SuperMomoService {
         agentId: session.agentId,
         projectId: session.projectId,
         error: undefined,
-        completedAt: undefined
+        completedAt: undefined,
+        timings: { sessionCreated }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, conversationId: session.conversationId,
@@ -1272,20 +1458,23 @@ export class SuperMomoService {
       this.store.setDefaultSession(resolved.scopeKey, targetKey, cloneRef(session.conversation));
     }
     const attemptId = randomUUID();
+    const startedAt = this.now().toISOString();
     const updated = this.store.updateRequest(request.id, {
       status: "running", routeKind: target.kind === "project" ? "project" : "agent", target,
       conversationId: session.conversationId, sessionId: session.conversation.conversationId ?? session.conversation.sessionId ?? session.conversationId,
       agentId: session.agentId, projectId: session.projectId,
-      waitingReason: undefined, error: undefined, completedAt: undefined, streamingText: ""
+      waitingReason: undefined, error: undefined, completedAt: undefined, streamingText: "",
+      timings: { startedAt, sessionCreated }
     })!;
-    this.store.commitFocus(resolved.scopeKey, session.conversation);
+    this.store.commitFocus(resolved.scopeKey, session.conversation, request.firstSendSeq);
     const attempt = this.store.createAttempt({
       id: attemptId, requestId: request.id, conversationId: session.conversationId,
-      sessionId: updated.sessionId, target, status: "running", startedAt: nowIso
+      sessionId: updated.sessionId, target, status: "running", startedAt
     });
     this.store.addActivity({
       id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, conversationId: session.conversationId,
-      kind: "request_dispatched", summary: "请求已开始执行", detail: { attemptId, target }, createdAt: nowIso
+      kind: "request_dispatched", summary: "请求已开始执行",
+      detail: { attemptId, target, sessionCreated }, createdAt: startedAt
     });
     this.store.appendEvent({
       scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
@@ -1301,7 +1490,56 @@ export class SuperMomoService {
     this.inflight.set(request.id, { attemptId: attempt.id, runId: attempt.runId, promise });
   }
 
+  private scheduleStreamingFlush(requestId: string, attemptId: string, runtime: RequestRuntime): void {
+    if (runtime.streamingClosed || runtime.streamTimer) return;
+    runtime.streamTimer = setTimeout(() => {
+      runtime.streamTimer = undefined;
+      this.flushStreaming(requestId, attemptId, runtime);
+    }, SUPER_MOMO_STREAM_FLUSH_MS);
+    runtime.streamTimer.unref?.();
+  }
+
+  private flushStreaming(requestId: string, attemptId: string, runtime: RequestRuntime): void {
+    if (runtime.streamTimer) {
+      clearTimeout(runtime.streamTimer);
+      runtime.streamTimer = undefined;
+    }
+    if (!runtime.streamDirty) return;
+    const text = runtime.streamText ?? "";
+    const replace = runtime.streamReplace === true;
+    const delta = replace ? "" : (runtime.streamDelta ?? "");
+    runtime.streamDirty = false;
+    runtime.streamReplace = false;
+    runtime.streamDelta = "";
+    this.store.updateStreamingText(requestId, text, {
+      scopeKey: runtime.resolved.scopeKey, type: "request_delta", requestId,
+      payload: replace
+        ? { attemptId, fragmentSeq: runtime.fragmentSeq, replace: true, fullText: text }
+        : { attemptId, fragmentSeq: runtime.fragmentSeq, delta },
+      createdAt: this.now().toISOString()
+    });
+  }
+
+  private cancelStreaming(runtime: RequestRuntime, close = false): void {
+    if (runtime.streamTimer) {
+      clearTimeout(runtime.streamTimer);
+      runtime.streamTimer = undefined;
+    }
+    runtime.streamDirty = false;
+    runtime.streamReplace = false;
+    runtime.streamDelta = "";
+    runtime.streamText = undefined;
+    if (close) runtime.streamingClosed = true;
+  }
+
   private makeHooks(requestId: string, attemptId: string, runtime: RequestRuntime): ExecutionHooks {
+    const markFirstContent = () => {
+      if (runtime.firstContentRecorded) return;
+      runtime.firstContentRecorded = true;
+      const current = this.store.getRequest(requestId);
+      if (!current || current.timings?.firstContentAt) return;
+      this.store.updateRequest(requestId, { timings: { firstContentAt: this.now().toISOString() } });
+    };
     return {
       onRunStarted: ({ runId, stage }) => {
         this.store.updateAttempt(attemptId, { runId, status: "running" });
@@ -1313,20 +1551,23 @@ export class SuperMomoService {
         });
       },
       onDelta: (fullText, delta) => {
-        const fragmentSeq = ++runtime.fragmentSeq;
-        this.store.updateRequest(requestId, { streamingText: fullText });
-        this.store.appendEvent({
-          scopeKey: runtime.resolved.scopeKey, type: "request_delta", requestId,
-          payload: { attemptId, fragmentSeq, delta, fullText }, createdAt: this.now().toISOString()
-        });
+        if (runtime.streamingClosed) return;
+        if (fullText.length > 0 || delta.length > 0) markFirstContent();
+        runtime.fragmentSeq = (runtime.fragmentSeq ?? 0) + 1;
+        runtime.streamText = fullText;
+        runtime.streamDirty = true;
+        if (!runtime.streamReplace) runtime.streamDelta = (runtime.streamDelta ?? "") + delta;
+        this.scheduleStreamingFlush(requestId, attemptId, runtime);
       },
       onReplace: (text) => {
-        const fragmentSeq = ++runtime.fragmentSeq;
-        this.store.updateRequest(requestId, { streamingText: text });
-        this.store.appendEvent({
-          scopeKey: runtime.resolved.scopeKey, type: "request_delta", requestId,
-          payload: { attemptId, fragmentSeq, replace: true, fullText: text }, createdAt: this.now().toISOString()
-        });
+        if (runtime.streamingClosed) return;
+        if (text.length > 0) markFirstContent();
+        runtime.fragmentSeq = (runtime.fragmentSeq ?? 0) + 1;
+        runtime.streamText = text;
+        runtime.streamDirty = true;
+        runtime.streamReplace = true;
+        runtime.streamDelta = "";
+        this.scheduleStreamingFlush(requestId, attemptId, runtime);
       },
       onApproval: (info) => {
         const nowIso = this.now().toISOString();
@@ -1361,6 +1602,8 @@ export class SuperMomoService {
     target: SuperMomoTarget,
     runtime: RequestRuntime
   ): Promise<void> {
+    this.cancelStreaming(runtime);
+    runtime.streamingClosed = false;
     const hooks = this.makeHooks(request.id, attemptId, runtime);
     try {
       const outcome = await this.executor.run({
@@ -1389,6 +1632,7 @@ export class SuperMomoService {
     outcome: ExecutionOutcome,
     runtime: RequestRuntime
   ): Promise<void> {
+    this.cancelStreaming(runtime, true);
     const resolved = runtime.resolved;
     const nowIso = this.now().toISOString();
     const request = this.store.getRequest(requestId);
@@ -1446,9 +1690,12 @@ export class SuperMomoService {
         retention: "standard", createdAt: nowIso
       });
     }
+    const hasTextContent = outcome.text.trim().length > 0;
+    const firstContentAt = hasTextContent && !request.timings?.firstContentAt ? nowIso : undefined;
     const updated = this.store.updateRequest(requestId, {
       status: finalStatus, completedAt: nowIso, streamingText: undefined,
-      error: error ?? undefined, waitingReason: finalStatus === "needs_verification" ? "needs_verification" : undefined
+      error: error ?? undefined, waitingReason: finalStatus === "needs_verification" ? "needs_verification" : undefined,
+      timings: { completedAt: nowIso, ...(firstContentAt ? { firstContentAt } : {}) }
     })!;
     this.store.addActivity({
       id: randomUUID(), scopeKey: resolved.scopeKey, requestId, conversationId: session.conversationId,
@@ -1482,42 +1729,124 @@ export class SuperMomoService {
       await this.deliverNotice(runtime, updated, "needs_verification", notice, "notice");
     }
     this.runtimes.delete(requestId);
-    await this.releaseWaiters(resolved, requestId, false);
+    await this.releaseWaiters(resolved, requestId, dependencyOutcomeOf(finalStatus));
   }
 
-  private async releaseWaiters(resolved: ResolvedScope, parentId: string, unknown: boolean): Promise<void> {
+  private blockedDependencyNotice(outcome: Exclude<DependencyOutcome, "completed">, sessionScoped: boolean): { reason: string; notice: string } {
+    const prefix = sessionScoped ? "session_dependency_" : "dependency_";
+    if (outcome === "failed") {
+      return {
+        reason: `${prefix}failed`,
+        notice: sessionScoped
+          ? "同一会话前序请求失败，未自动开始该请求；请核对后重新发送。"
+          : "依赖的请求失败，未自动开始该请求；请核对后重新发送。"
+      };
+    }
+    if (outcome === "cancelled") {
+      return {
+        reason: `${prefix}cancelled`,
+        notice: sessionScoped
+          ? "同一会话前序请求已取消，未自动开始该请求；请核对后重新发送。"
+          : "依赖的请求已取消，未自动开始该请求；请核对后重新发送。"
+      };
+    }
+    return {
+      reason: `${prefix}unknown`,
+      notice: sessionScoped
+        ? "同一会话前序请求结果未知，未自动开始该请求；请核对后重新发送。"
+        : "依赖的请求结果未知，未自动开始该请求；请核对后重新发送。"
+    };
+  }
+
+  private markWaiterBlocked(
+    resolved: ResolvedScope,
+    waiter: SuperMomoRequest,
+    reason: string,
+    notice: string
+  ): void {
+    const nowIso = this.now().toISOString();
+    this.store.updateRequest(waiter.id, {
+      status: "needs_verification", waitingReason: reason, error: notice, completedAt: nowIso,
+      streamingText: undefined, timings: { completedAt: nowIso }
+    });
+    this.store.appendMessage({
+      id: randomUUID(), scopeKey: resolved.scopeKey, requestId: waiter.id, role: "notice",
+      content: notice, retention: "standard", createdAt: nowIso
+    });
+    this.store.appendEvent({
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: waiter.id,
+      payload: { status: "needs_verification", reason }, createdAt: nowIso
+    });
+  }
+
+  private async markWaiterBlockedAndRelease(
+    resolved: ResolvedScope,
+    waiter: SuperMomoRequest,
+    reason: string,
+    notice: string
+  ): Promise<void> {
+    this.markWaiterBlocked(resolved, waiter, reason, notice);
+    await this.blockRequestDependents(resolved, waiter.id);
+  }
+
+  private async blockRequestDependents(resolved: ResolvedScope, parentId: string): Promise<void> {
+    const blocked = this.blockedDependencyNotice("unknown", false);
+    const waiters = this.store.listRequests({
+      scopeKey: resolved.scopeKey, statuses: ["queued"], limit: 100
+    }).filter((item) => item.waitingReason === `waiting_for_request:${parentId}`)
+      .sort((a, b) => a.firstSendSeq - b.firstSendSeq);
+    for (const waiter of waiters) {
+      const current = this.store.getRequest(waiter.id);
+      if (current?.status !== "queued" || current.waitingReason !== waiter.waitingReason) continue;
+      this.markWaiterBlocked(resolved, waiter, blocked.reason, blocked.notice);
+      await this.blockRequestDependents(resolved, waiter.id);
+    }
+  }
+
+  private async releaseWaiters(
+    resolved: ResolvedScope,
+    parentId: string,
+    outcome: DependencyOutcome,
+    waiterId?: string
+  ): Promise<void> {
     const waiters = this.store.listRequests({
       scopeKey: resolved.scopeKey,
-      statuses: ["queued"],
+      statuses: ["queued"], requestId: waiterId,
       limit: 100
     }).filter((item) => item.waitingReason === `waiting_for_request:${parentId}`);
-    for (const waiter of waiters) {
-      if (unknown) {
-        const nowIso = this.now().toISOString();
-        const notice = "依赖的请求结果未知，未自动开始该请求；请核对后重新发送。";
-        this.store.updateRequest(waiter.id, {
-          status: "needs_verification", waitingReason: "dependency_unknown", error: notice, completedAt: nowIso
-        });
-        this.store.appendMessage({
-          id: randomUUID(), scopeKey: resolved.scopeKey, requestId: waiter.id, role: "notice",
-          content: notice, retention: "standard", createdAt: nowIso
-        });
-        this.store.appendEvent({
-          scopeKey: resolved.scopeKey, type: "request_updated", requestId: waiter.id,
-          payload: { status: "needs_verification", reason: "dependency_unknown" }, createdAt: nowIso
-        });
+    const parent = this.store.getRequest(parentId);
+    for (const waiter of waiters.reverse()) {
+      const current = this.store.getRequest(waiter.id);
+      if (current?.status !== "queued" || current.waitingReason !== waiter.waitingReason) continue;
+      if (outcome !== "completed") {
+        const blocked = this.blockedDependencyNotice(outcome, false);
+        await this.markWaiterBlockedAndRelease(resolved, waiter, blocked.reason, blocked.notice);
         continue;
       }
-      const target = waiter.target;
+      if (!waiter.target && (!parent?.conversationId || !isTargetAllowed(resolved.access, parent.target))) {
+        await this.markWaiterBlockedAndRelease(
+          resolved, waiter, "dependency_target_unavailable",
+          "依赖请求的原始目标已不可用，未自动开始该请求；请核对后重新发送。"
+        );
+        continue;
+      }
+      const target = waiter.target ?? parent?.target;
       if (!target) continue;
+      if (!isTargetAllowed(resolved.access, target)) {
+        await this.markWaiterBlockedAndRelease(
+          resolved, waiter, "dependency_target_unavailable",
+          "依赖请求的目标已无权访问，未自动开始该请求；请核对后重新发送。"
+        );
+        continue;
+      }
       const targetKey = targetKeyOf(target);
       const defaultSession = this.store.getDefaultSession(resolved.scopeKey, targetKey);
       const sessionRef = waiter.conversationId
         ? (target.kind === "project"
           ? { kind: "project" as const, projectId: target.projectId, conversationId: waiter.conversationId, sessionId: waiter.sessionId ?? waiter.conversationId }
           : { kind: "agent" as const, agentId: target.agentId, conversationId: waiter.conversationId, sessionId: waiter.sessionId ?? waiter.conversationId })
-        : defaultSession ?? undefined;
-      const updated = this.store.updateRequest(waiter.id, { waitingReason: undefined })!;
+        : parent?.conversationId ? { ...target, conversationId: parent.conversationId, sessionId: parent.sessionId } : defaultSession ?? undefined;
+      const updated = this.store.updateRequest(waiter.id, { waitingReason: undefined, target, routeKind: target.kind })!;
       const runtime: RequestRuntime = {
         resolved,
         adapter: this.scopeAdapters.get(resolved.scopeKey),
@@ -1528,7 +1857,7 @@ export class SuperMomoService {
         target, session: sessionRef, newSession: false, reason: "wait_released"
       }, runtime);
     }
-    await this.releaseSessionWaiters(resolved, parentId, unknown);
+    if (!waiterId) await this.releaseSessionWaiters(resolved, parentId, outcome);
   }
 
   private hasActiveSessionRequest(scopeKey: string, conversationId: string, excludeId?: string): boolean {
@@ -1539,7 +1868,11 @@ export class SuperMomoService {
     }).some((item) => item.id !== excludeId && item.conversationId === conversationId);
   }
 
-  private async releaseSessionWaiters(resolved: ResolvedScope, parentId: string, unknown: boolean): Promise<void> {
+  private async releaseSessionWaiters(
+    resolved: ResolvedScope,
+    parentId: string,
+    outcome: DependencyOutcome
+  ): Promise<void> {
     const parent = this.store.getRequest(parentId);
     const conversationId = parent?.conversationId;
     if (!conversationId) return;
@@ -1550,26 +1883,26 @@ export class SuperMomoService {
       limit: 100
     }).filter((item) => item.waitingReason === `waiting_for_session:${conversationId}`)
       .sort((a, b) => a.firstSendSeq - b.firstSendSeq);
-    const waiter = waiters[0];
-    if (!waiter) return;
-    const nowIso = this.now().toISOString();
-    if (unknown) {
-      const notice = "同一会话前序请求结果未知，未自动开始该请求；请核对后重新发送。";
-      this.store.updateRequest(waiter.id, {
-        status: "needs_verification", waitingReason: "session_dependency_unknown", error: notice, completedAt: nowIso
-      });
-      this.store.appendMessage({
-        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: waiter.id, role: "notice",
-        content: notice, retention: "standard", createdAt: nowIso
-      });
-      this.store.appendEvent({
-        scopeKey: resolved.scopeKey, type: "request_updated", requestId: waiter.id,
-        payload: { status: "needs_verification", reason: "session_dependency_unknown" }, createdAt: nowIso
-      });
+    if (waiters.length === 0) return;
+    if (outcome !== "completed") {
+      const blocked = this.blockedDependencyNotice(outcome, true);
+      for (const waiter of waiters) {
+        const current = this.store.getRequest(waiter.id);
+        if (current?.status !== "queued" || current.waitingReason !== waiter.waitingReason) continue;
+        await this.markWaiterBlockedAndRelease(resolved, waiter, blocked.reason, blocked.notice);
+      }
       return;
     }
+    const waiter = waiters[0];
     const target = waiter.target;
     if (!target) return;
+    if (!isTargetAllowed(resolved.access, target)) {
+      await this.markWaiterBlockedAndRelease(
+        resolved, waiter, "session_dependency_target_unavailable",
+        "同一会话前序请求的目标已无权访问，未自动开始该请求；请核对后重新发送。"
+      );
+      return;
+    }
     const sessionRef = target.kind === "project"
       ? { kind: "project" as const, projectId: target.projectId, conversationId, sessionId: waiter.sessionId ?? conversationId }
       : { kind: "agent" as const, agentId: target.agentId, conversationId, sessionId: waiter.sessionId ?? conversationId };
@@ -1587,23 +1920,33 @@ export class SuperMomoService {
 
   private async handleQuery(
     decision: RouterDecision,
-    input: SuperMomoRequestInput,
+    input: AdmittedInput,
     resolved: ResolvedScope,
     runtime: RequestRuntime,
     activeRequests: SuperMomoRequest[]
   ): Promise<SuperMomoSubmitResult> {
     const nowIso = this.now().toISOString();
     const request = this.createBasicRequest(resolved, input.text, input, "query", decision.routeKind, decision.target, "completed");
-    const updated = this.store.updateRequest(request.id, { completedAt: nowIso })!;
-    this.appendUserMessage(updated, input);
+    let updated = this.store.updateRequest(request.id, {
+      completedAt: nowIso, timings: { completedAt: nowIso, firstContentAt: nowIso }
+    })!;
     let answer: string;
-    if (decision.queryKind === "status") {
-      const candidates = activeRequests.filter((item) => !decision.target || targetKeyOf(item.target) === targetKeyOf(decision.target));
-      const targetRequest = candidates[candidates.length - 1]
-        ?? this.store.listRequests({ scopeKey: resolved.scopeKey, limit: 50 }).find((item) => !item.parentRequestId && item.status !== "needs_clarification" && item.action !== "query")
-        ?? null;
+    let sourceTarget: SuperMomoTarget | undefined;
+    if (decision.queryKind === "status" || decision.queryKind === "subject") {
+      const sessionId = decision.session?.conversationId ?? decision.session?.sessionId;
+      const isVisibleMatch = (item: SuperMomoRequest) =>
+        (!decision.sourceRequestId || item.id === decision.sourceRequestId) && !item.parentRequestId && item.status !== "needs_clarification" && item.action !== "query"
+        && item.operatorId === resolved.operatorId && item.firstSendSeq < request.firstSendSeq
+        && (isTargetAllowed(resolved.access, item.target) || item.waitingReason === "routing")
+        && (!decision.target || targetKeyOf(item.target) === targetKeyOf(decision.target))
+        && (!sessionId || item.conversationId === sessionId || item.sessionId === sessionId);
+      const targetRequest = activeRequests.find(isVisibleMatch)
+        ?? this.store.listRequests({ scopeKey: resolved.scopeKey, limit: 50 }).find(isVisibleMatch);
+      sourceTarget = targetRequest?.target;
       if (!targetRequest) {
         answer = "没有找到相关任务记录，无法确认状态（结果未知）。";
+      } else if (decision.queryKind === "subject") {
+        answer = targetRequest.text;
       } else if (targetRequest.status === "running") {
         const attempt = this.store.listAttempts(targetRequest.id).find((item) => item.status === "running");
         if (this.inflight.has(targetRequest.id)) {
@@ -1621,14 +1964,15 @@ export class SuperMomoService {
               this.store.updateAttempt(attempt.id, { status: "needs_verification", completedAt: nowIso, error: "无法确认任务状态" });
             }
             this.store.updateRequest(targetRequest.id, {
-              status: "needs_verification", waitingReason: "unknown_result", error: "无法确认任务状态，未自动重放。", completedAt: nowIso
+              status: "needs_verification", waitingReason: "unknown_result", error: "无法确认任务状态，未自动重放。",
+              completedAt: nowIso, timings: { completedAt: nowIso }
             });
             answer = "无法确认该任务的结果（服务可能重启过），未自动重放；请核对原记录后再决定是否重发。";
-            await this.releaseWaiters(resolved, targetRequest.id, true);
+            await this.releaseWaiters(resolved, targetRequest.id, "unknown");
           }
         }
       } else if (targetRequest.status === "queued") {
-        answer = `任务正在排队：${targetRequest.waitingReason ?? "等待执行"}`;
+        answer = targetRequest.waitingReason === "routing" ? "正在为这条请求选择执行目标。" : `任务正在排队：${targetRequest.waitingReason ?? "等待执行"}`;
       } else if (targetRequest.status === "waiting_approval") {
         answer = `任务正在等待审批${targetRequest.approvalRequestId ? `（${targetRequest.approvalRequestId}）` : ""}。`;
       } else if (targetRequest.status === "completed") {
@@ -1648,13 +1992,15 @@ export class SuperMomoService {
       // History query uses the scoped search service, default main dialog only.
       const searchResult = await searchSuperMomo({
         scope: resolved.scope,
-        query: input.text,
+        query: "", day: decision.day,
+        type: decision.queryKind === "history" ? "request" : "task",
         limit: 5,
         source: "main"
       }, {
         store: this.store, now: () => this.now(),
-        ...(this.deps.resolveScopeContext ? { resolveScopeContext: this.deps.resolveScopeContext } : {}),
-        ...(this.deps.searchDeps ?? {})
+        completionOnly: decision.queryKind === "completion", excludeRequestId: input.inboundId,
+        ...(this.deps.searchDeps ?? {}),
+        resolveScopeContext: () => this.routingScope(this.resolveScope(resolved.scope))
       });
       const lines: string[] = [];
       if (searchResult.summary) lines.push(searchResult.summary.text);
@@ -1665,6 +2011,18 @@ export class SuperMomoService {
         lines.push("没有在主对话历史中找到匹配记录（结果未知）。");
       }
       answer = lines.join("\n");
+    }
+    if (sourceTarget) {
+      if (!isTargetAllowed(this.resolveScope(resolved.scope).access, sourceTarget)) {
+        answer = "没有找到相关任务记录，无法确认状态（结果未知）。";
+      } else {
+        updated = this.store.updateRequest(request.id, {
+          target: sourceTarget,
+          routeKind: sourceTarget.kind,
+          agentId: sourceTarget.kind === "agent" ? sourceTarget.agentId : undefined,
+          projectId: sourceTarget.kind === "project" ? sourceTarget.projectId : undefined
+        })!;
+      }
     }
     this.store.appendMessage({
       id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
@@ -1684,24 +2042,22 @@ export class SuperMomoService {
 
   private async handleCorrection(
     decision: RouterDecision,
-    input: SuperMomoRequestInput,
+    input: AdmittedInput,
     resolved: ResolvedScope,
-    runtime: RequestRuntime,
-    activeRequests: SuperMomoRequest[]
+    runtime: RequestRuntime
   ): Promise<SuperMomoSubmitResult> {
     const nowIso = this.now().toISOString();
     const text = String(input.text ?? "").trim();
     const old = decision.correctionOfRequestId ? this.store.getRequest(decision.correctionOfRequestId) : null;
-    if (!old) {
+    if (!old || old.scopeKey !== resolved.scopeKey || old.operatorId !== resolved.operatorId) {
       const request = this.createBasicRequest(resolved, text, input, "clarify", "clarify", undefined, "needs_clarification");
-      this.appendUserMessage(request, input);
       const notice = "未找到要修正的原请求，请重新发送完整请求。";
       this.store.appendMessage({ id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice", content: notice, retention: "standard", createdAt: nowIso });
       this.store.updateRequest(request.id, { waitingReason: "correction_without_target", error: notice });
       await this.deliverNotice(runtime, request, "correction_missing", notice, "notice");
       return { ok: false, request, notice, error: "correction_without_target_request" };
     }
-    let newTarget = decision.target ?? old.target;
+    const newTarget = decision.target ?? old.target;
     if (!newTarget || !isTargetAllowed(resolved.access, newTarget)) {
       const notice = "修正后的目标无权访问，未执行。";
       await this.deliverNotice(runtime, old, `correction_unauthorized:${input.sourceMessageId ?? randomUUID()}`, notice, "notice");
@@ -1715,12 +2071,12 @@ export class SuperMomoService {
         return { ok: false, request: old, notice, error: "cross_target_reference_forbidden" };
       }
     }
-    if (input.sourceMessageId) {
-      const existing = this.store.getRequestBySource(resolved.scopeKey, input.sourceMessageId);
-      if (existing) return { ok: true, request: existing, duplicate: true };
-    }
-
     // Unadmitted (queued) request: replace intent before acceptance.
+    if (old.waitingReason === "routing" && old.status === "queued") {
+      this.store.updateRequest(old.id, { text });
+      this.finishRouting(input, { action: "correct", parentRequestId: old.id, status: "completed", completedAt: nowIso });
+      return { ok: true, request: this.store.getRequest(old.id)!, notice: "已更新正在路由的请求。" };
+    }
     if (old.status === "queued" && !this.inflight.has(old.id)) {
       const routeKind = newTarget.kind === "project" ? "project" : "agent";
       const targetChanged = !old.target || targetKeyOf(old.target) !== targetKeyOf(newTarget);
@@ -1732,9 +2088,8 @@ export class SuperMomoService {
         agentId: newTarget.kind === "agent" ? newTarget.agentId : undefined,
         projectId: newTarget.kind === "project" ? newTarget.projectId : undefined
       })!;
-      this.store.appendMessage({
-        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: old.id, role: "user",
-        content: text, retention: "standard", createdAt: nowIso
+      this.finishRouting(input, {
+        action: "correct", parentRequestId: old.id, target: newTarget, routeKind, status: "completed", completedAt: nowIso
       });
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: old.id, kind: "correction_started",
@@ -1764,17 +2119,13 @@ export class SuperMomoService {
       if (lateAttempts.some((attempt) => attempt.status === "running" || attempt.status === "needs_verification")) oldUnknown = true;
     }
     const hasSideEffects = sideEffects.length > 0;
-    const request = this.store.createRequest({
-      id: randomUUID(), scopeKey: resolved.scopeKey,
-      sourceMessageId: input.sourceMessageId, source: input.source ?? (resolved.scope.kind === "app" ? "desktop" : resolved.scope.channel),
-      operatorId: resolved.operatorId, text, attachments: input.attachments,
+    const request = this.finishRouting(input, {
       action: "correct", routeKind: newTarget.kind === "project" ? "project" : "agent",
       target: newTarget, status: "queued", parentRequestId: old.id,
       agentId: newTarget.kind === "agent" ? newTarget.agentId : undefined,
       projectId: newTarget.kind === "project" ? newTarget.projectId : undefined,
       createdAt: nowIso
     });
-    this.appendUserMessage(request, input);
     if (hasSideEffects || oldUnknown) {
       const notice = hasSideEffects
         ? "原请求可能已产生副作用或结果未知，未自动重试；请核对影响后再决定是否重新提交。"
@@ -1791,7 +2142,7 @@ export class SuperMomoService {
         summary: "修正未自动重试", detail: { oldRequestId: old.id, sideEffects, oldUnknown }, createdAt: nowIso
       });
       this.store.appendEvent({
-        scopeKey: resolved.scopeKey, type: "request_created", requestId: request.id,
+        scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
         payload: { status: "needs_verification", correctionOf: old.id }, createdAt: nowIso
       });
       await this.deliverNotice(runtime, updated, "correction_needs_verification", notice, "notice");
@@ -1808,7 +2159,7 @@ export class SuperMomoService {
       summary: "修正请求已创建并关联旧请求", detail: { oldRequestId: old.id, oldStatus: old.status }, createdAt: nowIso
     });
     this.store.appendEvent({
-      scopeKey: resolved.scopeKey, type: "request_created", requestId: request.id,
+      scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
       payload: { action: "correct", correctionOf: old.id, status: "queued" }, createdAt: nowIso
     });
     await this.dispatchRequest(request, {
@@ -1832,7 +2183,8 @@ export class SuperMomoService {
     });
     if (request.status === "queued") {
       const updated = this.store.updateRequest(request.id, {
-        status: "cancelled", waitingReason: "cancelled_before_start", completedAt: nowIso
+        status: "cancelled", waitingReason: "cancelled_before_start", completedAt: nowIso,
+        timings: { completedAt: nowIso }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id,
@@ -1843,10 +2195,12 @@ export class SuperMomoService {
         payload: { status: "cancelled" }, createdAt: nowIso
       });
       if (!options.suppressNotice) await this.deliverNotice(runtime, updated, "stopped", "已取消排队的任务。", "notice");
-      await this.releaseWaiters(resolved, request.id, false);
+      await this.releaseWaiters(resolved, request.id, "cancelled");
       return { stopped: true, unknown: false, request: updated };
     }
     if (request.status === "waiting_approval") {
+      const activeRuntime = this.runtimes.get(request.id);
+      if (activeRuntime) this.cancelStreaming(activeRuntime, true);
       const attempt = this.store.listAttempts(request.id).find((item) => item.status === "waiting_approval" || item.approvalStatus === "pending");
       const approvalId = attempt?.approvalRequestId ?? request.approvalRequestId;
       if (approvalId) {
@@ -1861,7 +2215,8 @@ export class SuperMomoService {
       }
       if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", approvalStatus: "rejected", completedAt: nowIso });
       const updated = this.store.updateRequest(request.id, {
-        status: "cancelled", waitingReason: "cancelled_while_waiting_approval", completedAt: nowIso, streamingText: undefined
+        status: "cancelled", waitingReason: "cancelled_while_waiting_approval", completedAt: nowIso, streamingText: undefined,
+        timings: { completedAt: nowIso }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_cancelled",
@@ -1872,7 +2227,7 @@ export class SuperMomoService {
         payload: { status: "cancelled" }, createdAt: nowIso
       });
       if (!options.suppressNotice) await this.deliverNotice(runtime, updated, "stopped", "已停止等待审批的任务。", "notice");
-      await this.releaseWaiters(resolved, request.id, false);
+      await this.releaseWaiters(resolved, request.id, "cancelled");
       return { stopped: true, unknown: false, request: updated };
     }
     if (request.status === "running") {
@@ -1897,17 +2252,22 @@ export class SuperMomoService {
         return { stopped: true, unknown: refreshed.status === "needs_verification", request: refreshed };
       }
       if (stopResult.stopped && !inflight) {
-        const updated = this.store.updateRequest(request.id, { status: "cancelled", completedAt: nowIso, streamingText: undefined })!;
+        const updated = this.store.updateRequest(request.id, {
+          status: "cancelled", completedAt: nowIso, streamingText: undefined, timings: { completedAt: nowIso }
+        })!;
         if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", completedAt: nowIso });
         this.store.appendEvent({ scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id, payload: { status: "cancelled" }, createdAt: nowIso });
-        await this.releaseWaiters(resolved, request.id, false);
+        await this.releaseWaiters(resolved, request.id, "cancelled");
         return { stopped: true, unknown: false, request: updated };
       }
       // Stop failed or terminal state could not be verified: unknown, never replay.
+      const activeRuntime = this.runtimes.get(request.id);
+      if (activeRuntime) this.cancelStreaming(activeRuntime, true);
       const notice = "无法确认任务是否已停止，结果未知；未自动重放，请核对后再操作。";
       if (attempt) this.store.updateAttempt(attempt.id, { status: "needs_verification", completedAt: nowIso, error: notice });
       const updated = this.store.updateRequest(request.id, {
-        status: "needs_verification", waitingReason: "stop_result_unknown", error: notice, completedAt: nowIso
+        status: "needs_verification", waitingReason: "stop_result_unknown", error: notice, completedAt: nowIso,
+        timings: { completedAt: nowIso }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "recovery_unknown",
@@ -1918,7 +2278,7 @@ export class SuperMomoService {
         payload: { status: "needs_verification" }, createdAt: nowIso
       });
       if (!options.suppressNotice) await this.deliverNotice(runtime, updated, "stop_unknown", notice, "notice");
-      await this.releaseWaiters(resolved, request.id, true);
+      await this.releaseWaiters(resolved, request.id, "unknown");
       return { stopped: false, unknown: true, request: updated };
     }
     return { stopped: false, unknown: false, request };
@@ -1941,7 +2301,7 @@ export class SuperMomoService {
     const target = options.requestId
       ? this.store.getRequest(options.requestId)
       : active[active.length - 1];
-    if (!target || target.scopeKey !== resolved.scopeKey) {
+    if (!target || target.scopeKey !== resolved.scopeKey || target.operatorId !== resolved.operatorId) {
       const notice = "当前没有可停止的任务。";
       if (options.adapter) await this.deliverRawNotice(runtime, options.sourceMessageId ?? randomUUID(), notice);
       return { ok: true, notice };
@@ -1982,7 +2342,7 @@ export class SuperMomoService {
       ? this.store.getRequest(input.requestId)
       : requests.find((item) => !input.approvalRequestId || item.approvalRequestId === input.approvalRequestId || this.store.listAttempts(item.id).some((attempt) => attempt.approvalRequestId === input.approvalRequestId))
         ?? requests[requests.length - 1];
-    if (!target || target.scopeKey !== resolved.scopeKey) {
+    if (!target || target.scopeKey !== resolved.scopeKey || target.operatorId !== resolved.operatorId) {
       const notice = "当前没有等待审批的任务。";
       if (input.adapter) await this.deliverRawNotice(runtime, input.sourceMessageId ?? randomUUID(), notice);
       return { ok: false, notice, error: "no_pending_approval" };
@@ -2033,7 +2393,8 @@ export class SuperMomoService {
       const notice = "审批已失效或已被处理，无法继续；任务结果未知，未自动重放。";
       if (attempt) this.store.updateAttempt(attempt.id, { status: "needs_verification", approvalStatus: undefined, completedAt: nowIso, error: notice });
       const updated = this.store.updateRequest(target.id, {
-        status: "needs_verification", waitingReason: "approval_stale", error: notice, completedAt: nowIso
+        status: "needs_verification", waitingReason: "approval_stale", error: notice, completedAt: nowIso,
+        timings: { completedAt: nowIso }
       })!;
       this.store.appendMessage({ id: randomUUID(), scopeKey: resolved.scopeKey, requestId: target.id, role: "notice", content: notice, retention: "standard", createdAt: nowIso });
       this.store.addActivity({
@@ -2041,6 +2402,7 @@ export class SuperMomoService {
         summary: "审批失效或已处理", detail: { approvalRequestId }, createdAt: nowIso
       });
       await this.deliverNotice(runtime, updated, `approval_stale:${approvalRequestId}`, notice, "notice");
+      await this.releaseWaiters(resolved, target.id, "unknown");
       return { ok: false, request: updated, notice, error: "approval_stale" };
     }
     this.store.addActivity({
@@ -2059,10 +2421,12 @@ export class SuperMomoService {
         completedAt: nowIso, error: notice
       });
       const updated = this.store.updateRequest(target.id, {
-        status: "needs_verification", waitingReason: "approval_not_resumed", error: notice, completedAt: nowIso
+        status: "needs_verification", waitingReason: "approval_not_resumed", error: notice, completedAt: nowIso,
+        timings: { completedAt: nowIso }
       })!;
       this.store.appendMessage({ id: randomUUID(), scopeKey: resolved.scopeKey, requestId: target.id, role: "notice", content: notice, retention: "standard", createdAt: nowIso });
       await this.deliverNotice(runtime, updated, `approval_not_resumed:${approvalRequestId}`, notice, "notice");
+      await this.releaseWaiters(resolved, target.id, "unknown");
       return { ok: false, request: updated, notice, error: "approval_not_resumed" };
     }
     // Continuation is running; update request state and wait for completion before returning.
@@ -2115,7 +2479,8 @@ export class SuperMomoService {
       ...(this.deps.searchDeps ?? {})
     });
     // Filter hits against live authorization (revocation hides immediately).
-    const requests = new Map(this.store.listRequests({ scopeKey: resolved.scopeKey, limit: 500 }).map((request) => [request.id, request]));
+    const hitRequestIds = result.hits.map((hit) => hit.requestId).filter((id): id is string => Boolean(id));
+    const requests = new Map(this.store.getRequestsByIds(hitRequestIds, resolved.scopeKey).map((request) => [request.id, request]));
     const visible = result.hits.filter((hit) => {
       if (!resolved.access.agentIds.length && !resolved.access.projectIds.length && resolved.scope.kind === "bot") return false;
       const target = hit.target ?? (hit.requestId ? requests.get(hit.requestId)?.target : undefined);
@@ -2183,6 +2548,18 @@ export class SuperMomoService {
     const target = destination ?? path.join(storagePaths.dataDir, "backups", `super-momo-${this.now().toISOString().replace(/[:.]/g, "-")}.sqlite`);
     this.store.backupTo(target);
     return { path: target };
+  }
+
+  listBackups(): SuperMomoBackupInfo[] {
+    const dir = path.join(storagePaths.dataDir, "backups");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((file) => file.startsWith("super-momo-") && file.endsWith(".sqlite"))
+      .map((file) => {
+        const stat = statSync(path.join(dir, file));
+        return { file, createdAt: stat.mtime.toISOString(), sizeBytes: stat.size };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   restore(backupPath: string, destination?: string): { restored: true; path: string } {

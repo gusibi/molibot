@@ -76,6 +76,8 @@ export interface SuperMomoRequestInput {
   explicitConversationId?: string;
   /** Explicit task/execution reference. */
   explicitTaskId?: string;
+  /** The request selected for correction in the current scope. */
+  correctionOfRequestId?: string;
   /** Explicit clarification id (disambiguates option ids across multiple pending clarifications). */
   clarificationId?: string;
   /** Explicit clarification option id. */
@@ -122,12 +124,16 @@ export interface SuperMomoTargetResolution {
   blockedReason?: string;
 }
 
+export const SUPER_MOMO_CONTINUE_DEFAULT_OPTION = "continue_default";
+
 export interface SuperMomoClarificationOption {
   id: string;
   label: string;
   description?: string;
   target?: SuperMomoTarget;
   session?: SuperMomoConversationRef;
+  sessionTitle?: string;
+  sessionUpdatedAt?: string;
   action?: SuperMomoAction;
 }
 
@@ -209,6 +215,23 @@ export interface SuperMomoAttempt {
   sideEffects?: Array<{ kind: string; id?: string; target?: string; status?: "planned" | "started" | "completed" | "unknown" }>;
 }
 
+export interface SuperMomoRequestTimings {
+  /** When the inbound message was committed (request_created). */
+  receivedAt: string;
+  /** When routing for this request settled on an action/target. */
+  routedAt?: string;
+  /** When execution actually started. */
+  startedAt?: string;
+  /** When the first real model content arrived (receipt notices never count). */
+  firstContentAt?: string;
+  completedAt?: string;
+  routeMs?: number;
+  modelCalls?: number;
+  modelMs?: number;
+  /** True when dispatching this request created a brand-new execution session. */
+  sessionCreated?: boolean;
+}
+
 export interface SuperMomoRequest {
   id: string;
   scopeKey: string;
@@ -239,6 +262,8 @@ export interface SuperMomoRequest {
   firstSendSeq: number;
   /** Presentation-only streaming text for the current attempt. */
   streamingText?: string;
+  /** Stage timestamps and routing metrics recorded per request. */
+  timings?: SuperMomoRequestTimings;
 }
 
 export interface SuperMomoMessage {
@@ -271,6 +296,8 @@ export interface SuperMomoFocusState {
   current?: SuperMomoConversationRef;
   /** Last committed event sequence; client cursors below this can reattach. */
   lastCommittedSeq: number;
+  /** First-send sequence of the most recently committed focus request. */
+  lastFocusRequestSeq?: number;
   updatedAt: string;
 }
 
@@ -289,6 +316,7 @@ export interface SuperMomoRequestGroup {
   /** First request in the group (by firstSendSeq). */
   request: SuperMomoRequest;
   supplements: SuperMomoRequest[];
+  corrections?: SuperMomoRequestGroup[];
   messages: SuperMomoMessage[];
   attempts: SuperMomoAttempt[];
   clarification?: SuperMomoClarification;
@@ -308,6 +336,8 @@ export interface SuperMomoStateView {
 
 export interface SuperMomoPage {
   items: SuperMomoRequestGroup[];
+  /** Previously loaded groups refreshed independently of the page cursor. */
+  watchedItems?: SuperMomoRequestGroup[];
   nextCursor?: string;
   hasMore: boolean;
 }
@@ -338,7 +368,35 @@ export interface SuperMomoProjectProfile {
   updatedAt: string;
 }
 
+export interface SuperMomoBackupInfo {
+  file: string;
+  createdAt: string;
+  sizeBytes: number;
+}
+
+export interface SuperMomoAgentRoutingProfile {
+  name: string;
+  description: string;
+  useWhen: string;
+  avoidWhen: string;
+  updatedAt: string;
+}
+
+export interface SuperMomoAgentRoutingOption {
+  id: string;
+  name: string;
+  description?: string;
+  routingProfile?: SuperMomoAgentRoutingProfile;
+}
+
+export interface SuperMomoAppRoutingConfig {
+  confirmedAgentIds: string[] | null;
+  recommendedAgentIds: string[];
+  eligibleAgents: SuperMomoAgentRoutingOption[];
+}
+
 export interface SuperMomoConfigView {
+  appRouting?: SuperMomoAppRoutingConfig;
   scope: SuperMomoScope;
   allowed: {
     enabled: boolean;
@@ -348,8 +406,8 @@ export interface SuperMomoConfigView {
     /** Set when the bound Agent is missing/disabled or config is inconsistent. */
     bindingError?: string;
   };
-  projects: Array<{ id: string; name: string; description: string; aliases: string[] }>;
-  agents: Array<{ id: string; name: string; description?: string }>;
+  projects: Array<{ id: string; name: string; description: string; aliases: string[]; routingProfile?: SuperMomoAgentRoutingProfile }>;
+  agents: SuperMomoAgentRoutingOption[];
 }
 
 export interface SuperMomoSearchQuery {

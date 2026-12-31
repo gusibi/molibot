@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, copyFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,9 +14,11 @@ import type {
   SuperMomoFocusState,
   SuperMomoMessage,
   SuperMomoProjectProfile,
+  SuperMomoAgentRoutingProfile,
   SuperMomoRequest,
   SuperMomoRequestGroup,
   SuperMomoRequestStatus,
+  SuperMomoRequestTimings,
   SuperMomoScope,
   SuperMomoTopic
 } from "$lib/shared/superMomo.js";
@@ -53,7 +56,7 @@ interface RequestRow {
   parent_request_id: string | null; independent: number | null; waiting_reason: string | null;
   error: string | null; clarification_id: string | null; approval_request_id: string | null;
   created_at: string; updated_at: string; completed_at: string | null; first_send_seq: number;
-  streaming_text: string | null;
+  streaming_text: string | null; timings_json: string | null;
 }
 
 function requestFromRow(row: RequestRow): SuperMomoRequest {
@@ -71,7 +74,8 @@ function requestFromRow(row: RequestRow): SuperMomoRequest {
     waitingReason: row.waiting_reason ?? undefined, error: row.error ?? undefined,
     clarificationId: row.clarification_id ?? undefined, approvalRequestId: row.approval_request_id ?? undefined,
     createdAt: row.created_at, updatedAt: row.updated_at, completedAt: row.completed_at ?? undefined,
-    firstSendSeq: row.first_send_seq, streamingText: row.streaming_text ?? undefined
+    firstSendSeq: row.first_send_seq, streamingText: row.streaming_text ?? undefined,
+    timings: row.timings_json ? JSON.parse(row.timings_json) : undefined
   };
 }
 
@@ -125,7 +129,8 @@ function topicFromRow(row: any): SuperMomoTopic {
 export interface ListMessagesOptions { requestId?: string; conversationId?: string; limit?: number; before?: string; }
 export interface RequestFilter {
   scopeKey: string; statuses?: SuperMomoRequestStatus[]; conversationId?: string;
-  parentRequestId?: string; limit?: number;
+  parentRequestId?: string; from?: string; to?: string; completedFrom?: string; completedTo?: string;
+  query?: string; requestId?: string; limit?: number;
 }
 export interface SearchStoreInput {
   scopeKeys: string[]; query?: string; from?: string; to?: string;
@@ -188,9 +193,12 @@ export class SuperMomoStore {
         parent_request_id TEXT, independent INTEGER NOT NULL DEFAULT 0, waiting_reason TEXT,
         error TEXT, clarification_id TEXT, approval_request_id TEXT,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
-        first_send_seq INTEGER NOT NULL DEFAULT 0, streaming_text TEXT
+        first_send_seq INTEGER NOT NULL DEFAULT 0, streaming_text TEXT, timings_json TEXT
       );
       CREATE INDEX IF NOT EXISTS entry_requests_scope_seq_idx ON entry_requests(scope_key, first_send_seq DESC);
+      CREATE INDEX IF NOT EXISTS entry_requests_scope_created_idx ON entry_requests(scope_key, created_at DESC);
+      CREATE INDEX IF NOT EXISTS entry_requests_parent_seq_idx ON entry_requests(scope_key, parent_request_id, first_send_seq ASC);
+      CREATE INDEX IF NOT EXISTS entry_requests_scope_status_idx ON entry_requests(scope_key, status, first_send_seq DESC);
       CREATE UNIQUE INDEX IF NOT EXISTS entry_requests_source_unique
         ON entry_requests(scope_key, source_message_id) WHERE source_message_id IS NOT NULL;
 
@@ -213,6 +221,8 @@ export class SuperMomoStore {
         kind TEXT NOT NULL, summary TEXT NOT NULL, detail_json TEXT, created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS entry_activities_scope_idx ON entry_activities(scope_key, created_at DESC);
+      CREATE INDEX IF NOT EXISTS entry_activities_scope_kind_idx ON entry_activities(scope_key, kind, created_at DESC);
+      CREATE INDEX IF NOT EXISTS entry_activities_request_idx ON entry_activities(request_id, created_at DESC);
 
       CREATE TABLE IF NOT EXISTS entry_clarifications (
         id TEXT PRIMARY KEY, scope_key TEXT NOT NULL, request_id TEXT NOT NULL, operator_id TEXT NOT NULL,
@@ -220,6 +230,7 @@ export class SuperMomoStore {
         expires_at TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT, candidate_targets_json TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS entry_clarifications_scope_idx ON entry_clarifications(scope_key, status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS entry_clarifications_request_idx ON entry_clarifications(request_id, created_at DESC);
 
       CREATE TABLE IF NOT EXISTS entry_deliveries (
         id TEXT PRIMARY KEY, scope_key TEXT NOT NULL, request_id TEXT NOT NULL, channel TEXT NOT NULL,
@@ -238,6 +249,20 @@ export class SuperMomoStore {
         updated_at TEXT NOT NULL, PRIMARY KEY(scope_key, target_key)
       );
 
+      CREATE TABLE IF NOT EXISTS entry_app_routing (
+        scope_key TEXT PRIMARY KEY, agent_ids_json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS entry_app_agent_profiles (
+        scope_key TEXT NOT NULL, agent_id TEXT NOT NULL, profile_json TEXT NOT NULL,
+        PRIMARY KEY(scope_key, agent_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS entry_project_routing_profiles (
+        workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, profile_json TEXT NOT NULL,
+        PRIMARY KEY(workspace_id, project_id)
+      );
+
       CREATE TABLE IF NOT EXISTS entry_project_profiles (
         workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
         aliases_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL, PRIMARY KEY(workspace_id, project_id)
@@ -254,6 +279,10 @@ export class SuperMomoStore {
         PRIMARY KEY(scope_key, deleted_before)
       );
     `);
+    const requestColumns = this.db.prepare("PRAGMA table_info(entry_requests)").all() as Array<{ name: string }>;
+    if (!requestColumns.some((column) => column.name === "timings_json")) {
+      this.db.exec("ALTER TABLE entry_requests ADD COLUMN timings_json TEXT");
+    }
   }
 
   close(): void {
@@ -263,6 +292,7 @@ export class SuperMomoStore {
   }
 
   private tx<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = fn();
@@ -274,7 +304,7 @@ export class SuperMomoStore {
     }
   }
 
-  appendEvent(input: Omit<SuperMomoEvent, "seq" | "createdAt"> & { createdAt?: string }): SuperMomoEvent {
+  private writeEvent(input: Omit<SuperMomoEvent, "seq" | "createdAt"> & { createdAt?: string }): SuperMomoEvent {
     const createdAt = input.createdAt ?? new Date().toISOString();
     const result = this.db.prepare(`INSERT INTO entry_events(scope_key, type, request_id, conversation_id, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?)`).run(
@@ -282,8 +312,26 @@ export class SuperMomoStore {
       JSON.stringify(input.payload ?? {}), createdAt
     );
     const seq = Number(result.lastInsertRowid);
-    this.updateFocus(input.scopeKey, (state) => ({ ...state, lastCommittedSeq: Math.max(state.lastCommittedSeq, seq), updatedAt: createdAt }));
     return { ...input, seq, createdAt };
+  }
+
+  appendEvent(input: Omit<SuperMomoEvent, "seq" | "createdAt"> & { createdAt?: string }): SuperMomoEvent {
+    const event = this.writeEvent(input);
+    this.updateFocus(input.scopeKey, (state) => ({ ...state, lastCommittedSeq: Math.max(state.lastCommittedSeq, event.seq), updatedAt: event.createdAt }));
+    return event;
+  }
+
+  /** Persist a streaming snapshot without rewriting the whole request row; optionally emit one compact event atomically. */
+  updateStreamingText(
+    requestId: string,
+    streamingText: string | undefined,
+    event?: Omit<SuperMomoEvent, "seq" | "createdAt"> & { createdAt?: string }
+  ): SuperMomoEvent | null {
+    return this.tx(() => {
+      this.db.prepare("UPDATE entry_requests SET streaming_text = ?, updated_at = ? WHERE id = ?")
+        .run(streamingText ?? null, new Date().toISOString(), requestId);
+      return event ? this.appendEvent(event) : null;
+    });
   }
 
   listEvents(scopeKey: string, afterSeq = 0, limit = 500): SuperMomoEvent[] {
@@ -301,20 +349,69 @@ export class SuperMomoStore {
     return Number(row.seq);
   }
 
+  interruptRouting(now: string): void {
+    this.db.prepare(`UPDATE entry_requests SET status='needs_verification', waiting_reason='routing_interrupted',
+      error='路由中断，未自动重放。', completed_at=?, updated_at=?
+      WHERE status='queued' AND (waiting_reason='routing' OR waiting_reason IN
+        (SELECT 'waiting_for_request:' || id FROM entry_requests WHERE waiting_reason='routing'))`).run(now, now);
+  }
+
+  mergeQueuedMessage(parentId: string, inboundId: string, now: string) {
+    return this.tx(() => {
+      const parent = this.getRequest(parentId);
+      const inbound = this.getRequest(inboundId);
+      if (!parent || parent.status !== "queued" || !inbound || inbound.waitingReason !== "routing"
+        || parent.scopeKey !== inbound.scopeKey || parent.operatorId !== inbound.operatorId) return null;
+      const supplement = this.updateRequest(inboundId, {
+        action: "supplement", routeKind: parent.routeKind, target: parent.target, parentRequestId: parent.id,
+        status: "completed", completedAt: now, waitingReason: "merged_before_start",
+        conversationId: parent.conversationId, sessionId: parent.sessionId, agentId: parent.agentId, projectId: parent.projectId
+      })!;
+      const later = this.listRequests({ scopeKey: parent.scopeKey, parentRequestId: parent.id })
+        .filter(r => r.firstSendSeq > inbound.firstSendSeq && r.waitingReason === "merged_before_start")
+        .reverse().map(r => "\n" + r.text).join("");
+      const pos = parent.text.endsWith(later) ? parent.text.length - later.length : parent.text.length;
+      const mergedText = parent.text.slice(0, pos) + "\n" + inbound.text + parent.text.slice(pos);
+      this.updateRequest(parent.id, { text: mergedText });
+      return { supplement, mergedText };
+    });
+  }
+
+  admitMessage(input: Parameters<SuperMomoStore["createRequest"]>[0]) {
+    return this.tx(() => {
+      const existing = input.sourceMessageId && this.getRequestBySource(input.scopeKey, input.sourceMessageId);
+      if (existing) return { request: existing, duplicate: true };
+      const request = this.createRequest(input);
+      this.appendMessage({
+        id: randomUUID(), scopeKey: input.scopeKey, requestId: request.id, role: "user",
+        content: input.text, attachments: input.attachments, createdAt: request.createdAt
+      });
+      this.appendEvent({
+        scopeKey: request.scopeKey, type: "request_created", requestId: request.id,
+        payload: { status: request.status, waitingReason: request.waitingReason }, createdAt: request.createdAt
+      });
+      return { request, duplicate: false };
+    });
+  }
+
   createRequest(input: Omit<SuperMomoRequest, "firstSendSeq" | "createdAt" | "updatedAt"> & { firstSendSeq?: number; createdAt?: string; updatedAt?: string }): SuperMomoRequest {
     const now = input.createdAt ?? new Date().toISOString();
-    const firstSendSeq = input.firstSendSeq ?? this.nextRequestSeq(input.scopeKey);
-    this.db.prepare(`INSERT INTO entry_requests
-      (id, scope_key, source_message_id, source, operator_id, text, attachments_json, action, route_kind, target_json, status, conversation_id, session_id, agent_id, project_id, parent_request_id, independent, waiting_reason, error, clarification_id, approval_request_id, created_at, updated_at, completed_at, first_send_seq, streaming_text)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      input.id, input.scopeKey, input.sourceMessageId ?? null, input.source ?? null, input.operatorId,
-      input.text, input.attachments ? JSON.stringify(input.attachments) : null, input.action, input.routeKind,
-      input.target ? JSON.stringify(input.target) : null, input.status, input.conversationId ?? null,
-      input.sessionId ?? null, input.agentId ?? null, input.projectId ?? null, input.parentRequestId ?? null,
-      input.independent ? 1 : 0, input.waitingReason ?? null, input.error ?? null, input.clarificationId ?? null,
-      input.approvalRequestId ?? null, now, input.updatedAt ?? now, input.completedAt ?? null, firstSendSeq, input.streamingText ?? null
-    );
-    return this.getRequest(input.id)!;
+    return this.tx(() => {
+      // Allocate under the write lock so concurrent connections never share a sequence.
+      const firstSendSeq = input.firstSendSeq ?? this.nextRequestSeq(input.scopeKey);
+      this.db.prepare(`INSERT INTO entry_requests
+        (id, scope_key, source_message_id, source, operator_id, text, attachments_json, action, route_kind, target_json, status, conversation_id, session_id, agent_id, project_id, parent_request_id, independent, waiting_reason, error, clarification_id, approval_request_id, created_at, updated_at, completed_at, first_send_seq, streaming_text, timings_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        input.id, input.scopeKey, input.sourceMessageId ?? null, input.source ?? null, input.operatorId,
+        input.text, input.attachments ? JSON.stringify(input.attachments) : null, input.action, input.routeKind,
+        input.target ? JSON.stringify(input.target) : null, input.status, input.conversationId ?? null,
+        input.sessionId ?? null, input.agentId ?? null, input.projectId ?? null, input.parentRequestId ?? null,
+        input.independent ? 1 : 0, input.waitingReason ?? null, input.error ?? null, input.clarificationId ?? null,
+        input.approvalRequestId ?? null, now, input.updatedAt ?? now, input.completedAt ?? null, firstSendSeq, input.streamingText ?? null,
+        input.timings ? JSON.stringify(input.timings) : null
+      );
+      return this.getRequest(input.id)!;
+    });
   }
 
   getRequest(id: string): SuperMomoRequest | null {
@@ -328,21 +425,27 @@ export class SuperMomoStore {
     return row ? requestFromRow(row) : null;
   }
 
-  updateRequest(id: string, patch: Partial<Pick<SuperMomoRequest,
-    "status" | "conversationId" | "sessionId" | "agentId" | "projectId" | "parentRequestId" |
-    "independent" | "waitingReason" | "error" | "clarificationId" | "approvalRequestId" |
-    "completedAt" | "streamingText" | "action" | "routeKind" | "target" | "text"
-  >>): SuperMomoRequest | null {
+  updateRequest(
+    id: string,
+    patch: Partial<Pick<SuperMomoRequest,
+      "status" | "conversationId" | "sessionId" | "agentId" | "projectId" | "parentRequestId" |
+      "independent" | "waitingReason" | "error" | "clarificationId" | "approvalRequestId" |
+      "completedAt" | "streamingText" | "action" | "routeKind" | "target" | "text"
+    >> & { timings?: Partial<SuperMomoRequestTimings> }
+  ): SuperMomoRequest | null {
     const current = this.getRequest(id);
     if (!current) return null;
-    const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
-    this.db.prepare(`UPDATE entry_requests SET status=?, conversation_id=?, session_id=?, agent_id=?, project_id=?, parent_request_id=?, independent=?, waiting_reason=?, error=?, clarification_id=?, approval_request_id=?, completed_at=?, streaming_text=?, action=?, route_kind=?, target_json=?, text=?, updated_at=? WHERE id=?`).run(
+    const mergedTimings = patch.timings
+      ? { ...(current.timings ?? { receivedAt: current.createdAt }), ...patch.timings }
+      : current.timings;
+    const merged = { ...current, ...patch, timings: mergedTimings, updatedAt: new Date().toISOString() };
+    this.db.prepare(`UPDATE entry_requests SET status=?, conversation_id=?, session_id=?, agent_id=?, project_id=?, parent_request_id=?, independent=?, waiting_reason=?, error=?, clarification_id=?, approval_request_id=?, completed_at=?, streaming_text=?, action=?, route_kind=?, target_json=?, text=?, updated_at=?, timings_json=? WHERE id=?`).run(
       merged.status, merged.conversationId ?? null, merged.sessionId ?? null, merged.agentId ?? null,
       merged.projectId ?? null, merged.parentRequestId ?? null, merged.independent ? 1 : 0,
       merged.waitingReason ?? null, merged.error ?? null, merged.clarificationId ?? null,
       merged.approvalRequestId ?? null, merged.completedAt ?? null, merged.streamingText ?? null,
       merged.action, merged.routeKind, merged.target ? JSON.stringify(merged.target) : null,
-      merged.text, merged.updatedAt, id
+      merged.text, merged.updatedAt, mergedTimings ? JSON.stringify(mergedTimings) : null, id
     );
     return this.getRequest(id);
   }
@@ -356,9 +459,39 @@ export class SuperMomoStore {
     }
     if (filter.conversationId) { where.push("conversation_id = ?"); params.push(filter.conversationId); }
     if (filter.parentRequestId) { where.push("parent_request_id = ?"); params.push(filter.parentRequestId); }
+    if (filter.requestId) { where.push("id = ?"); params.push(filter.requestId); }
+    if (filter.from) { where.push("created_at >= ?"); params.push(filter.from); }
+    if (filter.to) { where.push("created_at < ?"); params.push(filter.to); }
+    if (filter.completedFrom) { where.push("COALESCE(completed_at, created_at) >= ?"); params.push(filter.completedFrom); }
+    if (filter.completedTo) { where.push("COALESCE(completed_at, created_at) < ?"); params.push(filter.completedTo); }
+    if (filter.query) {
+      const tokens = tokenizeConversationSearch(filter.query);
+      if (tokens.length > 0) {
+        where.push(`(${tokens.map(() => "INSTR(LOWER(text), LOWER(?)) > 0").join(" OR ")})`);
+        params.push(...tokens);
+      }
+    }
     params.push(Math.max(1, Math.min(500, filter.limit ?? 200)));
     const rows = this.db.prepare(`SELECT * FROM entry_requests WHERE ${where.join(" AND ")} ORDER BY first_send_seq DESC LIMIT ?`).all(...params) as unknown as RequestRow[];
     return rows.map(requestFromRow);
+  }
+
+  getRequestsByIds(ids: string[], scopeKey?: string): SuperMomoRequest[] {
+    const unique = Array.from(new Set(ids.filter(Boolean)));
+    if (unique.length === 0) return [];
+    const out: SuperMomoRequest[] = [];
+    for (let offset = 0; offset < unique.length; offset += 400) {
+      const chunk = unique.slice(offset, offset + 400);
+      const params: any[] = [...chunk];
+      let sql = `SELECT * FROM entry_requests WHERE id IN (${chunk.map(() => "?").join(",")})`;
+      if (scopeKey) {
+        sql += " AND scope_key = ?";
+        params.push(scopeKey);
+      }
+      const rows = this.db.prepare(sql).all(...params) as unknown as RequestRow[];
+      for (const row of rows) out.push(requestFromRow(row));
+    }
+    return out;
   }
 
   listRequestsByStatuses(statuses: SuperMomoRequestStatus[], limit = 500): SuperMomoRequest[] {
@@ -382,23 +515,97 @@ export class SuperMomoStore {
     const topRows = this.db.prepare(`SELECT * FROM entry_requests WHERE scope_key = ? ${cursorSql} ORDER BY first_send_seq DESC LIMIT ?`).all(...params) as unknown as RequestRow[];
     const hasMore = topRows.length > pageSize;
     const pageRows = topRows.slice(0, pageSize).map(requestFromRow);
-    const groups = pageRows.map((request) => this.buildRequestGroup(request));
+    const groups = this.buildRequestGroups(pageRows);
     const nextCursor = hasMore && pageRows.length > 0 ? String(pageRows[pageRows.length - 1].firstSendSeq) : undefined;
     return { groups, nextCursor, hasMore };
   }
 
   buildRequestGroup(request: SuperMomoRequest): SuperMomoRequestGroup {
-    const childRows = this.db.prepare("SELECT * FROM entry_requests WHERE scope_key = ? AND parent_request_id = ? ORDER BY first_send_seq ASC")
-      .all(request.scopeKey, request.id) as unknown as RequestRow[];
-    return {
-      request,
-      supplements: childRows.map(requestFromRow),
-      messages: this.listMessagesForRequest(request.id),
-      attempts: this.listAttempts(request.id),
-      clarification: this.getClarificationByRequest(request.id) ?? undefined,
-      pendingApproval: undefined,
-      firstSendSeq: request.firstSendSeq
+    return this.buildRequestGroups([request])[0];
+  }
+
+  /** Build one or more request groups with a fixed number of batched queries instead of N+1 per group. */
+  buildRequestGroups(requests: SuperMomoRequest[]): SuperMomoRequestGroup[] {
+    if (requests.length === 0) return [];
+    const groupIds = new Set<string>();
+    const queue = [...requests];
+    const childrenByParent = new Map<string, SuperMomoRequest[]>();
+    const messagesByRequest = new Map<string, SuperMomoMessage[]>();
+    const attemptsByRequest = new Map<string, SuperMomoAttempt[]>();
+    const clarificationByRequest = new Map<string, SuperMomoClarification>();
+    const scopeKeys = Array.from(new Set(requests.map((request) => request.scopeKey)));
+    const inClause = (count: number) => Array.from({ length: count }, () => "?").join(",");
+
+    while (queue.length > 0) {
+      const frontier = queue.splice(0, queue.length).filter((request) => !groupIds.has(request.id));
+      if (frontier.length === 0) break;
+      const frontierIds: string[] = [];
+      for (const request of frontier) {
+        groupIds.add(request.id);
+        frontierIds.push(request.id);
+      }
+      if (scopeKeys.length > 0) {
+        const scopePlaceholders = inClause(scopeKeys.length);
+        const rows = this.db.prepare(`SELECT * FROM entry_requests
+          WHERE scope_key IN (${scopePlaceholders}) AND parent_request_id IN (${inClause(frontierIds.length)})
+          ORDER BY first_send_seq ASC`).all(...scopeKeys, ...frontierIds) as unknown as RequestRow[];
+        for (const row of rows) {
+          const child = requestFromRow(row);
+          const parentId = child.parentRequestId;
+          if (!parentId) continue;
+          const siblings = childrenByParent.get(parentId);
+          if (siblings) siblings.push(child);
+          else childrenByParent.set(parentId, [child]);
+          if (child.action === "correct" && !groupIds.has(child.id)) queue.push(child);
+        }
+      }
+    }
+
+    const ids = [...groupIds];
+    if (ids.length > 0) {
+      const placeholders = inClause(ids.length);
+      const messageRows = this.db.prepare(`SELECT * FROM entry_messages
+        WHERE request_id IN (${placeholders}) ORDER BY created_at ASC, rowid ASC`).all(...ids) as any[];
+      for (const row of messageRows) {
+        const message = messageFromRow(row);
+        const requestId = message.requestId;
+        if (!requestId) continue;
+        const list = messagesByRequest.get(requestId);
+        if (list) list.push(message);
+        else messagesByRequest.set(requestId, [message]);
+      }
+      const attemptRows = this.db.prepare(`SELECT * FROM entry_attempts
+        WHERE request_id IN (${placeholders}) ORDER BY started_at ASC`).all(...ids) as any[];
+      for (const row of attemptRows) {
+        const attempt = attemptFromRow(row);
+        const list = attemptsByRequest.get(attempt.requestId);
+        if (list) list.push(attempt);
+        else attemptsByRequest.set(attempt.requestId, [attempt]);
+      }
+      const clarificationRows = this.db.prepare(`SELECT * FROM entry_clarifications
+        WHERE request_id IN (${placeholders}) ORDER BY created_at DESC, rowid DESC`).all(...ids) as any[];
+      for (const row of clarificationRows) {
+        const clarification = clarificationFromRow(row);
+        if (!clarificationByRequest.has(clarification.requestId)) {
+          clarificationByRequest.set(clarification.requestId, clarification);
+        }
+      }
+    }
+
+    const buildGroup = (request: SuperMomoRequest): SuperMomoRequestGroup => {
+      const children = childrenByParent.get(request.id) ?? [];
+      return {
+        request,
+        supplements: children.filter((child) => child.action !== "correct"),
+        corrections: children.filter((child) => child.action === "correct").map((child) => buildGroup(child)),
+        messages: messagesByRequest.get(request.id) ?? [],
+        attempts: attemptsByRequest.get(request.id) ?? [],
+        clarification: clarificationByRequest.get(request.id) ?? undefined,
+        pendingApproval: undefined,
+        firstSendSeq: request.firstSendSeq
+      };
     };
+    return requests.map(buildGroup);
   }
 
   appendMessage(input: Omit<SuperMomoMessage, "createdAt" | "retention"> & { retention?: SuperMomoMessage["retention"]; createdAt?: string }): SuperMomoMessage {
@@ -595,10 +802,14 @@ export class SuperMomoStore {
     return { ...input, createdAt };
   }
 
-  listActivities(scopeKey: string, options: { requestId?: string; from?: string; to?: string; limit?: number } = {}): SuperMomoActivity[] {
+  listActivities(scopeKey: string, options: { requestId?: string; from?: string; to?: string; kinds?: string[]; limit?: number } = {}): SuperMomoActivity[] {
     const where = ["scope_key = ?"];
     const params: any[] = [scopeKey];
     if (options.requestId) { where.push("request_id = ?"); params.push(options.requestId); }
+    if (options.kinds?.length) {
+      where.push(`kind IN (${options.kinds.map(() => "?").join(",")})`);
+      params.push(...options.kinds);
+    }
     if (options.from) { where.push("created_at >= ?"); params.push(options.from); }
     if (options.to) { where.push("created_at < ?"); params.push(options.to); }
     params.push(options.limit ?? 200);
@@ -652,12 +863,12 @@ export class SuperMomoStore {
     return out;
   }
 
-  updateClarification(id: string, patch: Partial<Pick<SuperMomoClarification, "status" | "selectedOptionId" | "resolvedAt">>): SuperMomoClarification | null {
+  updateClarification(id: string, patch: Partial<Pick<SuperMomoClarification, "status" | "selectedOptionId" | "resolvedAt" | "prompt" | "options" | "candidateTargets">>): SuperMomoClarification | null {
     const existing = this.getClarification(id);
     if (!existing) return null;
     const next = { ...existing, ...patch };
-    this.db.prepare("UPDATE entry_clarifications SET status=?, selected_option_id=?, resolved_at=? WHERE id=?")
-      .run(next.status, next.selectedOptionId ?? null, next.resolvedAt ?? null, id);
+    this.db.prepare("UPDATE entry_clarifications SET status=?, selected_option_id=?, resolved_at=?, prompt=?, options_json=?, candidate_targets_json=? WHERE id=?")
+      .run(next.status, next.selectedOptionId ?? null, next.resolvedAt ?? null, next.prompt, JSON.stringify(next.options), JSON.stringify(next.candidateTargets), id);
     return this.getClarification(id);
   }
 
@@ -713,6 +924,7 @@ export class SuperMomoStore {
       recentSessions: Array.isArray(parsed.recentSessions) ? parsed.recentSessions : [],
       current: parsed.current,
       lastCommittedSeq: Number(parsed.lastCommittedSeq ?? 0),
+      ...(parsed.lastFocusRequestSeq !== undefined ? { lastFocusRequestSeq: parsed.lastFocusRequestSeq } : {}),
       updatedAt: parsed.updatedAt ?? new Date().toISOString()
     };
   }
@@ -730,11 +942,16 @@ export class SuperMomoStore {
     return state;
   }
 
-  commitFocus(scopeKey: string, session: SuperMomoConversationRef): SuperMomoFocusState {
+  commitFocus(scopeKey: string, session: SuperMomoConversationRef, requestSeq?: number): SuperMomoFocusState {
+    const existing = this.getFocus(scopeKey);
+    if (requestSeq !== undefined && existing.lastFocusRequestSeq !== undefined && requestSeq < existing.lastFocusRequestSeq) {
+      return existing;
+    }
     return this.updateFocus(scopeKey, (state) => ({
       ...state,
       current: session,
-      recentSessions: [session, ...state.recentSessions.filter((item) => !sameSessionRef(item, session))]
+      recentSessions: [session, ...state.recentSessions.filter((item) => !sameSessionRef(item, session))],
+      ...(requestSeq !== undefined ? { lastFocusRequestSeq: requestSeq } : {})
     }));
   }
 
@@ -775,6 +992,41 @@ export class SuperMomoStore {
   removeTopicCascade(scopeKey: string, conversationId: string): void {
     this.db.prepare("UPDATE entry_topics SET last_removed_at = ? WHERE scope_key = ? AND conversation_ref_json LIKE ?")
       .run(new Date().toISOString(), scopeKey, `%${conversationId}%`);
+  }
+
+  getAppRoutingAgentIds(scopeKey: string): string[] | null {
+    const row = this.db.prepare("SELECT agent_ids_json FROM entry_app_routing WHERE scope_key = ?").get(scopeKey);
+    return row ? JSON.parse(String(row.agent_ids_json)) : null;
+  }
+
+  saveAppRoutingAgentIds(scopeKey: string, agentIds: string[]): void {
+    this.db.prepare(`INSERT INTO entry_app_routing (scope_key, agent_ids_json) VALUES (?, ?)
+      ON CONFLICT(scope_key) DO UPDATE SET agent_ids_json = excluded.agent_ids_json`)
+      .run(scopeKey, JSON.stringify(agentIds));
+  }
+
+  listAppAgentRoutingProfiles(scopeKey: string): Map<string, SuperMomoAgentRoutingProfile> {
+    const rows = this.db.prepare("SELECT agent_id, profile_json FROM entry_app_agent_profiles WHERE scope_key = ?")
+      .all(scopeKey) as Array<{ agent_id: string; profile_json: string }>;
+    return new Map(rows.map((row) => [row.agent_id, JSON.parse(row.profile_json)]));
+  }
+
+  saveAppAgentRoutingProfile(scopeKey: string, agentId: string, profile: SuperMomoAgentRoutingProfile): void {
+    this.db.prepare(`INSERT INTO entry_app_agent_profiles (scope_key, agent_id, profile_json) VALUES (?, ?, ?)
+      ON CONFLICT(scope_key, agent_id) DO UPDATE SET profile_json = excluded.profile_json`)
+      .run(scopeKey, agentId, JSON.stringify(profile));
+  }
+
+  listProjectRoutingProfiles(workspaceId: string): Map<string, SuperMomoAgentRoutingProfile> {
+    const rows = this.db.prepare("SELECT project_id, profile_json FROM entry_project_routing_profiles WHERE workspace_id = ?")
+      .all(workspaceId) as Array<{ project_id: string; profile_json: string }>;
+    return new Map(rows.map((row) => [row.project_id, JSON.parse(row.profile_json)]));
+  }
+
+  saveProjectRoutingProfile(workspaceId: string, projectId: string, profile: SuperMomoAgentRoutingProfile): void {
+    this.db.prepare(`INSERT INTO entry_project_routing_profiles (workspace_id, project_id, profile_json) VALUES (?, ?, ?)
+      ON CONFLICT(workspace_id, project_id) DO UPDATE SET profile_json = excluded.profile_json`)
+      .run(workspaceId, projectId, JSON.stringify(profile));
   }
 
   listProjectProfiles(workspaceId: string): SuperMomoProjectProfile[] {

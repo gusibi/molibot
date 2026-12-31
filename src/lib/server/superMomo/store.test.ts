@@ -45,6 +45,78 @@ test("store pages request groups by firstSendSeq with 50 per page", (t) => {
   assert.deepEqual(new Set(all).size, 55);
 });
 
+test("store pages request groups with batched children, corrections, messages, attempts, and clarifications", (t) => {
+  const { store } = tempStore(t);
+  const scopeKey = "app:owner:ws";
+  const root = store.createRequest(request(scopeKey, "root-1"));
+  const other = store.createRequest(request(scopeKey, "root-2"));
+  const supplement = store.createRequest(request(scopeKey, "supp-1", { parentRequestId: root.id, action: "supplement" }));
+  const correction = store.createRequest(request(scopeKey, "corr-1", { parentRequestId: root.id, action: "correct" }));
+  const nested = store.createRequest(request(scopeKey, "supp-2", { parentRequestId: correction.id, action: "supplement" }));
+  store.appendMessage({ id: "m-root", scopeKey, requestId: root.id, role: "user", content: "root first" });
+  store.appendMessage({ id: "m-root-later", scopeKey, requestId: root.id, role: "assistant", content: "root answer" });
+  store.appendMessage({ id: "m-corr", scopeKey, requestId: correction.id, role: "assistant", content: "correction answer" });
+  store.appendMessage({ id: "m-other", scopeKey, requestId: other.id, role: "user", content: "other" });
+  store.createAttempt({ id: "att-root", requestId: root.id, status: "completed" });
+  store.createAttempt({ id: "att-corr", requestId: correction.id, status: "completed" });
+  const options = [{ id: "o1", label: "Agent", target: { kind: "agent" as const, agentId: "default" } }];
+  store.createClarification({
+    id: "clar-root-old", scopeKey, requestId: root.id, operatorId: "owner", prompt: "old",
+    options, status: "pending", expiresAt: "2099-01-01T00:00:00.000Z",
+    candidateTargets: [], createdAt: "2026-01-01T00:00:00.000Z"
+  });
+  store.createClarification({
+    id: "clar-root-new", scopeKey, requestId: root.id, operatorId: "owner", prompt: "new",
+    options, status: "pending", expiresAt: "2099-01-01T00:00:00.000Z",
+    candidateTargets: [], createdAt: "2026-01-02T00:00:00.000Z"
+  });
+  const page = store.pageRequestGroups(scopeKey);
+  assert.equal(page.groups.length, 2);
+  const rootGroup = page.groups.find((group) => group.request.id === root.id)!;
+  assert.equal(rootGroup.request.firstSendSeq, 1);
+  assert.deepEqual(rootGroup.supplements.map((item) => item.id), [supplement.id]);
+  assert.deepEqual(rootGroup.corrections?.map((item) => item.request.id), [correction.id]);
+  assert.deepEqual(rootGroup.corrections?.[0]?.supplements.map((item) => item.id), [nested.id]);
+  assert.deepEqual(rootGroup.messages.map((item) => item.id), ["m-root", "m-root-later"]);
+  assert.deepEqual(rootGroup.attempts.map((item) => item.id), ["att-root"]);
+  assert.equal(rootGroup.clarification?.id, "clar-root-new");
+  assert.deepEqual(store.buildRequestGroup(root), rootGroup);
+  assert.deepEqual(page.groups.find((group) => group.request.id === other.id), store.buildRequestGroup(other));
+});
+
+test("requests created through concurrent store handles get unique per-scope sequences", (t) => {
+  const { dir, store } = tempStore(t);
+  const second = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
+  t.after(() => second.close());
+  const scopeKey = "app:owner:ws";
+  for (let i = 0; i < 10; i += 1) {
+    store.createRequest(request(scopeKey, `a${i}`));
+    second.createRequest(request(scopeKey, `b${i}`));
+  }
+  const sequences = store.listRequests({ scopeKey, limit: 50 }).map((item) => item.firstSendSeq).sort((a, b) => a - b);
+  assert.deepEqual(sequences, Array.from({ length: 20 }, (_, index) => index + 1));
+  // Explicit sequence overrides remain possible for imports/restores.
+  const explicit = second.createRequest(request(scopeKey, "explicit", { firstSendSeq: 100 }));
+  assert.equal(explicit.firstSendSeq, 100);
+  assert.equal(store.createRequest(request(scopeKey, "after-explicit")).firstSendSeq, 101);
+});
+
+test("store streaming snapshots update only streaming text and optionally emit one event", (t) => {
+  const { store } = tempStore(t);
+  const scopeKey = "app:owner:ws";
+  const req = store.createRequest(request(scopeKey, "r1"));
+  store.updateRequest(req.id, { status: "running", streamingText: "" });
+  const event = store.updateStreamingText(req.id, "hello world", {
+    scopeKey, type: "request_delta", requestId: req.id, payload: { delta: "hello world" }
+  });
+  assert.ok(event);
+  assert.equal(store.getRequest(req.id)?.streamingText, "hello world");
+  assert.equal(store.getRequest(req.id)?.status, "running");
+  assert.deepEqual(store.listEvents(scopeKey).at(-1)?.payload, { delta: "hello world" });
+  store.updateStreamingText(req.id, undefined);
+  assert.equal(store.getRequest(req.id)?.streamingText, undefined);
+});
+
 test("store enforces default session unique constraint per scope+target and dedupes focus refs", (t) => {
   const { store } = tempStore(t);
   const scopeKey = "app:owner:ws";
@@ -118,4 +190,47 @@ test("clarifications expire and invalidate on scope", (t) => {
   });
   assert.equal(store.listPendingClarifications(scopeKey).length, 0);
   assert.equal(store.getClarification("c1")?.status, "expired");
+});
+
+test("store persists per-request timings across reopen and merges partial timing updates", (t) => {
+  const { dir, store } = tempStore(t);
+  const scopeKey = "app:owner:ws";
+  const receivedAt = "2026-06-15T04:00:00.000Z";
+  const created = store.createRequest(request(scopeKey, "timed-1", {
+    timings: { receivedAt }
+  } as Partial<SuperMomoRequest> & { timings?: SuperMomoRequest["timings"] }));
+  assert.deepEqual(created.timings, { receivedAt });
+  store.updateRequest(created.id, { timings: { routedAt: "2026-06-15T04:00:01.000Z", routeMs: 120, modelCalls: 2, modelMs: 90 } });
+  store.updateRequest(created.id, { timings: { startedAt: "2026-06-15T04:00:02.000Z", sessionCreated: true } });
+  const second = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
+  t.after(() => second.close());
+  assert.deepEqual(second.getRequest(created.id)?.timings, {
+    receivedAt,
+    routedAt: "2026-06-15T04:00:01.000Z",
+    routeMs: 120,
+    modelCalls: 2,
+    modelMs: 90,
+    startedAt: "2026-06-15T04:00:02.000Z",
+    sessionCreated: true
+  });
+});
+
+test("store focus commits ignore late lower send-sequence dispatches and persist request sequence across reopen", (t) => {
+  const { dir, store } = tempStore(t);
+  const scopeKey = "app:owner:ws";
+  const sessionA = { kind: "agent" as const, agentId: "buffett", conversationId: "conv-a", sessionId: "conv-a" };
+  const sessionB = { kind: "agent" as const, agentId: "writer", conversationId: "conv-b", sessionId: "conv-b" };
+  const first = store.commitFocus(scopeKey, sessionA, 5);
+  assert.deepEqual(first.current, sessionA);
+  assert.equal(first.lastFocusRequestSeq, 5);
+  const stale = store.commitFocus(scopeKey, sessionB, 3);
+  assert.deepEqual(stale.current, sessionA);
+  assert.equal(stale.lastFocusRequestSeq, 5);
+  const newer = store.commitFocus(scopeKey, sessionB, 6);
+  assert.deepEqual(newer.current, sessionB);
+  assert.equal(newer.lastFocusRequestSeq, 6);
+  const second = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
+  t.after(() => second.close());
+  assert.deepEqual(second.getFocus(scopeKey).current, sessionB);
+  assert.equal(second.getFocus(scopeKey).lastFocusRequestSeq, 6);
 });

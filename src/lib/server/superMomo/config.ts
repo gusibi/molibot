@@ -67,7 +67,9 @@ export function resolveSuperMomoAccess(input: {
     return {
       enabled: true,
       agentIds: [...legalAgents],
-      defaultAgentId: legalAgents.has(DEFAULT_AGENT_ID) ? DEFAULT_AGENT_ID : [...legalAgents][0],
+      defaultAgentId: legalAgents.has(settings.defaultAgentId)
+        ? settings.defaultAgentId
+        : legalAgents.has(DEFAULT_AGENT_ID) ? DEFAULT_AGENT_ID : undefined,
       projectIds: [...legalProjects],
       timezone
     };

@@ -4,6 +4,7 @@ import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
 import { resolveDesktopBrokerApproval } from "$lib/server/app/desktopApprovals.js";
 import { resumeSuspendedBrokerApproval } from "$lib/server/channels/shared/brokerApprovalResume.js";
 import { getTurnOrchestrator } from "$lib/server/agent/core/turnOrchestrator.js";
+import type { RunnerUiEvent } from "$lib/server/agent/core/types.js";
 import { buildRunnerProjectContext } from "$lib/server/projects/context.js";
 import { getProjectStore } from "$lib/server/projects/store.js";
 import { requireEnabledAgent } from "$lib/server/sessions/sessionAgentService.js";
@@ -28,6 +29,8 @@ export interface ExecutionSession {
   projectId?: string;
   externalUserId: string;
   runnerChatId: string;
+  /** True when this call created a brand-new execution session (never true for reused ones). */
+  created?: boolean;
 }
 
 export interface ExecutionHooks {
@@ -144,7 +147,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
             return {
               conversation: { kind: "agent", agentId: input.target.agentId, sessionId: existing.id, conversationId: existing.id },
               conversationId: existing.id, agentId: input.target.agentId, externalUserId,
-              runnerChatId: resolveRunnerChatId(existing.id, externalUserId)
+              runnerChatId: resolveRunnerChatId(existing.id, externalUserId), created: false
             };
           }
         }
@@ -153,7 +156,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
       return {
         conversation: { kind: "agent", agentId: input.target.agentId, sessionId: created.id, conversationId: created.id },
         conversationId: created.id, agentId: input.target.agentId, externalUserId,
-        runnerChatId: resolveRunnerChatId(created.id, externalUserId)
+        runnerChatId: resolveRunnerChatId(created.id, externalUserId), created: true
       };
     }
 
@@ -167,7 +170,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
           return {
             conversation: { kind: "project", projectId: input.target.projectId, conversationId: existing.id, sessionId: existing.id },
             conversationId: existing.id, projectId: input.target.projectId, externalUserId,
-            runnerChatId: resolveRunnerChatId(existing.id, externalUserId)
+            runnerChatId: resolveRunnerChatId(existing.id, externalUserId), created: false
           };
         }
       }
@@ -176,7 +179,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
     return {
       conversation: { kind: "project", projectId: input.target.projectId, conversationId: created.id, sessionId: created.id },
       conversationId: created.id, projectId: input.target.projectId, externalUserId,
-      runnerChatId: resolveRunnerChatId(created.id, externalUserId)
+      runnerChatId: resolveRunnerChatId(created.id, externalUserId), created: true
     };
   }
 
@@ -254,6 +257,11 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
     const runnerChatId = session.runnerChatId;
     let finalText = "";
     let streaming = "";
+    let respondedText = "";
+    const appendPreview = (delta: string) => {
+      streaming += delta;
+      hooks.onDelta?.(streaming, delta);
+    };
     let sideEffects: NonNullable<ExecutionOutcome["sideEffects"]> = [];
     let approval: { approvalRequestId: string; runId?: string; summary?: string } | undefined;
 
@@ -284,8 +292,8 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
       },
       respond: async (text: string, shouldLog = true) => {
         if (!shouldLog) return;
-        streaming += text;
-        hooks.onDelta?.(streaming, text);
+        respondedText += text;
+        appendPreview(text);
       },
       replaceMessage: async (text: string) => {
         finalText = text;
@@ -301,33 +309,45 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
         const finalized = [partialText.trim(), notice.trim()].filter(Boolean).join("\n\n");
         if (finalized) hooks.onReplace?.(finalized);
         finalText = "";
+        respondedText = "";
         streaming = "";
       },
       respondInThread: async () => {},
       setTyping: async () => {},
       setWorking: async () => {},
-      deleteMessage: async () => {},
+      // MOMO resumes broker approvals from the suspended run.
+      onApprovalRequest: async () => "defer",
+      deleteMessage: async () => {
+        finalText = "";
+        respondedText = "";
+        streaming = "";
+        hooks.onReplace?.("");
+      },
       uploadFile: async (filePath: string, title?: string) => {
         hooks.onArtifact?.({ kind: "artifact", id: randomUUID(), name: title ?? filePath.split(/[\\/]/).pop() ?? "artifact", ref: filePath });
       },
-      onRunnerEvent: async (event: any) => {
-        if (event?.hostBashApproval?.requestId) {
+      onRunnerEvent: async (event: RunnerUiEvent) => {
+        if (event.type === "assistant_message_event" && event.event.type === "text_delta") {
+          appendPreview(event.event.delta);
+          return;
+        }
+        if (event.type === "tool_execution_end" && event.hostBashApproval?.requestId) {
           approval = {
             approvalRequestId: event.hostBashApproval.requestId,
             runId: input.preparedRunId,
-            summary: event.hostBashApproval.command ?? event.hostBashApproval.summary
+            summary: event.hostBashApproval.request.displayName
           };
           hooks.onApproval?.(approval);
         }
-        if (event?.type === "tool_execution_end") {
+        if (event.type === "tool_execution_end") {
           sideEffects.push({
-            kind: String(event.toolName ?? event.tool ?? "tool"),
-            id: event.toolCallId ? String(event.toolCallId) : undefined,
+            kind: event.toolName,
+            id: event.toolCallId,
             status: event.isError ? "unknown" : "completed"
           });
         }
-        if (event?.type === "tool_execution_start") {
-          hooks.onProgress?.(String(event.toolName ?? event.tool ?? "工具执行中"));
+        if (event.type === "tool_execution_start") {
+          hooks.onProgress?.(event.toolName);
         }
       }
     });
@@ -343,7 +363,9 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
       }
     }
 
-    const answer = finalText.trim() || (result?.stopReason === "waiting_for_approval" ? "" : streaming.trim());
+    // Streamed deltas can be pre-tool text or a failed draft. The transcript
+    // uses the committed reply or the existing non-streamed response path.
+    const answer = finalText.trim() || (result?.stopReason === "waiting_for_approval" ? "" : respondedText.trim());
     if (result?.stopReason !== "waiting_for_approval") {
       try {
         getRuntime().sessions.appendMessage(session.conversationId, "assistant", answer, {

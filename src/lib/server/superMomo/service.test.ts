@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { SuperMomoStore, superMomoScopeKey } from "./store.js";
-import { SuperMomoService, type SuperMomoServiceDeps } from "./service.js";
+import { SuperMomoService, SUPER_MOMO_STREAM_FLUSH_MS, type SuperMomoServiceDeps } from "./service.js";
 import type { SuperMomoRouteClassifier } from "./routeClassifier.js";
 import type { ModelClassifyInput } from "./router.js";
 import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
@@ -143,6 +143,18 @@ function testSettings(): RuntimeSettings {
   } as RuntimeSettings;
 }
 
+function scripted(...steps: import("./router.js").ModelClassifyResult["intent"][]): SuperMomoRouteClassifier {
+  return async input => {
+    const intent = steps.shift() ?? "generic";
+    const requests = input.requests ?? [];
+    const active = requests.filter((request) => request.status === "running" || request.status === "queued");
+    const requestId = (active.at(-1) ?? requests.at(-1))?.id;
+    if (intent === "query") return { intent, requestId, queryKind: "status" };
+    if (intent === "supplement" || intent === "dependent" || intent === "correct") return { intent, requestId };
+    return { intent };
+  };
+}
+
 function harness(
   t: { after(fn: () => void): void },
   options: { routeClassifier?: SuperMomoRouteClassifier | null } = {}
@@ -194,8 +206,9 @@ function harness(
   });
   const appScope: SuperMomoScope = { kind: "app", operatorId: "owner", workspaceId: "ws-1" };
   const botScope: SuperMomoScope = { kind: "bot", channel: "telegram", instanceId: "bot-1", chatId: "c-1", senderId: "u-1", isGroup: false };
+  store.saveAppRoutingAgentIds(superMomoScopeKey(appScope), ["writer", "buffett", "value-research"]);
   return {
-    dir, store, executor, service, appScope, botScope,
+    dir, store, executor, service, appScope, botScope, settings, resolveScopeContext,
     setAppAccess: (access: Partial<SuperMomoAccess>) => { appAccess = { ...appAccess, ...access }; },
     setBotAccess: (access: SuperMomoAccess) => { botAccess = access; },
     setCustomBotAccess: (access: SuperMomoAccess | undefined) => { customBotAccess = access; },
@@ -274,7 +287,7 @@ test("same-session requests are mutually exclusive and start after the active ru
 });
 
 test("supplement on queued request merges before start; running steer accepted or rejected without replay", async (t) => {
-  const h = harness(t);
+  const h = harness(t, { routeClassifier: scripted("supplement", "generic", "supplement", "supplement") });
   const scopeKey = superMomoScopeKey(h.appScope);
   const queued = h.store.createRequest({
     id: "queued-1", scopeKey, operatorId: "owner", text: "尚未开始的请求", action: "start", routeKind: "agent",
@@ -349,7 +362,7 @@ test("approval flow resumes once and stale approvals never replay", async (t) =>
 });
 
 test("correction stops and replaces active request; side effects or unknown block auto retry", async (t) => {
-  const h = harness(t);
+  const h = harness(t, { routeClassifier: scripted("generic", "correct", "generic", "correct") });
   const first = await h.service.submit({ scope: h.appScope, text: "阻塞任务" });
   const corrected = await h.service.submit({ scope: h.appScope, text: "不对，你理解错了，重做" });
   assert.equal(corrected.ok, true);
@@ -371,7 +384,7 @@ test("correction stops and replaces active request; side effects or unknown bloc
 });
 
 test("correction of queued request updates original in place", async (t) => {
-  const h = harness(t);
+  const h = harness(t, { routeClassifier: scripted("correct") });
   const scopeKey = superMomoScopeKey(h.appScope);
   const queued = h.store.createRequest({
     id: "q-correct", scopeKey, operatorId: "owner", text: "旧内容", action: "start", routeKind: "agent",
@@ -381,7 +394,7 @@ test("correction of queued request updates original in place", async (t) => {
   assert.equal(result.ok, true);
   const old = h.store.getRequest(queued.id);
   assert.ok(old);
-  assert.equal(h.store.listRequests({ scopeKey }).length, 1);
+  assert.equal(h.store.listRequests({ scopeKey }).find(r => r.id !== queued.id)?.parentRequestId, queued.id);
   assert.match(old!.text, /不对/);
   const settled = await h.service.waitForRequest(queued.id, 1000);
   assert.equal(settled?.status, "completed");
@@ -401,7 +414,7 @@ test("clarification binds selection, cancel, expiry, and revocation", async (t) 
   assert.equal(clar.options.at(-1)?.id, "cancel");
   assert.equal(h.store.getFocus(superMomoScopeKey(h.botScope)).current, undefined);
 
-  const chosen = await h.service.submit({ scope: h.botScope, text: "1" });
+  const chosen = await h.service.submit({ scope: h.botScope, clarificationId: clar.id, clarificationOptionId: clar.options[0].id, text: "1" });
   assert.equal(chosen.ok, true);
   const settled = await h.service.waitForRequest(chosen.request!.id, 1000);
   assert.equal(settled?.status, "completed");
@@ -410,7 +423,7 @@ test("clarification binds selection, cancel, expiry, and revocation", async (t) 
   // Cancel path
   const second = await h.service.submit({ scope: h.botScope, text: "另一个需要选择的总结" });
   assert.equal(second.request?.status, "needs_clarification");
-  const cancelled = await h.service.submit({ scope: h.botScope, text: "取消" });
+  const cancelled = await h.service.submit({ scope: h.botScope, clarificationId: second.clarification!.id, clarificationOptionId: "cancel", text: "取消" });
   assert.equal(cancelled.ok, true);
   assert.equal(cancelled.request?.status, "cancelled");
   assert.equal(h.executor.runs.length, 1);
@@ -419,7 +432,7 @@ test("clarification binds selection, cancel, expiry, and revocation", async (t) 
   const third = await h.service.submit({ scope: h.botScope, text: "第三个需要选择的总结" });
   assert.equal(third.request?.status, "needs_clarification");
   h.advance(20 * 60 * 1000);
-  const late = await h.service.submit({ scope: h.botScope, text: "1" });
+  const late = await h.service.submit({ scope: h.botScope, clarificationId: third.clarification!.id, clarificationOptionId: third.clarification!.options[0].id, text: "1" });
   assert.equal(late.ok, false);
   assert.match(late.error ?? "", /clarification_expired/);
   assert.equal(h.executor.runs.length, 1);
@@ -437,7 +450,7 @@ test("clarification binds selection, cancel, expiry, and revocation", async (t) 
     enabled: true, channel: "telegram", instanceId: "bot-1", agentIds: ["writer"], projectIds: ["p1"],
     defaultAgentId: undefined, timezone: "Asia/Shanghai"
   });
-  const revoked = await fresh.service.submit({ scope: fresh.botScope, text: chosenOption.label });
+  const revoked = await fresh.service.submit({ scope: fresh.botScope, clarificationId: ask.clarification!.id, clarificationOptionId: chosenOption.id, text: chosenOption.label });
   assert.equal(revoked.ok, false);
   assert.equal(revoked.error, "clarification_target_unauthorized");
   assert.equal(fresh.executor.runs.length, 0);
@@ -488,7 +501,7 @@ test("crash reconciliation marks unknown unfinished runs and never replays", asy
 });
 
 test("status query after restart marks running request unknown instead of assuming done", async (t) => {
-  const h = harness(t);
+  const h = harness(t, { routeClassifier: scripted("query") });
   const scopeKey = superMomoScopeKey(h.appScope);
   const request = h.store.createRequest({
     id: "stale-req", scopeKey, operatorId: "owner", text: "重启前的任务", action: "start", routeKind: "agent",
@@ -510,7 +523,7 @@ test("status query after restart marks running request unknown instead of assumi
 });
 
 test("dependent request waits only for its parent and then runs", async (t) => {
-  const h = harness(t);
+  const h = harness(t, { routeClassifier: scripted("generic", "dependent") });
   const first = await h.service.submit({ scope: h.appScope, text: "阻塞任务一" });
   const waiting = await h.service.submit({ scope: h.appScope, text: "继续刚才的任务" });
   assert.equal(waiting.ok, true);
@@ -526,7 +539,7 @@ test("dependent request waits only for its parent and then runs", async (t) => {
 });
 
 test("bot receipts are idempotent deliveries to the original chat; failed delivery stays recorded", async (t) => {
-  const h = harness(t);
+  const h = harness(t, { routeClassifier: scripted("generic", "generic", "query") });
   const adapter = new MemoryDeliveryAdapter("telegram");
   const result = await h.service.submit({ scope: h.botScope, text: "私聊任务" }, { adapter });
   const settled = await h.service.waitForRequest(result.request!.id, 1000);
@@ -565,7 +578,7 @@ test("semantic routing dispatches an investment question to the specialized Agen
   h.setAppAccess({ agentIds: ["default", "writer", "buffett", "value-research"] });
   const result = await submitAndWait(h.service, {
     scope: h.appScope,
-    text: "你帮我看一下,今天的恒生科技还有希望吗?"
+    text: "恒生科技昨天涨多少？"
   });
   assert.equal(result.ok, true);
   assert.equal(result.request?.status, "completed");
@@ -580,21 +593,346 @@ test("semantic routing dispatches an investment question to the specialized Agen
     .find((activity) => activity.kind === "request_routed");
   assert.equal(routed?.detail?.usedModel, true);
   assert.deepEqual(routed?.detail?.target, { kind: "agent", agentId: "buffett" });
+  assert.equal(routed?.detail?.modelCalls, 1);
+  assert.equal(typeof routed?.detail?.routeMs, "number");
+  assert.equal(typeof routed?.detail?.modelMs, "number");
 });
 
-test("semantic classifier failure degrades to the default Agent without failing the request", async (t) => {
-  const h = harness(t, {
-    routeClassifier: async () => {
-      throw new Error("route model timed out");
-    }
-  });
-  h.setAppAccess({ agentIds: ["default", "buffett"] });
-  const result = await submitAndWait(h.service, {
-    scope: h.appScope,
-    text: "你帮我看一下,今天的恒生科技还有希望吗?"
-  });
-  assert.equal(result.ok, true);
+test("classifier failure dispatches a standalone analysis to the default Agent", async (t) => {
+  const h = harness(t, { routeClassifier: async () => { throw new Error("timeout"); } });
+  const result = await submitAndWait(h.service, { scope: h.appScope, text: "帮我分析一下长鑫存储和中芯国际" });
   assert.equal(result.request?.status, "completed");
-  assert.deepEqual(result.request?.target, { kind: "agent", agentId: "default" });
+  assert.equal(result.request?.agentId, "default");
+  assert.equal(h.executor.runs.length, 1);
+});
+
+test("a semantic follow-up proceeds if the focused run finishes during classification", async (t) => {
+  let entered!: () => void;
+  let finishClassification!: () => void;
+  const enteredClassifier = new Promise<void>((resolve) => { entered = resolve; });
+  const classificationBarrier = new Promise<void>((resolve) => { finishClassification = resolve; });
+  const h = harness(t, { routeClassifier: async (input) => {
+    assert.equal(input.focusRequestText, "分析中芯国际（阻塞）");
+    entered();
+    await classificationBarrier;
+    return { intent: "follow_up", confidence: 0.9 };
+  } });
+  const first = await h.service.submit({
+    scope: h.appScope, text: "分析中芯国际（阻塞）", explicitTarget: { kind: "agent", agentId: "default" }
+  });
+  const pending = [...h.executor.pending.values()][0];
+  const followUp = h.service.submit({ scope: h.appScope, text: "毛利率呢？" });
+  await enteredClassifier;
+  pending.resolve({ status: "completed", text: "分析结果", runId: pending.runId });
+  assert.equal((await h.service.waitForRequest(first.request!.id, 1000))?.status, "completed");
+  finishClassification();
+  const followUpResult = await followUp;
+  const completed = await h.service.waitForRequest(followUpResult.request!.id, 1000);
+  assert.equal(completed?.status, "completed");
+  assert.equal(completed?.conversationId, first.request?.conversationId);
+  assert.equal(h.executor.runs.length, 2);
+});
+
+test("an unavailable named Agent cannot be silently replaced", async (t) => {
+  const h = harness(t, { routeClassifier: scripted("unknown_agent") });
+  const result = await h.service.submit({ scope: h.appScope, text: "让审计助手核对这份报表" });
+  assert.equal(result.request?.status, "needs_clarification");
+  assert.equal(h.executor.runs.length, 0);
+});
+
+test("Agent revoked during classification is never admitted", async (t) => {
+  let release!: () => void;
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => { started = resolve; });
+  const resume = new Promise<void>((resolve) => { release = resolve; });
+  const h = harness(t, { routeClassifier: async () => {
+    started();
+    await resume;
+    return { intent: "new_task", target: { kind: "agent", agentId: "writer" } };
+  } });
+  const submit = h.service.submit({ scope: h.appScope, text: "润色这段内容" });
+  await entered;
+  h.setAppAccess({ agentIds: ["default"] });
+  release();
+  await submit;
+  assert.equal(h.executor.runs.length, 0);
+  assert.equal(h.executor.sessions.length, 0);
+});
+
+test("status lookup cannot disclose the reply from a revoked Agent", async (t) => {
+  const h = harness(t, { routeClassifier: scripted("generic", "query") });
+  await submitAndWait(h.service, {
+    scope: h.appScope, explicitTarget: { kind: "agent", agentId: "writer" }, text: "私有结果标记"
+  });
+  h.setAppAccess({ agentIds: ["default"] });
+  const status = await h.service.submit({ scope: h.appScope, text: "完成了吗？" });
+  assert.match(status.notice ?? "", /没有找到相关任务记录/);
+  assert.doesNotMatch(status.notice ?? "", /私有结果标记/);
+});
+
+test("a date in a project data request still reaches the selected Project", async (t) => {
+  const h = harness(t, { routeClassifier: async () => ({
+    intent: "new_task", target: { kind: "project", projectId: "p1" }
+  }) });
+  const result = await submitAndWait(h.service, {
+    scope: h.appScope, text: "帮我看一下昨天发的那个帖子的数据"
+  });
+  assert.equal(result.request?.status, "completed");
+  assert.equal(h.executor.runs[0]?.session.projectId, "p1");
+});
+
+test("a removed App routing candidate cannot be named or auto-selected on subsequent requests", async (t) => {
+  const h = harness(t, { routeClassifier: scripted("unknown_agent", "generic") });
+  assert.deepEqual((await h.service.saveAppRouting(h.appScope, [])).confirmedAgentIds, []);
+  const rejected = await h.service.submit({ scope: h.appScope, text: "让 Writer 助手润色文案" });
+  assert.equal(rejected.request?.status, "needs_clarification");
+  assert.equal(h.executor.runs.length, 0);
+  const generic = await submitAndWait(h.service, { scope: h.appScope, text: "水的沸点是多少？" });
+  assert.equal(generic.request?.agentId, "default");
+});
+
+test("a completed request can be corrected by ID while another Agent keeps running", async (t) => {
+  const h = harness(t);
+  const original = await submitAndWait(h.service, { scope: h.appScope, text: "整理合同摘要" });
+  const originalId = original.request!.id;
+  assert.equal(original.request?.status, "completed");
+
+  const other = await h.service.submit({
+    scope: h.appScope, text: "阻塞另一条写作任务",
+    explicitTarget: { kind: "agent", agentId: "writer" }
+  });
+  assert.equal(other.request?.status, "running");
+
+  const correction = await submitAndWait(h.service, {
+    scope: h.appScope, text: "改成三段", correctionOfRequestId: originalId
+  });
+  assert.equal(correction.request?.status, "completed");
+  assert.equal(correction.request?.parentRequestId, originalId);
+  assert.equal(correction.request?.conversationId, original.request?.conversationId);
+  assert.equal(h.store.getRequest(other.request!.id)?.status, "running");
+  assert.deepEqual(h.executor.stopCalls, []);
+
+  const history = h.service.getHistory(h.appScope, { limit: 1, watch: [originalId] });
+  assert.equal(history.items[0]?.request.id, other.request?.id);
+  const revised = history.watchedItems?.[0]?.corrections?.[0];
+  assert.equal(revised?.request.id, correction.request?.id);
+  assert.ok(revised?.messages.some((message) => message.role === "assistant"));
+
+  const foreign = await h.service.submit({ scope: h.botScope, text: "改一下", correctionOfRequestId: originalId });
+  assert.equal(foreign.error, "correction_request_unavailable");
+  h.executor.complete([...h.executor.pending.keys()][0]);
+  await h.service.waitForRequest(other.request!.id, 1000);
+});
+
+test("clarification buttons choose the named card even when option IDs repeat", async (t) => {
+  const h = harness(t, { routeClassifier: async () => ({ intent: "clarify" }) });
+  const first = await h.service.submit({ scope: h.appScope, text: "整理一份资料" });
+  const second = await h.service.submit({ scope: h.appScope, text: "看看另一份资料" });
+  assert.equal(first.clarification?.options[0]?.id, second.clarification?.options[0]?.id);
+  const chosen = await h.service.submit({
+    scope: h.appScope, text: "",
+    clarificationId: second.clarification!.id, clarificationOptionId: second.clarification!.options[0]!.id
+  });
+  assert.equal(chosen.ok, true);
+  assert.equal(chosen.request?.id, second.request?.id);
+  assert.equal(h.store.getRequest(first.request!.id)?.status, "needs_clarification");
+  await h.service.waitForRequest(chosen.request!.id, 1000);
+});
+
+test("choosing a clarified history option continues that exact conversation", async (t) => {
+  const h = harness(t, { routeClassifier: scripted("generic", "generic", "ambiguous_session") });
+  const first = await submitAndWait(h.service, { scope: h.appScope, text: "整理第一份周报", explicitSession: "new" });
+  const second = await submitAndWait(h.service, { scope: h.appScope, text: "整理第二份周报", explicitSession: "new" });
+  assert.notEqual(first.request?.conversationId, second.request?.conversationId);
+  h.store.updateFocus(superMomoScopeKey(h.appScope), (focus) => ({ ...focus, current: undefined }));
+
+  const ambiguous = await h.service.submit({ scope: h.appScope, text: "继续刚才的分析" });
+  const option = ambiguous.clarification?.options.find((candidate) => candidate.sessionTitle === "整理第一份周报");
+  assert.ok(option?.sessionUpdatedAt);
+  assert.equal(option.session?.conversationId, first.request?.conversationId);
+  const resumed = await submitAndWait(h.service, {
+    scope: h.appScope, text: "",
+    clarificationId: ambiguous.clarification!.id, clarificationOptionId: option.id
+  });
+  assert.equal(resumed.request?.conversationId, first.request?.conversationId);
+  assert.equal(resumed.request?.status, "completed");
+});
+
+test("a declined target suggestion can run the same request once with the default Agent", async (t) => {
+  const h = harness(t, { routeClassifier: async () => ({ intent: "clarify" }) });
+  const text = "帮我整理一份技术选型建议";
+  const first = await h.service.submit({ scope: h.appScope, text });
+  const option = first.clarification?.options.find((item) => item.id === "continue_default");
+  assert.deepEqual(option?.target, { kind: "agent", agentId: "default" });
+  const selection = { scope: h.appScope, text: "", clarificationId: first.clarification!.id, clarificationOptionId: option!.id };
+  const [continued, repeat] = await Promise.all([h.service.submit(selection), h.service.submit(selection)]);
+  assert.equal(continued.request?.id, first.request?.id);
+  assert.equal(repeat.ok, false);
+  await h.service.waitForRequest(first.request!.id, 1000);
+  assert.equal(h.executor.runs.length, 1);
+  assert.equal(h.executor.runs[0].text, text);
   assert.equal(h.executor.runs[0].session.agentId, "default");
+  assert.equal(h.executor.runs[0].session.projectId, undefined);
+});
+
+test("reading a legacy card never reinterprets its text or replaces its options", async (t) => {
+  const h = harness(t);
+  const scopeKey = superMomoScopeKey(h.appScope);
+  const target = { kind: "project", projectId: "p1" } as const;
+  const text = "Agent 项目有哪些技术要点和容易掉进去的坑";
+  h.store.createRequest({
+    id: "legacy-user-request", scopeKey, operatorId: "owner", text,
+    action: "clarify", routeKind: "clarify", status: "needs_clarification",
+    waitingReason: "project_not_authorized_or_unknown", clarificationId: "legacy-card",
+    createdAt: "2026-06-15T04:00:00.000Z"
+  });
+  h.store.createClarification({
+    id: "legacy-card", scopeKey, requestId: "legacy-user-request", operatorId: "owner",
+    prompt: "请选择一个项目", status: "pending", expiresAt: "2026-06-15T04:15:00.000Z",
+    candidateTargets: [target], options: [
+      { id: "opt_1", target, label: "项目：Alpha", action: "start" },
+      { id: "cancel", label: "取消", action: "reject" }
+    ]
+  });
+  const card = h.service.getHistory(h.appScope).items[0]?.clarification;
+  assert.deepEqual(card?.options.map(({ id }) => id), ["opt_1", "cancel"]);
+  assert.equal(h.executor.runs.length, 0);
+});
+
+test("streaming deltas are coalesced, persisted live, and discarded once the final result lands", async (t) => {
+  const h = harness(t);
+  const started = await h.service.submit({ scope: h.appScope, text: "阻塞任务" });
+  const requestId = started.request!.id;
+  const runId = [...h.executor.pending.keys()][0];
+  const pending = h.executor.pending.get(runId)!;
+  // Deltas emitted synchronously during startup stay buffered until the coalescing window flushes.
+  assert.equal(h.store.getRequest(requestId)?.streamingText, "");
+  let fullText = "部分输出";
+  for (let index = 0; index < 200; index += 1) {
+    const delta = `片段${index}`;
+    fullText += delta;
+    pending.input.hooks.onDelta?.(fullText, delta);
+  }
+  await new Promise((resolve) => setTimeout(resolve, SUPER_MOMO_STREAM_FLUSH_MS + 60));
+  assert.equal(h.store.getRequest(requestId)?.streamingText, fullText);
+  const scopeKey = superMomoScopeKey(h.appScope);
+  const deltas = h.store.listEvents(scopeKey, 0, 500).filter((event) => event.type === "request_delta");
+  assert.equal(deltas.length, 1);
+  assert.deepEqual(deltas[0].payload, { attemptId: deltas[0].payload.attemptId, fragmentSeq: 201, delta: fullText });
+
+  pending.input.hooks.onReplace?.("替换后的完整文本");
+  pending.input.hooks.onDelta?.("替换后的完整文本+续写", "+续写");
+  await new Promise((resolve) => setTimeout(resolve, SUPER_MOMO_STREAM_FLUSH_MS + 60));
+  assert.equal(h.store.getRequest(requestId)?.streamingText, "替换后的完整文本+续写");
+  const replaced = h.store.listEvents(scopeKey, 0, 500).filter((event) => event.type === "request_delta");
+  assert.equal(replaced.length, 2);
+  assert.equal(replaced[1].payload.replace, true);
+  assert.equal(replaced[1].payload.fullText, "替换后的完整文本+续写");
+
+  h.executor.complete(runId, { text: "最终答复" });
+  await h.service.waitForRequest(requestId, 1000);
+  const final = h.store.getRequest(requestId)!;
+  assert.equal(final.status, "completed");
+  assert.equal(final.streamingText, undefined);
+  pending.input.hooks.onDelta?.("完成后迟到片段", "完成后迟到片段");
+  await new Promise((resolve) => setTimeout(resolve, SUPER_MOMO_STREAM_FLUSH_MS + 40));
+  assert.equal(h.store.getRequest(requestId)?.streamingText, undefined);
+  const assistantMessages = h.store.listMessagesForRequest(requestId).filter((message) => message.role === "assistant");
+  assert.deepEqual(assistantMessages.map((message) => message.content), ["最终答复"]);
+});
+
+test("persist before classification and merge a model-linked supplement during routing", async (t) => {
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const h = harness(t, { routeClassifier: async input => {
+    calls++;
+    if (calls === 1) {
+      enter();
+      await barrier;
+    } else if (calls === 2) {
+      return { intent: "supplement", requestId: input.requests?.[0]?.id };
+    }
+    return { intent: "generic" };
+  } });
+  const scope = h.appScope;
+  const first = h.service.submit({ scope, text: "比较甲乙", sourceMessageId: "a" });
+  await entered;
+  const key = superMomoScopeKey(scope);
+  const pending = h.store.getRequestBySource(key, "a");
+  assert.equal(pending?.waitingReason, "routing");
+  assert.equal(h.store.listMessagesForRequest(pending!.id)[0]?.content, "比较甲乙");
+  await h.service.submit({ scope, text: "现金流也放进表里", sourceMessageId: "b" });
+  assert.equal(h.executor.runs.length, 0);
+  release();
+  await first;
+  assert.equal(h.executor.runs.length, 1);
+  assert.equal(h.executor.runs[0].text, "比较甲乙\n现金流也放进表里");
+  assert.equal(h.store.getRequestBySource(key, "b")?.firstSendSeq, 2);
+});
+
+test("a dependency admitted during routing inherits the eventual specialist and session exactly once", async t => {
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const h = harness(t, { routeClassifier: async input => {
+    const source = input.requests?.[0];
+    if (source) return { intent: "dependent", requestId: source.id };
+    enter();
+    await barrier;
+    return { intent: "new_task", target: { kind: "agent", agentId: "writer" } };
+  } });
+  const scope = h.appScope;
+  const first = h.service.submit({ scope, text: "分析甲乙", sourceMessageId: "one" });
+  await entered;
+  const duplicate = await h.service.submit({ scope, text: "分析甲乙", sourceMessageId: "one" });
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(h.service.getHistory(scope).items[0].request.waitingReason, "routing");
+  const second = await h.service.submit({ scope, text: "把结论整理成表格", sourceMessageId: "two" });
+  assert.equal(second.request?.waitingReason, "waiting_for_request:" + duplicate.request?.id);
+  assert.equal(h.executor.sessions.length, 0);
+  release();
+  await first;
+  const settled = await h.service.waitForRequest(second.request!.id, 1000);
+  assert.equal(settled?.status, "completed");
+  assert.equal(h.executor.sessions.length, 1);
+  assert.equal(h.executor.runs.length, 2);
+  assert.equal(settled?.agentId, "writer");
+  assert.equal(settled?.conversationId, h.executor.runs[0].session.conversationId);
+});
+
+test("model-selected approval cannot authorize execution on its own", async t => {
+  const h = harness(t, { routeClassifier: async input => input.requests?.length
+    ? { intent: "approve", requestId: input.requests[0].id } : { intent: "generic" } });
+  const first = await h.service.submit({ scope: h.appScope, text: "需要审批" });
+  await h.service.waitForRequest(first.request!.id, 1000);
+  const result = await h.service.submit({ scope: h.appScope, text: "同意" });
+  assert.equal(result.error, "approval_confirmation_required");
+  assert.equal(h.executor.approvalCalls.length, 0);
+});
+
+test("read-only history includes a still-routing request without creating a session", async t => {
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const h = harness(t, { routeClassifier: async input => {
+    if (input.requests?.length) return { intent: "query", queryKind: "history" };
+    enter();
+    await barrier;
+    return { intent: "generic" };
+  } });
+  const scope = h.appScope;
+  const first = h.service.submit({ scope, text: "长鑫存储和中芯国际" });
+  await entered;
+  const history = await h.service.submit({ scope, text: "我刚才问了什么" });
+  release();
+  await first;
+  assert.match(history.notice ?? "", /长鑫存储和中芯国际/);
+  assert.doesNotMatch(history.notice ?? "", /我刚才问了什么/);
+  assert.equal(h.executor.sessions.length, 1);
+  assert.equal(h.executor.runs.length, 1);
 });

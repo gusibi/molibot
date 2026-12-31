@@ -86,7 +86,7 @@ test("yesterday query uses timezone boundaries and excludes group scopes", async
   seedMessage(ctx, ctx.appScope, "m-start", "昨天边界 alpha", "2026-06-13T16:00:00.000Z");
   seedMessage(ctx, ctx.appScope, "m-end", "今天零点 alpha", "2026-06-14T16:00:00.000Z");
   const result = await searchSuperMomo(
-    { scope: ctx.appScope, query: "昨天 alpha", source: "main" },
+    { scope: ctx.appScope, query: "alpha", day: "yesterday", source: "main" },
     { store: ctx.store, now: () => new Date("2026-06-15T04:00:00.000Z"), resolveScopeContext: ctx.resolveScopeContext, tasks: [] }
   );
   assert.equal(result.from, "2026-06-13T16:00:00.000Z");
@@ -121,25 +121,25 @@ test("task completion uses terminalAt; progress evidence and unknown marked expl
   const ctx = makeContext();
   t.after(ctx.cleanup);
   const now = () => new Date("2026-06-15T04:00:00.000Z");
-  const deps = (tasks: DurableTaskSummary[]) => ({ store: ctx.store, now, resolveScopeContext: ctx.resolveScopeContext, tasks });
+  const deps = (tasks: DurableTaskSummary[], completionOnly = false) => ({ completionOnly, store: ctx.store, now, resolveScopeContext: ctx.resolveScopeContext, tasks });
 
-  const completed = await searchSuperMomo({ scope: ctx.appScope, query: "昨天完成了哪些任务" }, deps([task({})]));
+  const completed = await searchSuperMomo({ scope: ctx.appScope, query: "", type: "task", day: "yesterday" }, deps([task({})], true));
   assert.equal(completed.summary?.kind, "completion");
   assert.equal(completed.summary?.unknown, undefined);
   assert.match(completed.summary?.text ?? "", /写周报/);
 
   // Updated yesterday but terminal timestamp not yesterday => not a completion event.
-  const wrongTerminal = await searchSuperMomo({ scope: ctx.appScope, query: "昨天完成了哪些任务" }, deps([
+  const wrongTerminal = await searchSuperMomo({ scope: ctx.appScope, query: "", type: "task", day: "yesterday" }, deps([
     task({ updatedAt: "2026-06-13T19:00:00.000Z", terminalAt: "2026-06-14T17:00:00.000Z" })
-  ]));
+  ], true));
   assert.equal(wrongTerminal.summary?.unknown, true);
   assert.match(wrongTerminal.summary?.text ?? "", /无法据此判断|状态未知/);
 
-  const progress = await searchSuperMomo({ scope: ctx.appScope, query: "昨天任务进展" }, deps([task({ id: "t2", status: "running", title: "写代码", terminalAt: undefined })]));
+  const progress = await searchSuperMomo({ scope: ctx.appScope, query: "", type: "task", day: "yesterday" }, deps([task({ id: "t2", status: "running", title: "写代码", terminalAt: undefined })]));
   assert.equal(progress.summary?.kind, "task_progress");
   assert.match(progress.summary?.text ?? "", /写代码/);
 
-  const none = await searchSuperMomo({ scope: ctx.appScope, query: "昨天任务进展" }, deps([]));
+  const none = await searchSuperMomo({ scope: ctx.appScope, query: "", type: "task", day: "yesterday" }, deps([]));
   assert.equal(none.summary?.unknown, true);
   assert.equal(none.summary?.evidenceRequestIds.length, 0);
 });
@@ -203,4 +203,88 @@ test("service search hides revoked targets and enforces scope isolation", async 
   ctx.setBotAccess({ enabled: false, channel: "telegram", instanceId: "bot-1", agentIds: [], projectIds: [], timezone: "Asia/Shanghai" });
   await assert.rejects(() => service.search({ scope: ctx.botScope, query: "alpha" }), /super_momo_disabled/);
   await assert.rejects(() => service.search({ scope: { ...ctx.botScope, isGroup: true }, query: "alpha" }), /group_scope_cannot_use_super_momo/);
+});
+
+test("search pushes SQL filters and authorization lookups beyond the newest 500 rows", async (t) => {
+  const ctx = makeContext();
+  t.after(ctx.cleanup);
+  ctx.setBotAccess({
+    enabled: true, channel: "telegram", instanceId: "bot-1", agentIds: ["default"], projectIds: ["p1", "p2"],
+    defaultAgentId: "default", timezone: "Asia/Shanghai"
+  });
+  const scopeKey = superMomoScopeKey(ctx.botScope);
+  const old = ctx.store.createRequest({
+    id: "old-p2", scopeKey, operatorId: "u1", text: "alpha ancient hidden", action: "start", routeKind: "project",
+    target: { kind: "project", projectId: "p2" }, status: "completed", createdAt: "2025-01-01T00:00:00.000Z"
+  });
+  ctx.store.appendMessage({
+    id: "old-p2-msg", scopeKey, requestId: old.id, role: "assistant", content: "alpha old body",
+    retention: "standard", createdAt: "2025-01-01T00:00:01.000Z"
+  });
+  ctx.store.addActivity({
+    id: "old-approval", scopeKey, requestId: old.id, kind: "approval_requested",
+    summary: "alpha approval", createdAt: "2025-01-01T00:00:02.000Z"
+  });
+  for (let index = 0; index < 520; index += 1) {
+    const id = `new-${index}`;
+    const createdAt = new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString();
+    ctx.store.createRequest({
+      id, scopeKey, operatorId: "u1", text: `filler item ${index}`, action: "start", routeKind: "agent",
+      target: { kind: "agent", agentId: "default" }, status: "completed", createdAt
+    });
+    ctx.store.appendMessage({
+      id: `new-msg-${index}`, scopeKey, requestId: id, role: "assistant", content: `filler body ${index}`,
+      retention: "standard", createdAt
+    });
+    ctx.store.addActivity({
+      id: `new-act-${index}`, scopeKey, requestId: id, kind: "request_completed", summary: "done", createdAt
+    });
+  }
+
+  const direct = await searchSuperMomo(
+    { scope: ctx.botScope, query: "alpha", source: "main", limit: 100 },
+    { store: ctx.store, resolveScopeContext: ctx.resolveScopeContext, tasks: [] }
+  );
+  assert.equal(direct.hits.some((hit) => hit.id === "old-p2-msg"), true);
+  assert.equal(direct.hits.some((hit) => hit.kind === "request" && hit.requestId === "old-p2"), true);
+  assert.equal(direct.hits.some((hit) => hit.kind === "approval" && hit.requestId === "old-p2"), true);
+
+  const service = new SuperMomoService({
+    store: ctx.store, preferences: null, resolveScopeContext: ctx.resolveScopeContext,
+    listProjects: () => [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }], tasks: []
+  });
+  ctx.setBotAccess({
+    enabled: true, channel: "telegram", instanceId: "bot-1", agentIds: ["default"], projectIds: ["p1"],
+    defaultAgentId: "default", timezone: "Asia/Shanghai"
+  });
+  const hidden = await service.search({ scope: ctx.botScope, query: "alpha", limit: 100 });
+  assert.equal(hidden.hits.some((hit) => hit.id === "old-p2-msg" || hit.requestId === "old-p2"), false);
+});
+
+test("completion search only returns completed main-dialog requests and excludes the active query", async (t) => {
+  const ctx = makeContext();
+  t.after(ctx.cleanup);
+  const scopeKey = superMomoScopeKey(ctx.appScope);
+  const seed = (id: string, status: "completed" | "running" | "failed", text: string, completedAt?: string) => {
+    ctx.store.createRequest({
+      id, scopeKey, operatorId: "owner", text, action: "start", routeKind: "agent",
+      target: { kind: "agent", agentId: "default" }, status, completedAt,
+      createdAt: "2026-06-14T10:00:00.000Z"
+    });
+    ctx.store.appendMessage({
+      id: `${id}-answer`, scopeKey, requestId: id, role: "assistant", content: `answer ${text}`,
+      retention: "standard", createdAt: completedAt ?? "2026-06-14T10:01:00.000Z"
+    });
+  };
+  seed("done", "completed", "贵州茅台分析", "2026-06-14T11:00:00.000Z");
+  seed("running", "running", "基金在途分析");
+  seed("failed", "failed", "失败分析", "2026-06-14T11:30:00.000Z");
+  const result = await searchSuperMomo(
+    { scope: ctx.appScope, query: "", type: "task", source: "main" },
+    { store: ctx.store, now: () => new Date("2026-06-15T04:00:00.000Z"), resolveScopeContext: ctx.resolveScopeContext, tasks: [], completionOnly: true, excludeRequestId: "current-query" }
+  );
+  assert.match(result.summary?.text ?? "", /贵州茅台分析/);
+  assert.doesNotMatch(result.summary?.text ?? "", /基金在途分析|失败分析/);
+  assert.ok(result.hits.some((hit) => hit.requestId === "done" && hit.snippet.includes("answer 贵州茅台分析")));
+  assert.equal(result.hits.some((hit) => hit.requestId === "running" || hit.requestId === "failed"), false);
 });
