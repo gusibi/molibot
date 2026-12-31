@@ -38,6 +38,8 @@ export interface ExecutionHooks {
   onDelta?(fullText: string, delta: string): void;
   onReplace?(text: string): void;
   onApproval?(info: { approvalRequestId: string; runId?: string; summary?: string }): void;
+  /** Tool result text for the current request; the shared service filters/redacts before any summary use. */
+  onEvidence?(evidence: { id: string; toolName: string; isError: boolean; summary: string }): void;
   onProgress?(summary: string): void;
   onArtifact?(ref: SuperMomoAttachmentRef): void;
 }
@@ -344,6 +346,12 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
             kind: event.toolName,
             id: event.toolCallId,
             status: event.isError ? "unknown" : "completed"
+          });
+          hooks.onEvidence?.({
+            id: `tool:${event.toolCallId}`,
+            toolName: event.toolName,
+            isError: event.isError,
+            summary: event.summary
           });
         }
         if (event.type === "tool_execution_start") {

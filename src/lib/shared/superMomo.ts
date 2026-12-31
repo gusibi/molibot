@@ -262,6 +262,8 @@ export interface SuperMomoRequest {
   firstSendSeq: number;
   /** Presentation-only streaming text for the current attempt. */
   streamingText?: string;
+  /** Temporary staged summary shown only while active; cleared on terminal states. */
+  liveSummary?: string;
   /** Stage timestamps and routing metrics recorded per request. */
   timings?: SuperMomoRequestTimings;
 }
@@ -349,6 +351,7 @@ export interface SuperMomoEvent {
     | "request_created"
     | "request_updated"
     | "request_delta"
+    | "request_summary"
     | "request_completed"
     | "clarification_created"
     | "clarification_resolved"
@@ -408,6 +411,16 @@ export interface SuperMomoConfigView {
   };
   projects: Array<{ id: string; name: string; description: string; aliases: string[]; routingProfile?: SuperMomoAgentRoutingProfile }>;
   agents: SuperMomoAgentRoutingOption[];
+  liveReply?: SuperMomoLiveReplyConfig;
+}
+
+export interface SuperMomoLiveReplyConfig {
+  enabled: boolean;
+  modelKey: string;
+  modelLabel?: string;
+  modelConfigured: boolean;
+  thinkingOffSupported: boolean;
+  reason?: "disabled" | "missing_model" | "model_unavailable" | "missing_credential" | "thinking_off_unsupported";
 }
 
 export interface SuperMomoSearchQuery {

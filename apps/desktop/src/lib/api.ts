@@ -14,7 +14,8 @@ import type {
   SuperMomoSearchQuery,
   SuperMomoSearchResult,
   SuperMomoStateView,
-  SuperMomoConfigView
+  SuperMomoConfigView,
+  SuperMomoLiveReplyConfig
 } from "@molibot/shared/superMomo";
 import type {
   DesktopAgentsResponse,
@@ -5164,6 +5165,41 @@ export interface SuperMomoStateResponse {
 export async function loadSuperMomoState(endpoint: string, signal?: AbortSignal): Promise<SuperMomoStateResponse> {
   const payload = await requestJson<{ ok: true } & SuperMomoStateResponse>(endpoint, "/api/super-momo?view=state", { signal });
   return { state: payload.state, config: payload.config };
+}
+
+export interface DesktopSuperMomoLiveReplyOption {
+  key: string;
+  label: string;
+  thinkingOffSupported: boolean;
+}
+
+export interface DesktopSuperMomoLiveReplySettings {
+  config: SuperMomoLiveReplyConfig;
+  options: DesktopSuperMomoLiveReplyOption[];
+}
+
+export async function loadSuperMomoLiveReplySettings(endpoint: string): Promise<DesktopSuperMomoLiveReplySettings> {
+  const payload = await requestJson<{ ok: true } & DesktopSuperMomoLiveReplySettings>(
+    endpoint,
+    "/api/settings/super-momo-live-reply"
+  );
+  return { config: payload.config, options: payload.options };
+}
+
+export async function saveSuperMomoLiveReplySettings(
+  endpoint: string,
+  input: { enabled: boolean; modelKey: string }
+): Promise<DesktopSuperMomoLiveReplySettings> {
+  const payload = await requestJson<{ ok: true } & DesktopSuperMomoLiveReplySettings>(
+    endpoint,
+    "/api/settings/super-momo-live-reply",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input)
+    }
+  );
+  return { config: payload.config, options: payload.options };
 }
 
 export async function loadSuperMomoConfig(endpoint: string, signal?: AbortSignal): Promise<SuperMomoConfigView> {

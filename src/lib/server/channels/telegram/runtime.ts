@@ -1033,12 +1033,24 @@ export class TelegramManager extends BaseChannelRuntime {
       try {
         const adapter: ChannelDeliveryAdapter = {
           channel: "telegram",
+          canEdit: true,
+          showTyping: () => sendTelegramChatAction(bot, chatId, "typing", this.buildTelegramSendOptions(messageThreadId)),
           sendText: async (input) => {
             const sent = await sendTelegramText(bot, input.chatId, input.text, {
               ...(this.buildTelegramSendOptions(messageThreadId) ?? {}),
               ...(input.replyToMessageId ? { reply_parameters: { message_id: Number(input.replyToMessageId) } } : {})
             });
             return { messageId: String(sent.message_id) };
+          },
+          editText: async (input) => {
+            await editTelegramMessage(
+              bot,
+              input.chatId,
+              Number(input.messageId),
+              input.text,
+              this.buildTelegramSendOptions(messageThreadId) ?? undefined
+            );
+            return { messageId: input.messageId };
           }
         };
         await getSuperMomoService().ingestChannelInbound({

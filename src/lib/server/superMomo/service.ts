@@ -56,8 +56,25 @@ import type {
 } from "$lib/shared/superMomo.js";
 import {
   formatClarificationText,
-  type ChannelDeliveryAdapter
+  type ChannelDeliveryAdapter,
+  type ChannelSendResult
 } from "./channelAdapter.js";
+import {
+  DEFAULT_LIVE_REPLY_TIMING,
+  LIVE_SUMMARY_SYSTEM_PROMPT,
+  buildLiveSummaryPrompts,
+  defaultLiveSummaryTransport,
+  evidenceLikelyInvalidatesSummary,
+  formatStagedRetraction,
+  formatStagedSummary,
+  inspectLiveReplyConfig,
+  normalizeSummaryKey,
+  resolveLiveReplyModel,
+  sanitizeEvidence,
+  sanitizeSummaryOutput,
+  type LiveReplyTiming,
+  type LiveSummaryTransport
+} from "./liveSummary.js";
 
 const APP_ROUTING_AGENT_LIMIT = 5;
 
@@ -90,6 +107,9 @@ export interface SuperMomoServiceDeps {
   stopWaitMs?: number;
   /** Test seam: inject the semantic route classifier; null disables model routing. */
   routeClassifier?: SuperMomoRouteClassifier | null;
+  /** Test seams for the optional live-summary scheduler and model transport. */
+  liveReplyTiming?: Partial<LiveReplyTiming>;
+  liveReplyTransport?: LiveSummaryTransport;
 }
 
 interface ResolvedScope {
@@ -115,6 +135,47 @@ interface RequestRuntime {
   streamingClosed?: boolean;
   /** True once firstContentAt has been recorded for this runtime (actual model output only). */
   firstContentRecorded?: boolean;
+  liveReply?: LiveReplyRuntimeState;
+}
+
+interface LiveReplyDeliveryItem {
+  kind: "summary" | "retraction";
+  text?: string;
+  version: number;
+}
+
+interface LiveReplyRuntimeState {
+  requestId: string;
+  attemptId: string;
+  resolved: ResolvedScope;
+  runtime: RequestRuntime;
+  epoch: number;
+  modelKey: string;
+  closed: boolean;
+  paused: boolean;
+  mainTextVisible: boolean;
+  deliveryDisabled: boolean;
+  firstCheckDone: boolean;
+  firstCheckTimer?: ReturnType<typeof setTimeout>;
+  nextTimer?: ReturnType<typeof setTimeout>;
+  rateLimitTimer?: ReturnType<typeof setTimeout>;
+  evidence: Array<{ id: string; toolName: string; text: string }>;
+  evidenceIds: Set<string>;
+  evidenceVersion: number;
+  attemptedEvidenceVersion: number;
+  generationCount: number;
+  lastStartedAt?: number;
+  inflight?: { controller: AbortController };
+  summaryVersion: number;
+  previousSummary?: string;
+  botBinding: { messageId: string } | null;
+  lastPublishedText?: string;
+  pendingDelivery?: LiveReplyDeliveryItem;
+  writingDelivery: boolean;
+  currentWrite?: Promise<void>;
+  /** Final text written to the bound message, used to repair late summary edits. */
+  terminalText?: string;
+  terminalRepairing?: boolean;
 }
 
 /** Coalesce high-frequency model deltas into bounded streaming persistence. */
@@ -179,6 +240,8 @@ export class SuperMomoService {
   private readonly scopeAdapters = new Map<string, ChannelDeliveryAdapter>();
   private readonly profileGenerations = new Map<string, Promise<SuperMomoAgentRoutingProfile>>();
   private readonly savingAppRouting = new Set<string>();
+  private readonly liveStates = new Map<string, LiveReplyRuntimeState>();
+  private liveEpoch = 0;
   private reconcilePromise?: Promise<void>;
   private reconciling = false;
   private fragmentCounter = 0;
@@ -288,9 +351,18 @@ export class SuperMomoService {
         waitingReason: "unknown_result_after_restart",
         error,
         streamingText: undefined,
+        liveSummary: undefined,
         completedAt: now,
         timings: { completedAt: now }
       });
+      const liveReply = this.store.getLiveReply(request.id);
+      if (liveReply) {
+        this.store.updateLiveReply(request.id, {
+          status: "verification_needed",
+          bindingStatus: liveReply.bindingStatus === "bound" || liveReply.bindingStatus === "unknown" || liveReply.bindingStatus === "sending"
+            ? "verification_needed" : liveReply.bindingStatus
+        });
+      }
       this.store.appendMessage({
         id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
         conversationId: request.conversationId, role: "notice", content: error,
@@ -489,7 +561,8 @@ export class SuperMomoService {
         bindingError: access.bindingError
       },
       projects: this.projectCandidates(resolved),
-      agents: this.agentOptions({ ...resolved, access })
+      agents: this.agentOptions({ ...resolved, access }),
+      liveReply: inspectLiveReplyConfig(resolved.settings)
     };
   }
 
@@ -706,6 +779,29 @@ export class SuperMomoService {
     return { items: page.groups, watchedItems, nextCursor: page.nextCursor, hasMore: page.hasMore };
   }
 
+  async waitForChange(scope: SuperMomoScope, cursor: number, signal: AbortSignal) {
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    const store = this.store;
+    await store.waitForChange(resolved.scopeKey, cursor, signal);
+    if (signal.aborted || store !== this.store) return null;
+    this.assertEnabled(this.resolveScope(scope));
+    // Only pure text changes can skip the authoritative state/history refresh.
+    // Send snapshots so a concurrent refresh cannot duplicate a fragment.
+    const events = store.listEvents(resolved.scopeKey, cursor, 32);
+    const previewTypes = new Set(["request_delta", "request_summary"]);
+    if (!events.length || events.length === 32 || events.some(event => !previewTypes.has(event.type) || !event.requestId)) return null;
+    const ids = [...new Set(events.map(event => event.requestId!))];
+    const requests = store.getRequestsByIds(ids, resolved.scopeKey);
+    if (requests.length !== ids.length || requests.some(request => request.status !== "running")) return null;
+    return {
+      cursor: events[events.length - 1].seq,
+      previews: requests.map(({ id, streamingText, liveSummary }) => ({
+        id, streamingText, ...(liveSummary !== undefined ? { liveSummary } : {})
+      }))
+    };
+  }
+
   listEvents(scope: SuperMomoScope, afterSeq = 0): SuperMomoEvent[] {
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
@@ -912,6 +1008,18 @@ export class SuperMomoService {
     });
     if (admitted.duplicate) return { ok: true, ...admitted };
     const inboundId = admitted.request.id;
+    const adapter = options.adapter;
+    if (resolved.scope.kind === "bot" && adapter?.showTyping) {
+      const store = this.store;
+      const showTyping = async () => {
+        if (store !== this.store) return;
+        const current = store.getRequest(inboundId);
+        if (current?.status === "running" || current?.waitingReason === "routing") await adapter.showTyping?.();
+      };
+      setTimeout(() => {
+        void showTyping().catch(() => { /* Optional indicator, never retry as a message. */ });
+      }, 200).unref();
+    }
     try {
       const result = await this.processInbound({ ...input, inboundId }, options, resolved, admitted.request, previous);
       if (this.store.getRequest(inboundId)?.waitingReason === "routing") {
@@ -1401,6 +1509,7 @@ export class SuperMomoService {
       scopeKey: resolved.scopeKey, type: "request_updated", requestId: parent.id,
       payload: { steeredSupplementId: supplement.id, accepted: true, consumed: "unknown" }, createdAt: nowIso
     });
+    this.markLiveInputChanged(parent.id, this.runtimes.get(parent.id));
     return { ok: true, request: updated, notice: "补充已注入当前任务。" };
   }
 
@@ -1597,6 +1706,621 @@ export class SuperMomoService {
     if (close) runtime.streamingClosed = true;
   }
 
+  private get liveTiming(): LiveReplyTiming {
+    return { ...DEFAULT_LIVE_REPLY_TIMING, ...(this.deps.liveReplyTiming ?? {}) };
+  }
+
+  private liveAdapter(state: LiveReplyRuntimeState): ChannelDeliveryAdapter | undefined {
+    return state.runtime.adapter ?? this.scopeAdapters.get(state.resolved.scopeKey);
+  }
+
+  private startLiveReply(request: SuperMomoRequest, attemptId: string, runtime: RequestRuntime): void {
+    const previous = this.liveStates.get(request.id) ?? runtime.liveReply;
+    if (previous) this.closeLiveReplyState(previous, { clearSummary: false, status: "closed" });
+    const scope = runtime.resolved.scope;
+    const freshResolved = this.resolveScope(scope);
+    const config = inspectLiveReplyConfig(freshResolved.settings);
+    if (!config.enabled || config.reason || !config.modelConfigured) return;
+    if (scope.kind === "bot") {
+      const adapter = runtime.adapter ?? this.scopeAdapters.get(runtime.resolved.scopeKey);
+      if (!adapter?.canEdit || !adapter.editText) return;
+    }
+    const now = this.now();
+    const row = this.store.ensureLiveReply(request.id, request.scopeKey, now.toISOString());
+    if (scope.kind === "bot") {
+      if (row.bindingStatus === "unknown" || row.bindingStatus === "failed" || row.bindingStatus === "verification_needed") return;
+      if (row.bindingStatus === "bound" && !row.platformMessageId) return;
+    }
+    const lastStartedAt = row.lastGenerationAt ? Date.parse(row.lastGenerationAt) : undefined;
+    const state: LiveReplyRuntimeState = {
+      requestId: request.id,
+      attemptId,
+      resolved: runtime.resolved,
+      runtime,
+      epoch: ++this.liveEpoch,
+      modelKey: config.modelKey,
+      closed: false,
+      paused: false,
+      mainTextVisible: false,
+      deliveryDisabled: false,
+      firstCheckDone: false,
+      evidence: [],
+      evidenceIds: new Set(),
+      evidenceVersion: row.evidenceVersion,
+      attemptedEvidenceVersion: row.evidenceVersion,
+      generationCount: row.generationCount,
+      lastStartedAt: Number.isFinite(lastStartedAt) ? lastStartedAt : undefined,
+      summaryVersion: row.summaryVersion,
+      previousSummary: request.liveSummary,
+      botBinding: scope.kind === "bot" && row.bindingStatus === "bound" && row.platformMessageId
+        ? { messageId: row.platformMessageId }
+        : null,
+      writingDelivery: false
+    };
+    runtime.liveReply = state;
+    this.liveStates.set(request.id, state);
+    this.store.updateLiveReply(request.id, {
+      attemptId,
+      status: "active",
+      ...(scope.kind === "bot"
+        ? { channel: scope.channel, chatId: scope.chatId, threadId: scope.threadId }
+        : {})
+    });
+    const delay = Math.max(0, this.liveTiming.firstCheckMs);
+    state.firstCheckTimer = setTimeout(() => {
+      state.firstCheckTimer = undefined;
+      if (state.closed) return;
+      state.firstCheckDone = true;
+      this.maybeScheduleLiveGeneration(state);
+    }, delay);
+    state.firstCheckTimer.unref?.();
+  }
+
+  private closeLiveReplyState(
+    state: LiveReplyRuntimeState,
+    options: { clearSummary: boolean; status?: "active" | "paused" | "closed" | "unknown" | "verification_needed" }
+  ): void {
+    if (state.firstCheckTimer) { clearTimeout(state.firstCheckTimer); state.firstCheckTimer = undefined; }
+    if (state.nextTimer) { clearTimeout(state.nextTimer); state.nextTimer = undefined; }
+    if (state.rateLimitTimer) { clearTimeout(state.rateLimitTimer); state.rateLimitTimer = undefined; }
+    state.closed = true;
+    state.paused = true;
+    state.pendingDelivery = undefined;
+    state.inflight?.controller.abort();
+    if (state.runtime.liveReply === state) state.runtime.liveReply = undefined;
+    if (options.clearSummary) {
+      const request = this.store.getRequest(state.requestId);
+      if (request?.liveSummary) {
+        state.summaryVersion += 1;
+        state.previousSummary = undefined;
+        this.store.updateRequest(state.requestId, { liveSummary: undefined });
+        this.store.updateLiveReply(state.requestId, { summaryVersion: state.summaryVersion });
+        this.store.appendEvent({
+          scopeKey: state.resolved.scopeKey,
+          type: "request_summary",
+          requestId: state.requestId,
+          payload: { attemptId: state.attemptId, summaryVersion: state.summaryVersion, cleared: true },
+          createdAt: this.now().toISOString()
+        });
+      }
+    }
+    if (this.store.getLiveReply(state.requestId)) {
+      this.store.updateLiveReply(state.requestId, {
+        status: options.status ?? "closed",
+        summaryVersion: state.summaryVersion,
+        evidenceVersion: state.evidenceVersion,
+        generationCount: state.generationCount,
+        ...(state.lastStartedAt !== undefined ? { lastGenerationAt: new Date(state.lastStartedAt).toISOString() } : {})
+      });
+    }
+  }
+
+  private closeLiveReply(requestId: string, options: { clearSummary: boolean; status?: "active" | "paused" | "closed" | "unknown" | "verification_needed" }): void {
+    const state = this.liveStates.get(requestId) ?? this.runtimes.get(requestId)?.liveReply;
+    if (!state) return;
+    this.closeLiveReplyState(state, options);
+  }
+
+  private releaseLiveReplyState(requestId: string): void {
+    const state = this.liveStates.get(requestId);
+    if (state) {
+      if (state.runtime.liveReply === state) state.runtime.liveReply = undefined;
+      this.liveStates.delete(requestId);
+    }
+  }
+
+  private closeLiveForRejection(state: LiveReplyRuntimeState): void {
+    if (state.closed) return;
+    this.closeLiveReplyState(state, { clearSummary: true, status: "closed" });
+    state.deliveryDisabled = true;
+  }
+
+  private handleLiveEvidence(
+    requestId: string,
+    runtime: RequestRuntime,
+    evidence: { id: string; toolName: string; isError: boolean; summary: string }
+  ): void {
+    const state = runtime.liveReply;
+    if (!state || state.closed || state.paused) return;
+    const sanitized = sanitizeEvidence(evidence);
+    if (!sanitized) return;
+    if (state.evidenceIds.has(sanitized.id)) return;
+    state.evidenceIds.add(sanitized.id);
+    state.evidence.push(sanitized);
+    state.evidenceVersion += 1;
+    this.store.updateLiveReply(requestId, { evidenceVersion: state.evidenceVersion });
+    if (state.previousSummary && evidenceLikelyInvalidatesSummary(state.previousSummary, sanitized.text)) {
+      this.withdrawLiveSummary(state, "evidence_revision", !state.deliveryDisabled);
+    }
+    this.maybeScheduleLiveGeneration(state);
+  }
+
+  private markLiveInputChanged(requestId: string, runtime?: RequestRuntime): void {
+    const state = runtime?.liveReply ?? this.liveStates.get(requestId);
+    if (!state || state.closed || state.paused) return;
+    this.withdrawLiveSummary(state, "input_changed", !state.deliveryDisabled);
+    state.evidenceVersion += 1;
+    this.store.updateLiveReply(requestId, { evidenceVersion: state.evidenceVersion });
+    this.maybeScheduleLiveGeneration(state);
+  }
+
+  private setLiveMainTextVisible(requestId: string, runtime: RequestRuntime, visible: boolean): void {
+    const state = runtime.liveReply;
+    if (!state || state.closed) return;
+    if (state.mainTextVisible === visible) return;
+    state.mainTextVisible = visible;
+    if (visible) {
+      if (state.nextTimer) { clearTimeout(state.nextTimer); state.nextTimer = undefined; }
+      if (state.inflight) {
+        state.inflight.controller.abort();
+        state.attemptedEvidenceVersion = Math.max(0, state.evidenceVersion - 1);
+      }
+      state.pendingDelivery = undefined;
+    } else {
+      this.maybeScheduleLiveGeneration(state);
+    }
+  }
+
+  private pauseLiveForApproval(requestId: string, runtime: RequestRuntime): void {
+    const state = runtime.liveReply ?? this.liveStates.get(requestId);
+    if (!state || state.closed) return;
+    if (state.firstCheckTimer) { clearTimeout(state.firstCheckTimer); state.firstCheckTimer = undefined; }
+    if (state.nextTimer) { clearTimeout(state.nextTimer); state.nextTimer = undefined; }
+    if (state.rateLimitTimer) { clearTimeout(state.rateLimitTimer); state.rateLimitTimer = undefined; }
+    state.paused = true;
+    state.pendingDelivery = undefined;
+    state.inflight?.controller.abort();
+    const request = this.store.getRequest(requestId);
+    if (request?.liveSummary) {
+      state.summaryVersion += 1;
+      state.previousSummary = undefined;
+      this.store.updateRequest(requestId, { liveSummary: undefined });
+      this.store.updateLiveReply(requestId, { summaryVersion: state.summaryVersion });
+      this.store.appendEvent({
+        scopeKey: state.resolved.scopeKey,
+        type: "request_summary",
+        requestId,
+        payload: { attemptId: state.attemptId, summaryVersion: state.summaryVersion, withdrawn: true, reason: "approval" },
+        createdAt: this.now().toISOString()
+      });
+      if (state.resolved.scope.kind === "bot" && (state.botBinding || state.writingDelivery)) {
+        this.queueLiveDelivery(state, { kind: "retraction", version: state.summaryVersion });
+      }
+    }
+    this.store.updateLiveReply(requestId, { status: "paused" });
+  }
+
+  private maybeScheduleLiveGeneration(state: LiveReplyRuntimeState): void {
+    if (state.closed || state.paused || state.mainTextVisible || state.deliveryDisabled) return;
+    if (state.evidence.length === 0 || !state.firstCheckDone) return;
+    if (state.inflight) return;
+    if (state.generationCount >= this.liveTiming.maxCalls) return;
+    if (state.evidenceVersion <= state.attemptedEvidenceVersion) return;
+    if (state.resolved.scope.kind === "bot") {
+      const adapter = this.liveAdapter(state);
+      if (!adapter?.canEdit || !adapter.editText) return;
+      const row = this.store.getLiveReply(state.requestId);
+      if (row && (row.bindingStatus === "failed" || row.bindingStatus === "unknown" || row.bindingStatus === "verification_needed")) return;
+    }
+    const now = this.now().getTime();
+    const earliest = state.lastStartedAt !== undefined ? state.lastStartedAt + this.liveTiming.minIntervalMs : now;
+    if (now < earliest) {
+      if (!state.nextTimer) {
+        state.nextTimer = setTimeout(() => {
+          state.nextTimer = undefined;
+          this.maybeScheduleLiveGeneration(state);
+        }, Math.max(0, earliest - now));
+        state.nextTimer.unref?.();
+      }
+      return;
+    }
+    void this.startLiveGeneration(state);
+  }
+
+  private async startLiveGeneration(state: LiveReplyRuntimeState): Promise<void> {
+    if (state.closed || state.paused || state.mainTextVisible || state.deliveryDisabled || state.inflight) return;
+    if (state.evidence.length === 0 || state.evidenceVersion <= state.attemptedEvidenceVersion) return;
+    if (state.generationCount >= this.liveTiming.maxCalls) return;
+    const request = this.store.getRequest(state.requestId);
+    const runtime = state.runtime;
+    if (!request || request.status !== "running" || this.runtimes.get(state.requestId) !== runtime) return;
+    const scope = runtime.resolved.scope;
+    if (scope.kind === "bot") {
+      const adapter = runtime.adapter ?? this.scopeAdapters.get(runtime.resolved.scopeKey);
+      if (!adapter?.canEdit || !adapter.editText) return;
+    }
+    const fresh = this.resolveScope(scope);
+    if (!fresh.access.enabled || fresh.access.bindingError || !request.target || !isTargetAllowed(fresh.access, request.target)) {
+      this.closeLiveForRejection(state);
+      return;
+    }
+    const config = inspectLiveReplyConfig(fresh.settings);
+    if (!config.enabled || config.reason || config.modelKey !== state.modelKey) {
+      this.closeLiveForRejection(state);
+      return;
+    }
+    const controller = new AbortController();
+    const inflight = { controller };
+    state.inflight = inflight;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const resolvedModel = await resolveLiveReplyModel(fresh.settings);
+      if (state.inflight !== inflight || state.closed || state.paused || state.mainTextVisible || state.deliveryDisabled) return;
+      if (!resolvedModel.ok) {
+        this.closeLiveForRejection(state);
+        return;
+      }
+      const currentRequest = this.store.getRequest(state.requestId);
+      if (!currentRequest || currentRequest.status !== "running" || this.runtimes.get(state.requestId) !== runtime) return;
+      state.attemptedEvidenceVersion = state.evidenceVersion;
+      state.generationCount += 1;
+      state.lastStartedAt = this.now().getTime();
+      this.store.updateLiveReply(state.requestId, {
+        generationCount: state.generationCount,
+        lastGenerationAt: new Date(state.lastStartedAt).toISOString(),
+        evidenceVersion: state.evidenceVersion
+      });
+      const supplements = this.store.listRequests({ scopeKey: request.scopeKey, parentRequestId: request.id, limit: 100 })
+        .filter((item) => (item.action === "supplement" || item.action === "steer") && item.status === "completed")
+        .sort((a, b) => a.firstSendSeq - b.firstSendSeq)
+        .map((item) => item.text);
+      const prompts = buildLiveSummaryPrompts({
+        requestText: currentRequest.text,
+        supplements,
+        evidence: [...state.evidence],
+        previousSummary: state.previousSummary ?? currentRequest.liveSummary,
+        visibleBody: runtime.streamText && runtime.streamText.trim() ? runtime.streamText : undefined
+      });
+      const epoch = state.epoch;
+      timeout = setTimeout(() => controller.abort(), this.liveTiming.generationTimeoutMs);
+      timeout.unref?.();
+      const transport = this.deps.liveReplyTransport ?? defaultLiveSummaryTransport;
+      let raw: string | null = null;
+      try {
+        raw = await Promise.race([
+          transport({
+            model: resolvedModel.model,
+            apiKey: resolvedModel.apiKey,
+            systemPrompt: prompts.systemPrompt,
+            userPrompt: prompts.userPrompt,
+            maxTokens: 256,
+            signal: controller.signal
+          }),
+          new Promise<never>((_, reject) => {
+            if (controller.signal.aborted) reject(new Error("live_summary_timeout"));
+            else controller.signal.addEventListener("abort", () => reject(new Error("live_summary_timeout")), { once: true });
+          })
+        ]);
+      } catch {
+        raw = null;
+      }
+      if (raw !== null) {
+        if (state.closed || state.epoch !== epoch || state.paused || state.mainTextVisible || state.deliveryDisabled) return;
+        const latest = this.store.getRequest(state.requestId);
+        if (!latest || latest.status !== "running" || this.runtimes.get(state.requestId) !== runtime) return;
+        const freshAfter = this.resolveScope(scope);
+        if (!freshAfter.access.enabled || freshAfter.access.bindingError || !latest.target || !isTargetAllowed(freshAfter.access, latest.target)) {
+          this.closeLiveForRejection(state);
+          return;
+        }
+        const cfgAfter = inspectLiveReplyConfig(freshAfter.settings);
+        if (!cfgAfter.enabled || cfgAfter.reason || cfgAfter.modelKey !== state.modelKey) {
+          this.closeLiveForRejection(state);
+          return;
+        }
+        const text = sanitizeSummaryOutput(raw, state.previousSummary ?? latest.liveSummary);
+        if (text) {
+          const current = this.store.getRequest(state.requestId)?.liveSummary;
+          if (!(current && normalizeSummaryKey(current) === normalizeSummaryKey(text))) {
+            this.publishLiveSummary(state, text);
+          }
+        }
+      }
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      if (state.inflight === inflight) state.inflight = undefined;
+      if (!state.closed && !state.paused && !state.mainTextVisible && !state.deliveryDisabled) {
+        this.maybeScheduleLiveGeneration(state);
+      }
+    }
+  }
+
+  private publishLiveSummary(state: LiveReplyRuntimeState, text: string): void {
+    const request = this.store.getRequest(state.requestId);
+    if (!request || request.status !== "running") return;
+    state.summaryVersion += 1;
+    state.previousSummary = text;
+    const nowIso = this.now().toISOString();
+    this.store.updateRequest(state.requestId, { liveSummary: text });
+    this.store.updateLiveReply(state.requestId, {
+      summaryVersion: state.summaryVersion,
+      evidenceVersion: state.evidenceVersion
+    });
+    this.store.appendEvent({
+      scopeKey: state.resolved.scopeKey,
+      type: "request_summary",
+      requestId: state.requestId,
+      payload: { attemptId: state.attemptId, summaryVersion: state.summaryVersion },
+      createdAt: nowIso
+    });
+    if (state.resolved.scope.kind === "bot") {
+      this.queueLiveDelivery(state, { kind: "summary", text, version: state.summaryVersion });
+    }
+  }
+
+  private withdrawLiveSummary(state: LiveReplyRuntimeState, reason: string, publishRetraction: boolean): void {
+    const request = this.store.getRequest(state.requestId);
+    if (!request) return;
+    if (!request.liveSummary && !state.previousSummary) return;
+    state.summaryVersion += 1;
+    state.previousSummary = undefined;
+    this.store.updateRequest(state.requestId, { liveSummary: undefined });
+    this.store.updateLiveReply(state.requestId, { summaryVersion: state.summaryVersion });
+    this.store.appendEvent({
+      scopeKey: state.resolved.scopeKey,
+      type: "request_summary",
+      requestId: state.requestId,
+      payload: { attemptId: state.attemptId, summaryVersion: state.summaryVersion, withdrawn: true, reason },
+      createdAt: this.now().toISOString()
+    });
+    if (publishRetraction && state.resolved.scope.kind === "bot" && (state.botBinding || state.writingDelivery)) {
+      this.queueLiveDelivery(state, { kind: "retraction", version: state.summaryVersion });
+    }
+  }
+
+  private queueLiveDelivery(state: LiveReplyRuntimeState, item: LiveReplyDeliveryItem): void {
+    state.pendingDelivery = item;
+    void this.drainLiveDelivery(state);
+  }
+
+  private liveDeliveryAuthorized(state: LiveReplyRuntimeState, item: LiveReplyDeliveryItem): boolean {
+    const fresh = this.resolveScope(state.resolved.scope);
+    if (!fresh.access.enabled || fresh.access.bindingError) return false;
+    const request = this.store.getRequest(state.requestId);
+    if (!request || !request.target || !isTargetAllowed(fresh.access, request.target)) return false;
+    if (request.status !== "running" && request.status !== "waiting_approval") return false;
+    if (item.kind === "summary") {
+      const config = inspectLiveReplyConfig(fresh.settings);
+      if (!config.enabled || config.reason || config.modelKey !== state.modelKey) return false;
+      if (request.status !== "running") return false;
+    }
+    return true;
+  }
+
+  private async drainLiveDelivery(state: LiveReplyRuntimeState): Promise<void> {
+    if (state.writingDelivery || state.closed || state.deliveryDisabled) return;
+    const item = state.pendingDelivery;
+    if (!item) return;
+    state.pendingDelivery = undefined;
+    if (state.rateLimitTimer) return;
+    if (item.version !== state.summaryVersion) return;
+    if (item.kind === "summary" && (state.paused || state.mainTextVisible)) return;
+    if (item.kind === "retraction" && !state.botBinding) return;
+    const adapter = this.liveAdapter(state);
+    if (!adapter?.canEdit || !adapter.editText) return;
+    if (!this.liveDeliveryAuthorized(state, item)) {
+      state.deliveryDisabled = true;
+      return;
+    }
+    state.writingDelivery = true;
+    const write = this.performLiveDelivery(state, item)
+      .catch(() => {})
+      .finally(() => {
+        state.writingDelivery = false;
+        state.currentWrite = undefined;
+        if (state.pendingDelivery && !state.closed && !state.deliveryDisabled && !state.rateLimitTimer) {
+          void this.drainLiveDelivery(state);
+        }
+      });
+    state.currentWrite = write;
+    await write;
+  }
+
+  private async performLiveDelivery(state: LiveReplyRuntimeState, item: LiveReplyDeliveryItem): Promise<void> {
+    const request = this.store.getRequest(state.requestId);
+    const scope = state.resolved.scope;
+    if (!request || scope.kind !== "bot") return;
+    const adapter = this.liveAdapter(state);
+    if (!adapter?.canEdit || !adapter.editText) return;
+    const timing = this.liveTiming;
+    if (!state.botBinding) {
+      if (item.kind !== "summary") return;
+      const row = this.store.getLiveReply(state.requestId) ?? this.store.ensureLiveReply(state.requestId, request.scopeKey);
+      if (row.bindingStatus === "bound" && row.platformMessageId) {
+        state.botBinding = { messageId: row.platformMessageId };
+      } else {
+        if (row.bindingStatus !== "none") { state.deliveryDisabled = true; return; }
+        const formatted = formatStagedSummary(item.text ?? "");
+        this.store.updateLiveReply(state.requestId, {
+          attemptId: state.attemptId,
+          channel: scope.channel,
+          chatId: scope.chatId,
+          threadId: scope.threadId,
+          bindingStatus: "sending"
+        });
+        try {
+          const result = await adapter.sendText({
+            chatId: scope.chatId,
+            threadId: scope.threadId,
+            replyToMessageId: this.replyToMessageIdFor(request, scope),
+            text: formatted,
+            idempotencyKey: `${request.scopeKey}:${request.id}:live`
+          });
+          if (result?.uncertain) {
+            this.store.updateLiveReply(state.requestId, { bindingStatus: "unknown", status: "unknown" });
+            state.deliveryDisabled = true;
+            state.paused = true;
+            state.inflight?.controller.abort();
+            this.store.addActivity({
+              id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+              kind: "delivery_failed", summary: "阶段性摘要发送结果未知",
+              detail: { kind: "live_summary", uncertain: true }, createdAt: this.now().toISOString()
+            });
+            return;
+          }
+          if (!result?.messageId) throw new Error("live_summary_delivery_missing_message_id");
+          this.store.updateLiveReply(state.requestId, {
+            bindingStatus: "bound",
+            platformMessageId: result.messageId,
+            status: "active"
+          });
+          state.botBinding = { messageId: result.messageId };
+          state.lastPublishedText = formatted;
+        } catch (error) {
+          const uncertain = Boolean((error as { uncertain?: boolean } | null)?.uncertain);
+          const message = error instanceof Error ? error.message : String(error);
+          this.store.updateLiveReply(state.requestId, {
+            bindingStatus: uncertain ? "unknown" : "failed",
+            status: uncertain ? "unknown" : "paused"
+          });
+          state.deliveryDisabled = true;
+          state.paused = true;
+          state.inflight?.controller.abort();
+          this.store.addActivity({
+            id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+            kind: "delivery_failed", summary: uncertain ? "阶段性摘要发送结果未知" : "阶段性摘要发送失败",
+            detail: { kind: "live_summary", error: message, uncertain }, createdAt: this.now().toISOString()
+          });
+        }
+        return;
+      }
+    }
+    if (item.kind === "summary" && (state.closed || state.mainTextVisible || state.deliveryDisabled)) return;
+    const formatted = item.kind === "retraction" ? formatStagedRetraction() : formatStagedSummary(item.text ?? "");
+    if (formatted === state.lastPublishedText) return;
+    if (!this.liveDeliveryAuthorized(state, item)) { state.deliveryDisabled = true; return; }
+    try {
+      const result: ChannelSendResult | void = await adapter.editText!({
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        messageId: state.botBinding!.messageId,
+        text: formatted,
+        idempotencyKey: `${request.scopeKey}:${request.id}:live:${item.version}`
+      });
+      if (result?.uncertain) {
+        state.deliveryDisabled = true;
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+          kind: "delivery_failed", summary: "阶段性摘要编辑结果未知",
+          detail: { kind: "live_summary_edit", uncertain: true }, createdAt: this.now().toISOString()
+        });
+        return;
+      }
+      state.lastPublishedText = formatted;
+      if (state.closed && state.terminalText) {
+        await this.repairTerminalWrite(state, adapter, scope, request.id);
+      }
+    } catch (error) {
+      if (state.closed && state.terminalText) {
+        await this.repairTerminalWrite(state, adapter, scope, request.id);
+      }
+      const err = error as { message?: string; code?: string; retryAfterMs?: number; uncertain?: boolean } | null;
+      const message = err?.message ?? String(error);
+      const rateLimited = err?.code === "rate_limited" || typeof err?.retryAfterMs === "number"
+        || /rate.?limit|429|too many requests/i.test(message);
+      if (rateLimited) {
+        if (item.version === state.summaryVersion && !state.closed && !state.deliveryDisabled) {
+          if (!state.pendingDelivery) state.pendingDelivery = item;
+          if (!state.rateLimitTimer) {
+            const delay = Math.max(0, Math.min(60_000, Number(err?.retryAfterMs ?? timing.rateLimitRetryMs) || timing.rateLimitRetryMs));
+            state.rateLimitTimer = setTimeout(() => {
+              state.rateLimitTimer = undefined;
+              if (!state.closed && !state.deliveryDisabled && state.pendingDelivery) void this.drainLiveDelivery(state);
+            }, delay);
+            state.rateLimitTimer.unref?.();
+          }
+        }
+        return;
+      }
+      if (err?.uncertain) {
+        state.deliveryDisabled = true;
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+          kind: "delivery_failed", summary: "阶段性摘要编辑结果未知",
+          detail: { kind: "live_summary_edit", error: message, uncertain: true }, createdAt: this.now().toISOString()
+        });
+        return;
+      }
+      state.deliveryDisabled = true;
+      state.paused = true;
+      state.inflight?.controller.abort();
+      this.store.updateLiveReply(state.requestId, { bindingStatus: "failed" });
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+        kind: "delivery_failed", summary: "阶段性摘要编辑失败",
+        detail: { kind: "live_summary_edit", error: message }, createdAt: this.now().toISOString()
+      });
+    }
+  }
+
+  private async repairTerminalWrite(
+    state: LiveReplyRuntimeState,
+    adapter: ChannelDeliveryAdapter,
+    scope: Extract<SuperMomoScope, { kind: "bot" }>,
+    requestId: string
+  ): Promise<void> {
+    if (state.terminalRepairing || !state.terminalText || !state.botBinding || !adapter.editText) return;
+    state.terminalRepairing = true;
+    try {
+      await adapter.editText({
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        messageId: state.botBinding.messageId,
+        text: state.terminalText,
+        idempotencyKey: `${state.resolved.scopeKey}:${requestId}:terminal-repair`
+      });
+    } catch {
+      // The terminal delivery already recorded its own outcome; repair is best effort.
+    }
+  }
+
+  private replyToMessageIdFor(request: SuperMomoRequest, scope: Extract<SuperMomoScope, { kind: "bot" }>): string | undefined {
+    const source = request.sourceMessageId?.trim();
+    if (!source) return undefined;
+    const prefix = `${scope.channel}:${scope.chatId}:`;
+    if (!source.startsWith(prefix)) return undefined;
+    const id = source.slice(prefix.length);
+    if (!id || id.includes(":")) return undefined;
+    return id;
+  }
+
+  private waitLiveWrites(requestId: string, timeoutMs: number): Promise<void> {
+    const state = this.liveStates.get(requestId);
+    const pending = state?.currentWrite;
+    if (!pending) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, Math.max(0, timeoutMs));
+      pending.then(finish, finish);
+    });
+  }
+
   private makeHooks(requestId: string, attemptId: string, runtime: RequestRuntime): ExecutionHooks {
     const markFirstContent = () => {
       if (runtime.firstContentRecorded) return;
@@ -1618,6 +2342,7 @@ export class SuperMomoService {
       onDelta: (fullText, delta) => {
         if (runtime.streamingClosed) return;
         if (fullText.length > 0 || delta.length > 0) markFirstContent();
+        this.setLiveMainTextVisible(requestId, runtime, fullText.trim().length > 0);
         runtime.fragmentSeq = (runtime.fragmentSeq ?? 0) + 1;
         runtime.streamText = fullText;
         runtime.streamDirty = true;
@@ -1627,6 +2352,7 @@ export class SuperMomoService {
       onReplace: (text) => {
         if (runtime.streamingClosed) return;
         if (text.length > 0) markFirstContent();
+        this.setLiveMainTextVisible(requestId, runtime, text.trim().length > 0);
         runtime.fragmentSeq = (runtime.fragmentSeq ?? 0) + 1;
         runtime.streamText = text;
         runtime.streamDirty = true;
@@ -1634,8 +2360,12 @@ export class SuperMomoService {
         runtime.streamDelta = "";
         this.scheduleStreamingFlush(requestId, attemptId, runtime);
       },
+      onEvidence: (evidence) => {
+        this.handleLiveEvidence(requestId, runtime, evidence);
+      },
       onApproval: (info) => {
         const nowIso = this.now().toISOString();
+        this.pauseLiveForApproval(requestId, runtime);
         this.store.updateRequest(requestId, {
           status: "waiting_approval", approvalRequestId: info.approvalRequestId,
           waitingReason: "waiting_for_approval"
@@ -1669,6 +2399,7 @@ export class SuperMomoService {
   ): Promise<void> {
     this.cancelStreaming(runtime);
     runtime.streamingClosed = false;
+    this.startLiveReply(request, attemptId, runtime);
     const hooks = this.makeHooks(request.id, attemptId, runtime);
     try {
       const outcome = await this.executor.run({
@@ -1704,13 +2435,14 @@ export class SuperMomoService {
     if (!request) return;
     if (outcome.status === "waiting_approval") {
       const approvalRequestId = outcome.approvalRequestId;
+      this.closeLiveReply(requestId, { clearSummary: true, status: "paused" });
       this.store.updateAttempt(attemptId, {
         status: "waiting_approval", runId: outcome.runId, approvalRequestId,
         approvalStatus: "pending", sideEffects: outcome.sideEffects
       });
       const updated = this.store.updateRequest(requestId, {
         status: "waiting_approval", approvalRequestId, waitingReason: "waiting_for_approval",
-        streamingText: undefined
+        streamingText: undefined, liveSummary: undefined
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId, conversationId: session.conversationId,
@@ -1723,8 +2455,10 @@ export class SuperMomoService {
       });
       const notice = `任务需要审批${outcome.approvalSummary ? `：${outcome.approvalSummary}` : ""}。请在入口中批准或拒绝。`;
       await this.deliverNotice(runtime, updated, `approval:${approvalRequestId ?? attemptId}`, notice, "notice");
+      this.releaseLiveReplyState(requestId);
       return;
     }
+    this.closeLiveReply(requestId, { clearSummary: true, status: "closed" });
 
     const status: SuperMomoRequestStatus = outcome.status === "completed"
       ? (outcome.text ? "completed" : (outcome.incomplete ? "failed" : "completed"))
@@ -1758,7 +2492,7 @@ export class SuperMomoService {
     const hasTextContent = outcome.text.trim().length > 0;
     const firstContentAt = hasTextContent && !request.timings?.firstContentAt ? nowIso : undefined;
     const updated = this.store.updateRequest(requestId, {
-      status: finalStatus, completedAt: nowIso, streamingText: undefined,
+      status: finalStatus, completedAt: nowIso, streamingText: undefined, liveSummary: undefined,
       error: error ?? undefined, waitingReason: finalStatus === "needs_verification" ? "needs_verification" : undefined,
       timings: { completedAt: nowIso, ...(firstContentAt ? { firstContentAt } : {}) }
     })!;
@@ -1795,6 +2529,7 @@ export class SuperMomoService {
       const notice = error ?? "任务结果未知，未自动重试。";
       await this.deliverNotice(runtime, updated, "needs_verification", notice, "notice");
     }
+    this.releaseLiveReplyState(requestId);
   }
 
   private blockedDependencyNotice(outcome: Exclude<DependencyOutcome, "completed">, sessionScoped: boolean): { reason: string; notice: string } {
@@ -2271,6 +3006,7 @@ export class SuperMomoService {
     if (request.status === "waiting_approval") {
       const activeRuntime = this.runtimes.get(request.id);
       if (activeRuntime) this.cancelStreaming(activeRuntime, true);
+      this.closeLiveReply(request.id, { clearSummary: true, status: "closed" });
       const attempt = this.store.listAttempts(request.id).find((item) => item.status === "waiting_approval" || item.approvalStatus === "pending");
       const approvalId = attempt?.approvalRequestId ?? request.approvalRequestId;
       if (approvalId) {
@@ -2286,7 +3022,7 @@ export class SuperMomoService {
       if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", approvalStatus: "rejected", completedAt: nowIso });
       const updated = this.store.updateRequest(request.id, {
         status: "cancelled", waitingReason: "cancelled_while_waiting_approval", completedAt: nowIso, streamingText: undefined,
-        timings: { completedAt: nowIso }
+        liveSummary: undefined, timings: { completedAt: nowIso }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_cancelled",
@@ -2322,8 +3058,9 @@ export class SuperMomoService {
         return { stopped: true, unknown: refreshed.status === "needs_verification", request: refreshed };
       }
       if (stopResult.stopped && !inflight) {
+        this.closeLiveReply(request.id, { clearSummary: true, status: "closed" });
         const updated = this.store.updateRequest(request.id, {
-          status: "cancelled", completedAt: nowIso, streamingText: undefined, timings: { completedAt: nowIso }
+          status: "cancelled", completedAt: nowIso, streamingText: undefined, liveSummary: undefined, timings: { completedAt: nowIso }
         })!;
         if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", completedAt: nowIso });
         this.store.appendEvent({ scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id, payload: { status: "cancelled" }, createdAt: nowIso });
@@ -2333,11 +3070,12 @@ export class SuperMomoService {
       // Stop failed or terminal state could not be verified: unknown, never replay.
       const activeRuntime = this.runtimes.get(request.id);
       if (activeRuntime) this.cancelStreaming(activeRuntime, true);
+      this.closeLiveReply(request.id, { clearSummary: true, status: "closed" });
       const notice = "无法确认任务是否已停止，结果未知；未自动重放，请核对后再操作。";
       if (attempt) this.store.updateAttempt(attempt.id, { status: "needs_verification", completedAt: nowIso, error: notice });
       const updated = this.store.updateRequest(request.id, {
         status: "needs_verification", waitingReason: "stop_result_unknown", error: notice, completedAt: nowIso,
-        timings: { completedAt: nowIso }
+        liveSummary: undefined, timings: { completedAt: nowIso }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "recovery_unknown",
@@ -2392,6 +3130,7 @@ export class SuperMomoService {
       });
       await this.deliverNotice(runtime, result.request, `stop_notice:${options.sourceMessageId ?? randomUUID()}`, notice, "notice");
     }
+    if (result.stopped) this.releaseLiveReplyState(result.request.id);
     return { ok: result.stopped, request: result.request, notice, error: result.unknown ? "stop_result_unknown" : undefined };
   }
 
@@ -2505,9 +3244,13 @@ export class SuperMomoService {
         status: "running", approvalStatus: input.decision === "approve" ? "approved" : "rejected"
       });
     }
-    this.store.updateRequest(target.id, { status: "running", waitingReason: undefined, error: undefined });
+    const updatedForResume = this.store.updateRequest(target.id, { status: "running", waitingReason: undefined, error: undefined })!;
     this.runtimes.set(target.id, runtime);
     const attemptId = attempt?.id ?? randomUUID();
+    if (target.status === "waiting_approval") {
+      // The resume must revalidate access/model before any summary writes resume.
+      this.startLiveReply(updatedForResume, attemptId, runtime);
+    }
     const promise = resolvedApproval.completion.then(async (outcome) => {
       await this.finalizeOutcome(target.id, attemptId, session, outcome, runtime);
     }).catch(async (error) => {
@@ -2700,11 +3443,105 @@ export class SuperMomoService {
       if (delivery.status === "sent" || delivery.status === "sending" || delivery.status === "unknown") return;
     }
     this.store.updateDelivery(delivery.id, { status: "sending" });
+    const liveStateBefore = this.liveStates.get(request.id);
+    if (liveStateBefore?.currentWrite) {
+      await this.waitLiveWrites(request.id, this.liveTiming.editWaitMs);
+    }
+    const liveState = this.liveStates.get(request.id);
+    const row = this.store.getLiveReply(request.id);
+    const stagedBinding = liveState?.botBinding
+      ?? (row?.bindingStatus === "bound" && row.platformMessageId
+        ? { messageId: row.platformMessageId }
+        : undefined);
+    const stagedOtherwise = row?.bindingStatus === "unknown"
+      || row?.bindingStatus === "verification_needed"
+      || (row?.bindingStatus === "failed" && Boolean(row.platformMessageId));
+    const replyToMessageId = this.replyToMessageIdFor(request, scope);
+    const fallbackText = (() => {
+      if (kind === "clarification") return content;
+      if (stagedBinding || stagedOtherwise) {
+        return `${kind === "answer" ? "正式答案" : "最终状态"}：\n${content}`;
+      }
+      return content;
+    })();
+    if (stagedBinding && adapter.canEdit && adapter.editText && kind !== "clarification") {
+      const latestState = this.liveStates.get(request.id);
+      const messageId = latestState?.botBinding?.messageId ?? stagedBinding.messageId;
+      const editInput = {
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        messageId,
+        text: content,
+        idempotencyKey: `${idempotencyKey}:edit`
+      };
+      try {
+        let result: ChannelSendResult | void;
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            result = await adapter.editText(editInput);
+            break;
+          } catch (error) {
+            const err = error as { code?: string; retryAfterMs?: number; message?: string } | null;
+            const rateLimited = err?.code === "rate_limited" || typeof err?.retryAfterMs === "number"
+              || /rate.?limit|429|too many requests/i.test(err?.message ?? "");
+            if (!rateLimited || attempt >= 2) throw error;
+            const delay = Math.max(0, Math.min(5000, Number(err?.retryAfterMs ?? this.liveTiming.rateLimitRetryMs) || this.liveTiming.rateLimitRetryMs));
+            await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          }
+        }
+        if (result && result.uncertain) {
+          this.store.updateDelivery(delivery.id, { status: "unknown", platformMessageId: messageId, error: "delivery_outcome_uncertain" });
+          this.store.updateLiveReply(request.id, { bindingStatus: "unknown", status: "unknown" });
+          this.store.addActivity({
+            id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
+            kind: "delivery_failed", summary: "渠道回执结果未知", detail: { deliveryId: delivery.id, uncertain: true, edited: true }, createdAt: this.now().toISOString()
+          });
+          return;
+        }
+        if (latestState) latestState.terminalText = content;
+        this.store.updateDelivery(delivery.id, { status: "sent", platformMessageId: messageId });
+        this.store.updateLiveReply(request.id, { status: "closed" });
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
+          kind: "delivery_sent", summary: "回执已发送到原聊天", detail: { deliveryId: delivery.id, kind, edited: true }, createdAt: this.now().toISOString()
+        });
+        return;
+      } catch (error) {
+        const err = error as { message?: string; uncertain?: boolean } | null;
+        if (err?.uncertain) {
+          const message = err.message ?? "delivery_outcome_uncertain";
+          this.store.updateDelivery(delivery.id, { status: "unknown", platformMessageId: messageId, error: message });
+          this.store.updateLiveReply(request.id, { bindingStatus: "unknown", status: "unknown" });
+          this.store.addActivity({
+            id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
+            kind: "delivery_failed", summary: "渠道回执结果未知", detail: { deliveryId: delivery.id, error: message, edited: true }, createdAt: this.now().toISOString()
+          });
+          return;
+        }
+        // Editing is definitively unavailable for this message: remove the staged
+        // label if possible, then send one clearly labeled final answer instead.
+        const clearText = "阶段性摘要：\n最终结果见后续消息。";
+        try {
+          await adapter.editText({
+            chatId: scope.chatId,
+            threadId: scope.threadId,
+            messageId,
+            text: clearText,
+            idempotencyKey: `${idempotencyKey}:clear`
+          });
+          if (latestState) latestState.terminalText = clearText;
+        } catch {
+          // The old message may be gone; fall back to the labeled final answer.
+        }
+        this.store.updateLiveReply(request.id, { bindingStatus: "failed" });
+      }
+    }
     try {
       const input = {
         chatId: scope.chatId,
         threadId: scope.threadId,
-        text: content,
+        ...(replyToMessageId ? { replyToMessageId } : {}),
+        text: fallbackText,
         idempotencyKey
       };
       const result = kind === "clarification" && clarification && adapter.sendClarification

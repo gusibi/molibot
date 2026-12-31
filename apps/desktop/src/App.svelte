@@ -43,6 +43,7 @@
   import DataHubSection from "./lib/settings/DataHubSection.svelte";
   import ObservabilityHubSection from "./lib/settings/ObservabilityHubSection.svelte";
   import SystemHubSection from "./lib/settings/SystemHubSection.svelte";
+  import SuperMomoLiveReplySection from "./lib/settings/SuperMomoLiveReplySection.svelte";
   import {
     DEVELOPER_SETTINGS_SECTIONS,
     SETTINGS_MODE_STORAGE_KEY,
@@ -1356,6 +1357,7 @@
 
       {#if activeSection === "general"}
         <OwnerProfileSection />
+        <SuperMomoLiveReplySection copy={text} />
         <SettingGroup title={locale === "zh-CN" ? "界面与启动" : "Interface and startup"} ariaLabel={text.general}>
           <SettingRow title={text.uiLanguage}>
             <SelectControl value={locale} ariaLabel={text.uiLanguage} options={[{ value: "zh-CN", label: "简体中文" }, { value: "en", label: "English" }]} onChange={changeLocale} />

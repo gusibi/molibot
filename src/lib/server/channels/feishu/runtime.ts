@@ -1286,9 +1286,15 @@ export class FeishuManager extends BaseChannelRuntime {
             try {
                 const adapter: ChannelDeliveryAdapter = {
                     channel: "feishu",
+                    canEdit: true,
                     sendText: async (input) => {
                         const sent = await this.sendText(input.chatId, input.text, { deliveryKey: input.idempotencyKey });
                         return sent?.message_id ? { messageId: sent.message_id } : {};
+                    },
+                    editText: async (input) => {
+                        const edited = await editFeishuText(this.client, input.messageId, input.text);
+                        if (!edited) throw new Error("feishu_edit_failed");
+                        return { messageId: edited };
                     }
                 };
                 await getSuperMomoService().ingestChannelInbound({

@@ -888,6 +888,13 @@ export interface SubagentRuntimeSettings {
 
 export type RuntimeLocale = "zh-CN" | "en-US";
 
+export interface SuperMomoLiveReplySettings {
+  /** Explicit opt-in only; absent/malformed config keeps the feature off. */
+  enabled: boolean;
+  /** Configured text model key (`pi|...` or `custom|...`); empty means not selected. */
+  modelKey: string;
+}
+
 export interface RuntimeSettings {
   providerMode: ProviderMode;
   piModelProvider: KnownProvider;
@@ -947,6 +954,7 @@ export interface RuntimeSettings {
   durable: DurableExecutionSettings;
   browserAutomation: BrowserAutomationSettings;
   sessionAutoArchive: SessionAutoArchiveSettings;
+  superMomoLiveReply: SuperMomoLiveReplySettings;
   display?: GlobalDisplaySettings;
 }
 

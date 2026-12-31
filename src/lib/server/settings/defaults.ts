@@ -665,6 +665,7 @@ export const defaultRuntimeSettings: RuntimeSettings = {
     instanceGuard: String(process.env.MOLIBOT_DURABLE_INSTANCE_GUARD ?? "true").trim().toLowerCase() !== "false"
   },
   sessionAutoArchive: { ...defaultSessionAutoArchiveSettings, bots: {} },
+  superMomoLiveReply: { enabled: false, modelKey: "" },
   display: {
     toolProgress: "all",
     showReasoning: "off",

@@ -1,4 +1,4 @@
-import { migrateLegacyEmbeddingModels, sanitizeAgents, sanitizeChannelSuperMomoSettings } from "./sanitize.js";
+import { migrateLegacyEmbeddingModels, sanitizeAgents, sanitizeChannelSuperMomoSettings, sanitizeSuperMomoLiveReplySettings } from "./sanitize.js";
 import { normalizeProviderConfigRows, selectDefaultCustomProvider } from "./providerIdentity.js";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -112,6 +112,7 @@ interface RawSettings {
     defaultContextWindow?: number | string;
   };
   systemPrompt?: string;
+  superMomoLiveReply?: unknown;
   locale?: string;
   serverPort?: number | string;
   maxOutputTokens?: number | string;
@@ -1217,6 +1218,7 @@ function sanitize(raw: RawSettings): RuntimeSettings {
     durable,
     browserAutomation,
     sessionAutoArchive,
+    superMomoLiveReply: sanitizeSuperMomoLiveReplySettings(raw.superMomoLiveReply),
     display
   });
 }
@@ -2076,6 +2078,10 @@ export class SettingsStore {
         enabled: settings.sessionAutoArchive.enabled,
         inactiveDays: settings.sessionAutoArchive.inactiveDays,
         bots: { ...settings.sessionAutoArchive.bots }
+      },
+      superMomoLiveReply: {
+        enabled: settings.superMomoLiveReply.enabled,
+        modelKey: settings.superMomoLiveReply.modelKey
       }
     };
   }

@@ -1420,6 +1420,19 @@ export function sanitizeChannelInstanceIdleCompactionSettings(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+export function sanitizeSuperMomoLiveReplySettings(
+  input: unknown,
+  fallback?: RuntimeSettings["superMomoLiveReply"]
+): RuntimeSettings["superMomoLiveReply"] {
+  const base = fallback ?? { enabled: false, modelKey: "" };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ...base };
+  const raw = input as Record<string, unknown>;
+  return {
+    enabled: raw.enabled === undefined ? base.enabled : raw.enabled === true,
+    modelKey: raw.modelKey === undefined ? base.modelKey : String(raw.modelKey ?? "").trim()
+  };
+}
+
 export function sanitizeChannelSuperMomoSettings(
   input: unknown
 ): ChannelInstanceSettings["superMomo"] {
@@ -2040,6 +2053,10 @@ export function sanitizeSettings(input: { [K in keyof RuntimeSettings]?: unknown
   next.sessionAutoArchive = sanitizeSessionAutoArchiveSettings(
     next.sessionAutoArchive ?? current.sessionAutoArchive,
     current.sessionAutoArchive ?? defaultRuntimeSettings.sessionAutoArchive
+  );
+  next.superMomoLiveReply = sanitizeSuperMomoLiveReplySettings(
+    next.superMomoLiveReply ?? current.superMomoLiveReply,
+    current.superMomoLiveReply ?? defaultRuntimeSettings.superMomoLiveReply
   );
 
   return next;

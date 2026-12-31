@@ -2713,3 +2713,50 @@
     flex: 1 1 100%;
   }
 }
+
+.super-momo-staged-summary {
+  display: grid;
+  gap: 6px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.super-momo-staged-label {
+  margin: 0;
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  line-height: var(--lh-meta);
+}
+
+.super-momo-jump-wrap {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: min(calc(100% - 24px), var(--message-content-width));
+  margin: 0 auto 6px;
+}
+
+.super-momo-jump-hint {
+  max-width: 100%;
+  padding: 4px 12px;
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: 999px;
+  background: var(--surface-secondary);
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.super-momo-jump-hint:hover {
+  background: var(--fill-hover);
+  color: var(--label-primary);
+}
