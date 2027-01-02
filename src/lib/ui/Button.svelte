@@ -32,7 +32,7 @@
   {type}
   {disabled}
   on:click
-  class={`inline-flex items-center justify-center rounded-full font-medium tracking-[0.02em] transition-all disabled:pointer-events-none disabled:translate-y-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_oklab,var(--ring)_38%,transparent)] ${variantClass[variant]} ${sizeClass[size]} ${className}`}
+  class={`inline-flex items-center justify-center rounded-full font-medium tracking-[0.02em] transition-[color,background-color,border-color,box-shadow,opacity,transform] disabled:pointer-events-none disabled:translate-y-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_oklab,var(--ring)_38%,transparent)] ${variantClass[variant]} ${sizeClass[size]} ${className}`}
 >
   <slot />
 </button>

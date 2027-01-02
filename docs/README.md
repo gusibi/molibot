@@ -61,7 +61,9 @@ Archived material lives under `archive/`: quarterly root-record archives (`prd-a
 - [Plugin-owned Settings PRD](requirements/plugin-owned-settings-prd.md) — plugin contract reference migration
 - [Mini App Platform Roadmap](requirements/miniapp-platform-extension-roadmap.md) — platform extension direction
 - [Multi-Agent Room Spec](requirements/multi-agent-room-spec.md) — long-lived Desktop conversations with configured Agent participants
-- [Super Agent 入口路由与 Session 选择 V1](requirements/super-entry-routing-v1.md) — 草案：统一入口的两级路由、焦点表与默认/主题/任务会话复用规则，待评审
+- [超级入口的主对话、历史检索与 Agent / Project 路由 V1](requirements/super-entry-routing-v1.md) — 草案：独立模块使用 SQLite 保存主对话和历史活动，复用现有运行时，支持全文检索、三层记忆和并行回复，待评审
+- [MOMO 连续发送、语义路由与会话复用](requirements/momo-routing-concurrency-spec.md) — 入库顺序、消息关联和 17 项并发验收。
+- [MOMO 长任务的原地更新与阶段性摘要](requirements/momo-live-reply-spec.md) — 一问一条动态回复、可选小模型摘要、并行隔离和终态保护。
 - [OpenConnector plan](requirements/openconnector-cloudflare-and-molibot-plan.md) — third-party integration gateway
 - [Realtime avatar conversation plan](requirements/realtime-avatar-conversation-plan.md) — draft proposal, not scheduled
 

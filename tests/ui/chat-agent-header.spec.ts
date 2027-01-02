@@ -357,7 +357,8 @@ test('history drawer overlays the conversation and supports repeated session swi
   await expect(history).toHaveCount(0);
   await trigger.click();
   await expect(history).toBeVisible();
-  expect(await drawer.evaluate(element => getComputedStyle(element).animationName)).toBe('drawer-in');
+  expect(await drawer.evaluate(element => getComputedStyle(element).animationName)).toBe('none');
+  expect(await drawer.evaluate(element => getComputedStyle(element).transitionProperty)).toContain('translate');
   await history.getByRole('button', { name: 'Collapse', exact: true }).click();
   await expect(history).toHaveCount(0);
   await expectReply(page, `REPLY:${titles[0]}`);

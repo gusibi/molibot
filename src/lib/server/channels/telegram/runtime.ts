@@ -43,7 +43,7 @@ import {
   type TelegramChatAction
 } from "$lib/server/channels/telegram/formatting.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
-import { isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
+import { isEntryStop, isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
 import { getSuperMomoService } from "$lib/server/superMomo/service.js";
 import type { ChannelDeliveryAdapter } from "$lib/server/superMomo/channelAdapter.js";
 import type { SuperMomoAttachmentRef } from "$lib/shared/superMomo.js";
@@ -1028,7 +1028,7 @@ export class TelegramManager extends BaseChannelRuntime {
     if (
       event.chatType === "private" &&
       isSuperMomoEnabled(this.getSettings(), "telegram", this.instanceId) &&
-      (!event.text.trim().startsWith("/") || /^\/stop(?:\s|$)/i.test(event.text.trim()))
+      (!event.text.trim().startsWith("/") || isEntryStop(event.text))
     ) {
       try {
         const adapter: ChannelDeliveryAdapter = {
@@ -1054,6 +1054,7 @@ export class TelegramManager extends BaseChannelRuntime {
           }
         };
         await getSuperMomoService().ingestChannelInbound({
+          media: { workspaceDir: this.store.getWorkspaceDir(), attachments: event.attachments, imageContents: event.imageContents },
           scope: {
             kind: "bot", channel: "telegram", instanceId: this.instanceId,
             chatId, threadId: messageThreadId ? String(messageThreadId) : undefined,

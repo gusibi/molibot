@@ -134,6 +134,9 @@
           "url": "http://127.0.0.1:*/api/settings/super-momo-live-reply"
         },
         {
+          "url": "http://127.0.0.1:*/api/settings/attention-digest"
+        },
+        {
           "url": "http://127.0.0.1:*/api/settings/projects*"
         },
         {
@@ -330,6 +333,9 @@
         },
         {
           "url": "http://localhost:*/api/settings/super-momo-live-reply"
+        },
+        {
+          "url": "http://localhost:*/api/settings/attention-digest"
         },
         {
           "url": "http://localhost:*/api/settings/projects*"

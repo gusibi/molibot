@@ -149,7 +149,7 @@ export function resolveSettingsTarget(rawSection?: string, requestedTab?: string
 /** Extra search keywords so users can still find merged tabs from the settings search box. */
 export const SETTINGS_SEARCH_KEYWORDS: Record<SettingsSection, string> = {
   general: "language startup login notifications update momo live summary staged reply 语言 启动 更新 通知 阶段性 摘要 总结模型",
-  appearance: "theme dark light logo icon doc style 主题 外观 图标 暗色 浅色",
+  appearance: "theme dark light logo icon doc style momo avatar pug plush shape material color expression 主题 外观 图标 暗色 浅色 形象 材质 颜色 表情 小狗 狗狗 巴哥犬 八哥犬 哈巴狗 puppy dog 雪纳瑞 小猫 宠物 schnauzer cat pet 毛绒",
   providers: "api key oauth openai anthropic 服务商 密钥",
   models: "routing decision embedding vector thinking compaction search skill tool mcp 模型 路由 决策 搜索 技能 工具 向量",
   agents: "agent persona rules template 助手 角色 模板",

@@ -8,7 +8,7 @@ import {
 
 export const GET: RequestHandler = async () => {
   try {
-    const view = readSuperMomoLiveReplySettings(getRuntime());
+    const view = await readSuperMomoLiveReplySettings(getRuntime());
     return json({ ok: true, ...view });
   } catch (error: any) {
     return json({ ok: false, error: error.message || String(error) }, { status: 500 });
@@ -23,7 +23,10 @@ export const PUT: RequestHandler = async ({ request }) => {
     return json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
   }
   try {
-    const view = updateSuperMomoLiveReplySettings(getRuntime(), body ?? {});
+    const view = await updateSuperMomoLiveReplySettings(getRuntime(), body ?? {});
+    void import("$lib/server/superMomo/service.js")
+      .then((module) => module.revalidateSharedSuperMomoLiveReplies())
+      .catch(() => {});
     return json({ ok: true, ...view });
   } catch (error: any) {
     return json({ ok: false, error: error.message || String(error) }, { status: 400 });

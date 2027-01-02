@@ -340,7 +340,7 @@ export class MoryMemoryBackend implements MemoryBackend {
   private readonly lexicalEngine: MoryEngine;
   private readonly embeddingFailureCooldownMs: number;
   private engine: MoryEngine;
-  private embedder?: (text: string) => Promise<number[]>;
+  private embedder?: (text: string, signal?: AbortSignal) => Promise<number[]>;
   private embeddingModelVersion?: string;
   private embeddingUnavailableUntil = 0;
   private initPromise: Promise<void> | null = null;
@@ -369,7 +369,7 @@ export class MoryMemoryBackend implements MemoryBackend {
     };
   }
 
-  configureEmbedder(embedder?: (text: string) => Promise<number[]>, modelVersion?: string): void {
+  configureEmbedder(embedder?: (text: string, signal?: AbortSignal) => Promise<number[]>, modelVersion?: string): void {
     this.embedder = embedder;
     this.embeddingModelVersion = modelVersion;
     this.embeddingUnavailableUntil = 0;
@@ -693,11 +693,19 @@ export class MoryMemoryBackend implements MemoryBackend {
     const limit = Number.isFinite(input.limit) ? Math.max(1, Math.min(500, Number(input.limit))) : 50;
     let result;
     const useEmbedding = this.embeddingAvailable();
+    const embedder = this.embedder;
+    const deadline = useEmbedding && input.embeddingTimeoutMs
+      ? AbortSignal.timeout(input.embeddingTimeoutMs) : undefined;
+    // Keep a short prompt deadline local to this query. Other sessions and
+    // explicit memory searches share the backend and its normal timeout.
+    const engine = deadline && embedder
+      ? new MoryEngine({ storage: this.storage, embedder: text => embedder(text, deadline) })
+      : useEmbedding ? this.engine : this.lexicalEngine;
     try {
-      result = await (useEmbedding ? this.engine : this.lexicalEngine).retrieve(namespaces[0], input.query, { namespaces, topK: Math.max(limit * 2, 20) });
+      result = await engine.retrieve(namespaces[0], input.query, { namespaces, topK: Math.max(limit * 2, 20) });
     } catch (cause) {
       if (!useEmbedding) throw cause;
-      this.recordEmbeddingFailure();
+      if (!deadline?.aborted) this.recordEmbeddingFailure();
       result = await this.lexicalEngine.retrieve(namespaces[0], input.query, { namespaces, topK: Math.max(limit * 2, 20) });
     }
     return result.hits

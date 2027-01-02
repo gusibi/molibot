@@ -106,3 +106,21 @@ test("Pi classifier does not retry rate limits or follow a credential redirect",
   );
   assert.equal(calls, 1);
 });
+
+test("TypeSafe Jev sends JSON decision state as structured fields instead of a nested string", async () => {
+  let body: any;
+  const provider = new TypeSafeJevProvider("https://api.typesafe.ai", "test-key", async (_input, init) => {
+    body = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ model: "jev-latest", usage: { input_tokens: 24, output_tokens: 5 }, answers: { route_target: { type: "choice", choice: "new_A1", confidence: 0.8, probabilities: { new_A1: 0.8 } } } }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  const state = JSON.stringify({ request: "那算了 我不试用了", localTime: "2027-01-02T00:09:49+08:00", targets: [{ id: "A1", sessions: [{ id: "S1", current: true }] }] });
+  const result = await provider.decide({
+    context: { state, estimatedTokens: 12, serializedBytes: state.length, truncated: false },
+    question: { id: "route_target", instructions: "Choose one.", criteria: { new_A1: "Start independent work" } },
+    signal: new AbortController().signal
+  });
+  assert.equal(body.state.request, "那算了 我不试用了");
+  assert.equal(body.state.targets[0].sessions[0].current, true);
+  assert.equal(body.questions.route_target.type, "choice");
+  assert.equal(result.level, "new_A1");
+});

@@ -3,7 +3,7 @@ import test from "node:test";
 import { ApprovalBroker, MemoryApprovalBrokerStore } from "$lib/server/approval/approvalBroker.js";
 import { BrokerApprovalService } from "$lib/server/approval/approvalService.js";
 import type { ApprovalRequest } from "$lib/server/approval/approvalTypes.js";
-import { listDesktopBrokerApprovals, resolveDesktopBrokerApproval } from "$lib/server/app/desktopApprovals.js";
+import { listDesktopBrokerApprovals, resolveDesktopBrokerApproval, resolveDesktopRecoveryReview } from "$lib/server/app/desktopApprovals.js";
 
 function request(input: Partial<ApprovalRequest> = {}): ApprovalRequest {
   return {
@@ -86,6 +86,36 @@ test("Desktop cannot resolve a Broker request owned by another session", () => {
     decision: "approve_once"
   }), null);
   assert.equal(broker.getRequest("miniapp-request")?.status, "pending");
+});
+
+test("Desktop resolves a runtime recovery review by id and rejects ordinary Broker approvals", () => {
+  const broker = new ApprovalBroker(new MemoryApprovalBrokerStore());
+  broker.createRequest(request({
+    id: "recovery-review:run-1",
+    capability: "recovery_review",
+    action: { type: "network", toolName: "recovery_review" },
+    reason: "Automatic recovery paused",
+    scopeOptions: ["once"]
+  }));
+  broker.createRequest(request({ id: "ordinary-request" }));
+
+  assert.equal(resolveDesktopRecoveryReview(broker, { requestId: "ordinary-request", decision: "approve_once" }), null);
+  assert.equal(broker.getRequest("ordinary-request")?.status, "pending");
+
+  assert.deepEqual(resolveDesktopRecoveryReview(broker, { requestId: "recovery-review:run-1", decision: "approve_once" }), { status: "approved" });
+  assert.equal(broker.getRequest("recovery-review:run-1")?.status, "approved");
+  assert.equal(broker.getRequest("recovery-review:run-1")?.selectedScope, "once");
+  assert.equal(resolveDesktopRecoveryReview(broker, { requestId: "recovery-review:run-1", decision: "reject" }), null, "a resolved review cannot be answered twice");
+
+  broker.createRequest(request({
+    id: "recovery-review:run-2",
+    capability: "recovery_review",
+    action: { type: "network", toolName: "recovery_review" },
+    reason: "Automatic recovery paused",
+    scopeOptions: ["once"]
+  }));
+  assert.deepEqual(resolveDesktopRecoveryReview(broker, { requestId: "recovery-review:run-2", decision: "reject" }), { status: "rejected" });
+  assert.equal(broker.getRequest("recovery-review:run-2")?.selectedScope, undefined);
 });
 
 test("a tool waiting on approval executes exactly once when the card is double-clicked in its window", async () => {

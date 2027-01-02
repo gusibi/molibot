@@ -133,6 +133,8 @@ export function createMomTools(options: {
   replyToMessageId?: string;
   sessionPlanProgress?: SessionPlanProgress;
   channel: string;
+  /** Override whether the Desktop/Web-only `render_ui` tool is registered (e.g. MOMO bot runs). */
+  renderUiEnabled?: boolean;
   cwd: string;
   workspaceDir: string;
   chatId: string;
@@ -296,7 +298,7 @@ export function createMomTools(options: {
     getSettings: options.getSettings
   }));
   const webFetchRuntimeTool = wrapSerializedTool(createWebFetchTool());
-  const renderUiRuntimeTool = options.channel === "web" ? wrapSerializedTool(createRenderUiTool()) : undefined;
+  const renderUiRuntimeTool = (options.renderUiEnabled ?? (options.channel === "web")) ? wrapSerializedTool(createRenderUiTool()) : undefined;
   const documentExportRuntimeTool = wrapSerializedTool(createDocumentExportTool({
     cwd: options.cwd,
     workspaceDir: options.workspaceDir,

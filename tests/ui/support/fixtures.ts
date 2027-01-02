@@ -17,7 +17,7 @@ interface TestFixtures {
  * provider request outside its script fails at teardown by default; tests opt
  * out explicitly. Evidence for failures is attached automatically.
  */
-export const test = base.extend<TestFixtures, WorkerFixtures>({
+export const createIsolatedUiTest = () => base.extend<TestFixtures, WorkerFixtures>({
   instance: [async ({ browser }, use) => {
     const instance = await startIsolatedInstance();
     // Warm the Vite dev server so the first test does not pay for on-demand
@@ -73,6 +73,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     }
   }
 });
+
+export const test = createIsolatedUiTest();
 
 async function attachEvidence(input: {
   instance: IsolatedInstance;

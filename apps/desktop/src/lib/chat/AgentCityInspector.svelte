@@ -314,7 +314,16 @@
     background: var(--agent-city-surface-strong);
     box-shadow: var(--float-shadow);
     color: var(--label-primary);
-    animation: agent-city-inspector-in var(--duration-normal) var(--ease-spring) both;
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      translate var(--duration-normal) var(--ease-spring),
+      scale var(--duration-normal) var(--ease-spring);
+  }
+  @starting-style {
+    .agent-city-inspector { opacity: 0; translate: 12px 0; scale: 0.985; }
   }
   .agent-city-inspector-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 28px; align-items: center; gap: 8px; min-height: 58px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--separator); }
   .agent-city-inspector-head > div { display: grid; min-width: 0; gap: 1px; }
@@ -397,14 +406,10 @@
   .agent-city-inspector-actions button.primary { grid-column: 1 / -1; border-color: color-mix(in srgb, var(--accent) 55%, var(--separator)); background: var(--accent); color: var(--on-accent); font-weight: 600; }
   .agent-city-inspector-actions button:focus-visible, .agent-city-inspector-tabs button:focus-visible, .agent-city-inspector-head > button:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--accent); }
 
-  @keyframes agent-city-inspector-in {
-    from { opacity: 0; transform: translateX(12px) scale(.985); }
-    to { opacity: 1; transform: translateX(0) scale(1); }
-  }
   @media (max-width: 760px) {
     .agent-city-inspector { left: 14px; right: 14px; top: 74px; bottom: 14px; width: auto; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .agent-city-inspector { animation: none; }
+    .agent-city-inspector { transition: none; translate: 0 0; scale: 1; }
   }
 </style>

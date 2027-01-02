@@ -110,6 +110,25 @@ export function parseWebProfileId(externalUserId: string): string {
   return "";
 }
 
+/**
+ * Recovers the SuperMomo origin from a SuperMomo-owned Web session's
+ * externalUserId (`super-momo:app:<workspace>:<operator>` or
+ * `super-momo:bot:<channel>:...`). Returns null for ordinary Web owners.
+ */
+export function parseSuperMomoSource(externalUserId: string): string | null {
+  const parts = String(externalUserId ?? "").split(":");
+  if (parts[0] !== "super-momo") return null;
+  if (parts[1] === "app") return "desktop";
+  if (parts[1] === "bot") {
+    try {
+      return decodeURIComponent(parts[2] ?? "") || "web";
+    } catch {
+      return parts[2] || "web";
+    }
+  }
+  return null;
+}
+
 /** Bot identity/name resolver built from current settings (plan §3.5 / §3.6). */
 export interface BotNameResolver {
   webName(profileId: string): { name: string; deleted: boolean };
@@ -164,7 +183,15 @@ export function buildWebItems(
     // (spec 切片③: 二级结构) — they never appear flat in session lists.
     if (entry.conversation.origin === "kanban" && entry.conversation.parentSessionId) return [];
     const profileId = parseWebProfileId(entry.externalUserId);
-    const { name, deleted } = resolver.webName(profileId);
+    const superMomoSource = entry.conversation.origin === "internal:super-momo"
+      ? (parseSuperMomoSource(entry.externalUserId) ?? "desktop")
+      : null;
+    const isSuperMomo = superMomoSource !== null;
+    // SuperMomo Agent sessions are owned by the entry's synthetic Web owner,
+    // not a real Web profile; show the product name instead of a blank Bot.
+    const { name, deleted } = isSuperMomo
+      ? { name: profileId || "SuperMomo", deleted: false }
+      : resolver.webName(profileId);
     const purpose = classifyWebPurpose(entry.conversation);
     return [{
       sessionId: entry.conversation.id,
@@ -173,14 +200,17 @@ export function buildWebItems(
       title: entry.conversation.title || "New Session",
       updatedAt: entry.conversation.updatedAt,
       ...(entry.conversation.lastAssistantAt ? { lastAssistantAt: entry.conversation.lastAssistantAt } : {}),
-      botId: profileId,
+      botId: profileId || (isSuperMomo ? "super-momo" : ""),
       botName: name,
       botDeleted: deleted,
       channel: "web",
       purpose,
       roomId: entry.conversation.origin === "agent-room" ? entry.conversation.id : undefined,
-      readOnly: false,
+      // SuperMomo sessions are driven by the entry; the desktop shows them as
+      // read-only history like external channels.
+      readOnly: isSuperMomo,
       ...(entry.conversation.origin === "kanban" ? { taskSession: true } : {}),
+      ...(isSuperMomo ? { superMomo: true, superMomoSource: superMomoSource! } : {}),
       // Ordinary lists omit the field entirely; only search collects a preview.
       ...(entry.lastMessageText ? { latestMessagePreview: entry.lastMessageText } : {}),
       ...(entry.conversation.parentSessionId
@@ -192,6 +222,9 @@ export function buildWebItems(
 
 export function classifyWebPurpose(conversation: { id: string; projectId?: string; origin?: string }): DesktopConversationPurpose {
   if (conversation.projectId) return "project";
+  // SuperMomo runs real Agent sessions; they are ordinary conversations whose
+  // origin is marked on the item (superMomo) and rendered read-only in lists.
+  if (conversation.origin === "internal:super-momo") return "conversation";
   if (conversation.origin?.startsWith("internal:")) return "diagnostic";
   if (conversation.origin === "automation") return "automation";
   if (isTaskSessionId(conversation.id)) return "automation";
@@ -403,7 +436,8 @@ function ordinarySearchItems(ctx: DesktopConversationQueryContext, sources: Desk
   return items.filter(item => item.purpose === "conversation" && ctx.isActive(item.sessionId)).map(item => ({
     source: item.channel, sessionId: item.sessionId, title: item.title, updatedAt: item.updatedAt,
     channel: item.channel, contextId: item.botId, contextName: item.botName,
-    contextDeleted: item.botDeleted, readOnly: item.readOnly, botId: item.botId, agentId: item.agentId
+    contextDeleted: item.botDeleted, readOnly: item.readOnly, botId: item.botId, agentId: item.agentId,
+    ...(item.superMomo ? { superMomo: true, ...(item.superMomoSource ? { superMomoSource: item.superMomoSource } : {}) } : {})
   }));
 }
 

@@ -146,17 +146,30 @@ export function homeRunningTaskToA2uiSurface(input: {
   elapsed: string;
   channel: string;
   subagents: number;
+  /** What the live run is doing right now, from the agent activity trace. */
+  action?: string;
+  actionElapsed?: string;
+  slow?: boolean;
   copy: Translation;
   openable: boolean;
 }): A2uiSurface {
-  const { preview, elapsed, channel, subagents, copy, openable } = input;
+  const { preview, elapsed, channel, subagents, action, actionElapsed, slow, copy, openable } = input;
   const subagentLabel = subagents > 0
     ? (subagents === 1 ? copy.handoverSubagent : copy.handoverSubagents).replace("{count}", String(subagents))
     : "";
   const meta = [elapsed, subagentLabel, channel].filter(Boolean).join(" · ");
+  const actionLine = [action, actionElapsed].filter(Boolean).join(" · ");
 
   const components: Record<string, A2uiComponentNode> = {};
   const children: string[] = [];
+  if (actionLine) {
+    components.action = { type: "text", content: actionLine, variant: "muted" };
+    children.push("action");
+  }
+  if (slow) {
+    components.slow = { type: "text", content: copy.agentStepSlow, variant: "muted" };
+    children.push("slow");
+  }
   if (meta) {
     components.meta = { type: "text", content: meta, variant: "muted" };
     children.push("meta");

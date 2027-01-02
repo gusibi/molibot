@@ -41,6 +41,33 @@ export function superMomoScopeKey(scope: SuperMomoScope): string {
   ].map((part) => encodeURIComponent(part)).join(":");
 }
 
+/** Rebuild a scope from a persisted scope key (owner desktop reads/actions across scopes). */
+export function parseSuperMomoScopeKey(scopeKey: string): SuperMomoScope | null {
+  if (typeof scopeKey !== "string" || !scopeKey) return null;
+  const parts = scopeKey.split(":");
+  if (parts[0] === "app") {
+    if (parts.length < 3) return null;
+    try {
+      return { kind: "app", operatorId: decodeURIComponent(parts[1]), workspaceId: decodeURIComponent(parts.slice(2).join(":")) };
+    } catch {
+      return null;
+    }
+  }
+  if (parts[0] !== "bot" || parts.length < 6) return null;
+  try {
+    return {
+      kind: "bot",
+      channel: decodeURIComponent(parts[1]),
+      instanceId: decodeURIComponent(parts[2]),
+      chatId: decodeURIComponent(parts[3]),
+      threadId: parts[4] ? decodeURIComponent(parts[4]) : undefined,
+      senderId: parts[5] ? decodeURIComponent(parts[5]) : undefined
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Group chats must not search or DM through the super momo. */
 export function isGroupScope(scope: SuperMomoScope): boolean {
   if (scope.kind !== "bot") return false;
@@ -56,7 +83,7 @@ interface RequestRow {
   parent_request_id: string | null; independent: number | null; waiting_reason: string | null;
   error: string | null; clarification_id: string | null; approval_request_id: string | null;
   created_at: string; updated_at: string; completed_at: string | null; first_send_seq: number;
-  streaming_text: string | null; live_summary: string | null; timings_json: string | null;
+  streaming_text: string | null; live_summary: string | null; live_summary_stale: number | null; timings_json: string | null;
 }
 
 function requestFromRow(row: RequestRow): SuperMomoRequest {
@@ -76,6 +103,7 @@ function requestFromRow(row: RequestRow): SuperMomoRequest {
     createdAt: row.created_at, updatedAt: row.updated_at, completedAt: row.completed_at ?? undefined,
     firstSendSeq: row.first_send_seq, streamingText: row.streaming_text ?? undefined,
     liveSummary: row.live_summary ?? undefined,
+    ...(row.live_summary && row.live_summary_stale ? { liveSummaryStale: true } : {}),
     timings: row.timings_json ? JSON.parse(row.timings_json) : undefined
   };
 }
@@ -165,6 +193,16 @@ function liveReplyFromRow(row: any): SuperMomoLiveReplyRecord {
   };
 }
 
+export interface ScopeConversationRow {
+  scopeKey: string;
+  latest: SuperMomoRequest;
+  requestCount: number;
+  firstCreatedAt: string;
+  updatedAt: string;
+  status: SuperMomoRequestStatus;
+  active: boolean;
+}
+
 export interface ListMessagesOptions { requestId?: string; conversationId?: string; limit?: number; before?: string; }
 export interface RequestFilter {
   scopeKey: string; statuses?: SuperMomoRequestStatus[]; conversationId?: string;
@@ -185,6 +223,8 @@ export class SuperMomoStore {
   private readonly db: DatabaseSync;
   private readonly fts5Enabled: boolean;
   private closed = false;
+
+  get isClosed(): boolean { return this.closed; }
 
   constructor(dbPath: string = storagePaths.superMomoDbFile) {
     this.dbPath = dbPath;
@@ -232,7 +272,8 @@ export class SuperMomoStore {
         parent_request_id TEXT, independent INTEGER NOT NULL DEFAULT 0, waiting_reason TEXT,
         error TEXT, clarification_id TEXT, approval_request_id TEXT,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
-        first_send_seq INTEGER NOT NULL DEFAULT 0, streaming_text TEXT, timings_json TEXT, live_summary TEXT
+        first_send_seq INTEGER NOT NULL DEFAULT 0, streaming_text TEXT, timings_json TEXT, live_summary TEXT,
+        live_summary_stale INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS entry_requests_scope_seq_idx ON entry_requests(scope_key, first_send_seq DESC);
       CREATE INDEX IF NOT EXISTS entry_requests_scope_created_idx ON entry_requests(scope_key, created_at DESC);
@@ -335,6 +376,11 @@ export class SuperMomoStore {
     if (!requestColumns.some((column) => column.name === "live_summary")) {
       this.db.exec("ALTER TABLE entry_requests ADD COLUMN live_summary TEXT");
     }
+    if (!requestColumns.some((column) => column.name === "live_summary_stale")) {
+      this.db.exec("ALTER TABLE entry_requests ADD COLUMN live_summary_stale INTEGER NOT NULL DEFAULT 0");
+    }
+    this.db.exec(`UPDATE entry_requests SET live_summary_stale = 1
+      WHERE live_summary IS NOT NULL AND live_summary_stale = 0 AND status NOT IN ('queued', 'running')`);
   }
 
   close(): void {
@@ -394,6 +440,67 @@ export class SuperMomoStore {
     // Promise continuations run after the enclosing synchronous transaction.
     this.changeWaiters.get(input.scopeKey)?.forEach(finish => finish());
     return event;
+  }
+
+  listScopeKeys(): string[] {
+    const rows = this.db.prepare(`SELECT scope_key FROM entry_requests
+      UNION SELECT scope_key FROM entry_focus`).all() as Array<{ scope_key: string }>;
+    return rows.map((row) => row.scope_key);
+  }
+
+  /** One summary row per SuperMomo scope (one desktop thread or one bot chat). */
+  listScopeConversations(scopeKeys: string[]): ScopeConversationRow[] {
+    const keys = Array.from(new Set(scopeKeys.filter(Boolean)));
+    if (keys.length === 0) return [];
+    const placeholders = keys.map(() => "?").join(",");
+    const latestRows = this.db.prepare(`SELECT r.* FROM entry_requests r
+      JOIN (
+        SELECT scope_key, MAX(first_send_seq) AS max_seq FROM entry_requests
+        WHERE parent_request_id IS NULL AND scope_key IN (${placeholders})
+        GROUP BY scope_key
+      ) latest ON latest.scope_key = r.scope_key AND latest.max_seq = r.first_send_seq
+      WHERE r.parent_request_id IS NULL`).all(...keys) as unknown as RequestRow[];
+    const countRows = this.db.prepare(`SELECT scope_key, COUNT(*) AS request_count,
+      MIN(created_at) AS first_created_at, MAX(updated_at) AS last_updated_at
+      FROM entry_requests WHERE parent_request_id IS NULL AND scope_key IN (${placeholders})
+      GROUP BY scope_key`).all(...keys) as Array<{
+        scope_key: string; request_count: number; first_created_at: string; last_updated_at: string;
+      }>;
+    const activeRows = this.db.prepare(`SELECT scope_key, status FROM entry_requests
+      WHERE parent_request_id IS NULL AND scope_key IN (${placeholders})
+        AND status IN ('queued', 'running', 'waiting_approval', 'needs_clarification')
+      ORDER BY first_send_seq ASC`).all(...keys) as Array<{ scope_key: string; status: SuperMomoRequestStatus }>;
+    const counts = new Map(countRows.map((row) => [row.scope_key, row]));
+    const active = new Map<string, SuperMomoRequestStatus>();
+    const activePriority: Record<string, number> = {
+      needs_clarification: 4, waiting_approval: 4, running: 3, queued: 2
+    };
+    for (const row of activeRows) {
+      const existing = active.get(row.scope_key);
+      if (!existing || (activePriority[row.status] ?? 0) > (activePriority[existing] ?? 0)) {
+        active.set(row.scope_key, row.status);
+      }
+    }
+    return latestRows.map((row) => {
+      const request = requestFromRow(row);
+      const count = counts.get(row.scope_key);
+      return {
+        scopeKey: row.scope_key,
+        latest: request,
+        requestCount: count?.request_count ?? 1,
+        firstCreatedAt: count?.first_created_at ?? request.createdAt,
+        updatedAt: count?.last_updated_at ?? request.updatedAt,
+        status: active.get(row.scope_key) ?? request.status,
+        active: active.has(row.scope_key)
+      };
+    });
+  }
+
+  latestAssistantMessage(scopeKey: string): SuperMomoMessage | null {
+    const row = this.db.prepare(`SELECT * FROM entry_messages
+      WHERE scope_key = ? AND role = 'assistant' AND content <> ''
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(scopeKey) as any;
+    return row ? messageFromRow(row) : null;
   }
 
   /** Persist a streaming snapshot without rewriting the whole request row; optionally emit one compact event atomically. */
@@ -467,8 +574,12 @@ export class SuperMomoStore {
         .reverse().map(r => "\n" + r.text).join("");
       const pos = parent.text.endsWith(later) ? parent.text.length - later.length : parent.text.length;
       const mergedText = parent.text.slice(0, pos) + "\n" + inbound.text + parent.text.slice(pos);
-      this.updateRequest(parent.id, { text: mergedText });
-      return { supplement, mergedText };
+      const mergedAttachments = [...(parent.attachments ?? []), ...(inbound.attachments ?? [])];
+      this.updateRequest(parent.id, {
+        text: mergedText,
+        ...(mergedAttachments.length ? { attachments: mergedAttachments } : {})
+      });
+      return { supplement, mergedText, mergedAttachments };
     });
   }
 
@@ -495,15 +606,16 @@ export class SuperMomoStore {
       // Allocate under the write lock so concurrent connections never share a sequence.
       const firstSendSeq = input.firstSendSeq ?? this.nextRequestSeq(input.scopeKey);
       this.db.prepare(`INSERT INTO entry_requests
-        (id, scope_key, source_message_id, source, operator_id, text, attachments_json, action, route_kind, target_json, status, conversation_id, session_id, agent_id, project_id, parent_request_id, independent, waiting_reason, error, clarification_id, approval_request_id, created_at, updated_at, completed_at, first_send_seq, streaming_text, timings_json, live_summary)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        (id, scope_key, source_message_id, source, operator_id, text, attachments_json, action, route_kind, target_json, status, conversation_id, session_id, agent_id, project_id, parent_request_id, independent, waiting_reason, error, clarification_id, approval_request_id, created_at, updated_at, completed_at, first_send_seq, streaming_text, timings_json, live_summary, live_summary_stale)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         input.id, input.scopeKey, input.sourceMessageId ?? null, input.source ?? null, input.operatorId,
         input.text, input.attachments ? JSON.stringify(input.attachments) : null, input.action, input.routeKind,
         input.target ? JSON.stringify(input.target) : null, input.status, input.conversationId ?? null,
         input.sessionId ?? null, input.agentId ?? null, input.projectId ?? null, input.parentRequestId ?? null,
         input.independent ? 1 : 0, input.waitingReason ?? null, input.error ?? null, input.clarificationId ?? null,
         input.approvalRequestId ?? null, now, input.updatedAt ?? now, input.completedAt ?? null, firstSendSeq, input.streamingText ?? null,
-        input.timings ? JSON.stringify(input.timings) : null, input.liveSummary ?? null
+        input.timings ? JSON.stringify(input.timings) : null, input.liveSummary ?? null,
+        input.liveSummaryStale ? 1 : 0
       );
       return this.getRequest(input.id)!;
     });
@@ -525,7 +637,7 @@ export class SuperMomoStore {
     patch: Partial<Pick<SuperMomoRequest,
       "status" | "conversationId" | "sessionId" | "agentId" | "projectId" | "parentRequestId" |
       "independent" | "waitingReason" | "error" | "clarificationId" | "approvalRequestId" |
-      "completedAt" | "streamingText" | "liveSummary" | "action" | "routeKind" | "target" | "text"
+      "completedAt" | "streamingText" | "liveSummary" | "liveSummaryStale" | "action" | "routeKind" | "target" | "text" | "attachments"
     >> & { timings?: Partial<SuperMomoRequestTimings> }
   ): SuperMomoRequest | null {
     const current = this.getRequest(id);
@@ -534,13 +646,15 @@ export class SuperMomoStore {
       ? { ...(current.timings ?? { receivedAt: current.createdAt }), ...patch.timings }
       : current.timings;
     const merged = { ...current, ...patch, timings: mergedTimings, updatedAt: new Date().toISOString() };
-    this.db.prepare(`UPDATE entry_requests SET status=?, conversation_id=?, session_id=?, agent_id=?, project_id=?, parent_request_id=?, independent=?, waiting_reason=?, error=?, clarification_id=?, approval_request_id=?, completed_at=?, streaming_text=?, live_summary=?, action=?, route_kind=?, target_json=?, text=?, updated_at=?, timings_json=? WHERE id=?`).run(
+    if (patch.liveSummary !== undefined && patch.liveSummaryStale === undefined) merged.liveSummaryStale = false;
+    this.db.prepare(`UPDATE entry_requests SET status=?, conversation_id=?, session_id=?, agent_id=?, project_id=?, parent_request_id=?, independent=?, waiting_reason=?, error=?, clarification_id=?, approval_request_id=?, completed_at=?, streaming_text=?, live_summary=?, live_summary_stale=?, action=?, route_kind=?, target_json=?, text=?, attachments_json=?, updated_at=?, timings_json=? WHERE id=?`).run(
       merged.status, merged.conversationId ?? null, merged.sessionId ?? null, merged.agentId ?? null,
       merged.projectId ?? null, merged.parentRequestId ?? null, merged.independent ? 1 : 0,
       merged.waitingReason ?? null, merged.error ?? null, merged.clarificationId ?? null,
       merged.approvalRequestId ?? null, merged.completedAt ?? null, merged.streamingText ?? null,
-      merged.liveSummary ?? null, merged.action, merged.routeKind, merged.target ? JSON.stringify(merged.target) : null,
-      merged.text, merged.updatedAt, mergedTimings ? JSON.stringify(mergedTimings) : null, id
+      merged.liveSummary ?? null, merged.liveSummaryStale ? 1 : 0, merged.action, merged.routeKind, merged.target ? JSON.stringify(merged.target) : null,
+      merged.text, merged.attachments ? JSON.stringify(merged.attachments) : null,
+      merged.updatedAt, mergedTimings ? JSON.stringify(mergedTimings) : null, id
     );
     return this.getRequest(id);
   }
@@ -569,6 +683,43 @@ export class SuperMomoStore {
     params.push(Math.max(1, Math.min(500, filter.limit ?? 200)));
     const rows = this.db.prepare(`SELECT * FROM entry_requests WHERE ${where.join(" AND ")} ORDER BY first_send_seq DESC LIMIT ?`).all(...params) as unknown as RequestRow[];
     return rows.map(requestFromRow);
+  }
+
+  /** Rank sessions per owner before loading message bodies. A long thread consumes one slot. */
+  listRoutingTurns(input: {
+    scopeKey: string; operatorId: string; beforeSeq: number; now: string;
+    agentIds: string[]; projectIds: string[];
+  }): Array<{ request: SuperMomoRequest; assistant?: string }> {
+    const since = new Date(Date.parse(input.now) - 7 * 86400000).toISOString();
+    const rows = this.db.prepare(`WITH eligible AS (
+      SELECT id, conversation_id, first_send_seq,
+        json_extract(target_json, '$.kind') AS kind,
+        COALESCE(json_extract(target_json, '$.agentId'), json_extract(target_json, '$.projectId')) AS owner
+      FROM entry_requests
+      WHERE scope_key = ? AND operator_id = ? AND first_send_seq < ? AND status = 'completed'
+        AND conversation_id IS NOT NULL AND action NOT IN ('query', 'steer', 'supplement')
+        AND COALESCE(completed_at, created_at) BETWEEN ? AND ?
+    ), turns AS (
+      SELECT *, MAX(first_send_seq) OVER session AS last_seq,
+        ROW_NUMBER() OVER (PARTITION BY kind, owner, conversation_id ORDER BY first_send_seq DESC) AS turn_no
+      FROM eligible
+      WHERE (kind = 'agent' AND owner IN (SELECT value FROM json_each(?)))
+         OR (kind = 'project' AND owner IN (SELECT value FROM json_each(?)))
+      WINDOW session AS (PARTITION BY kind, owner, conversation_id)
+    ), ranked AS (
+      SELECT *, DENSE_RANK() OVER (PARTITION BY kind, owner ORDER BY last_seq DESC) AS session_no
+      FROM turns WHERE turn_no <= 3
+    )
+    SELECT r.*, COALESCE(NULLIF(TRIM(r.live_summary), ''), (SELECT m.content FROM entry_messages m
+      WHERE m.request_id = r.id AND m.scope_key = r.scope_key AND m.conversation_id = r.conversation_id
+        AND m.role = 'assistant' AND m.incomplete = 0 AND m.retention = 'standard'
+      ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1)) AS answer
+    FROM ranked JOIN entry_requests r ON r.id = ranked.id
+    WHERE session_no <= 3 ORDER BY last_seq DESC, turn_no DESC`).all(
+      input.scopeKey, input.operatorId, input.beforeSeq, since, input.now,
+      JSON.stringify(input.agentIds), JSON.stringify(input.projectIds)
+    ) as unknown as Array<RequestRow & { answer: string | null }>;
+    return rows.map(row => ({ request: requestFromRow(row), assistant: row.answer ?? undefined }));
   }
 
   getRequestsByIds(ids: string[], scopeKey?: string): SuperMomoRequest[] {
@@ -1220,7 +1371,7 @@ export class SuperMomoStore {
       exportedAt: new Date().toISOString(),
       scopeKey,
       focus: this.getFocus(scopeKey),
-      requests: requests.map((row) => ({ ...requestFromRow(row), liveSummary: undefined })),
+      requests: requests.map((row) => ({ ...requestFromRow(row), liveSummary: undefined, liveSummaryStale: undefined })),
       messages: messages.map(messageFromRow),
       attempts: attempts.map(attemptFromRow),
       activities: activities.map((row) => ({

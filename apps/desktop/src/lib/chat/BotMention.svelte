@@ -148,12 +148,22 @@
     background: var(--card-bg);
     box-shadow: var(--popover-shadow);
     transform-origin: bottom left;
-    animation: mention-pop var(--duration-fast) var(--ease-spring);
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+    filter: none;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      scale var(--duration-fast) var(--ease-spring),
+      translate var(--duration-fast) var(--ease-spring),
+      filter var(--duration-fast) var(--ease-standard);
   }
-  @keyframes mention-pop {
-    from {
+  @starting-style {
+    .mention-menu {
       opacity: 0;
-      transform: translateY(6px) scale(0.98);
+      scale: .98;
+      translate: 0 4px;
+      filter: blur(6px);
     }
   }
 

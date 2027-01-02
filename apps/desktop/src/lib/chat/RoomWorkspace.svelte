@@ -40,14 +40,7 @@
   export let modelOptions: DesktopModelOption[] = [];
   export let defaultThinking: DesktopThinkingSelection = "medium";
   export let autoAvailable = false;
-  export let recording = false;
-  export let recordingSeconds = 0;
-  export let recordingError = "";
-  export let pendingAudioUrls = new Map<File, string>();
   export let inferAttachmentKind: (file: File) => "image" | "audio" | "video" | "file";
-  export let onToggleRecording: () => void;
-  export let onFinishRecording: (send: boolean) => void;
-  export let onDismissRecordingError: () => void;
   export let onOpenSettings: () => void;
   export let onSelectSession: ((sessionId: string) => void) | undefined = undefined;
   let modelKey = "";
@@ -422,8 +415,8 @@
 {#snippet roomComposer()}
   {#if view}
     <ChatInputArea {mentionSuggestions} {copy} {locale} {endpoint} projectId={view.room.projectId ?? ""} bind:value={input}
-      pendingFiles={files} {pendingAudioUrls} {inferAttachmentKind} {recording} {recordingSeconds} {recordingError}
-      {onToggleRecording} {onFinishRecording} {onDismissRecordingError} {onOpenSettings}
+      pendingFiles={files} {inferAttachmentKind}
+      {onOpenSettings}
       modelOptions={roomModelOptions} activeModelKey={modelKey} {activeModelLabel}
       activeModelTitle={activeModel?.label || words.memberModels} thinkingLevel={effectiveThinking} thinkingLevelOptions={thinkingOptions} thinkingLevelLabel={thinkingLabel} {autoAvailable}
       onChangeModel={value => modelKey = value} onChangeThinking={value => thinking = value}

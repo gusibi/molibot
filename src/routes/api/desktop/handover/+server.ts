@@ -22,6 +22,8 @@ import type { Channel } from "$lib/shared/types/message.js";
 import { reflectionLocalDate } from "$lib/server/memory/reflection.js";
 import { readDesktopHomeMemoryReview } from "$lib/server/app/desktopMemory.js";
 import { reconcileCrossChannelNotification, reconcileMemoryReviewNotification, reconcilePendingNotifications, reconcilePlanCompletions } from "$lib/server/app/homeNotificationWriters.js";
+import { reconcileRuntimeAttentionDigest } from "$lib/server/app/taskAttentionRuntime.js";
+import { getRecentAttentionSignals } from "$lib/server/plugins/attentionSources/service.js";
 import { GET as listTasks } from "../../settings/tasks/+server.js";
 
 /**
@@ -104,6 +106,7 @@ function reconcileActionNotifications(
   plans: PlanService
 ): void {
   try {
+    reconcileRuntimeAttentionDigest(runtime, getRecentAttentionSignals());
     reconcilePendingNotifications(runtime.homeNotifications, handover.pending);
     reconcileCrossChannelNotification(runtime.homeNotifications, handover.crossChannel);
     reconcilePlanCompletions(

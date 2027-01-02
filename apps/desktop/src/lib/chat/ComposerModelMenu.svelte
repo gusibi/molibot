@@ -282,9 +282,9 @@
               <span>{copy.thinkingLevel}</span>
               <strong><Lightning size={14} aria-hidden="true" />{levelLabel}</strong>
             </div>
-            <div class="composer-level-track">
-              <div class="composer-level-fill" style={`width: ${levelIndex > 0 ? `calc(11px + (100% - 22px) * ${levelFrac})` : "0px"}`} aria-hidden="true"></div>
-              {#if thinkingLevel !== "auto"}<div class="composer-level-knob" style={`left: calc(11px + (100% - 22px) * ${levelFrac})`} aria-hidden="true"></div>{/if}
+            <div class="composer-level-track" style={`--level-frac:${levelIndex > 0 ? levelFrac : 0}`}>
+              <div class="composer-level-fill" aria-hidden="true"></div>
+              {#if thinkingLevel !== "auto"}<div class="composer-level-knob" aria-hidden="true"></div>{/if}
               {#each thinkingLevelOptions as level, i (level)}
                 <button
                   type="button"

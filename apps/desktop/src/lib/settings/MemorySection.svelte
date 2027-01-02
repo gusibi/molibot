@@ -36,6 +36,7 @@
   import SegmentedControl from "../components/ui/SegmentedControl.svelte";
   import IosSwitch from "../components/ui/IosSwitch.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
+  import AlertDialog from "../components/ui/AlertDialog.svelte";
   import type { Translation } from "../i18n";
   import { formatTimestamp } from "../presentation";
   import { runDesktopMemoryAction, saveDesktopCorePluginSettings } from "../api";
@@ -78,6 +79,14 @@
 
   let comparison = $state<DesktopMemoryComparison | null>(null);
   let comparisonFailed = $state(false);
+  let deletingMemory = $state<DesktopMemoryItem | null>(null);
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (!deletingMemory) return;
+    const item = deletingMemory;
+    deletingMemory = null;
+    await deleteMemoryItem(item);
+  }
   let comparisonRetry = $state(0);
   const comparisonRequired = $derived(needsComparison(memoryStore.candidateEdit));
   const comparisonReady = $derived(!comparisonRequired || Boolean(
@@ -747,7 +756,7 @@
                   <span>{item.allowInjection === false ? session.text.memoryInjectionDisabled : session.text.memoryInjectionEnabled} · {formatMemoryDate(item.updatedAt, session.locale)}</span>
                   {#if item.tags.length}<span class="memory-record-tags">{#each item.tags as tag}<em>{tag}</em>{/each}</span>{/if}
                 </button>
-                <div class="memory-record-actions"><button class="secondary-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => void beginMemoryEdit(item)}>{session.text.channelEdit}</button><button class="secondary-button danger-action" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => void deleteMemoryItem(item)}>{session.text.channelDelete}</button></div>
+                <div class="memory-record-actions"><button class="secondary-button" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => void beginMemoryEdit(item)}>{session.text.channelEdit}</button><button class="secondary-button danger-action" type="button" disabled={Boolean(memoryStore.busyAction)} onclick={() => (deletingMemory = item)}>{session.text.channelDelete}</button></div>
               </article>
             {/each}
           {/if}
@@ -987,4 +996,24 @@
         </div>
     </Dialog>
   {/if}
+{/if}
+
+{#if deletingMemory}
+  <AlertDialog
+    open={true}
+    contentClass="modal-card"
+    labelledBy="memory-delete-title"
+    describedBy="memory-delete-description"
+    onOpenChange={(next) => { if (!next) deletingMemory = null; }}
+  >
+    <header class="modal-head"><strong id="memory-delete-title">{session.text.channelDelete}</strong></header>
+    <div class="modal-body">
+      <p id="memory-delete-description">{session.text.memoryDeleteConfirm}</p>
+      <p><strong>{deletingMemory.content}</strong></p>
+    </div>
+    <footer class="provider-modal-foot">
+      <button class="secondary-button" type="button" onclick={() => (deletingMemory = null)}>{session.text.cancel}</button>
+      <button class="primary-button danger-action" type="button" onclick={() => void handleConfirmDelete()}>{session.text.channelDelete}</button>
+    </footer>
+  </AlertDialog>
 {/if}

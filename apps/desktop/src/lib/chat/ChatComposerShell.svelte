@@ -39,7 +39,6 @@
   let renderedEditorKey = editorKey;
   /** True between compositionstart/compositionend (CJK IME, voice insertion). */
   let composing = false;
-  const FLOW_MS = 160;
 
   $: if (editorKey !== renderedEditorKey) {
     renderedEditorKey = editorKey;
@@ -160,7 +159,7 @@
       }
       setFlowStyles(`translateY(${offset}px)`, "none");
       void textarea.offsetHeight;
-      setFlowStyles("translateY(0px)", `transform ${FLOW_MS}ms var(--ease-standard)`);
+      setFlowStyles("translateY(0px)", "transform var(--duration-fast, 160ms) var(--ease-standard)");
       syncScroll();
     });
     syncScroll();

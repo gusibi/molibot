@@ -6,6 +6,7 @@ import type {
 } from "$lib/server/settings/thinking.js";
 import type { PermissionMode } from "$lib/server/agent/permissions/decidePermission.js";
 import type { DesktopHandoverSnapshot } from "$lib/shared/desktop.js";
+import type { AttentionDigestConfig, AttentionDigestSourcesConfig } from "$lib/shared/attentionDigest.js";
 import { getPiProviders, isPiProvider, normalizePiProviderId } from "$lib/server/providers/piRegistry.js";
 
 export { normalizePiProviderId };
@@ -895,6 +896,9 @@ export interface SuperMomoLiveReplySettings {
   modelKey: string;
 }
 
+export type AttentionSourcesSettings = AttentionDigestSourcesConfig;
+export type AttentionDigestSettings = AttentionDigestConfig;
+
 export interface RuntimeSettings {
   providerMode: ProviderMode;
   piModelProvider: KnownProvider;
@@ -955,6 +959,7 @@ export interface RuntimeSettings {
   browserAutomation: BrowserAutomationSettings;
   sessionAutoArchive: SessionAutoArchiveSettings;
   superMomoLiveReply: SuperMomoLiveReplySettings;
+  attentionDigest: AttentionDigestSettings;
   display?: GlobalDisplaySettings;
 }
 

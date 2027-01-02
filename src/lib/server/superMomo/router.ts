@@ -1,3 +1,4 @@
+import { formatIsoInTimeZone } from "$lib/server/time.js";
 import { SUPER_MOMO_CONTINUE_DEFAULT_OPTION } from "$lib/shared/superMomo.js";
 import type {
   SuperMomoAction,
@@ -36,7 +37,8 @@ export interface RouterContext {
   projects: RouterProjectCandidate[];
   agents: RouterAgentCandidate[];
   focus?: SuperMomoConversationRef;
-  focusRequestText?: string;
+  history?: ModelClassifyInput["history"];
+  readReply?: (request: SuperMomoRequest) => string | undefined;
   recentSessions: SuperMomoConversationRef[];
   /** Requests queued/running/waiting approval/needs verification for this scope. */
   activeRequests: SuperMomoRequest[];
@@ -53,11 +55,24 @@ export interface RouterContext {
   classifyWithModel?: (input: ModelClassifyInput) => Promise<ModelClassifyResult | null>;
 }
 
+export interface RoutingTurn {
+  time: string;
+  user: string;
+  assistant?: string;
+}
+
 export interface ModelClassifyInput {
   text: string;
-  focusRequestText?: string;
+  localTime?: string;
+  defaultAgentId?: string;
+  history?: Array<{
+    target: SuperMomoTarget; requestId: string; lastActiveAt: string;
+    turns: RoutingTurn[];
+  }>;
+  focusedTurns?: Array<RoutingTurn & { id: string; secondsAgo?: number }>;
   /** Prior requests for this scope/operator, ordered by ascending send sequence. */
-  requests?: Array<Pick<SuperMomoRequest, "id" | "text" | "status" | "target" | "waitingReason" | "firstSendSeq">>;
+  requests?: Array<Pick<SuperMomoRequest, "id" | "text" | "status" | "target" | "waitingReason" | "firstSendSeq" | "conversationId">
+    & { receivedAt?: string; startedAt?: string }>;
   clarifications?: RouterContext["pendingClarifications"];
   allowedTargets: SuperMomoTarget[];
   projectOptions: RouterProjectCandidate[];
@@ -67,7 +82,7 @@ export interface ModelClassifyInput {
 export interface ModelClassifyResult {
   intent: "new_task" | "follow_up" | "query" | "correct" | "independent" | "clarify" | "generic"
     | "supplement" | "dependent" | "new_session" | "stop" | "approve" | "reject_approval"
-    | "select" | "preference" | "unknown_agent" | "unknown_project" | "ambiguous_session" | "private_project";
+    | "unavailable" | "select" | "preference" | "unknown_agent" | "unknown_project" | "ambiguous_session" | "private_project";
   requestId?: string;
   clarificationId?: string;
   optionId?: string;
@@ -76,6 +91,8 @@ export interface ModelClassifyResult {
   target?: SuperMomoTarget;
   sessionId?: string;
   confidence?: number;
+  /** Low-confidence project selection that needs the default-Agent continue clarification. */
+  clarifySource?: "project_ambiguity";
 }
 
 export interface RouterDecision {
@@ -161,7 +178,9 @@ export function buildClarificationOptions(
   }
   options.push({ id: "cancel", label: "取消", description: "不创建请求，也不改变当前会话", action: "reject" });
   const prompt = matches?.sessions
-    ? "你想继续哪段对话？"
+    ? matches.sessions.length === 1
+      ? "你想接着下面这段对话吗？如果指的是其他对象，请补充名称和问题。"
+      : "你想继续哪段对话？"
     : reason === "project_not_authorized_or_unknown"
     ? "当前入口找不到你指定且有权使用的项目。请核对项目名称，或取消这条请求。"
     : reason === "generic_project_question"
@@ -203,37 +222,54 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     if (!isTargetAllowed(access, target)) return reject("correction_target_unauthorized", "无法使用指定的纠正目标。");
     return { action: "correct", routeKind: target.kind, target, correctionOfRequestId: context.correction.requestId, reason: "explicit_request_correction" };
   }
+  if (explicitTarget && context.explicitSession === "new" && !context.explicitTaskId &&
+      !context.explicitConversationId && !context.selectedClarificationOptionId && !context.pendingClarifications?.length) {
+    return { action: "new_session", target: explicitTarget, routeKind: explicitTarget.kind,
+      newSession: true, reason: "explicit_new_session" };
+  }
   const recent = [...new Map([...context.activeRequests, ...context.recentRequests ?? []]
     .filter(r => r.operatorId === context.operatorId && (isTargetAllowed(access, r.target) || r.waitingReason === "routing"))
     .map(r => [r.id, r])).values()];
-  const permitted = allowedTargets(access).filter(t => t.kind === "project" || t.agentId !== access.defaultAgentId);
-  const canContinue = context.explicitSession !== "new" && focus && isTargetAllowed(access, targetFromSession(focus));
-  const modelRequests = (() => {
-    const inflight = recent
-      .filter((r) => r.status === "queued" || r.status === "running" || r.status === "waiting_approval" || r.waitingReason === "routing")
-      .sort((a, b) => a.firstSendSeq - b.firstSendSeq);
-    const inflightIds = new Set(inflight.map((r) => r.id));
-    const terminal = recent
-      .filter((r) => !inflightIds.has(r.id))
-      .sort((a, b) => b.firstSendSeq - a.firstSendSeq)
-      .slice(0, Math.max(0, 20 - inflight.length));
-    return [...inflight, ...terminal].sort((a, b) => a.firstSendSeq - b.firstSendSeq);
-  })();
+  const permitted = allowedTargets(access);
+  const focusTarget = focus && targetFromSession(focus);
+  const focusId = focus?.conversationId ?? focus?.sessionId;
+  const canContinue = context.explicitSession !== "new" && focusTarget && isTargetAllowed(access, focusTarget)
+    && (!explicitTarget || targetKey(explicitTarget) === targetKey(focusTarget))
+    && (!context.explicitConversationId || context.explicitConversationId === focusId);
+  const modelRequests = recent.filter(r => r.status === "queued" || r.status === "running"
+    || r.status === "waiting_approval" || (canContinue && r.conversationId === focusId))
+    .sort((a, b) => a.firstSendSeq - b.firstSendSeq);
+  const focusedTurns = canContinue && focusId && context.classifyWithModel
+    ? recent.filter(r => r.conversationId === focusId && r.target && targetKey(r.target) === targetKey(focusTarget)
+        && (r.status === "completed" || r.status === "running" || r.status === "waiting_approval"))
+      .sort((a, b) => b.firstSendSeq - a.firstSendSeq).slice(0, 3).reverse()
+      .map(r => ({
+        id: r.id, time: formatIsoInTimeZone(new Date(r.createdAt), access.timezone), user: r.text,
+        assistant: r.status === "completed" ? context.readReply?.(r) : undefined,
+        secondsAgo: context.now && r.completedAt
+          ? Math.max(0, Math.floor((Date.parse(context.now) - Date.parse(r.completedAt)) / 1000)) : undefined
+      }))
+    : [];
   let result: ModelClassifyResult | null = null;
   if (context.classifyWithModel) {
     try {
       result = await context.classifyWithModel({
         text: context.text,
-        focusRequestText: canContinue ? context.focusRequestText : undefined,
-        requests: modelRequests.map(({ id, text, status, target, waitingReason, firstSendSeq }) => ({
-          id, text, status, target, waitingReason, firstSendSeq
+        defaultAgentId: access.defaultAgentId,
+        localTime: context.now ? formatIsoInTimeZone(new Date(context.now), access.timezone) : undefined,
+        history: context.explicitSession === "new" || explicitTarget || context.explicitConversationId ? undefined : context.history,
+        focusedTurns: focusedTurns.length ? focusedTurns : undefined,
+        requests: modelRequests.map(({ id, text, status, target, waitingReason, firstSendSeq, conversationId, createdAt, timings }) => ({
+          id, text, status, target, waitingReason, firstSendSeq, conversationId,
+          receivedAt: formatIsoInTimeZone(new Date(timings?.receivedAt ?? createdAt), access.timezone),
+          startedAt: timings?.startedAt ? formatIsoInTimeZone(new Date(timings.startedAt), access.timezone) : undefined
         })),
         clarifications: context.pendingClarifications,
         allowedTargets: permitted,
         projectOptions: context.projects.filter(p => access.projectIds.includes(p.id)).map(p => ({
           id: p.id, name: p.name, description: p.routingDescription ?? p.description, aliases: p.aliases, routingProfile: p.routingProfile
         })),
-        agentOptions: context.agents.filter(a => access.agentIds.includes(a.id) && a.id !== access.defaultAgentId)
+        agentOptions: context.agents.filter(a => access.agentIds.includes(a.id))
           .map(({ id, name, description, useWhen, avoidWhen }) => ({ id, name, description, useWhen, avoidWhen }))
       });
     } catch {
@@ -244,6 +280,7 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
   const clarify = (reason: string, matches?: Parameters<typeof buildClarificationOptions>[2]): RouterDecision =>
     ({ action: "clarify", routeKind: "clarify", reason, usedModel, clarify: buildClarificationOptions(context, reason, matches) });
   const intent = result?.intent;
+  if (intent === "unavailable") return reject("requested_target_unavailable", "当前入口无法使用指定的助手或项目，未转交其他助手。");
   if (!result && context.classifyWithModel && !explicitTarget && !context.explicitConversationId && (context.activeRequests.length || context.pendingClarifications?.length)) return clarify("decision_unavailable");
   if (intent === "select" || intent === "stop" || intent === "approve" || intent === "reject_approval") {
     return { action: "query", routeKind: "default_agent", control: result!, reason: "model_control", usedModel };
@@ -260,12 +297,22 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     if (intent === "unknown_project") return clarify("project_not_authorized_or_unknown", { targets: [] });
     if (intent === "unknown_agent") return clarify("agent_not_authorized_or_unknown");
     if (intent === "private_project") return clarify("private_project_requires_authorized_target");
-    if (intent === "clarify") return clarify("semantic_routing_ambiguous");
+    if (intent === "clarify" && result?.target?.kind === "project") {
+      return clarify("project_data_target_unresolved", {
+        targets: isTargetAllowed(access, result.target) ? [result.target] : []
+      });
+    }
+    if (intent === "clarify" && result?.clarifySource === "project_ambiguity") {
+      return clarify("semantic_routing_ambiguous");
+    }
+    if (intent === "clarify") return clarify("semantic_routing_ambiguous",
+      focusedTurns.length && focus && !context.activeRequests.length && !context.pendingClarifications?.length
+        ? { sessions: [focus] } : undefined);
     if (intent === "ambiguous_session") return clarify("missing_referent_multiple_sessions", {
       sessions: context.recentSessions.filter(ref => isTargetAllowed(access, targetFromSession(ref)))
     });
   }
-  const newSession = context.explicitSession === "new" || intent === "new_session";
+  const newSession = context.explicitSession === "new" || (!context.explicitConversationId && !context.explicitTaskId && intent === "new_session");
   if (parent && !newSession && intent === "dependent"
     && (parent.status === "failed" || parent.status === "cancelled" || parent.status === "needs_verification")) {
     const blocked = parent.status === "failed" ? "failed" : parent.status === "cancelled" ? "cancelled" : "unknown";
@@ -275,6 +322,7 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     };
   }
   let session = parent && activeSessionRef(parent);
+  let continuedByRoutingFallback = false;
   if (context.explicitConversationId) {
     session = [focus, ...context.recentSessions, ...recent.map(activeSessionRef)].find(ref =>
       ref && (ref.conversationId === context.explicitConversationId || ref.sessionId === context.explicitConversationId));
@@ -282,6 +330,10 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     if (!session) return clarify("session_target_ambiguous");
   } else if (!parent && canContinue && (intent === "follow_up" || intent === "dependent" || intent === "supplement")) {
     session = focus;
+  } else if (!parent && canContinue && !result && context.classifyWithModel && focusTarget?.kind === "agent"
+    && !context.activeRequests.length && !context.pendingClarifications?.length) {
+    session = focus;
+    continuedByRoutingFallback = true;
   }
   if (!newSession && !explicitTarget && !context.explicitConversationId && parent?.waitingReason === "routing" &&
       (intent === "dependent" || intent === "follow_up")) {
@@ -303,17 +355,19 @@ export async function routeSuperMomoRequest(context: RouterContext): Promise<Rou
     if (!parent) return clarify("correction_without_target_request");
     return { ...base, action: "correct", correctionOfRequestId: parent.id, reason: "correction_of_active_request" };
   }
-  if (newSession) return { ...base, action: "new_session", newSession: true, reason: "explicit_new_session" };
+  if (newSession) return { ...base, action: "new_session", newSession: true,
+    reason: context.explicitSession === "new" ? "explicit_new_session" : "semantic_new_session" };
   const active = context.activeRequests.filter(r => r.target && targetKey(r.target) === targetKey(target));
   const busy = (parent && active.find(r => r.id === parent.id)) ?? (session ? active.find(r => r.conversationId === (session?.conversationId ?? session?.sessionId))
     : undefined);
-  if (intent === "supplement" && busy && busy.status !== "waiting_approval") {
+  if (intent === "supplement" && busy && (!parent || busy.id === parent.id) && busy.status !== "waiting_approval") {
     return { ...base, action: busy.status === "running" ? "steer" : "supplement", session,
       mergesIntoRequestId: busy.id, reason: "same_request_supplement" };
   }
   if (busy) return { ...base, action: "start", session, waitForRequestId: busy.id,
     waitingReason: "waiting_for_session", reason: "wait_for_dependent_request" };
-  if (session) return { ...base, action: "start", session, reason: "follow_up_existing_session" };
+  if (session) return { ...base, action: "start", session,
+    reason: continuedByRoutingFallback ? "routing_failed_continue_focus" : "follow_up_existing_session" };
   if (intent === "dependent" || intent === "follow_up" || intent === "supplement") return clarify("missing_referent");
   if (active.length || intent === "independent" || (intent === "generic" && canContinue && !explicitTarget)) return { ...base, action: "independent", independent: true,
     newSession: true, reason: "busy_implicit_session_independent" };

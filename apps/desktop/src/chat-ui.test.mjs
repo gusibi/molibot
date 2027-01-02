@@ -104,6 +104,7 @@ const channelBrand = read("./lib/chat/channelBrand.ts");
 const chatWorkspace = read("./lib/chat/ChatWorkspacePane.svelte");
 const chatComposerShell = read("./lib/chat/ChatComposerShell.svelte");
 const chatInputArea = read("./lib/chat/ChatInputArea.svelte");
+const composerRecorder = read("./lib/chat/composerRecorder.ts");
 const composerModelMenu = read("./lib/chat/ComposerModelMenu.svelte");
 const composerPermissionMenu = read("./lib/chat/ComposerPermissionMenu.svelte");
 const slashSuggestionMenu = read("./lib/chat/SlashSuggestionMenu.svelte");
@@ -962,7 +963,7 @@ test("collapsed rail carries conversation/project toggles and reuses the shared 
   assert.match(chatSidebar, /onclick=\{\(\) => onToggleFlyout\?\.\("conversations"\)\}/);
   assert.match(chatSidebar, /onclick=\{\(\) => onToggleFlyout\?\.\("projects"\)\}/);
   assert.match(view, /let collapsedFlyout: CollapsedFlyout = null/);
-  assert.match(view, /function toggleCollapsedFlyout\(\s*section: Exclude<CollapsedFlyout, null>,?\s*\): void \{\s*collapsedFlyout = collapsedFlyout === section \? null : section;\s*\}/);
+  assert.match(view, /function toggleCollapsedFlyout\(\s*section: Exclude<CollapsedFlyout, null>,?\s*\): void \{[\s\S]*?collapsedFlyout = collapsedFlyout === section \? null : section;[\s\S]*?\}\s*\n/);
   // The flyout must render the exact same list component the expanded sidebar
   // uses, so filtering by channel, projects, rename/delete and pagination stay
   // identical instead of drifting into a second implementation.
@@ -1358,6 +1359,12 @@ test("decision model settings keep provider integrations separate from use-case 
   assert.match(decisionModelsSection, /selectedDecisionModelId/);
   assert.match(decisionModelsSection, /\{@const isActive = model\.id === edit\.selectedDecisionModelId\}/);
   assert.match(decisionModelsSection, /availableDecisionModelIds\.includes\(model\.id\)/);
+  assert.match(decisionModelsSection, /decisionModelsSelect/);
+  assert.match(decisionModelsSection, /decisionModelSelectOptions/);
+  assert.match(decisionModelsSection, /revealDesktopDecisionModelSecret/);
+  assert.match(decisionModelsSection, /revealable=\{canRevealApiKey\(model\)\}/);
+  assert.match(decisionModelsSection, /SAVED_SECRET_MASK/);
+  assert.match(decisionModelsSection, /savedSecrets/);
 });
 
 test("issue 13 target pages expose user-facing controls and secondary technical detail", () => {
@@ -1713,7 +1720,7 @@ test("Content card owns the window's full height and its own identity row", () =
   );
   assert.match(styles, /\.chat-session-head-title \{[^}]*font-weight:\s*500;/s);
   assert.match(styles, /\.chat-session-head-agent \{[^}]*font-weight:\s*600;/s);
-  assert.match(view, /<div class="workspace-main"[^>]*>\s*(?:<!--[\s\S]*?-->\s*)?<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>/);
+  assert.match(view, /<div class="workspace-main"[^>]*>\s*(?:<!--[\s\S]*?-->\s*)?\{#if workspacePane !== "superMomo"\}\s*<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>/);
   assert.match(sessionHead, /class="chat-session-head"/);
   assert.match(sessionHead, /data-theme-region="header"/);
   assert.match(sessionHead, /<AgentAvatar[\s\S]*windowHeader\.agentAvatar/);
@@ -1749,9 +1756,10 @@ test("Glass materializes on entry and degrades to opaque, never to a wash", () =
   // opacity, scale and blur together. It is not pinned with `forwards` — a
   // filter left on the element would make it a containing block for its
   // children for the rest of the session.
-  assert.match(styles, /@keyframes popover-in \{\s*from \{\s*opacity: 0;\s*transform: scale\(\.98\);\s*filter: blur\(6px\);\s*\}/);
-  assert.match(styles, /@keyframes command-palette-in \{\s*from \{\s*opacity: 0;\s*transform: translateX\(-50%\) scale\(\.98\);\s*filter: blur\(6px\);\s*\}/);
-  assert.doesNotMatch(styles, /animation: popover-in[^;]*forwards/);
+  assert.match(styles, /:is\(\.miniapps-quick-menu,[\s\S]*?\.file-menu\) \{\s*opacity: 1;[\s\S]*?filter: none;[\s\S]*?transition:/);
+  assert.match(styles, /@starting-style \{[\s\S]*?:is\(\.miniapps-quick-menu,[\s\S]*?\.file-menu\) \{\s*opacity: 0;\s*scale: \.98;\s*translate: 0 -4px;\s*filter: blur\(6px\);/);
+  assert.doesNotMatch(styles, /animation:\s*popover-in/);
+  assert.doesNotMatch(styles, /animation:\s*command-palette-in/);
   // Every tier that strips the blur must also take the surface opaque. Dropping
   // only the filter leaves translucent bars over moving text, which is worse
   // than either extreme — and it is the failure mode a `--glass-*` token that
@@ -1950,8 +1958,8 @@ test("file context menu portals to body so the inspector animation cannot offset
   assert.match(fileContextMenu, /import \{ Portal \} from "bits-ui"/);
   assert.match(fileContextMenu, /<Portal to="body">/);
   assert.match(fileContextMenu, /<\/Portal>/);
-  assert.match(styles, /\.artifact-panel,[\s\S]*?animation: motion-inspector-in var\(--duration-panel\) var\(--ease-spring\) both;/);
-  assert.match(styles, /@keyframes motion-inspector-in \{[\s\S]*?to \{[\s\S]*?translate: 0 0;/);
+  assert.match(styles, /\.artifact-panel,[\s\S]*?\.miniapps-inspector \{\s*opacity: 1;\s*translate: 0 0;\s*transition:[\s\S]*?opacity var\(--duration-panel\) var\(--ease-spring\)/);
+  assert.match(styles, /@starting-style \{[\s\S]*?\.artifact-panel,[\s\S]*?\.miniapps-inspector \{\s*opacity: 0;\s*translate: 12px 0;/);
 });
 
 // Hidden directories are a Project setting with built-in defaults: the owner
@@ -2125,11 +2133,20 @@ test("Project settings exposes inherited model and thinking defaults in a fixed 
 });
 
 test("microphone control starts recording and exposes a timer bar", () => {
-  assert.match(view, /onToggleRecording=\{toggleRecording\}/);
-  assert.match(chatInputArea, /onclick=\{onToggleRecording\}/);
+  // Recording is owned by the shared composer + shared recorder so every host
+  // (Chat, Project Chat, Rooms, MOMO) shares one voice path.
+  assert.match(chatInputArea, /import \{ createComposerRecorder \} from "\.\/composerRecorder"/);
+  assert.match(chatInputArea, /createComposerRecorder\(/);
+  assert.match(chatInputArea, /onclick=\{toggleRecording\}/);
   assert.match(chatInputArea, /<RecordingBar/);
+  assert.match(composerRecorder, /export function createComposerRecorder/);
+  assert.match(composerRecorder, /invoke\("start_recording"\)/);
+  assert.match(composerRecorder, /invoke<NativeRecordingResult>\("stop_recording"\)/);
+  assert.match(composerRecorder, /new MediaRecorder/);
   assert.match(recordingBar, /class="recording-bar"/);
   assert.match(recordingBar, /seconds % 60/);
+  assert.doesNotMatch(view, /function toggleRecording|function finishRecording|teardownRecordingStream/);
+  assert.doesNotMatch(projectChat, /function toggleRecording|function finishRecording|teardownRecordingStream/);
   assert.match(infoPlist, /<key>NSMicrophoneUsageDescription<\/key>/);
 });
 
@@ -2658,7 +2675,7 @@ test("chat header is single-line and service status lives on the sidebar logo", 
   // viewport-relative `max-width` let it run underneath the action buttons as
   // soon as the file panel narrowed the column.
   assert.match(styles, /\.chat-session-head-text \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;/s);
-  assert.match(styles, /\.chat-session-head-actions \{[^}]*flex: 0 0 auto;/s);
+  assert.match(styles, /\.chat-session-head-actions \{[^}]*flex: 0 1 auto;[^}]*max-width: 100%;/s);
   assert.match(styles, /\.chat-session-head-title \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/s);
   assert.doesNotMatch(view, /activeHeaderAvatar|activeSessionTitle|activeExternalTitleWithSource/);
   assert.match(view, /void openExternalTranscript\(sessionId, channel, title, botName\)/);
@@ -3327,6 +3344,19 @@ test("automation and skills shortcuts reflect the active workspace pane", () => 
   assert.match(chatSidebar, /active: activeWorkspacePane === "automations"/);
   assert.match(chatSidebar, /active: activeWorkspacePane === "skills"/);
   assert.match(chatSidebar, /\.nav-item\.active\s*\{[^}]*background:/s);
+});
+
+test("MOMO entry wears its own pug persona mark instead of a generic compass", () => {
+  const chatSidebar = read("./lib/chat/ChatSidebar.svelte");
+  const mark = read("./lib/superMomo/MomoMark.svelte");
+  assert.match(chatSidebar, /import MomoMark from "\.\.\/superMomo\/MomoMark\.svelte"/);
+  assert.match(chatSidebar, /key: "superMomo", label: copy\.superMomoNav, icon: MomoMark/);
+  assert.doesNotMatch(chatSidebar, /icons\/duotone\/components\/Compass\.svelte/);
+  assert.match(mark, /viewBox="1 1 22 22"/);
+  assert.match(mark, /aria-hidden="true"/);
+  assert.match(mark, /fill="currentColor"/);
+  assert.match(mark, /opacity="\.5"/);
+  assert.doesNotMatch(mark, /(?:fill|stroke)="#/);
 });
 
 test("chat workspace design constraints cover skills, errors, focus, and reachable narrow widths", () => {
@@ -4698,7 +4728,7 @@ test("settings navigation keeps shared resources and uses a dedicated Agent sett
   assert.match(app, /<WindowDragMask \/>\s*<aside class="settings-sidebar" data-theme-region="sidebar">/);
   assert.match(agentSettings, /<aside class="settings-sidebar agent-settings-sidebar" data-theme-region="sidebar">/);
   assert.doesNotMatch(styles, /\.settings-layout\.agent-editor\s*\{[^}]*grid-template-columns/);
-  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>\s*\{#if agentSettingsActive\}/);
+  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}\{#if workspacePane !== "superMomo"\}\s*<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>\s*\{\/if\}\s*\{#if agentSettingsActive\}/);
   assert.match(view, /<AgentSettingsPage\s*onClose=\{closeAgentSettings\}/);
   const openSettingsBody = view.slice(view.indexOf("async function openAgentSettings("), view.indexOf("function openAgentChat("));
   // With an agent id the dedicated in-chat page owns the edit; the flat
@@ -5215,7 +5245,11 @@ test("OpenConnector is a first-class peer to MCP with a safe catalog and fixed s
   // The token field is the shared SecretInput: masked by default, revealed
   // only through the explicit toggle (which fetches the stored token first).
   assert.match(connector, /<SecretInput bind:value=\{openConnectorStore\.draft\.runtimeToken\}[^\n]*revealed=\{tokenVisible\}[^\n]*onToggleReveal=\{\(\) => void toggleTokenVisibility\(\)\}/);
-  assert.match(read("./lib/components/ui/SecretInput.svelte"), /type=\{isRevealed \? "text" : "password"\}/);
+  assert.match(connector, /revealable=\{Boolean\(openConnectorStore\.draft\.runtimeToken \|\| openConnectorStore\.summary\.config\.tokenConfigured\)\}/);
+  const secretInput = read("./lib/components/ui/SecretInput.svelte");
+  assert.match(secretInput, /type=\{isRevealed \? "text" : "password"\}/);
+  assert.match(secretInput, /const canReveal = \$derived/);
+  assert.match(secretInput, /\{#if canReveal\}/);
   assert.match(connector, /revealOpenConnectorToken\(\)/);
   // The fixed save bar renders through the shared SettingsFootbar component.
   assert.match(connector, /<SettingsFootbar[\s\S]*onSave=\{\(\) => void saveOpenConnector\(\)\}/);
@@ -5384,7 +5418,7 @@ test("Chat mounts one shared inspector host for artifact, durable, and session P
   assert.match(view, /\$: filePanelOpen = inspector\?\.kind === "artifact"/);
   // ONE inspector host, every surface. Durable Execution, Session Plan,
   // Activity, History, and Mini Apps all share the same right-hand host.
-  assert.match(view, /\$: inspectorVisible =\s*artifactPanelVisible\s*\|\|\s*durablePanelVisible\s*\|\|\s*historyInspectorVisible\s*\|\|\s*miniAppsInspectorVisible\s*\|\|\s*inspector\?\.kind === "session-plan"\s*\|\|\s*activityInspectorVisible;/);
+  assert.match(view, /\$: inspectorVisible =\s*artifactPanelVisible\s*\|\|\s*durablePanelVisible\s*\|\|\s*historyInspectorVisible\s*\|\|\s*superMomoConversationsVisible\s*\|\|\s*miniAppsInspectorVisible\s*\|\|\s*momoDrawerVisible\s*\|\|\s*inspector\?\.kind === "session-plan"\s*\|\|\s*activityInspectorVisible;/);
   assert.match(view, /kind: "durable-execution"/);
   assert.match(view, /kind: "session-plan"/);
   assert.match(view, /kind: "history"/);
@@ -5765,7 +5799,7 @@ test("the Mini Apps destination opens on a Launchpad of usable apps, management 
   assert.match(miniAppsLaunchpad, /<MiniAppsManager \{onOpenApp\} \{onOpenAiSettings\} \/>/);
   assert.match(miniAppsLaunchpad, /miniAppsBackToLaunchpad/);
   // The staggered entrance is animation, so reduced motion must turn it off.
-  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.miniapps-launchpad-cell \{\s*animation: none !important;/);
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.miniapps-launchpad-cell \{[\s\S]*?transition: none !important;/);
 });
 
 test("browsing and installing Mini Apps has exactly one home: the sidebar destination", () => {
@@ -5882,11 +5916,11 @@ test("a built-in update is offered only when one exists, and never confirms away
 test("installing states the trust consequence before it happens, and names the source", () => {
   // App server code runs in-process with no sandbox, so the owner is told what
   // installing means *before* the install, and a remote source is confirmed.
-  assert.match(miniAppManager, /function confirmInstall[\s\S]{0,200}window\.confirm/);
-  assert.match(miniAppManager, /miniAppInstallTrustWarning/);
+  assert.doesNotMatch(miniAppManager, /window\.confirm/);
+  assert.match(miniAppManager, /<AlertDialog[\s\S]{0,600}miniAppInstallTrustWarning/);
   for (const installer of ["installFromDirectory", "installFromZip", "installFromGithub"]) {
-    const body = miniAppManager.slice(miniAppManager.indexOf(`async function ${installer}`));
-    assert.match(body.slice(0, 600), /confirmInstall\(/, `${installer} must confirm first`);
+    const body = miniAppManager.slice(miniAppManager.indexOf(`function ${installer}`));
+    assert.match(body.slice(0, 600), /stageInstall\(/, `${installer} must confirm first`);
   }
   assert.match(i18n, /miniAppInstallTrustWarning: "[^"]*没有沙箱/);
   assert.match(i18n, /miniAppInstallTrustWarning: "[^"]*no sandbox/);
@@ -6549,17 +6583,18 @@ test("desktop structural motion bridges navigation, dialogs, inspectors, and pre
   assert.match(app, /\{#key activeSection\}[\s\S]*settings-motion-stage/);
   assert.match(app, /settingsClosing = true/);
   assert.match(app, /class:closing=\{settingsClosing\}/);
-  assert.match(app, /motion-settings-shell-out/);
+  assert.match(app, /ontransitionend=\{finishSettingsClose\}/);
+  assert.match(app, /event\.propertyName !== "opacity"/);
   assert.match(workspace, /\{#key pane\}[\s\S]*workspace-motion-stage/);
   assert.match(dialog, /data-motion="dialog-scrim"/);
   assert.match(dialog, /data-motion="dialog-sheet"/);
   assert.match(alertDialog, /data-motion="dialog-scrim"/);
   assert.match(alertDialog, /data-motion="dialog-sheet"/);
 
-  assert.match(baseStyles, /\.settings-motion-stage,[\s\S]*\.workspace-motion-stage[\s\S]*motion-surface-in/);
-  assert.match(baseStyles, /\.artifact-panel,[\s\S]*\.durable-inspector,[\s\S]*\.session-plan-inspector[\s\S]*motion-inspector-in/);
-  assert.match(baseStyles, /\[data-motion="dialog-sheet"\]\[data-state="open"\][\s\S]*motion-dialog-in/);
-  assert.match(baseStyles, /\[data-motion="dialog-sheet"\]\[data-state="closed"\][\s\S]*motion-dialog-out/);
+  assert.match(baseStyles, /\.settings-motion-stage,\s*\.workspace-motion-stage \{[\s\S]*?transition: opacity var\(--duration-fast\) var\(--ease-standard\);/);
+  assert.match(baseStyles, /\.artifact-panel,[\s\S]*?\.durable-inspector,[\s\S]*?\.session-plan-inspector[\s\S]*?transition:[\s\S]*?opacity var\(--duration-panel\) var\(--ease-spring\)/);
+  assert.match(baseStyles, /\[data-motion="dialog-sheet"\][\s\S]*?transition:[\s\S]*?translate var\(--duration-normal\) var\(--ease-spring\)/);
+  assert.match(baseStyles, /:where\(\[data-motion="dialog-sheet"\]\[data-state="closed"\]\) \{[\s\S]*?opacity: 0;[\s\S]*?transition-duration: var\(--duration-exit\);/);
   assert.match(baseStyles, /:active:not\(:disabled\)\s*\{\s*scale:\s*\.975/);
 
   // Several reduced-motion blocks exist; each one must be able to carry part
@@ -6584,8 +6619,8 @@ test("desktop motion polish keeps inspector exits and popover timing coherent", 
   assert.match(view, /let inspectorClosing = false/);
   assert.match(view, /function closeInspector\(immediate = false\)/);
   assert.match(view, /inspectorClosing = true/);
-  assert.match(view, /function finishInspectorClose\(event: AnimationEvent\)/);
-  assert.match(view, /event\.animationName !== "motion-inspector-out"/);
+  assert.match(view, /function finishInspectorClose\(event: TransitionEvent\)/);
+  assert.match(view, /event\.propertyName !== "opacity"/);
   assert.match(view, /motionClosing=\{inspectorClosing\}/);
   assert.match(view, /onMotionEnd=\{finishInspectorClose\}/);
 
@@ -6593,11 +6628,10 @@ test("desktop motion polish keeps inspector exits and popover timing coherent", 
     assert.match(source, /motionClosing/);
     assert.match(source, /motion-closing/);
     assert.match(source, /onMotionEnd/);
-    assert.match(source, /onanimationend=\{onMotionEnd\}/);
+    assert.match(source, /ontransitionend=\{onMotionEnd\}/);
   }
 
-  assert.match(baseStyles, /@keyframes motion-inspector-out/);
-  assert.match(baseStyles, /\.artifact-panel\.motion-closing,[\s\S]*motion-inspector-out var\(--duration-exit\)/);
+  assert.match(baseStyles, /\.artifact-panel\.motion-closing,[\s\S]*?opacity: 0;[\s\S]*?transition-duration: var\(--duration-exit\);/);
   assert.match(baseStyles, /\.files-resizer\.motion-closing[\s\S]*opacity:\s*0/);
 
   assert.match(workspace, /class:motion-state-ready=\{serviceReady\}/);
@@ -6607,8 +6641,8 @@ test("desktop motion polish keeps inspector exits and popover timing coherent", 
 
   assert.doesNotMatch(baseStyles, /animation:\s*popover-in\s+(?:120ms|140ms|160ms)/);
   assert.doesNotMatch(baseStyles, /animation:\s*command-palette-in\s+120ms/);
-  assert.match(conversationRow, /animation:\s*popover-in var\(--duration-fast\) var\(--ease-spring\)/);
-  assert.match(botMention, /animation:\s*mention-pop var\(--duration-fast\) var\(--ease-spring\)/);
+  assert.match(conversationRow, /@starting-style \{\s*\.row-menu \{\s*opacity: 0;\s*scale: \.98;\s*translate: 0 -4px;\s*filter: blur\(6px\);/);
+  assert.match(botMention, /@starting-style \{\s*\.mention-menu \{\s*opacity: 0;\s*scale: \.98;\s*translate: 0 4px;\s*filter: blur\(6px\);/);
 
   assert.match(baseStyles, /:root\[data-performance="low"\] \.overflow-menu-popover,[\s\S]*\.row-menu,[\s\S]*\.mention-menu,[\s\S]*\.command-palette/);
   assert.match(baseStyles, /:root\[data-performance="low"\] :is\([\s\S]*workspace-scroll\.motion-state-ready/);
@@ -6695,7 +6729,7 @@ test("Room messages reuse the complete ordinary composer and submission controls
   assert.match(room, /onAddFiles=\{addFiles\}/);
   assert.match(room, /shouldSubmitComposer\(event\)/);
   assert.match(room, /modelKey: draft.modelKey \|\| undefined, thinkingLevel: draft.thinkingLevel/);
-  assert.match(room, /onToggleRecording.*onFinishRecording/);
+  assert.doesNotMatch(room, /onToggleRecording|onFinishRecording|recordingError|pendingAudioUrls/);
 });
 
 test("Room conversations use the shared Chat chrome, transcript and mention menu", () => {
@@ -6741,7 +6775,7 @@ test("window chrome shares one material behind independent content cards", () =>
   assert.doesNotMatch(view, /window-toolbar-surface/);
   assert.match(styles, /\.window-material\s*\{[^}]*inset: 0;[^}]*background: var\(--sidebar-material-tint\);[^}]*backdrop-filter: var\(--sidebar-material-filter\);[^}]*pointer-events: none;/s);
   assert.match(styles, /\.chat-layout \.chat-sidebar::before\s*\{\s*display: none;/s);
-  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>\s*\{#if agentSettingsActive\}/);
+  assert.match(view, /<div class="workspace-main" inert=\{homeNarrow && homeSidebarOpen\}>[\s\S]{0,400}\{#if workspacePane !== "superMomo"\}\s*<ChatSessionHead \{locale\} hideActivityTrigger=\{rightRailVisible\} \/>\s*\{\/if\}\s*\{#if agentSettingsActive\}/);
   assert.match(view, /<div class="workspace-inspector" class:is-maximized=\{inspectorMaximized\}>/);
   assert.match(styles, /\.workspace-main,\s*\.workspace-inspector\s*\{[^}]*grid-row: 1 \/ 3;[^}]*margin: var\(--workspace-inset\) var\(--workspace-inset\) var\(--workspace-inset\) 0;[^}]*border-radius: var\(--rounded-md\)/s);
   assert.match(styles, /\.chat-layout:not\(\.sidebar-rail-only\) > :is\(\.workspace-main, \.workspace-inspector:not\(\.is-maximized\)\) \{[^}]*box-shadow: var\(--content-shadow\)/s);
@@ -6925,7 +6959,7 @@ test("Agent history shares source icons and right-aligned times in two columns",
   assert.match(browser, /class="agent-history-columns"/);
   const row = read("./lib/chat/AgentConversationRow.svelte");
   assert.match(row, /class="agent-history-conversation-copy"/);
-  assert.match(row, /\{#if showSource\}<span class="agent-history-source">\{sourceLabel\}<\/span>\{\/if\}/);
+  assert.match(row, /\{#if showSource\}<span class="agent-history-source">\{effectiveSourceLabel\}<\/span>\{\/if\}/);
   assert.match(row, /item\.readOnly/);
   assert.match(browser, /<SelectControl value=\{scope\}/);
   assert.match(row, /<time datetime=\{item\.updatedAt\}/);
@@ -6937,7 +6971,7 @@ test("Agent history shares source icons and right-aligned times in two columns",
 
 test("Agent history title icon reuses the sidebar's bundled channel logos", () => {
   const browser = read("./lib/chat/ConversationBrowserDialog.svelte");
-  assert.match(read("./lib/chat/AgentConversationRow.svelte"), /class="agent-history-conversation-icon"[\s\S]*?<img class="channel-logo" src=\{CHANNEL_LOGOS\[source\]\}/);
+  assert.match(read("./lib/chat/AgentConversationRow.svelte"), /class="agent-history-conversation-icon"[\s\S]*?<img class="channel-logo" src=\{CHANNEL_LOGOS\[effectiveSource\]\}/);
 });
 
 
@@ -6958,18 +6992,21 @@ test("initial navigation falls back to Momo and can restore an external session"
   const source = view.slice(view.indexOf("async function selectDefaultSession"), view.indexOf("async function loadChannel"));
   const body = source.slice(source.indexOf("{") + 1, source.lastIndexOf("}")).replace(/ as Exclude<ChatWorkspacePaneName, "chat">/g, "");
   const AsyncFunction = Object.getPrototypeOf(async function () { }).constructor;
-  const run = new AsyncFunction("generation", "connectionGeneration", "restoreSidebarTree", "refreshAgentSessions", "agentNavigation", "ordinarySessions", "listDesktopConversations", "connectedEndpoint", "openRoom", "selectProject", "selectProjectSession", "openWorkspacePane", "openSession", "openAgentChat", "onboardingAgents", "defaultAgentId", "coldStartHandover", body);
+  const run = new AsyncFunction("generation", "connectionGeneration", "restoreSidebarTree", "refreshAgentSessions", "agentNavigation", "ordinarySessions", "listDesktopConversations", "connectedEndpoint", "openRoom", "selectProject", "selectProjectSession", "openWorkspacePane", "openSession", "openAgentChat", "onboardingAgents", "defaultAgentId", "coldStartHandover", "projectsStore", body);
   async function restore(saved, items, agents = [{ id: "other", enabled: false }], coldStartHandover = false) {
     const opened = [];
     const noop = async () => { };
     await run(1, 1, noop, noop, saved, [], async (_endpoint, query) => {
       if (query.sessionId) assert.equal(query.allAgents, true);
       return { items };
-    }, "http://example.test", noop, noop, noop, noop, item => opened.push(item.sessionId), id => opened.push(id), agents, "default", coldStartHandover);
+    }, "http://example.test", noop, noop, noop, noop, item => opened.push(item.sessionId), id => opened.push(id), agents, "default", coldStartHandover, { endpoint: "" });
     return opened;
   }
   assert.deepEqual(await restore({ page: "session", agentId: "other", sessionId: "gone" }, []), ["default"]);
   assert.deepEqual(await restore({ page: "session", agentId: "default", sessionId: "external" }, [{ sessionId: "external", channel: "telegram" }]), ["external"]);
+  // A deleted project must not restore into the project welcome pane; the
+  // saved view falls through to the normal agent restore.
+  assert.deepEqual(await restore({ page: "project", agentId: "default", projectId: "gone", sessionId: "s-1" }, []), ["default"]);
   // PA-U3: the Agent page restored on restart is the one the user left, as long
   // as it can still execute; a disabled or deleting Agent falls back to default.
   assert.deepEqual(await restore({ page: "agent", agentId: "writer", sessionId: "" }, [], [{ id: "writer", enabled: true, canExecute: true }]), ["writer"]);
@@ -7013,6 +7050,97 @@ test("new conversation centers the real composer above compact suggestions and f
   assert.match(result, /<A2uiSurface/);
   assert.match(result, /onContinueChat/);
   assert.match(view, /class="chat-start-page"[\s\S]*?{:else}\s*<ChatMessagesPane/);
+});
+
+test("the running task card opens the live conversation, not the Agent overview", () => {
+  const home = read("./lib/chat/AgentHome.svelte");
+  assert.match(home, /onOpenRun\?: \(run: DesktopAgentActivityRunItem\) => void/);
+  assert.match(home, /if \(liveRun && onOpenRun\) onOpenRun\(liveRun\);\s*else onActivity\?\.\(\);/);
+  assert.match(home, /openable: Boolean\(liveRun && \(onOpenRun \|\| onActivity\)\)/);
+  // The card names the current step and warns when that step has run suspiciously long.
+  assert.match(home, /const liveAction = \$derived\.by\(/);
+  assert.match(home, /action: liveAction\.label/);
+  assert.match(home, /slow: liveAction\.slow/);
+  assert.match(view, /onOpenRun=\{\(run\) =>\s*void openAgentActivityRun\(run, selectedAgentId\)\}/);
+  // SuperMomo Agent sessions are returned by ordinary lists flagged `superMomo`
+  // (read-only), so the live run opens the real conversation; if the session is
+  // gone the same read-only member view opens by id instead of the Agent overview.
+  assert.match(view, /async function openAgentActivityRun\([\s\S]*?openTaskMemberSession\(\{ sessionId, agentId, title: "" \}\)/);
+});
+
+test("SuperMomo Agent conversations stay in ordinary lists, marked from the entry, with a right-rail list", () => {
+  const server = read("../../../src/lib/server/app/desktopConversations.ts");
+  assert.match(server, /if \(conversation\.origin === "internal:super-momo"\) return "conversation";/);
+  assert.match(server, /if \(conversation\.origin\?\.startsWith\("internal:"\)\) return "diagnostic";/);
+  assert.match(server, /isSuperMomo \? \{ superMomo: true, superMomoSource: superMomoSource! \} : \{\}/);
+  // Ordinary rows carry a marker and open the local read-only session view.
+  assert.match(read("./lib/chat/AgentConversationRow.svelte"), /isSuperMomo[\s\S]*?来自超级入口/);
+  assert.match(read("./lib/chat/ConversationRow.svelte"), /item\.superMomo[\s\S]*?row-super-momo-tag/);
+  assert.match(read("./lib/chat/SidebarLists.svelte"), /superMomoTag: copy\.superMomoConversationTag/);
+  assert.match(view, /if \(item\.superMomo\) \{\s*openTaskMemberSession\(/);
+  assert.match(view, /item\.superMomo \? \{ superMomo: true, \.\.\.\(item\.superMomoSource/);
+  // Right rail exposes SuperMomo's own aggregated conversations, not Agent sessions.
+  const rail = read("./lib/chat/RightUtilityRail.svelte");
+  assert.match(rail, /showMomoConversations\?: boolean/);
+  assert.match(rail, /onSelect\("momoConversations", event\.currentTarget\)/);
+  assert.match(view, /showMomoConversations=\{workspacePane === "superMomo"\}/);
+  assert.match(view, /panel === "momoConversations"[\s\S]*?inspector = \{ kind: "momoConversations" \}/);
+  assert.match(view, /superMomoConversationsVisible[\s\S]*?<SuperMomoConversationsPanel[\s\S]*?activeScopeKey=\{superMomoView\.selectedScopeKey\}/);
+  assert.doesNotMatch(read("./lib/chat/ConversationBrowserDialog.svelte"), /superMomoOnly/);
+  const panel = read("./lib/superMomo/SuperMomoConversationsPanel.svelte");
+  assert.match(panel, /loadSuperMomoConversations\(endpoint\)/);
+  assert.match(panel, /\{#each filtered as conversation \(conversation\.scopeKey\)\}/);
+  assert.match(panel, /onSelect\(conversation, label\)/);
+  assert.match(panel, /superMomoConversationTurns/);
+  const api = read("./lib/api.ts");
+  assert.match(api, /export async function loadSuperMomoConversations/);
+  assert.match(api, /"\/api\/super-momo\?view=conversations"/);
+  assert.match(api, /if \(options\.scopeKey\) params\.set\("scopeKey", options\.scopeKey\)/);
+  const route = read("../../../src/routes/api/super-momo/+server.ts");
+  assert.match(route, /case "conversations":\s*return json\(\{ ok: true, conversations: service\.listConversations\(scope\) \}/);
+  assert.match(route, /const scopeKey = url\.searchParams\.get\("scopeKey"\) \|\| undefined/);
+  assert.doesNotMatch(route, /allScopes: true/);
+  assert.match(view, /if \(conversation\.kind === "app"\) superMomoView\.clearConversationScope\(\)/);
+  for (const key of ["superMomoConversationsTitle", "superMomoConversationTag", "superMomoConversationsEmpty", "superMomoConversationTurns", "superMomoViewingConversation", "superMomoBackToDesktop", "superMomoBotConversationReadOnly"]) {
+    assert.equal((i18n.match(new RegExp(`${key}:`, "g")) ?? []).length, 2, `${key} must exist in both locales`);
+  }
+});
+
+test("SuperMomo conversations aggregate per bot scope and narrow the MOMO feed to one conversation", () => {
+  const state = read("./lib/superMomo/viewState.svelte.ts");
+  assert.match(state, /selectedScopeKey = \$state\(""\)/);
+  assert.match(state, /selectConversation\(scopeKey: string, title: string\): void/);
+  assert.match(state, /if \(changed\) this\.resetHistory\(\)/);
+  assert.match(state, /clearConversationScope\(\)/);
+  const workspace = read("./lib/superMomo/SuperMomoWorkspace.svelte");
+  assert.match(workspace, /const scopeKey = view\.selectedScopeKey \|\| undefined/);
+  assert.match(workspace, /loadSuperMomoState\(endpoint, \{ scopeKey \}\)/);
+  assert.match(workspace, /loadSuperMomoHistory\(endpoint, \{ limit: 50, watch, scopeKey \}\)/);
+  assert.match(workspace, /waitForSuperMomoChange\(targetEndpoint, snapshot\?\.cursor \?\? 0, signal, selectedScopeKey\)/);
+  assert.match(workspace, /const viewingBotConversation = \$derived\(view\.selectedScopeKey\.startsWith\("bot:"\)\)/);
+  assert.match(workspace, /\{#if view\.selectedScopeKey\}[\s\S]*?superMomoViewingConversation[\s\S]*?clearConversationScope\(\)/);
+  assert.match(workspace, /\{#if viewingBotConversation\}[\s\S]*?superMomoBotConversationReadOnly[\s\S]*?\{:else\}[\s\S]*?<ChatInputArea/);
+});
+
+test("SuperMomo rows show the real entry channel instead of Web", () => {
+  const row = read("./lib/chat/AgentConversationRow.svelte");
+  assert.match(row, /const effectiveSource = \$derived\(superMomoOriginSource\(superMomoSource\) \?\? source\)/);
+  assert.match(row, /const effectiveSourceLabel = \$derived\(superMomoSource \? superMomoSourceLabel : sourceLabel\)/);
+  assert.match(row, /CHANNEL_LOGOS\[effectiveSource\]/);
+  assert.match(row, /\{effectiveSourceLabel\}<\/span>/);
+  assert.match(row, /superMomoOriginLabel\(superMomoSource, locale\)/);
+  const dialog = read("./lib/chat/ConversationBrowserDialog.svelte");
+  assert.match(dialog, /item\.superMomo \? \(superMomoOriginSource\(item\.superMomoSource\) \?\? item\.source\) : item\.source/);
+  assert.match(dialog, /item\.superMomo && item\.superMomoSource \? superMomoOriginLabel\(item\.superMomoSource, locale\)/);
+  const sidebarRow = read("./lib/chat/ConversationRow.svelte");
+  assert.match(sidebarRow, /"superMomo" \| "superMomoSource"/);
+  assert.match(sidebarRow, /const superMomoLabel = \$derived\([\s\S]*?superMomoTag[\s\S]*?superMomoOrigin/);
+  assert.match(sidebarRow, /row-super-momo-tag">\{superMomoLabel\}/);
+  const sidebar = read("./lib/chat/SidebarLists.svelte");
+  assert.match(sidebar, /superMomoSourceLabels: \{[\s\S]*?feishu: copy\.channelFeishu[\s\S]*?weixin: copy\.channelWeixin/);
+  const helper = read("./lib/chat/superMomoOrigin.ts");
+  assert.match(helper, /case "feishu": return zh \? "飞书" : "Feishu"/);
+  assert.match(helper, /case "weixin": return zh \? "微信" : "WeChat"/);
 });
 
 test("the home is a desk: Momo sits beside a left-aligned greeting, and Agent settings belong to the window header", () => {
@@ -7296,6 +7424,20 @@ test("skill management has one workspace while Models settings owns search routi
   assert.match(sections.skills, /copy\.skillGroupMolibotProject/);
   assert.match(sections.skills, /copy\.skillViewDiscovered/);
   assert.match(sections.skills, /<h3 class="skills-group-head">/);
+});
+
+test("skill header and filter controls stay inside the container and anomaly state uses danger", () => {
+  const workspaces = read("./workspaces.css");
+  assert.match(workspaces, /\.workspace-header-tools \{[^}]*flex: 0 1 auto;[^}]*max-width: 100%;/s);
+  assert.match(workspaces, /\.workspace-search-field \{[^}]*max-width: 100%;/s);
+  assert.match(workspaces, /\.skills-shell > \.workspace-filterbar \{[^}]*min-width: 0;[^}]*max-width: 100%;/s);
+  assert.match(workspaces, /\.skills-shell > \.workspace-filterbar \{ padding-right: 44px; \}/);
+  assert.match(workspaces, /\.skills-filter-controls \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*max-width: 100%;/s);
+  assert.match(workspaces, /\.skills-source-filter \{[^}]*flex: 0 1 184px;[^}]*min-width: 0;/s);
+  assert.match(workspaces, /\.skills-sort-filter \{[^}]*flex: 0 1 124px;[^}]*min-width: 0;/s);
+  assert.match(workspaces, /\.installed-skill-state\[data-health="missing"\][^{]*\{[^}]*var\(--danger\)/s);
+  assert.match(workspaces, /\.installed-skill-state\[data-health="broken"\][^{]*\{[^}]*var\(--danger\)/s);
+  assert.match(sections.skills, /class="installed-skill-state" data-health=/);
 });
 
 // The card's detail view is an in-page master-detail (list · content · files),

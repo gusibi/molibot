@@ -8,6 +8,7 @@ import { evaluationCase } from "$lib/server/agent/decision/jev/evaluationCases.j
 import {
   readAdaptiveThinkingConfig,
   readAvailableDecisionModelIds,
+  revealDecisionModelSecret,
   testDecisionModelCase,
   updateAdaptiveThinkingConfig
 } from "$lib/server/settings/handlers/adaptiveThinking.js";
@@ -65,6 +66,42 @@ test("decision model projection redacts Cloudflare API tokens", () => {
   assert.equal(value.decisionModels[0]?.provider, "cloudflare");
   assert.equal(value.decisionModels[0]?.provider === "cloudflare" ? value.decisionModels[0].hasApiToken : false, true);
   assert.equal(JSON.stringify(value).includes("cf-secret"), false);
+});
+
+test("decision model secrets reveal only through explicit lookup of saved credentials", () => {
+  const runtime = accessor({
+    ...structuredClone(defaultRuntimeSettings),
+    adaptiveThinking: {
+      ...defaultRuntimeSettings.adaptiveThinking,
+      decisionModels: [jev("jev-secret"), cloudflare("cf-secret"), { id: "llm", provider: "llm", enabled: false, llmModelKey: "" }],
+      selectedDecisionModelId: "jev"
+    }
+  });
+  assert.equal(revealDecisionModelSecret(runtime, "jev"), "jev-secret");
+  assert.equal(revealDecisionModelSecret(runtime, "cloudflare-jev"), "cf-secret");
+  assert.throws(() => revealDecisionModelSecret(runtime, "llm"), /no saved secret/i);
+  assert.throws(() => revealDecisionModelSecret(runtime, "missing"), /Unknown decision model/);
+  assert.throws(() => revealDecisionModelSecret(runtime, ""), /id is required/i);
+
+  const flow = accessor();
+  updateAdaptiveThinkingConfig(flow, {
+    decisionModels: [
+      { id: "siliconflow-1", provider: "siliconflow", enabled: false, baseUrl: "https://api.siliconflow.cn", modelId: "SemIf" },
+      { id: "custom-jev-1", provider: "custom-jev", enabled: false, name: "Custom", baseUrl: "https://jev.example.test", modelId: "m" }
+    ],
+    apiKeys: { "siliconflow-1": "sf-secret", "custom-jev-1": "custom-secret" }
+  });
+  assert.equal(revealDecisionModelSecret(flow, "siliconflow-1"), "sf-secret");
+  assert.equal(revealDecisionModelSecret(flow, "custom-jev-1"), "custom-secret");
+
+  const empty = accessor({
+    ...structuredClone(defaultRuntimeSettings),
+    adaptiveThinking: {
+      ...defaultRuntimeSettings.adaptiveThinking,
+      decisionModels: [{ id: "siliconflow-1", provider: "siliconflow", enabled: false, baseUrl: "https://api.siliconflow.cn", modelId: "SemIf", apiKey: "" }]
+    }
+  });
+  assert.throws(() => revealDecisionModelSecret(empty, "siliconflow-1"), /No saved secret/);
 });
 
 test("SiliconFlow entries keep independent model IDs and API keys without exposing secrets", () => {

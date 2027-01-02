@@ -1,10 +1,208 @@
+## 2027-01-02 — 侧栏 MOMO 入口换用巴哥人格徽标
+
+桌面侧栏的 MOMO 入口不再显示通用 `Compass` 图标，改为 `apps/desktop/src/lib/superMomo/MomoMark.svelte` 的巴哥犬人格徽标：24×24 viewBox、纯平涂色，浅褐色圆脸（`#F1C58E`）、深色折耳（`#3A2720`）、眉褶（`#9A623F`）、深色口鼻（`#79513C`）与鼻头/大黑眼（`#241814`），沿用默认 MOMO 巴哥头像的毛色与特征。徽标在展开侧栏中渲染为 18px，折叠图标栏中为 16px，展开/折叠与激活态共用同一图形；它是侧栏唯一固定配色的导航标记，其余导航图标继续通过 `currentColor` 继承主题色。
+
+证据：桌面 `chat-ui.test.mjs` 360 项通过；桌面 `svelte-check`（4281 文件 0 错误 0 警告）通过；离屏预览核对 64/32/18/16px 及明暗/蓝色激活底色下的清晰度。边界：真实 Tauri 窗口与隔离实例冷启动视觉走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件未验证；未重启运行中的服务，桌面端需重新构建后生效。
+
+## 2027-01-02 — 关注摘要迁入 MOMO 右侧设置与超级入口 Header 对齐
+
+关注摘要设置从全局「设置 → 助手 → 关注摘要」移入 MOMO 超级入口右侧「设置」抽屉：抽屉顶部用共享 `SettingsTabs` 在「Agent 分流」与「关注摘要」之间切换，关注摘要页签保留原有分组行控件、来源卡片与底部固定保存栏，支持草稿、撤销、未保存提醒与保存后通知；全局设置导航移除关注摘要页（旧深链接回退通用页）。修复桌面加载关注摘要设置报 `url not allowed on the configured scope` 的根因：Tauri HTTP scope 补齐 `http://127.0.0.1:*/api/settings/attention-digest` 与 `http://localhost:*/api/settings/attention-digest`，并新增对应的 scope 守卫测试。
+
+超级入口顶部 Header（`.super-momo-actions`）高度与右侧设置抽屉 Header（`.super-momo-drawer-head`）及普通 Agent 会话身份栏统一为 `--session-head-h`（52px），对话流顶部留白同步从 36px 调整为 48px，保持悬浮头像下缘与正文起点不变。
+
+证据：桌面 `attention-digest-settings.test.mjs`、`http-scope.test.mjs`、`settings-navigation.test.mjs`、`super-momo-composer.test.mjs`、`api-transport-guard.test.mjs` 共 30 项与 `chat-ui.test.mjs` 359 项通过；桌面 `svelte-check`（4280 文件 0 错误 0 警告）通过。边界：Tauri 能力与前端改动需重新构建桌面端并重启后生效（本环境无法访问外部 cargo target 卷，Rust 重建未执行）；未做隔离实例浏览器走查与原生套件，未跑完整 Playwright UI 与 `pnpm verify:feature`；未重启运行中的服务。
+
+## 2027-01-02 — 共享对话框开关化与 MOMO 图片/文件/语音输入
+
+桌面 Chat、Project Chat、Room 与 MOMO 共用同一套 `ChatInputArea` / `ChatComposerShell` 对话框组件；模型选择、权限模式、附件、录音通过 `showModelMenu`、`showPermissionSelector`、`showFileTool`、`showRecordingTool` 开关控制，MOMO 只关闭模型选择与权限模式，附件与录音保持默认开启，不再维护独立输入框。附件选择、粘贴、拖放、长文本粘贴与图片压缩统一由共享对话框处理，待发送音频预览由 `PendingFilesBar` 自行维护；语音录制抽取到共享 `composerRecorder.ts`（Tauri 原生录制与浏览器 `MediaRecorder` 双路径），由共享对话框统一持有并清理，Chat、Project Chat 与 Room 中各自复制的录制逻辑已移除。
+
+MOMO 现在支持添加图片与文件：`submitSuperMomo` 在有附件时以 multipart 提交，服务端 `/api/super-momo` 将上传暂存到临时目录并生成附件引用与 `InboundMedia`（图片生成 `imageContents`），执行器在 App 作用域同样携带媒体与附件进入目标会话，请求结束后清理暂存目录；发送成功后 MOMO 对话气泡展示附件名称标签。
+
+证据：桌面对话框结构测试 `chat-ui.test.mjs` + `super-momo-composer.test.mjs` 370 项通过；SuperMomo `service.test.ts` + `store.test.ts` 75 项通过（含 multipart 附件提交、App 作用域媒体传递与暂存目录清理）；`dispatch.integration.test.ts` 3 项通过（真实执行器在 App 作用域读取附件进入模型请求）；隔离实例 WebKit `tests/ui/super-momo-transcript.spec.ts` 3 项通过（含 MOMO 上传图片、气泡附件标签、附件进入模型请求、录音入口可见与模型选择隐藏）；根 `pnpm check` 通过，桌面 `svelte-check`（4280 文件 0 错误 0 警告）通过。边界：真实 Tauri 原生录音、真实多主题/暗色视觉走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件未验证；未重启运行中的服务。
+
+## 2027-01-02 — MOMO 路由验收夹具、早期反馈与渠道投递加固
+
+桌面路由模拟器改按 `route_target` 结构化决策请求识别调用，桌面 6 个 MOMO 隔离 WebKit spec（独立任务并行、技术问题可跳过项目、长等待可停止、审批按需打开、首次引导后查询进度、延迟首答、转录对齐、路由设置）共 8 项在新建构建上全部通过；路由在无活跃任务时提供通用 `status` 查询，低置信 Project 歧义提供默认 Agent 继续且不显示项目按钮，普通语义澄清仍只给焦点会话选项。
+
+长任务反馈：收到可公开的只读工具结果后即时展示简短发现，有公开动作时说明正在查什么，完全沉默时保持平台弱状态并记录 `timings.noUsefulFeedbackAt`，首次实质内容（发现、摘要或正文）记录 `timings.firstUsefulAt`；主任务工具与验证不变。微信按 2 条消息预算接收带“阶段性摘要：”的独立发现消息并另收完整“正式答案：”，飞书/Telegram 继续按请求原地编辑；并行请求互不串线。飞书 outbox 接入错误分类（限流/可重试/永久/结果未知），限流遵循 `Retry-After`，未知结果不盲目重发，分块中途失败不整条重发；请求记录生成完毕到渠道确认的分段耗时。
+
+回复风格：`naturalReply` 清理回复开头、后续段落开头、Markdown 标题与加粗/下划线加粗形式的结论/总结标签，保留原文引用、代码块、用户明确禁止与格式要求；内置价值投资研究员模板移除“先给结论”并升版，新增内置提示词守卫。执行模型基准显示默认 DeepSeek V4.1 Flash 在 6 任务×3 模型对比中唯一全通过且完成最快，暂不按任务分配不同执行模型。真实 JEV 六场景 17 轮通过 2/6 案例、8/17 轮（智元、珠海坐船通过；投研与工程类多为预期目标过窄或低置信回退），长上下文 27 轮两次 25/27、20/27，均正确跨 Agent 回到旅行会话；决策首选故障切换、全部失败保留焦点、不可用目标不替换，以及 Agent/Project 档案生成、缓存、刷新和失败保留旧档案经真实链路验证。
+
+证据：合并定向测试 236 项 + 飞书 30 项通过，根 `pnpm check` 与 `pnpm build`（`builtAt=2027-01-02T03:26:32Z`）通过；桌面 WebKit 8 项通过；离线路由用例 37/37 案例 100/100 轮及长上下文 27/27 通过。边界：真实 App、微信、飞书、Telegram 四渠道交付（短问答、长任务、独立并行、补发图片、停止、最终送达）本轮未执行，真实入站需用户账号侧发送消息且收尾时没有运行中的桌面实例/服务进程；真实渠道时延与限流、真实摘要模型调用、原生桌面窗口、完整 Playwright UI、`pnpm verify:feature` 与原生套件仍未验证。旧运行实例 `builtAt=2027-01-02T00:53:46+08:00`、`startedAt=00:53:54`、`sourceStale=true`，新构建需重启新实例后生效。
+
+## 2027-01-02 — MOMO 路由对话用例表与全量回归脚本
+
+MOMO 语义路由的多轮对话预期用例统一整理在 `tests/routing/super-momo-route-cases.md` 表格中，按桌面/Web、微信、飞书、Telegram 四端区分，逐轮标注预期路由、目标、会话、时间间隔、任务状态，以及低置信度、故障和超时模拟。清单包含 35 个场景、94 轮对话。`pnpm momo:route-cases` 可按端或用例过滤，加 `--send` 则调用配置的 JEV 决策模型逐轮对比预期和实际结果。
+
+离线用例表已接入 `pnpm gate`。事故回归检查股票基金历史查询零新会话、零执行并保留原投研焦点，也检查并发首次隐式派发只持久化一个会话。
+
+## 2027-01-02 — MOMO 对话主题色用户气泡、中性回复气泡与悬浮头像
+
+桌面 MOMO 主对话改为更像对话的双气泡布局：用户发送的请求和补充消息以右对齐气泡显示，使用主题强调色（`--accent` / `--on-accent`）、圆角与柔和阴影，请求状态与停止/重试操作对齐在气泡下方；AI 回复改为左对齐的中性气泡，沿用此前用户气泡的灰色表面与边框（由主题灰阶与卡片底色混合），使 MOMO 与普通 Agent 对话的裸正文回复明确区分。移除了请求条目之间的全宽发丝分隔线，改用对话式留白；阶段摘要保留 accent 左边线与内边距。外部渠道对话中，用户消息不再在气泡内显示「微信」等渠道文字，改为气泡右侧的圆形渠道品牌头像（`CHANNEL_LOGOS`，未知渠道回退通用用户图标），渠道名仅保留在无障碍标签与悬浮提示中。顶部 MOMO 形象放大到 96px 并从紧凑的 64px Header 中悬浮出来（下缘超出 Header 32px），Header 采用与其他对话一致的 `data-theme-region="header"` 主题表面与底部分隔线，流区域顶部预留 36px 留白，渠道作用域条中间预留 96px 头像列，保证正文与渠道条文字不被头像遮挡。
+
+证据：桌面 `chat-ui.test.mjs` 与 `super-momo-composer.test.mjs` 370 项通过；桌面 `svelte-check`（4279 文件 0 错误 0 警告）通过；隔离实例 WebKit 运行 `tests/ui/super-momo-transcript.spec.ts` 2 项通过，断言用户气泡贴阅读列右侧且为 `--accent` 背景与 `--on-accent` 文字、AI 回复贴左侧且为区别于强调色的中性气泡、Header 高度 ≤66px 且头像下缘超出 Header 16px 以上，并在 Raft 主题下确认 Header 表面为 `#fffaef` 与普通对话 Header 一致（隔离实例截图确认紧凑 Header、悬浮头像与双气泡布局）。边界：其他主题族与暗色 Header 表面的逐族视觉走查、真实 Tauri 窗口、完整 Playwright UI、`pnpm verify:feature` 与原生套件未验证；未重启运行中的服务。
+
+## 2027-01-02 — MOMO 路由诊断与决策请求结构修正
+
+TypeSafe JEV 与 Cloudflare JEV 接收到 JSON 决策上下文时改为按结构化字段发送（`request`、`localTime`、`targets`、会话轮次），不再把整段状态 JSON 以字符串形式嵌套在 `state.request` 中；普通文本上下文仍使用 `{ request }` 包装。路由活动详情新增分类概率与上下文诊断（估算 token、字节数、截断标记、聚焦轮数与候选数），便于定位低置信度或误新建；设置 `MOM_LOG_VERBOSE=1` 时会记录 `route_decision_request` 完整请求状态与问题。模型选择新建会话的 reason 改为 `semantic_new_session`，与显式新会话区分；路由等待期间不再向渠道发送填充进度消息。存在聚焦 Agent 会话时，低于 0.6 置信度的普通 Agent 续聊与默认 Agent 新会话选择视为未通过，交由路由默认连续性逻辑沿用当前激活会话；专家 Agent、Project 与控制动作保留原有校验/澄清。路由 state 顶层新增 `currentSession`，提示词要求结合最后一条助手发言、`secondsSinceLastReply` 和本地时间评估短回复/承接回复的时间关联。新增 `scripts/momo-route-jev.ts` 手动复现脚本：按作用域/消息或 `--seq` 重建完整 JEV 请求并校验字段，默认 dry-run 不联网，加 `--send` 才调用配置的 JEV 模型。
+
+证据：SuperMomo 全套 217 项与 `pnpm test:super-momo-regression` 21 案例 / 33 测试通过；根 `pnpm check` 通过；`scripts/momo-route-jev.ts --seq 24` dry-run 校验通过。边界：未调用真实 JEV 模型验证准确率变化，未运行完整 Playwright UI、`pnpm verify:feature` 与原生套件；未重启运行中的服务。
+
+## 2027-01-02 — MOMO 状态与进度文案去噪
+
+桌面 MOMO 路由阶段不再把单条请求标成「排队中」，改为「正在选择助手」；真正等待前序任务时显示人类可读说明，不再透出内部等待原因代码。MOMO 进度动作改为具体描述：Bash 标签接受短小的公开动作短语（如安装依赖、运行测试、检查项目结构），模型标签缺失或不安全时按命令映射到固定分类（安装依赖、运行测试、构建项目、查看代码改动等），仍无可描述动作时不发布进度；App 与 Bot 临时进度及阶段摘要都拒绝「正在执行命令」「正在处理」等泛化状态填充，App 无具体动作时保持静默而不创建占位内容。
+
+证据：`channelAdapter.test.ts`、`toolDisplay.test.ts`、`workFeedback.test.ts`、`liveReply.test.ts`、`service.test.ts` 与 `bashApprovalSchema.test.ts` 定向用例通过；桌面 `super-momo-composer.test.mjs`、`chat-ui.test.mjs` 359 项通过；根 `pnpm check` 与桌面 `svelte-check`（4279 文件 0 错误 0 警告）通过。边界：真实桌面窗口与渠道投递走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件未验证；未重启运行中的服务。
+
+## 2027-01-01 — Computer Use 新增 Cua Driver（trycua/cua）引擎
+
+设置 → Computer Use 在 LCU 与 DeepSeek Harness CUA 之外新增第三个引擎 Cua Driver（trycua/cua，开源 MIT 的原生桌面与浏览器操控驱动）。服务端检测 `cua-driver` 的安装位置与版本：macOS 识别 `/Applications/CuaDriver.app` 并从 Info.plist 读取版本，Linux/Windows 解析版本发布目录软链接并回退 `cua-driver --version`，不裸露主机绝对路径；版本检查读取 GitHub Releases 的稳定标签 `cua-driver-rs-v*`，过滤 nightly 与已撤回版本。一键安装/升级按最新稳定版下载发布资产中的安装脚本，先用 `SHA256SUMS` 校验 SHA-256 再非交互执行（不修改 PATH、不连接或改写其他 Agent 配置、不安装技能包、不触发权限弹窗、不写入系统调度器），完成后自动写入 `cua-driver mcp` 的 stdio MCP 服务配置；启用任意一个 Computer Use 引擎会自动停用其余两个，保留其他用户自定义 MCP 服务。macOS 权限区域为 Cua Driver 显示 `CuaDriver.app` 授权指引与「在访达中显示」按钮，支持运行 `cua-driver doctor` 展示诊断输出并在失败时生成交给 Agent 的排查提示。Computer Use 适配器新增 Cua Driver 引擎：解析默认 packed 工具（`apps` / `computer` / `browser`）与 legacy 工具名的动作批次与任务摘要，沿用共享的活动跟踪、截图缓存、时间线与 HUD 展示。
+
+证据：`desktopComputerUse.test.ts` 9 项、`computerUse.test.ts` 9 项、`conversationActivity.test.ts` 16 项、桌面 `api.test.ts` + `activityView.test.ts` 133 项、`chat-ui.test.mjs` 359 项通过；根 `tsc --noEmit` 与桌面 `svelte-check`（4279 文件 0 错误 0 警告）通过。边界：真实 Cua Driver 安装与桌面操控、macOS 辅助功能/屏幕录制授权流程、隔离实例冷启动走查、完整 Playwright UI、原生套件与 `pnpm verify:feature` 未验证；未重启运行中的服务。
+
+## 2027-01-01 — 定时结果筛选与每日关注摘要
+
+定时与系统维护任务的结果不再每跑一次就产一张首页卡片，而是由确定性规则筛选后合并为每天一张「关注摘要」：全零成功保持静音，失败、需要确认的结构化信号（待确认候选、失败目标、每日素材产物等）与结果正文中的明确关注标记才会进入摘要。摘要保留原执行指针与简短结果，不显示 `[EVENT:…]` 信封或任务指令。安静时段 22:00–09:00（按配置时区）与每日 ≤2 条条件性建议遵循主动助手 PRD 默认值；安静时段内产生的事项归入下一个活动窗口，不会丢失。
+
+桌面「设置 → 助手 → 关注摘要」页面可配置每日摘要开关、是否纳入定时任务结果、安静时段、每日上限与同源冷却，以及各来源的关注范围（GitHub Actions 仓库列表、只关注失败、轮询间隔；企业邮箱项目名、重要发件人、关键词、单次上限与轮询间隔）。页面按来源卡片组织，新来源后续沿用同一配置结构加入；保存走 `/api/settings/attention-digest`，保存后任务调度立即按新配置同步轮询事件。
+
+新增两个只读外部来源经同一 watched event 轮询进入摘要：GitHub Actions（通过 `gh api` 或 Token 读取仓库 Recent Runs，首次建立基线，此后仅上报新的失败/取消运行）与企业邮箱（只读 `onlinestool` 技能所在项目由邮箱巡检任务写入的 `data/mail/ledger.json`：项目任务已判为 `important` 的邮件直接进入摘要，尚未分级的 `pending` 邮件按重要发件人或关键词筛选；不调用 `fetch`/`mark`、不发送或修改邮件、不改项目任务游标，项目按注册项目名称定位而非硬编码路径）。外部文本仅作数据，无指令权限；项目或台账缺失时只记录一次诊断并限流，不反复打扰。
+
+证据：`attentionDigest.test.ts`、`attentionDigestRoundtrip.test.ts`、`taskAttention.test.ts`、`sources.test.ts`、`events.cron.test.ts`、`taskScheduler.test.ts`、`homeNotifications.test.ts`、桌面 `attention-digest-settings.test.mjs`、`settings-navigation.test.mjs`、`chat-ui.test.mjs`（359 项）与 `homeNotificationView.test.ts` 均通过；根 `pnpm check` 与桌面 `svelte-check` 均 0 错误 0 警告；GitHub Actions 客户端对真实 `gh api` 只读烟测通过；企业邮箱只读烟测从真实台账解析出项目路径并识别 1 封 `important` 邮件。运行状态：owner 于 2027-01-01 23:29 重启服务后，`attention-sources-poll` watched event 已创建并执行（`*/15`，GitHub Actions 基线 `gusibi/molibot` 52341952029 已建立），该运行实例不包含随后的企业邮箱来源修正，需下一次重建/重启生效。边界：不向渠道主动推送；未跑全量 UI/原生套件；关注摘要设置页未做隔离实例浏览器走查。
+
+## 2027-01-01 — MOMO 长任务提前反馈
+
+共享服务在微信、飞书和 Telegram 私聊收到消息时触发平台提示。约 3 秒后仍在执行的任务可展示当前动作、已完成的查询次数或等待原因。微信最多发两条进度，飞书和 Telegram 优先编辑原消息。App 在执行期间展示临时进度。进度本身不调用模型，不写入对话、记忆或后续路由历史。单独配置的阶段摘要可用时，后续发现沿用同一条动态回复（Telegram/飞书等可编辑渠道；微信等不可编辑渠道按规格不调用总结模型，只收完整答案与最多两条进度）。计时区分首次进度、首次模型正文和完成时间。
+
+私聊使用实际渠道的回复提示，附件通过渠道工作区交给 Runner，排队补充、运行中插队和澄清恢复都会合并保留附件与图片；桌面 MOMO 暂未提供附件上传入口。最终回答独占终态，不被在途进度或阶段摘要写入拖住或覆盖，迟到写入会修复为最终答案或短指针；关闭摘要、切换模型或撤权立即撤下已展示摘要。明确目标并指定新会话时可跳过语义分类。候选鉴权失败或反复超时后，有其他候选时暂时跳过该候选；默认文本模型与已配置决策模型相同时不重复尝试。停止命令（`/stop`、`停止`、`停止当前任务`）在目标唯一时直接执行并只发一条通知，取消任务以 aborted 结束。请求计时区分首次进度、首次模型正文、完成时间，以及最终投递总耗时、渠道调用耗时、业务重试和 outbox 尝试/排队/发送耗时；飞书 outbox 记录重试、慢排队与终态失败。
+
+隔离测试覆盖慢工具、无正文等待、原地更新、临时进度隔离、迟到进度/摘要写入修复、附件与媒体合并、停止单通知、路由候选去重、投递耗时与 outbox 遥测，以及真实 Runner 的模型输入。真实平台送达时延与限流待验证。
+
+## 2027-01-01 — MOMO 路由复用阶段摘要
+
+长任务执行期间由已配置小模型生成的阶段性摘要，在请求完成、失败、取消、待审批、摘要撤回或服务重启核对后不再物理清空，而是以 `live_summary_stale` 标记为 stale 保留在 `entry_requests` 中；同一请求后续成功生成新摘要时覆写文本并恢复非 stale 展示。路由分类读取历史问答时优先使用该摘要作为助手侧内容，缺失摘要的快速任务仍回退正式回复，因此不增加额外的总结模型调用。stale 摘要不会出现在状态快照、历史分页、实时变更预览或 `waitForRequest` 返回中，也不进入普通会话消息、搜索索引、导出、长期记忆或 Agent 会话上下文。
+
+证据：`src/lib/server/superMomo/liveReply.test.ts` 29 项（新增终态后 stale 摘要被下一轮分类输入使用且完整回复不发送、状态与历史隐藏）、`store.test.ts` 16 项（新增 stale 标记重开持久化、摘要优先于完整回复、重新发布清除 stale）与 SuperMomo 全套 188 项测试通过；根 `pnpm check` 通过。边界：真实 Provider 路由调用、真实渠道投递、隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature` 与原生套件未验证；未重启运行中的服务。
+
+## 2027-01-01 — 决策模型默认选择与密钥显隐
+
+决策模型设置页在模型列表顶部提供默认决策模型选择器，展示各接入的启用与配置状态，仅允许选择已启用且配置完整的模型；选择后随设置保存生效，模型行原有的「用于 Auto」快捷操作保留。展开模型卡片时显式读取已保存的 API Key / Token，字段默认显示掩码值，眼睛按钮只做掩码/明文的双态切换，不再出现单独的占位或读取中状态。服务端新增专用 `reveal-secret` 动作返回指定模型的保存值并设置 `Cache-Control: no-store`，常规 GET/PUT 投影继续只返回 `hasApiKey` / `hasApiToken`；读取值只用于展示，不写回草稿。共享 `SecretInput` 在无可显示内容时不再渲染无效按钮，并会收回右侧留白；连接器通过显式读取保存 Token 保持原有可用性。
+
+证据：`src/lib/server/settings/handlers/adaptiveThinking.test.ts` 17 项、桌面 `src/lib/api.test.ts` 118 项、`chat-ui.test.mjs` 359 项通过；根 `pnpm check` 与桌面 `svelte-check`（4277 文件 0 错误 0 警告）通过。边界：真实 Tauri 窗口视觉与交互走查、隔离实例冷启动、完整 Playwright UI、`pnpm verify:feature` 与原生套件未验证；未重启运行中的服务。
+
+## 2027-01-01 — 桌面 MOMO 汇总跨渠道记录与实时步骤
+
+桌面 MOMO 的主对话只读取桌面 App 作用域，状态、历史、分页、事件流和实时等待均为单作用域读取，不混入微信、飞书、Telegram 等 Bot 作用域的消息、任务或事件，也不提供跨渠道混排的「全部」视图。桌面可在右侧「超级入口对话」中选择某个 Bot 对话，选择后以只读方式查看该作用域的完整历史，并可停止、审批和回复澄清；服务端按所选 `scope_key` 校验后只返回该作用域记录。MOMO 工作区、当前任务栏、其他任务弹层与 Agent 首页运行卡片展示当前步骤、步骤已运行时长，单步超过 2 分钟给出可能卡住的提示并保留停止入口；运行卡片点击打开实时对话，内部 SuperMomo 会话以只读方式打开。
+
+SuperMomo 在 Agent 中创建的真实会话在共享对话查询层归为普通会话并带 `superMomo` 与来源字段，因此普通 Web 对话列表、Agent 首页与历史检索都会显示，并标记「来自超级入口」和真实发起来源渠道（飞书/微信/桌面端等），列表的来源图标、来源文字与侧栏标签按真实渠道显示而非 Web；桌面端将其作为只读历史打开，不提供重命名或删除。MOMO 右侧工具栏新增「超级入口对话」入口，按 SuperMomo 会话作用域聚合（`view=conversations`）：一个 Bot 或桌面端作用域对应一条多轮对话，分散在多个 Agent 与多个 Agent 会话的请求合并计数，展示最新问题、回复预览、轮数与活跃运行状态，并支持本地搜索；选择对话后 MOMO 的状态、历史、事件流与实时等待通过 `scopeKey` 收窄并固定到该作用域，顶部显示当前查看的对话与「返回桌面对话」，外部 Bot 对话在 MOMO 中只读展示，不拆成单次 Agent 会话；不提供混合所有作用域的「全部」视图。
+
+前台 Bash 未传 `timeout` 时普通命令默认限时 120 秒，下载/传输、包安装与构建类命令默认限时 600 秒；显式 `timeout` 优先，超时提示可调大 `timeout` 或使用 `background: true`。工具说明与参数描述要求快速网络请求带 `--connect-timeout` / `--max-time 20` 等有界参数，下载与大文件传输使用更长 `--max-time` 或后台任务，避免 curl 默认 300 秒连接超时导致长挂起且不误杀正常下载。
+
+证据：根 `tsc --noEmit` 通过；桌面 `svelte-check` 4277 文件 0 错误 0 警告；`desktopConversations.test.ts` 28 项、`bashTimeout.test.ts` 13 项、`bash-output.test.ts` 28 项、SuperMomo `store.test.ts` + `service.test.ts` 65 项、`dispatch.integration.test.ts` 1 项、`homeAdapters.test.ts` 8 项、桌面 `super-momo-composer.test.mjs` + `chat-ui.test.mjs` 368 项通过；此前在真实 SuperMomo 数据库临时副本验证跨作用域分页返回 24 条分组（飞书/微信/桌面）且无跨作用域串读。边界：桌面隔离实例冷启动走查、完整 Playwright UI、`pnpm verify:feature`、原生套件、真实 Provider 与真实渠道未验证；未重启运行中的服务。
+
+## 2027-01-01 — MOMO 连续追问
+
+MOMO 按 Agent 或项目、会话、问答三层组织决策上下文。仅查询同入口、同操作者仍有权限访问的记录。过去 7 天内每个目标最多取最近 3 个已完成过问答的会话，每个会话最多取最近 3 轮。每轮标注用户发送时间和当地时区偏移。当前会话正文最多 6000 字符，其余会话共用 12000 字符，超限时优先保留各会话较新的问答。
+
+正常路由只提交一道分类题。优先寻找能承接追问的具体会话，包括其他目标下的会话。对同一未完成任务追加要求时合并，独立请求才选目标新建会话。每个会话只有一个续聊选项。停止、纠正、审批和卡片操作按实际待处理事项提供。普通 Agent 续聊不设置信度门槛，项目和控制动作仍需校验。普通对话按上下文自然回答，尊重指定格式。
+
+本地模拟模型与临时数据库覆盖跨天切回旧会话、同项目新建与续聊、运行中合并、授权隔离和调用次数。分类器全部失败或超时时，当前焦点若是仍可用的 Agent 会话且没有活跃请求或待选澄清，继续该焦点会话，不新建也不落回按目标保存的旧默认会话。集成测试核对决策输入和执行模型实际收到的会话内容。路由活动记录各次模型尝试的结果和有效分类的模型标识、选项及置信度，不复制对话正文或原始错误。多个候选模型共用 8 秒。还有备用时，每次最多使用剩余时间的 60%，最后一个可用完剩余时间。鉴权失败、超时或无效返回均切换到下一候选，操作取消时停止。
+
 ## 2026-12-31 — MOMO 长任务阶段性摘要与原地更新（默认关闭）
 
 App 的 MOMO 与超级入口 Bot 私聊支持按请求归位的长任务动态回复。默认关闭时不为摘要调用任何模型，不创建占位消息，只显示主模型可见正文或弱状态/平台输入提示。显式开启并选择已配置文本模型后，小模型仅基于当前请求、已接受补充、授权并脱敏的可披露工具结果、必要可见正文和上一版摘要生成短摘要；请求关闭思考、禁用工具与外部操作、不写记忆、不推进会话，且与主任务队列/会话锁隔离。所选模型不能确认支持关闭思考、缺少凭据或中途切换模型/撤权时跳过或取消并拒绝迟到结果，绝不回退主模型。
 
-摘要仅在 App 请求原位以「阶段性摘要」标签展示；主模型出现可见正文或进入待审批/澄清时暂停并清除，旧结论被新证据推翻时先撤回失效内容再核对。Bot 在 Telegram 与飞书复用单条可编辑消息并串行写入，限流合并最新版，迟到编辑不能覆盖终态；微信等无编辑能力渠道不调用总结模型并只交付完整答案，超长结果沿用分段/附件交付并显式标识；发送结果不明不猜测、不盲目重发；服务重启保留绑定并进入待核对而不是重放工具或重建消息。摘要不进入普通消息、搜索、导出、长期记忆或后续模型上下文，终态清除临时文本，只保留恢复绑定、版本、计数与脱敏时序。持久化只新增可空列 `entry_requests.live_summary` 与新表 `entry_live_replies`，启动时幂等补列/建表；旧库自动兼容、旧版本可忽略新增结构回退，旧配置默认关闭，升级前沿用现有数据库备份流程。
+摘要仅在 App 请求原位以「阶段性摘要」标签展示；主模型出现可见正文或进入待审批/澄清时暂停并清除，旧结论被新证据推翻时先撤回失效内容再核对。Bot 在 Telegram 与飞书复用单条可编辑消息并串行写入，限流合并最新版，迟到编辑不能覆盖终态；微信等无编辑能力渠道不调用总结模型并只交付完整答案，超长结果沿用分段/附件交付并显式标识；发送结果不明不猜测、不盲目重发；服务重启保留绑定并进入待核对而不是重放工具或重建消息。摘要不进入普通消息、搜索、导出、长期记忆或 Agent 后续模型上下文；终态、撤回与重启时曾清除临时文本，2027-01-01 起改为保留文本并标记 stale 供路由分类使用（公开视图仍不返回），详见上方 2027-01-01 条目。持久化只新增可空列 `entry_requests.live_summary` 与新表 `entry_live_replies`，启动时幂等补列/建表；旧库自动兼容、旧版本可忽略新增结构回退，旧配置默认关闭，升级前沿用现有数据库备份流程。
 
 桌面新增设置分区（展示额外用量、传输内容、当前模型与关闭思考能力告警）、实时摘要展示与视口外完成跳转提示；API 走 `lib/api.ts` 并已登记 Tauri HTTP scope。证据：`src/lib/server/superMomo/liveReply.test.ts` 28 项覆盖 MR-01..MR-15 及迟到首次发送、限流期间最新摘要与切换/关闭撤下，设置 round-trip 测试，superMomo 与相关渠道测试 214 项，根 `pnpm check`、桌面 `svelte-check`（4275 文件）0 错误 0 警告，桌面 HTTP scope/API/设置导航与 MOMO 结构测试 25 项通过。边界：未运行完整 Playwright UI、`pnpm verify:feature`、原生套件与隔离实例冷启动走查；真实 Provider、真实渠道编辑与限流未验证。
+
+## 2026-12-31 — 缩短 MOMO 长任务首段正文前的等待
+
+对话准备只读取经过权限和撤销校验的画像记录，不再为注入记录生成概览。画像页仍按需生成摘要。MOMO 自动记忆检索给向量请求 800 毫秒，超时转本地关键词检索，不影响后续显式搜索。首次成功取到工具结果且尚无正文时，Runner 在原有的下一次主模型请求中提示优先给出有依据的发现，不新增模型请求，不把提示写入会话。
+
+本地模拟模型验证了工具返回后可以在最终结果之前看到正文。Super 测试 129 项通过。Runner、记忆和会话编排测试 122 项通过，3 项失败在移除本次改动的临时副本中同样复现。真实模型耗时未验证。
+
+## 2026-12-31 — MOMO 首段回复与连续输入
+
+桌面端按来源消息 ID 确认普通请求已保存，随即释放输入框。首段正文立即写入，后续按 100 毫秒合并。桌面端按事件游标等待更新，纯文本变更只取对应请求的最新预览，完成后以正式回复替换。Telegram 和微信私聊对 200 毫秒后仍在路由或执行的请求尝试显示一次平台输入状态。不支持或提示失败时保持安静，不把等待提示写入消息记录。
+
+隔离环境通过 129 项 Super 服务端测试、7 项桌面组件检查和 5 项 WebKit 测试，覆盖延迟提交响应、并发、切换、停止、审批和重启恢复。使用本地模拟模型，真实模型和渠道延迟未验证。
+
+## 2026-12-30 — MOMO 抽屉与操作反馈细节收敛
+
+- **搜索竞态与重试**：`SuperMomoDrawer` 在输入变化时递增搜索代次作废旧请求，避免慢响应覆盖新查询；重置搜索同时清理加载更多状态；搜索失败提供就地「重试」。
+- **记忆面板去内部值**：项目只显示名称（无名时回退 ID），待审批优先显示摘要/可读标题，长期偏好隐藏内部命名空间。
+- **审批/澄清忙碌反馈**：点击后立即显示「处理中…」状态文案，与停止操作一致。
+
+验证：桌面 `svelte-check` 4272 文件 0 错误 0 警告；桌面结构守卫 392 项通过。未验证：完整 Playwright UI、`pnpm verify:feature`、原生套件与隔离实例冷启动走查。
+
+## 2026-12-30 — MOMO 回复复用共享 Markdown 渲染
+
+- **共享渲染器**：MOMO 最终回复使用 `ChatMarkdown.svelte`，流式文本使用 `StreamingChatMarkdown.svelte`，与普通 Agent / Project 同一套 Markdown、代码高亮、Mermaid/D2、复制代码与长文大纲实现。
+- **主题适配**：消息流使用 `data-theme-region="chat"` 并继承根主题 token；流式与最终回复共用 `.super-momo-message` 容器，通知/澄清角色保留原样式差异。
+- **守卫**：`super-momo-composer.test.mjs` 断言 MOMO 不再使用纯文本 `<pre>` / `<p>` 渲染回复且复用共享组件。
+
+验证：桌面 `svelte-check` 4272 文件 0 错误 0 警告；`super-momo-composer.test.mjs` 7 项通过。未验证：真实桌面窗口多主题视觉走查、隔离实例冷启动与完整 Playwright / `verify:feature`。
+
+## 2026-12-30 — 项目级动效统一（可打断、走合成层、统一降级）
+
+- **一套动效语言**：桌面与 Web 共享时长/缓动 token（新增 `--duration-exit`、`--ease-exit`，`--ease-spring` 改为无过冲临界阻尼）；Web 样式与共享组件去掉 `transition-all` 并改用 token。
+- **状态变化有来有去**：设置外壳、通用弹窗、Inspector、记忆追踪/历史抽屉、菜单与 Popover、MOMO 信息流条目、Agent City 面板改由 CSS transition + `@starting-style` / 关闭态驱动，可中途打断且退场与入场同路径；窄窗侧栏抽屉与遮罩补齐过渡。
+- **无布局动画**：侧栏折叠/展开与窄窗抽屉使用 View Transitions API；上下文条、思考档位、更新进度改用 `transform` / 容器查询单位；插件框架移除高度过渡；Computer Use HUD 角落归位用 WAAPI 且可被新拖拽打断。
+- **列表与其余表面**：`listMotion.ts` 入场/退场/FLIP 从 CSS token 读取贝塞尔曲线与退场时长，输入区回流过渡使用 `--duration-fast` token；技能详情、小程序启动台、会话空态与记忆整合状态改为可打断 transition，启动台 stagger 仍保留。
+- **降级**：全局 `prefers-reduced-motion` 与 `data-performance="low"` 覆盖新增过渡并关闭 View Transition；同步更新桌面动效实现指南与 Playwright 会话抽屉断言。
+
+验证：根 `pnpm check` 通过；桌面 `svelte-check` 4272 文件 0 错误 0 警告；定向 `motion-system.test.mjs`、`chat-ui.test.mjs`、`super-momo-composer.test.mjs` 368 项通过。未验证：真实 Tauri 窗口与隔离实例冷启动多视口走查、长内容实际 FPS 测量、完整 Playwright UI、`pnpm verify:feature` 与原生套件。
+
+## 2026-12-30 — 桌面端危险操作统一为应用内确认
+
+- **应用内二次确认**：`MemorySection` 删除记忆、`DurableExecutionInspector` 取消执行、`PlansWorkspace` 删除/取消看板计划、`MiniAppsManager` 安装前信任提示与来源说明、`PluginsSection` 目录导入与清缓存/删配置/删数据/卸载，均改为 `AlertDialog` 确认并支持取消；`channels` / `agents` / `memory` store 不再拦截 `window.confirm`。
+- **额度输入对话框**：`KanbanTaskDetail` 追加额度由原生 `window.prompt` 改为 `Dialog` + 数字输入，校验正整数 Token 并在对话框内就地报错。
+- **对话框守卫**：`apps/desktop/src/native-dialog-guard.test.mjs` 扫描桌面源码，阻止 `window.confirm` / `window.prompt` / `window.alert` 回流，已加入 `test:unit`。
+
+验证：桌面 `svelte-check` 4272 文件 0 错误 0 警告；新增 `native-dialog-guard.test.mjs`、`chat-ui.test.mjs` 小应用信任断言更新后通过，桌面结构守卫全套通过。未验证：完整 Playwright UI、`pnpm verify:feature`、原生套件与隔离实例冷启动走查。
+
+## 2026-12-30 — MOMO 大历史路径与流式写入降噪
+
+- **历史分页与请求序号**：每页 50 组通过固定次数批量查询组装子请求、纠正、消息、尝试与澄清，不再逐组查询；补齐父子请求、澄清、活动与请求创建时间索引。每作用域请求序号在 `BEGIN IMMEDIATE` 写事务内由 `MAX(first_send_seq)+1` 分配，跨连接并发不重号。
+- **流式输出合并**：模型 delta 先积累在内存，按 100ms 合并为一次单列 `streaming_text` 更新与紧凑 `request_delta` 事件（增量或整段替换）；请求进入终态或停止结果未知后取消定时器并忽略迟到 delta，最终回答只写入一条 assistant 消息。
+- **检索下推与授权**：请求检索按时间、关键词、任务 ID 在 SQL 内过滤后再限制条数；审批活动只取审批类并先过滤时间；命中消息、审批和任务引用的请求按键批量取回，服务端按这些实时请求过滤撤权目标，超过最新 500 条的历史仍可检索。
+- **路由容错与观测**：分类器支持有序 Provider 链，在共享 8s 超时内对传输失败或非法选项切换到下一个可用 Provider；低置信度仍直接视为未分类，不触发切换。路由活动增加 `routeMs`、`modelCalls` 与 `modelMs`。
+
+验证：根 `tsc --noEmit` 0 错误；服务端 superMomo 全量定向测试 87 项通过（含并发序号、分页批量一致性、流式合并/替换/终态清理、超过最新 500 行检索与撤权过滤、Provider failover 与超时截断）。未验证：真实 Provider、桌面端定向测试与隔离实例冷启动。
+
+## 2026-12-30 — MOMO 交互收敛与危险操作确认
+
+- **主对话少打扰**：移除常驻「新开会话」勾选与手动刷新（新会话意图由路由规则识别，状态由轮询自动更新）；已完成请求不再显示重复的状态与内部动作徽标，操作结果以 `super-momo-toast` 即时回应；空态直接说明如何自动分流或点名目标。
+- **抽屉按需展开、说人话**：状态面板移除重复的并行计数并修正会话状态文案；历史检索边输入边搜索（300ms 防抖），筛选收进默认折叠的 `<details>` 并显示当前筛选摘要，命中可打开原会话；记忆面板隐藏空分区、本地化角色/任务/投递状态；数据面板备份改为服务端列举后下拉选择（自动选最新），恢复与删除均为两步确认且可取消，导出/备份/恢复/删除反馈可见。
+- **渠道设置不再手填 ID**：Telegram / 飞书 / QQ / 微信实例的「允许路由的项目」改为按项目名勾选，历史失效项目仍显示并可移除；旧的项目 ID 文本输入与占位文案删除。
+
+验证：根 `pnpm check`、桌面 `svelte-check` 0 错误 0 警告；`chat-ui.test.mjs` 与 `super-momo-composer.test.mjs` 360 项、服务端 superMomo 定向测试 59 项通过。未验证：隔离实例冷启动走查、Playwright UI 套件与真实 Tauri 窗口。
+
+## 2026-12-30 — MOMO 极简对话外壳与右侧快捷导航抽屉
+
+- **主窗口只留对话**：进入 MOMO 时左侧主导航临时折叠为 48px 图标栏（离开后恢复原状态，不写回持久化偏好），完全隐藏 `ChatSessionHead` 与顶部介绍栏；`.super-momo-actions` 顶部拖拽带居中展示 52px 动画形象、右上角保留刷新图标，主区域只有请求流与共享 composer。
+- **表情随状态切换**：设置中的「默认表情」只决定待机（idle）表情；`superMomoAvatarPose()` 按实际运行状态派生姿态（发送/排队 `think` → `unsure`，等待审批或澄清 `listen` → `curious`，执行中 `work` → `focus`，发送失败或请求失败 `concern` → `concern`，其余 `idle` → 用户默认表情），`SuperMomoAvatar` 同步切换 Bloub 行为与面部表情。形象不再重复出现在右侧状态抽屉。
+- **右侧竖条收纳全部次级面板**：原有状态、历史检索、记忆、数据、设置从主界面移出，抽为 `SuperMomoDrawer.svelte` 并复用现有 `workspace-inspector` 单槽位；`RightUtilityRail` 分为 MOMO 面板组（运行状态带活跃徽标 / 检索 / 记忆 / 数据 / 设置）与工具面板组，互斥选中、再次点击关闭，路由设置草稿在抽屉切换与关闭重开间保留。
+- **共享视图状态与窄窗适配**：`SuperMomoViewState` 在主工作区与抽屉间共享历史、配置、草稿与刷新序列；`< 600px` 且抽屉打开时抽屉覆盖在对话卡片上并临时让出左侧图标栏，抽屉以自身宽度作为容器查询上下文，条件说明改为单列，右侧竖条与抽屉按钮均不出视口。
+
+验证：桌面 `svelte-check` 4272 文件 0 错误 0 警告、`vite build` 通过；定向桌面单元与结构守卫 367 项（`momoAvatar.test.ts` 6 项）、MOMO 路由设置与连续性 Playwright（Chromium）2 项通过；隔离实例冷启动走查覆盖顶部居中形象、五个抽屉面板切换、草稿保留、切回普通对话恢复侧栏与身份栏、再进 MOMO 重新折叠、服务停启恢复，无健康期页面错误；拦截提交请求实测待机 → `think` → 完成三段画布表情不同；390×780 窄窗实测抽屉覆盖对话且无横向溢出。未验证：真实 Tauri 桌面窗口、完整 Playwright / `verify:feature` / 原生套件（`momo-desk-chat.spec.ts` 的 `.desk-user-note` 断言为本工作区既有的未实现特性，与本次布局改动无关）。
+
+## 2026-12-30 — MOMO 八哥犬 Bloub 动画形象与外观设置
+
+- **自定义八哥犬轮廓**：`apps/desktop/src/lib/superMomo/pugCharacter.ts` 仅用 `@meowsora/bloub-core` 公开定义接口（`defineShape` / `defineColor` / `defineExpression`）构造八哥犬头部轮廓（两侧折耳、宽腮、圆黑眼与浅黄褐毛色），渲染交给库内置材质，不自写渲染或 shader。
+- **默认毛绒材质**：`avatarCatalog.ts` 定义默认 `{ shape: "pug", material: "plush", color: "pug", expression: "pug" }`；可选形象为八哥犬 + Bloub 全部 14 种内置形状，材质为 `flat` / `plush` / `sticker` / `matrix`，颜色含八哥黄 + 11 种内置色（含明暗双色票），表情含八哥 + 9 种内置表情；未知或损坏的存储值逐字段回退默认。
+- **仅 MOMO 顶部与设置预览共用形象**：`SuperMomoAvatar.svelte` 从 `lib/stores/momoAvatar.svelte.ts` 读取当前形象，只在 `SuperMomoWorkspace.svelte` 顶部居中与外观设置预览中挂载，其他页面不引用；默认表情由设置指定，运行态表情按 `superMomoAvatarPose()` 自动切换并跟随指针。跟随 `data-resolved-appearance` 切换明暗，`prefers-reduced-motion` 或 `data-performance="low"` 时暂停为静态海报帧。
+- **外观设置内定制**：Appearance 分区新增「MOMO 形象」卡片（`MomoAvatarSection.svelte`，不新增导航项）：96px 实时预览、当前组合摘要、形象 / 材质 / 表情下拉与 12 色明暗自适应色板、恢复默认按钮；修改立即同步到 MOMO 页面并按设备保存到 localStorage（`molibot-desktop-momo-avatar`），跨窗口 storage 事件保持同步。中英文文案与外观搜索关键词同步更新。
+
+验证：桌面 `svelte-check` 0 错误 0 警告；`momoAvatar.test.ts` 5 项（默认值、目录完整性、非法/损坏存储归一化、保存 → 新 store 恢复 round-trip、重置与存储异常不抛出）、`super-momo-composer.test.mjs` 5 项与桌面结构守卫 384 项通过；`vite build` 通过；隔离实例 Chromium 打开设置 → 外观实测默认毛绒八哥犬 96px 预览、切换云朵/纯色/蓝色/微笑、恢复默认后禁用重置、改为章鱼/矩阵/粉色/困倦并在冷刷新后保持、暗色模式下预览与 MOMO 页 44px 头像正常绘制且无页面错误。未验证：真实 Tauri 桌面窗口、完整 Playwright / `verify:feature` 套件。
+
+## 2026-12-29 — 技能幽灵卡片自动清理与技能页顶部控件防裁切
+
+- **安装收据与文件系统自动对账**：`SkillManager.getOverview()` 在扫描 managed 根时同步清理确认消失的安装收据（可读、未截断根下 `lstatSync` 为 `ENOENT`/`ENOTDIR`），并把对应 active distribution 标为 `removed`；不可读根或权限错误保留收据，避免瞬时卸载抹掉安装来源。内置 Skill 的可恢复占位卡不受影响。
+- **技能页顶部布局与状态色**：搜索/工具栏与来源、排序下拉允许收缩并约束在容器内；技能筛选栏额外增加右内边距（`44px`，窄容器查询收回 `12px`），补偿右侧栏吃掉的外边距，避免「名称」下拉右边框与箭头被裁掉；异常状态文字按 `data-health` 区分，`missing`/`broken` 改为 `--danger`、`invalid` 用 `--warning`，不再误显示为绿色。
+
+验证：`src/lib/server/skills/manager.test.ts` 及技能相关 5 个套件 72 项通过；桌面 `svelte-check` 0 错误 0 警告、`chat-ui.test.mjs` 355 项通过；无头浏览器在 1600 / 1280 / 1000 / 860 宽度下核对顶部与筛选控件右缘均在容器内。经用户确认后已构建并重启托管服务，`/api/desktop/skill-manager` 实测安装数由 193 降至 85、缺失卡片 0（新 PID 93752，`sourceStale: false`）。未验证：真实桌面窗口视觉走查与完整 Playwright / `verify:feature` 全量套件。
 
 ## 2026-12-29 — MOMO V1（独立主对话、路由、并行与历史检索）
 
@@ -13,6 +211,8 @@ App 的 MOMO 与超级入口 Bot 私聊支持按请求归位的长任务动态�
 - **入口与界面**：桌面新增「MOMO」工作区（主对话、新开会话、纠正/重试/打开原会话、历史检索、记忆、项目画像、导出/备份/恢复/删除），主对话输入区复用 Agent / Project 共享输入组件且仅保留自动路由，API 全经 `apps/desktop/src/lib/api.ts`；工作区界面采用发丝分隔的单列请求流、右侧焦点/并行计数/活跃会话栏与无嵌套卡片的检索/记忆/数据面板，全部使用语义 token 与成对字号行高；内部标识统一为 `super-momo`（API `/api/super-momo`、数据库 `super-momo.sqlite`、视图 `superMomo`、设置 `superMomo`）；渠道实例设置新增 MOMO 开关与允许目标；Telegram / 飞书 / 微信启用实例在普通链路前分流，关闭实例完全走原链。
 - **语义目标选择**：确定性规则未命中目标时，按已授权 Agent / Project 的公开名称与路由说明调用至多一次小型结构化决策模型（优先已配置决策模型，否则回退默认文本模型）；显式点名、引用、纠正与运行控制仍优先且不调用模型；模型结果由服务端按实时权限校验准入，超时、非法返回、低置信度或候选失效时安全回退默认 Agent；完整项目指令不发送给分类器，请求活动记录标记语义路由，界面显示配置的目标名称。
 - **连续发送与并发验收**：请求按发送序号进入模型上下文并优先保留在途任务；路由期间补入原文会失效旧决策并重算；同会话串行、依赖绑定父请求且父失败/取消/未知时标记 `needs_verification` 不绕过；只读完成查询仅用完成证据；请求记录接收/路由/开始/首内容/完成耗时与模型调用指标；重启中断路由及依赖 waiter 标记 `routing_interrupted` 不重放；17 项规格验收与补充场景由定向验收测试覆盖。
+
+- App 的「MOMO → 设置」提供最多 5 个领域 Agent 的推荐、搜索、确认和调整。默认 Agent 处理通用问题，推荐经确认后参与分流。配置契约见[超级入口需求](docs/requirements/super-entry-routing-v1.md#12-app-独立入口)。首次选用时，MOMO 自动选择模型，生成并缓存专用名称、职责及适用和避用场景，可按 Agent 刷新。已配置的专用决策模型优先，默认文本模型可代为生成和分流。设置单独显示默认 Agent。数据面板支持 Project 档案的批量生成和单独刷新。本地模拟模型覆盖了生成、缓存重读、刷新失败保留旧档案、分类和真实 Runner 派发。
 
 验证：根类型检查 0 错误、桌面 `svelte-check` 0 错误 0 警告；定向 superMomo 服务端测试（存储、配置、路由、服务、检索、记忆、渠道适配与设置 round-trip）53 项、三渠道 runtime、桌面渠道、桌面 workspace/command 测试与 `api-transport-guard` / `chat-ui` / `http-scope` / `super-momo-composer` 等守卫 378 项通过；MOMO 工作区在 Brutalism Night 主题下完成 1280 与 760 宽度的隔离渲染走查。边界：真实 Provider / 真实渠道账号与平台卡片回调、隔离实例冷启动与真实桌面窗口走查、完整 Playwright / `pnpm verify:feature` / 原生套件未验证（桌面测试的 cargo 阶段因本机 `~/.cargo/targets` 权限未执行）；未重启运行中的服务。
 

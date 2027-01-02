@@ -192,7 +192,7 @@
   --duration-panel: 300ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --tracking-tight: -0.02em;
   --tracking-normal: 0;
   --tracking-caps: 0.04em;
@@ -801,6 +801,12 @@ a:focus-visible {
   gap: 6px;
 }
 
+.right-utility-rail-group + .right-utility-rail-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--separator) 65%, transparent);
+}
+
 .right-rail-btn {
   position: relative;
   width: 32px;
@@ -905,10 +911,39 @@ a:focus-visible {
   max-width: var(--sidebar-w, var(--sidebar-nav-w));
   box-sizing: border-box;
   overflow: hidden;
-  transition: padding var(--duration-normal) var(--ease-standard),
-    opacity var(--duration-fast) var(--ease-standard),
+  view-transition-name: desktop-sidebar;
+  transition: opacity var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard);
   will-change: opacity;
+}
+
+/* Sidebar collapse/expand morphs the two layout geometries through the View
+   Transitions API (see runLayoutTransition in ChatView). Only the sidebar and
+   workspace cards participate; the root snapshots stay put so chrome and
+   traffic lights never ghost. */
+.workspace-main {
+  view-transition-name: desktop-workspace;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-group(desktop-sidebar),
+::view-transition-group(desktop-workspace) {
+  animation-duration: var(--duration-normal);
+  animation-timing-function: var(--ease-spring);
+}
+
+::view-transition-old(desktop-sidebar),
+::view-transition-new(desktop-sidebar),
+::view-transition-old(desktop-workspace),
+::view-transition-new(desktop-workspace) {
+  animation-duration: var(--duration-normal);
+  animation-timing-function: var(--ease-standard);
+  mix-blend-mode: normal;
 }
 
 .chat-layout.resizing .chat-sidebar {
@@ -1156,26 +1191,30 @@ a:focus-visible {
   z-index: 40;
 }
 
+.desktop-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 .chat-host {
   width: 100%;
-  height: 100%;
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 .chat-host.is-hidden {
   visibility: hidden;
 }
 
-/* Build-identity notice: the Desktop shell and the running local service were
-   built from different revisions (or server source changed after the last
-   build). Sits above the chat surface until dismissed or restarted. */
+/* Keep the update notice in the layout so it cannot cover window controls. */
 .service-update-notice {
-  position: fixed;
-  top: 10px;
-  left: 50%;
-  z-index: 35;
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none;
+  align-self: center;
+  margin: 0 0 8px;
   width: max-content;
   max-width: min(560px, calc(100vw - 32px));
   padding: 7px 8px 7px 12px;
@@ -1188,7 +1227,6 @@ a:focus-visible {
   color: var(--label-primary);
   font-size: var(--fs-label);
   line-height: var(--lh-label);
-  transform: translateX(-50%);
   animation: service-update-notice-in var(--duration-normal) var(--ease-standard);
 }
 
@@ -1272,12 +1310,12 @@ a:focus-visible {
 @keyframes service-update-notice-in {
   from {
     opacity: 0;
-    transform: translate(-50%, -6px);
+    transform: translateY(6px);
   }
 
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
 }
 
@@ -2403,8 +2441,9 @@ button.chat-session-head-agent:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .text-button {
@@ -2575,7 +2614,6 @@ button.chat-session-head-agent:hover {
   /* Anchored to the header button that opens it: the material grows out of its
      trigger, not out of the menu's own centre (apple-design §7). */
   transform-origin: top right;
-  animation: popover-in var(--duration-fast) var(--ease-spring);
 }
 
 .miniapps-quick-search {
@@ -9332,8 +9370,18 @@ button.chat-session-head-agent:hover {
 }
 
 .miniapps-launchpad-cell {
-  animation: miniapps-launchpad-in var(--duration-normal) var(--ease-standard) both;
-  animation-delay: calc(min(var(--stagger, 0), 12) * 24ms);
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--duration-fast) calc(min(var(--stagger, 0), 12) * 24ms) var(--ease-standard),
+    translate var(--duration-normal) calc(min(var(--stagger, 0), 12) * 24ms) var(--ease-spring);
+}
+
+@starting-style {
+  .miniapps-launchpad-cell {
+    opacity: 0;
+    translate: 0 8px;
+  }
 }
 
 .miniapps-launchpad-item {
@@ -9427,18 +9475,6 @@ button.chat-session-head-agent:hover {
 .miniapps-launchpad-back:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--card-bg), 0 0 0 4px var(--accent);
-}
-
-@keyframes miniapps-launchpad-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 .miniapps-manager {
@@ -12113,7 +12149,14 @@ button.chat-session-head-agent:hover {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: width var(--duration-normal) var(--ease-standard), padding var(--duration-normal) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard), visibility 0s linear var(--duration-normal);
+  scale: 0.97;
+  transform-origin: right center;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    scale var(--duration-normal) var(--ease-spring),
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
+    visibility 0s linear var(--duration-normal);
 }
 
 /* Shrinkable while open: on a narrowed column the field gives way instead of
@@ -12125,6 +12168,7 @@ button.chat-session-head-agent:hover {
   border-color: var(--control-border);
   box-shadow: var(--soft-shadow);
   opacity: 1;
+  scale: 1;
   visibility: visible;
   pointer-events: auto;
   transition-delay: 0s;
@@ -12559,7 +12603,16 @@ button.chat-session-head-agent:hover {
   margin: clamp(40px, 15vh, 160px) auto 32px;
   color: var(--label-secondary);
   text-align: center;
-  animation: conversation-empty-in var(--duration-panel) var(--ease-spring) both;
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity var(--duration-fast) var(--ease-standard), translate var(--duration-panel) var(--ease-spring);
+}
+
+@starting-style {
+  .conversation-empty {
+    opacity: 0;
+    translate: 0 8px;
+  }
 }
 
 .conversation-empty h2 {
@@ -12661,13 +12714,6 @@ button.chat-session-head-agent:hover {
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
-  }
-}
-
-@keyframes conversation-empty-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
   }
 }
 
@@ -13227,6 +13273,22 @@ button.chat-session-head-agent:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   animation: motion-phase-swap var(--duration-fast) var(--ease-standard) both;
+}
+
+.run-status-tokens,
+.run-status-rate {
+  opacity: 1;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    translate var(--duration-fast) var(--ease-standard);
+}
+
+@starting-style {
+  .run-status-tokens,
+  .run-status-rate {
+    opacity: 0;
+    translate: 0 2px;
+  }
 }
 
 @keyframes motion-phase-swap {
@@ -17142,10 +17204,13 @@ summary.tool-card-head:hover .tool-card-summary {
 }
 
 .composer-context-bar-fill {
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width var(--duration-normal) var(--ease-standard);
+  transform: scaleX(var(--bar-frac, 0));
+  transform-origin: left center;
+  transition: transform var(--duration-normal) var(--ease-standard);
 }
 
 .composer-context-rows {
@@ -18124,7 +18189,6 @@ summary.tool-card-head:hover .tool-card-summary {
   -webkit-backdrop-filter: var(--glass-popover-filter);
   box-shadow: var(--glass-chip-shadow), var(--glass-edge);
   transform-origin: bottom right;
-  animation: popover-in var(--duration-fast) var(--ease-spring);
 }
 
 .composer-model-popover button {
@@ -18266,6 +18330,7 @@ summary.tool-card-head:hover .tool-card-summary {
 
 .composer-level-track {
   position: relative;
+  container-type: inline-size;
   height: 26px;
   margin: 0;
   border-radius: var(--rounded-full);
@@ -18280,24 +18345,29 @@ summary.tool-card-head:hover .tool-card-summary {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  left: 11px;
+  right: 11px;
   border-radius: var(--rounded-full);
   background: var(--accent);
-  transition: width var(--duration-fast) var(--ease-standard);
+  transform: scaleX(var(--level-frac, 0));
+  transform-origin: left center;
+  transition: transform var(--duration-fast) var(--ease-standard);
   pointer-events: none;
 }
 
 .composer-level-knob {
   position: absolute;
   top: 50%;
+  left: 11px;
   z-index: 1;
   width: 22px;
   height: 22px;
+  margin: -11px 0 0 -11px;
   border-radius: 50%;
   background: var(--card-bg);
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.16), 0 0 0 1px var(--separator);
-  transform: translate(-50%, -50%);
-  transition: left var(--duration-fast) var(--ease-standard);
+  translate: calc((100cqw - 22px) * var(--level-frac, 0)) 0;
+  transition: translate var(--duration-fast) var(--ease-standard);
   pointer-events: none;
 }
 
@@ -18531,7 +18601,6 @@ summary.tool-card-head:hover .tool-card-summary {
   -webkit-backdrop-filter: var(--glass-popover-filter);
   box-shadow: var(--glass-chip-shadow), var(--glass-edge);
   transform-origin: bottom center;
-  animation: popover-in var(--duration-fast) var(--ease-spring);
 }
 
 .slash-suggestion-group+.slash-suggestion-group {
@@ -19611,6 +19680,78 @@ summary.tool-card-head:hover .tool-card-summary {
   line-height: 1.55;
 }
 
+.settings-section-hint.attention-digest-sources-note {
+  margin-top: 0;
+}
+
+.attention-list-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.attention-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attention-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--rounded-sm);
+  background: var(--surface-secondary);
+}
+
+.attention-list-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--label-primary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.attention-list-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.attention-list-add > button {
+  flex: none;
+}
+
+.attention-list-input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 320px;
+  font-family: var(--font-mono);
+}
+
+.attention-project-input {
+  max-width: 220px;
+  font-family: var(--font-mono);
+}
+
+.attention-list-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
 .settings-group-title {
   width: var(--settings-col);
   margin: 30px auto 10px;
@@ -19782,7 +19923,6 @@ summary.tool-card-head:hover .tool-card-summary {
   color: var(--label-primary);
   box-shadow: var(--popover-shadow);
   transform-origin: var(--bits-select-content-transform-origin);
-  animation: popover-in var(--duration-fast) var(--ease-spring);
 }
 
 .select-control-viewport {
@@ -20991,7 +21131,8 @@ summary.tool-card-head:hover .tool-card-summary {
   display: block;
   height: 100%;
   border-radius: var(--rounded-full);
-  transition: width var(--duration-panel) var(--ease-standard);
+  transform-origin: left center;
+  transition: transform var(--duration-panel) var(--ease-standard);
 }
 
 .hbar-value {
@@ -21052,7 +21193,8 @@ summary.tool-card-head:hover .tool-card-summary {
 
 .window-seg {
   height: 100%;
-  transition: width var(--duration-panel) var(--ease-standard);
+  transform-origin: left center;
+  transition: transform var(--duration-panel) var(--ease-standard);
 }
 
 .window-seg:first-child {
@@ -22717,6 +22859,9 @@ summary.tool-card-head:hover .tool-card-summary {
 
 .secret-input input {
   width: 100%;
+}
+
+.secret-input.has-reveal input {
   padding-right: 36px;
 }
 
@@ -22738,9 +22883,19 @@ summary.tool-card-head:hover .tool-card-summary {
   cursor: pointer;
 }
 
-.secret-reveal:hover {
+.secret-reveal:hover:not(:disabled) {
   background: var(--fill);
   color: var(--label-primary);
+}
+
+.secret-reveal:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.secret-reveal:disabled {
+  cursor: default;
+  opacity: .45;
 }
 
 .settings-field-wide {
@@ -23068,67 +23223,73 @@ summary.tool-card-head:hover .tool-card-summary {
 /* Individual `translate`/`scale` properties, never `transform`: these keyframes
    also run on dialog surfaces that center themselves with a transform, and a
    transform keyframe would erase that offset after the animation settles. */
-@keyframes modal-in {
-  from {
-    opacity: 0;
-    translate: 0 8px;
-    scale: .985;
-  }
-
-  to {
-    opacity: 1;
-    translate: 0 0;
-    scale: 1;
-  }
-}
-
-@keyframes modal-out {
-  from {
-    opacity: 1;
-    translate: 0 0;
-    scale: 1;
-  }
-
-  to {
-    opacity: 0;
-    translate: 0 8px;
-    scale: .985;
-  }
-}
-
-/* A glass surface *materializes*: opacity, scale and blur resolve together, so
+/* A glass surface materializes: opacity, scale and blur resolve together, so
    it reads as a real material arriving over the content rather than a flat card
-   fading in (apple-design §12, "Materialize, don't just fade").
-   `filter` is animated only here, on a short entrance, and the final keyframe is
-   blur(0) rather than being pinned with `forwards` — once the animation ends the
-   element carries no filter at all, so it never becomes a containing block or a
-   permanent stacking context for its children. */
-@keyframes popover-in {
-  from {
+   fading in (apple-design §12). Plain transitions (not keyframes) keep the
+   entrance interruptible in both directions; Bits UI overlays also reverse on
+   data-state="closed" from their current presentation value. The resting
+   `filter` is `none` so no overlay remains a containing block for children. */
+:is(.miniapps-quick-menu,
+  .composer-model-popover,
+  .slash-suggestions,
+  .select-control-content,
+  .overflow-menu-popover,
+  .row-menu,
+  .mention-menu,
+  .command-palette,
+  .list-context-menu,
+  .activity-summary-popover,
+  .skills-locations-popover,
+  .file-menu) {
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    scale var(--duration-fast) var(--ease-spring),
+    translate var(--duration-fast) var(--ease-spring),
+    filter var(--duration-fast) var(--ease-standard);
+}
+
+@starting-style {
+  :is(.miniapps-quick-menu,
+    .composer-model-popover,
+    .slash-suggestions,
+    .select-control-content,
+    .overflow-menu-popover,
+    .row-menu,
+    .mention-menu,
+    .command-palette,
+    .list-context-menu,
+    .activity-summary-popover,
+    .skills-locations-popover,
+    .file-menu) {
     opacity: 0;
-    transform: scale(.98);
+    scale: .98;
+    translate: 0 -4px;
     filter: blur(6px);
   }
 
-  to {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0);
+  :is(.composer-model-popover,
+    .slash-suggestions,
+    .mention-menu,
+    .overflow-menu-up .overflow-menu-popover,
+    .overflow-menu-inline.overflow-menu-up .overflow-menu-popover) {
+    translate: 0 4px;
   }
 }
 
-@keyframes command-palette-in {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) scale(.98);
-    filter: blur(6px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(-50%) scale(1);
-    filter: blur(0);
-  }
+:is(.select-control-content,
+  .list-context-menu,
+  .activity-summary-popover,
+  .skills-locations-popover)[data-state="closed"] {
+  opacity: 0;
+  scale: .98;
+  translate: 0 -4px;
+  filter: blur(6px);
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -25287,7 +25448,8 @@ select.provider-input {
 .sandbox-slider-fill {
   right: auto;
   background: var(--slider-accent);
-  transition: width var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
+  transform-origin: left center;
+  transition: transform var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
 }
 
 .sandbox-slider:has(.sandbox-slider-input:active) .sandbox-slider-fill {
@@ -26466,7 +26628,6 @@ select.provider-input {
   width: 100%;
   border: 0;
   background: var(--card-bg);
-  transition: height var(--duration-fast) var(--ease-standard);
 }
 
 /* Pi 扩展（与插件目录行共用 .plugin-icon / .plugin-copy / .plugin-title-line / .plugin-description / .plugin-row-actions） */
@@ -28547,7 +28708,6 @@ select.provider-input {
   -webkit-backdrop-filter: var(--glass-popover-filter);
   box-shadow: var(--glass-chip-shadow), var(--glass-edge);
   transform-origin: top right;
-  animation: popover-in var(--duration-fast) var(--ease-spring);
 }
 
 .overflow-menu-up .overflow-menu-popover {
@@ -28611,7 +28771,6 @@ select.provider-input {
   box-shadow: var(--glass-surface-shadow), var(--glass-edge);
   transform: translateX(-50%);
   transform-origin: top center;
-  animation: command-palette-in var(--duration-fast) var(--ease-spring);
 }
 
 .command-palette header {
@@ -29630,7 +29789,6 @@ select.provider-input {
   .running-orb-sphere,
   .skeleton-row span,
   .skeleton-row i,
-  .conversation-empty,
   .overflow-menu-popover,
   .command-palette,
   .composer-model-popover,
@@ -29651,9 +29809,14 @@ select.provider-input {
   .provider-modal-form .spin,
   .project-refresh-btn .spin,
   .memory-trace-state>.reicon,
-  .provider-auth-pulse,
-  .miniapps-launchpad-cell {
+  .provider-auth-pulse {
     animation: none !important;
+  }
+
+  .conversation-empty,
+  .miniapps-launchpad-cell {
+    transition: none !important;
+    translate: 0 0 !important;
   }
 
   .turn-process-summary,
@@ -30950,7 +31113,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   border-radius: var(--rounded-md);
   background: var(--card-bg);
   box-shadow: var(--glass-shadow);
-  animation: modal-in var(--duration-normal) var(--ease-spring) both;
 }
 
 .project-dialog h2 {
@@ -30997,11 +31159,22 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   z-index: 140;
   inset: 0;
   background: var(--modal-scrim);
-  animation: backdrop-in var(--duration-fast) var(--ease-standard) both;
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
-.memory-trace-backdrop.closing {
-  animation: backdrop-out var(--duration-exit) var(--ease-exit) forwards;
+@starting-style {
+  .memory-trace-backdrop {
+    opacity: 0;
+  }
+}
+
+.memory-trace-backdrop.closing,
+.memory-trace-backdrop[data-state="closed"] {
+  opacity: 0;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
+  pointer-events: none;
 }
 
 .memory-trace-drawer {
@@ -31015,13 +31188,25 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   background: var(--card-bg);
   box-shadow: var(--drawer-shadow);
   outline: none;
-  transform: translateX(var(--memory-trace-offset, 0));
-  animation: drawer-in var(--duration-normal) var(--ease-spring) both;
+  transform: translateX(var(--memory-trace-offset, 0px));
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    translate var(--duration-normal) var(--ease-spring);
+}
+
+@starting-style {
+  .memory-trace-drawer {
+    opacity: 0;
+    translate: 100% 0;
+  }
 }
 
 .memory-trace-drawer.dragging,
 .memory-trace-drawer.settling {
-  animation: none;
+  transition: none;
 }
 
 .memory-trace-drawer.dragging {
@@ -31047,48 +31232,13 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   outline-offset: -3px;
 }
 
-.memory-trace-backdrop.closing .memory-trace-drawer {
-  animation: drawer-out var(--duration-exit) var(--ease-exit) forwards;
-}
-
-@keyframes backdrop-in {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes backdrop-out {
-  from {
-    opacity: 1;
-  }
-
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes drawer-in {
-  from {
-    transform: translateX(100%);
-  }
-
-  to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes drawer-out {
-  from {
-    transform: translateX(0);
-  }
-
-  to {
-    transform: translateX(100%);
-  }
+.memory-trace-backdrop.closing .memory-trace-drawer,
+.memory-trace-drawer[data-state="closed"] {
+  opacity: 0;
+  translate: 100% 0;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
+  pointer-events: none;
 }
 
 .memory-trace-header {
@@ -35296,27 +35446,56 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
    exclusively from the shared Motion tokens; these rules use compositor-friendly
    opacity/translate/scale only. */
 .settings-overlay {
-  animation: motion-scrim-in var(--duration-fast) var(--ease-standard) both;
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .settings-layout {
-  animation: motion-settings-shell-in var(--duration-normal) var(--ease-spring) both;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--duration-normal) var(--ease-spring),
+    translate var(--duration-normal) var(--ease-spring);
+}
+
+@starting-style {
+  .settings-overlay {
+    opacity: 0;
+  }
+
+  .settings-layout {
+    opacity: 0;
+    translate: 10px 0;
+  }
 }
 
 .settings-overlay.closing {
-  animation: motion-scrim-out var(--duration-exit) var(--ease-exit) both;
+  opacity: 0;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
   pointer-events: none;
 }
 
 .settings-layout.closing {
-  animation: motion-settings-shell-out var(--duration-exit) var(--ease-exit) both;
+  opacity: 0;
+  translate: 10px 0;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
 }
 
 .settings-motion-stage,
 .workspace-motion-stage {
   min-width: 0;
   min-height: 0;
-  animation: motion-surface-in var(--duration-fast) var(--ease-standard) both;
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+@starting-style {
+  .settings-motion-stage,
+  .workspace-motion-stage {
+    opacity: 0;
+  }
 }
 
 .settings-motion-stage {
@@ -35350,15 +35529,20 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   line-height: 19px;
 }
 
-/* Shared Bits UI dialogs use explicit motion hooks. starting-style gives an
-   entrance even if presence metadata changes; data-state keeps close presence
-   animated where Bits UI retains the node for its outro. Individual translate
-   and scale properties preserve variant transforms such as translateX(-50%). */
+/* Shared Bits UI dialogs use explicit motion hooks. Both entrance and exit are
+   plain transitions, so presence metadata (data-state / data-starting-style /
+   data-ending-style) can interrupt and reverse a transition from its current
+   on-screen value instead of replaying a keyframe. Individual translate and
+   scale properties preserve variant transforms such as translateX(-50%). */
 :where([data-motion="dialog-scrim"]) {
+  opacity: 1;
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 :where([data-motion="dialog-sheet"]) {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
   transition:
     opacity var(--duration-normal) var(--ease-standard),
     translate var(--duration-normal) var(--ease-spring),
@@ -35377,31 +35561,47 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   }
 }
 
-:where([data-motion="dialog-scrim"][data-state="open"]) {
-  animation: motion-scrim-in var(--duration-fast) var(--ease-standard) both;
-}
-
 :where([data-motion="dialog-scrim"][data-state="closed"]) {
-  animation: motion-scrim-out var(--duration-exit) var(--ease-exit) both;
-}
-
-:where([data-motion="dialog-sheet"][data-state="open"]) {
-  animation: motion-dialog-in var(--duration-normal) var(--ease-spring) both;
+  opacity: 0;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
 }
 
 :where([data-motion="dialog-sheet"][data-state="closed"]) {
-  animation: motion-dialog-out var(--duration-exit) var(--ease-exit) both;
+  opacity: 0;
+  translate: 0 8px;
+  scale: .985;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
 }
 
 /* Right-side inspectors share one spatial language: they arrive from the edge
-   they are attached to. MemoryTraceDrawer keeps its richer drag/close contract. */
+   they are attached to. MemoryTraceDrawer keeps its richer drag/close contract.
+   Transitional open/close values stay interruptible; the closing class reverses
+   along the same path the panel arrived on. */
 .artifact-panel,
 .durable-inspector,
 .session-plan-inspector,
 .session-activity-inspector,
 .session-history-inspector,
 .miniapps-inspector {
-  animation: motion-inspector-in var(--duration-panel) var(--ease-spring) both;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--duration-panel) var(--ease-spring),
+    translate var(--duration-panel) var(--ease-spring);
+}
+
+@starting-style {
+  .artifact-panel,
+  .durable-inspector,
+  .session-plan-inspector,
+  .session-activity-inspector,
+  .session-history-inspector,
+  .miniapps-inspector {
+    opacity: 0;
+    translate: 12px 0;
+  }
 }
 
 .artifact-panel.motion-closing,
@@ -35410,7 +35610,10 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 .session-activity-inspector.motion-closing,
 .session-history-inspector.motion-closing,
 .miniapps-inspector.motion-closing {
-  animation: motion-inspector-out var(--duration-exit) var(--ease-exit) both;
+  opacity: 0;
+  translate: 12px 0;
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
   pointer-events: none;
 }
 
@@ -35473,64 +35676,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
   scale: .975;
 }
 
-@keyframes motion-surface-in {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes motion-settings-shell-in {
-  from {
-    opacity: 0;
-    translate: 10px 0;
-  }
-
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
-
-@keyframes motion-settings-shell-out {
-  from {
-    opacity: 1;
-    translate: 0 0;
-  }
-
-  to {
-    opacity: 0;
-    translate: 10px 0;
-  }
-}
-
-@keyframes motion-inspector-in {
-  from {
-    opacity: 0;
-    translate: 12px 0;
-  }
-
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
-
-@keyframes motion-inspector-out {
-  from {
-    opacity: 1;
-    translate: 0 0;
-  }
-
-  to {
-    opacity: 0;
-    translate: 12px 0;
-  }
-}
-
 @keyframes motion-state-loading-in {
   from {
     opacity: .72;
@@ -35560,54 +35705,6 @@ html[data-increased-contrast="true"] .settings-sidebar::before {
 
   to {
     opacity: 1;
-  }
-}
-
-@keyframes motion-dialog-in {
-  from {
-    opacity: 0;
-    translate: 0 8px;
-    scale: .985;
-  }
-
-  to {
-    opacity: 1;
-    translate: 0 0;
-    scale: 1;
-  }
-}
-
-@keyframes motion-dialog-out {
-  from {
-    opacity: 1;
-    translate: 0 0;
-    scale: 1;
-  }
-
-  to {
-    opacity: 0;
-    translate: 0 8px;
-    scale: .985;
-  }
-}
-
-@keyframes motion-scrim-in {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes motion-scrim-out {
-  from {
-    opacity: 1;
-  }
-
-  to {
-    opacity: 0;
   }
 }
 
@@ -37639,6 +37736,39 @@ button.momo-figure.agent-home-avatar-action:hover {
   grid-template-columns: 0 minmax(var(--chat-track-min-w), 1fr) minmax(var(--files-min-w), var(--files-w, 280px)) var(--right-rail-w);
 }
 
+/* MOMO's drawer stays reachable below the desktop minimum without pushing the
+   right utility rail off-screen; the conversation track yields instead. */
+.chat-layout.momo-minimal.with-right-rail.with-files {
+  grid-template-columns:
+    minmax(var(--sidebar-rail-w), var(--sidebar-w, var(--sidebar-rail-w)))
+    minmax(0, 1fr)
+    minmax(0, min(var(--files-w, 280px), calc(100vw - var(--sidebar-rail-w) - var(--right-rail-w))))
+    var(--right-rail-w);
+}
+
+/* Narrow MOMO: while the drawer is open it slides over the conversation, and
+   the off-canvas left rail yields so neither the drawer nor the utility rail
+   gets pushed out of the window. */
+@media (max-width: 599px) {
+  .chat-layout.momo-minimal.with-right-rail.with-files:has(> .workspace-inspector:not(.is-maximized)) {
+    grid-template-columns: minmax(0, 1fr) var(--right-rail-w);
+  }
+  .chat-layout.momo-minimal.with-right-rail.with-files:has(> .workspace-inspector:not(.is-maximized)) > :is(.chat-sidebar, .sidebar-resizer, .files-resizer, .window-drag-mask) {
+    display: none;
+  }
+  .chat-layout.momo-minimal.with-right-rail.with-files:has(> .workspace-inspector:not(.is-maximized)) > .workspace-main {
+    grid-column: 1;
+  }
+  .chat-layout.momo-minimal.with-right-rail.with-files:has(> .workspace-inspector:not(.is-maximized)) > .workspace-inspector:not(.is-maximized) {
+    grid-column: 1;
+    justify-self: end;
+    width: min(320px, 100%);
+    background: var(--content-bg);
+    border-radius: var(--rounded-md);
+    overflow: hidden;
+  }
+}
+
 .chat-layout.home-narrow>.chat-sidebar {
   grid-area: 1 / 1 / -1 / -1;
   position: absolute;
@@ -37649,11 +37779,21 @@ button.momo-figure.agent-home-avatar-action:hover {
   width: min(280px, calc(100% - 56px));
   max-width: none;
   background: var(--sidebar-bg);
+  opacity: 0;
+  translate: -100% 0;
   visibility: hidden;
+  transition:
+    translate var(--duration-normal) var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-standard),
+    visibility 0s linear var(--duration-normal);
+  will-change: translate, opacity;
 }
 
 .chat-layout.home-narrow.home-nav-open>.chat-sidebar {
+  opacity: 1;
+  translate: 0 0;
   visibility: visible;
+  transition-delay: 0s;
 }
 
 .chat-layout.home-narrow>.sidebar-resizer {
@@ -37673,6 +37813,20 @@ button.momo-figure.agent-home-avatar-action:hover {
   border: 0;
   border-radius: 0;
   background: color-mix(in srgb, var(--text-primary) 15%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.home-nav-scrim.icon-button.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@starting-style {
+  .home-nav-scrim.icon-button.open {
+    opacity: 0;
+  }
 }
 
 /* Work home uses the available workspace width; chat keeps its reading column. */
@@ -38845,7 +38999,21 @@ button.momo-figure.agent-home-avatar-action:hover {
   font-weight: 600;
 }
 
+.agent-history-conversation-copy strong.agent-history-conversation-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.agent-history-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .agent-history-task-tag {
+  flex: none;
   margin-left: 6px;
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -38855,6 +39023,12 @@ button.momo-figure.agent-home-avatar-action:hover {
   line-height: var(--lh-meta);
   font-weight: 400;
   vertical-align: 1px;
+}
+
+.agent-history-super-momo-tag {
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
 }
 
 .agent-history-conversation-copy small {
@@ -42332,6 +42506,48 @@ button.agent-home-work-title:disabled {
   overflow-wrap: anywhere;
 }
 
+.notification-digest-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notification-digest-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 10px;
+  border-left: 2px solid var(--label-tertiary);
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  overflow-wrap: anywhere;
+}
+
+.notification-digest-item[data-severity="warn"] {
+  border-left-color: var(--warning, var(--label-secondary));
+}
+
+.notification-digest-item[data-severity="error"] {
+  border-left-color: var(--danger);
+}
+
+.notification-digest-title {
+  color: var(--label-primary);
+  font-weight: 500;
+}
+
+.notification-digest-summary {
+  color: var(--label-tertiary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .notification-error-link {
   padding: 0;
   border: 0;
@@ -42550,14 +42766,6 @@ button.agent-home-work-title:disabled {
   -webkit-backdrop-filter: none;
 }
 
-.session-history-backdrop[data-state="open"] {
-  animation: backdrop-in var(--duration-fast) var(--ease-standard) both;
-}
-
-.session-history-backdrop[data-state="closed"] {
-  animation: backdrop-out var(--duration-exit) var(--ease-exit) forwards;
-}
-
 .session-history-drawer {
   position: fixed;
   z-index: 51;
@@ -42568,19 +42776,6 @@ button.agent-home-work-title:disabled {
   border: 0;
   border-left: 1px solid var(--glass-border);
   border-radius: 0;
-  opacity: 1;
-  transform: none;
-  translate: none;
-  scale: none;
-  transition: none;
-}
-
-.session-history-drawer[data-state="open"] {
-  animation: drawer-in var(--duration-normal) var(--ease-spring) both;
-}
-
-.session-history-drawer[data-state="closed"] {
-  animation: drawer-out var(--duration-exit) var(--ease-exit) forwards;
 }
 
 .session-history-list {
@@ -43860,7 +44055,7 @@ button.agent-home-work-title:disabled {
 }
 
 .cu-hud[data-snapping="true"] {
-  transition: left var(--duration-normal) var(--ease-standard), top var(--duration-normal) var(--ease-standard);
+  will-change: translate;
 }
 
 .cu-hud-stage {
@@ -44013,4 +44208,39 @@ button.agent-home-work-title:disabled {
   .cu-hud[data-active="true"] .cu-hud-dot {
     animation: none;
   }
+}
+
+
+/* Reduced-motion safety net for the whole desktop surface. Individual blocks
+   above keep semantic static frames for loaders; this final rule guarantees no
+   newly added transition/animation escapes the system preference. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .chat-sidebar,
+  .workspace-main {
+    view-transition-name: none;
+  }
+}
+
+:root[data-performance="low"] .chat-sidebar,
+:root[data-performance="low"] .workspace-main,
+:root[data-performance="low"] .home-nav-scrim.icon-button,
+:root[data-performance="low"] .super-momo-drawer,
+:root[data-performance="low"] .super-momo-entry,
+:root[data-performance="low"] .super-momo-message,
+:root[data-performance="low"] .super-momo-prompt,
+:root[data-performance="low"] .super-momo-state,
+:root[data-performance="low"] .super-momo-welcome,
+:root[data-performance="low"] .super-momo-toast {
+  view-transition-name: none;
+  translate: 0 0 !important;
+  opacity: 1 !important;
 }

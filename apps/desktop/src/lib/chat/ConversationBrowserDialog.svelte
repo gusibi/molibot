@@ -9,6 +9,7 @@
   import XCircle from "reicon-svelte/icons/XCircle";
   import { CONVERSATION_SOURCE_ICONS as SOURCE_ICONS } from "./activityIcons";
   import AgentConversationRow from "./AgentConversationRow.svelte";
+  import { superMomoOriginLabel, superMomoOriginSource } from "./superMomoOrigin";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import Button from "../components/ui/Button.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
@@ -49,7 +50,7 @@
     drawer?: boolean;
     inspector?: boolean;
     motionClosing?: boolean;
-    onMotionEnd?: (event: AnimationEvent) => void;
+    onMotionEnd?: (event: TransitionEvent) => void;
     activeSessionId?: string;
     onCloseAutoFocus?: (event: Event) => void;
     locale?: string;
@@ -189,6 +190,9 @@
 
   async function removeItems(ids: string[]): Promise<void> {
     if (deleting || !ids.length) return;
+    const byId = new Map(groups.flatMap(group => group.items).map(item => [item.sessionId, item]));
+    ids = ids.filter(id => !byId.get(id)?.readOnly);
+    if (!ids.length) return;
     const current = generation;
     deleting = true; error = "";
     try {
@@ -286,13 +290,14 @@
           </header>
           <div class="browser-result-list">
             {#each group.items as item (item.sessionId)}
-              {@const ResultIcon = SOURCE_ICONS[item.source]}
+              {@const effectiveSource = item.superMomo ? (superMomoOriginSource(item.superMomoSource) ?? item.source) : item.source}
+              {@const ResultIcon = SOURCE_ICONS[effectiveSource]}
               <button type="button" class="browser-result" title={item.title} onclick={() => pick(item)}>
                 <span class="browser-result-icon"><ResultIcon size={14} aria-hidden="true" /></span>
                 <span class="browser-result-copy">
-                  <span class="browser-result-title">{item.title}</span>
+                  <span class="browser-result-title">{item.title}{#if item.superMomo}<span class="agent-history-task-tag">{locale === "zh-CN" ? "来自超级入口" : "From Super Momo"}{#if item.superMomoSource} · {superMomoOriginLabel(item.superMomoSource, locale)}{/if}</span>{/if}</span>
                   <span class="browser-result-meta">
-                    <span>{item.contextName || labels.unknownBot}</span><span aria-hidden="true">·</span><time>{formatTime(item.updatedAt)}</time>
+                    <span>{item.superMomo && item.superMomoSource ? superMomoOriginLabel(item.superMomoSource, locale) : (item.contextName || labels.unknownBot)}</span><span aria-hidden="true">·</span><time>{formatTime(item.updatedAt)}</time>
                   </span>
                   {#if item.latestMessagePreview}<span class="browser-result-preview">{item.latestMessagePreview}</span>{/if}
                 </span>
@@ -338,7 +343,7 @@
     <div class="agent-history-selection-toolbar">
       <Button disabled={deleting} onclick={() => { selecting = !selecting; selectedIds = []; }}>{#if selecting}<X size={14} aria-hidden="true" />{locale === "zh-CN" ? "取消多选" : "Cancel selection"}{:else}<Checklist size={14} aria-hidden="true" />{locale === "zh-CN" ? "多选" : "Select"}{/if}</Button>
       {#if selecting}
-        <Button disabled={deleting || loading} onclick={() => selectedIds = groups.flatMap(group => group.items.map(item => item.sessionId))}><CheckSquare size={14} aria-hidden="true" />{locale === "zh-CN" ? "选择已加载对话" : "Select loaded conversations"}</Button>
+        <Button disabled={deleting || loading} onclick={() => selectedIds = groups.flatMap(group => group.items.filter(item => !item.readOnly).map(item => item.sessionId))}><CheckSquare size={14} aria-hidden="true" />{locale === "zh-CN" ? "选择已加载对话" : "Select loaded conversations"}</Button>
         <Button disabled={deleting || !selectedIds.length} onclick={() => void removeItems(selectedIds)}><Trash size={14} aria-hidden="true" />{locale === "zh-CN" ? "删除所选" : "Delete selected"} ({selectedIds.length})</Button>
       {/if}
     </div>
@@ -354,7 +359,7 @@
         {#each groups as group (group.source)}
           <div class="agent-history-rows">
             {#each group.items as item (item.sessionId)}
-              <AgentConversationRow {item} source={item.source} active={isSidePanel && item.sessionId === activeSessionId} sourceLabel={scopeLabel(item.source)} {locale} {formatTime} onSelect={() => selecting ? toggleSelection(item.sessionId) : pick(item)} onDelete={isSidePanel ? undefined : () => removeItems([item.sessionId])} selectable={selecting} selected={selectedIds.includes(item.sessionId)} onToggle={() => toggleSelection(item.sessionId)} onCopyPath={onCopyPath ? () => onCopyPath(item) : undefined} onRevealInFinder={onRevealInFinder ? () => onRevealInFinder(item) : undefined} />
+              <AgentConversationRow {item} source={item.source} active={isSidePanel && item.sessionId === activeSessionId} sourceLabel={scopeLabel(item.source)} {locale} {formatTime} onSelect={() => selecting ? (item.readOnly ? undefined : toggleSelection(item.sessionId)) : pick(item)} onDelete={isSidePanel || item.readOnly ? undefined : () => removeItems([item.sessionId])} selectable={selecting && !item.readOnly} selected={selectedIds.includes(item.sessionId)} onToggle={() => toggleSelection(item.sessionId)} onCopyPath={onCopyPath ? () => onCopyPath(item) : undefined} onRevealInFinder={onRevealInFinder ? () => onRevealInFinder(item) : undefined} />
             {/each}
           </div>
           {#if group.hasMore}<Button class="agent-history-more" disabled={loadingMore[group.source]} onclick={() => loadMore(group)}>{loadingMore[group.source] ? labels.loading : labels.loadMore}</Button>{/if}
@@ -369,7 +374,7 @@
     class="session-history-inspector"
     class:motion-closing={motionClosing}
     aria-labelledby="session-history-title"
-    onanimationend={onMotionEnd}
+    ontransitionend={onMotionEnd}
   >
     {@render historyList()}
   </aside>

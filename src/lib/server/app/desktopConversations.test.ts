@@ -20,6 +20,7 @@ import {
   listDesktopConversations,
   listDesktopAgentConversations,
   listDesktopSessionRuns,
+  parseSuperMomoSource,
   parseWebProfileId,
   queryConversationSearchGroup,
   searchDesktopConversations,
@@ -247,7 +248,60 @@ test("classifyWebPurpose keeps project above automation fallbacks", () => {
   assert.equal(classifyWebPurpose({ id: "task-legacy" }), "automation");
   assert.equal(classifyWebPurpose({ id: "t-20260802-abcd" }), "automation");
   assert.equal(classifyWebPurpose({ id: "s-origin", origin: "automation" }), "automation");
+  assert.equal(classifyWebPurpose({ id: "s-super-momo", origin: "internal:super-momo" }), "conversation");
+  assert.equal(classifyWebPurpose({ id: "s-event", origin: "internal:event" }), "diagnostic");
   assert.equal(classifyWebPurpose({ id: "s-normal" }), "conversation");
+});
+
+test("parseSuperMomoSource recovers desktop and bot channel origins", () => {
+  assert.equal(parseSuperMomoSource("super-momo:app:personal:owner"), "desktop");
+  assert.equal(parseSuperMomoSource("super-momo:bot:feishu:inst-1:chat-1::sender-1"), "feishu");
+  assert.equal(parseSuperMomoSource("super-momo:bot:weixin:inst%2D1:chat-1::sender-1"), "weixin");
+  assert.equal(parseSuperMomoSource("web:personal:web-anonymous"), null);
+  assert.equal(parseSuperMomoSource(""), null);
+});
+
+test("SuperMomo Agent sessions stay visible in ordinary lists and search with their entry origin", () => {
+  withTempStorage(root => {
+    const sessions = new SessionStore();
+    const feishu = sessions.createWebConversation("super-momo:bot:feishu:inst-1:chat-1::sender-1", "internal:super-momo", "researcher");
+    const desktop = sessions.createWebConversation("super-momo:app:personal:owner", "internal:super-momo", "researcher");
+    const ordinary = sessions.createWebConversation("web:personal:web-anonymous", undefined, "researcher");
+    const event = sessions.createWebConversation("web:personal:web-anonymous", "internal:event", "researcher");
+    const ctx: DesktopConversationQueryContext = {
+      sessions,
+      settings: querySettings(),
+      dataRoot: root,
+      isActive: () => true
+    };
+
+    const list = listDesktopConversations({ channel: "web", limit: 10 }, ctx);
+    const listedIds = list.items.map(item => item.sessionId);
+    assert.ok(listedIds.includes(feishu.id));
+    assert.ok(listedIds.includes(desktop.id));
+    assert.ok(listedIds.includes(ordinary.id));
+    assert.ok(!listedIds.includes(event.id));
+    const feishuItem = list.items.find(item => item.sessionId === feishu.id)!;
+    assert.equal(feishuItem.superMomo, true);
+    assert.equal(feishuItem.superMomoSource, "feishu");
+    assert.equal(feishuItem.readOnly, true);
+    assert.equal(feishuItem.purpose, "conversation");
+    assert.equal(feishuItem.agentId, "researcher");
+    assert.equal(feishuItem.botName, "SuperMomo");
+    assert.equal(list.items.find(item => item.sessionId === desktop.id)!.superMomoSource, "desktop");
+    assert.equal(list.items.find(item => item.sessionId === ordinary.id)!.superMomo, undefined);
+
+    const agentList = listDesktopAgentConversations({ agentId: "researcher", limit: 10 }, ctx);
+    assert.deepEqual(new Set(agentList.items.map(item => item.sessionId)), new Set([feishu.id, desktop.id, ordinary.id]));
+
+    const search = searchDesktopConversations({ agentId: "researcher", limit: 10 }, ctx);
+    const searchedIds = search.groups.flatMap(group => group.items.map(item => item.sessionId));
+    assert.ok(searchedIds.includes(feishu.id));
+    assert.ok(!searchedIds.includes(event.id));
+    const searchedFeishu = search.groups[0].items.find(item => item.sessionId === feishu.id)!;
+    assert.equal(searchedFeishu.superMomo, true);
+    assert.equal(searchedFeishu.superMomoSource, "feishu");
+  });
 });
 
 test("historical approval and Event Sessions never enter ordinary Chat", () => {

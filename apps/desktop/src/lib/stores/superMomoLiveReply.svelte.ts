@@ -42,19 +42,31 @@ export async function saveSuperMomoLiveReply(
   endpoint: string,
   input: { enabled: boolean; modelKey: string }
 ): Promise<void> {
-  if (superMomoLiveReplyStore.saving) return;
-  superMomoLiveReplyStore.saving = true;
-  superMomoLiveReplyStore.error = "";
-  superMomoLiveReplyStore.saved = false;
-  try {
-    applySettings(await saveSuperMomoLiveReplySettings(endpoint, input));
-    superMomoLiveReplyStore.saved = true;
-  } catch (cause) {
-    superMomoLiveReplyStore.error = cause instanceof Error ? cause.message : String(cause);
-  } finally {
-    superMomoLiveReplyStore.saving = false;
-  }
+  latestSaveInput = input;
+  if (saveChain) return saveChain;
+  saveChain = (async () => {
+    superMomoLiveReplyStore.error = "";
+    while (latestSaveInput) {
+      const next = latestSaveInput;
+      latestSaveInput = null;
+      superMomoLiveReplyStore.saving = true;
+      superMomoLiveReplyStore.saved = false;
+      try {
+        applySettings(await saveSuperMomoLiveReplySettings(endpoint, next));
+        superMomoLiveReplyStore.saved = true;
+      } catch (cause) {
+        superMomoLiveReplyStore.error = cause instanceof Error ? cause.message : String(cause);
+      } finally {
+        superMomoLiveReplyStore.saving = false;
+      }
+    }
+    saveChain = null;
+  })();
+  return saveChain;
 }
+
+let saveChain: Promise<void> | null = null;
+let latestSaveInput: { enabled: boolean; modelKey: string } | null = null;
 
 function applySettings(settings: DesktopSuperMomoLiveReplySettings): void {
   superMomoLiveReplyStore.config = settings.config;

@@ -341,3 +341,27 @@ test("keeping an existing memory closes review without writing a new version or 
   assert.deepEqual((await gateway.versions(scope, current.id)).map(item => item.id).sort(), [old.id, current.id].sort());
   assert.ok(gateway.createCandidate({ ...candidate, runKey: "later-review" }));
 }));
+
+test("a slow prompt embedding falls back to lexical recall without disabling later vector searches", () => withMemory(async (gateway, backend) => {
+  const scope = { channel: "web", externalUserId: "fast-turn", botId: "momo" };
+  const memory = await gateway.add(scope, { content: "用户偏好简短直接的回答方式", type: "user_preference", subject: "answer_length", confidence: 0.99 });
+  let attempts = 0;
+  let aborted = false;
+  backend.configureEmbedder(async (_text, signal) => {
+    attempts++;
+    if (attempts > 1) return [1, 0];
+    return new Promise<number[]>((resolve, reject) => {
+      const timeout = setTimeout(() => resolve([1, 0]), 200);
+      signal?.addEventListener("abort", () => {
+        clearTimeout(timeout);
+        aborted = true;
+        reject(signal.reason);
+      }, { once: true });
+    });
+  });
+  const snapshot = await gateway.createPromptSnapshot(scope, "回答方式", 5, 20);
+  assert.equal(aborted, true);
+  assert.ok(memory && snapshot.selected.some(item => item.id === memory.id));
+  await gateway.search(scope, { query: "回答方式" });
+  assert.equal(attempts, 2);
+}));

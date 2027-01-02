@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { createModels, createAssistantMessageEventStream, type SimpleStreamOptions, type AssistantMessage, type ImageContent, type Message, type Model } from "@earendil-works/pi-ai";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { AgentOptions, AgentState, AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { PiConversationEvent as PiEvent } from "../durable/piConversationEvents.js";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { PiConversationRuntime, type PiConversationOptions } from "$lib/server/agent/durable/piConversation.js";
 import { decodePiNestedResult, decodePiToolDetails, encodePiToolDetails } from "$lib/server/agent/durable/piToolResult.js";
 import { getPiModels, SESSION_AFFINITY_HEADER } from "$lib/server/providers/piRuntime.js";
-import { stripTransientRuntimeNoticesFromMessages } from "./runtimeNotices.js";
+import { EMPTY_REPLY_RETRY_NOTICE, stripTransientRuntimeNoticesFromMessages } from "./runtimeNotices.js";
 
 /**
  * Identity for attempt-window anchoring. Projection refreshes rebuild message
@@ -286,7 +287,8 @@ export class PiRunSession {
           let requestMessages = this.options.prepareRequest ? messages.filter(message => message.role !== "system") : [...messages];
           if (this.transient.length) requestMessages.push(...this.transient.splice(0) as Message[]);
           if (this.options.prepareRequest) {
-            const prepared = await this.options.prepareRequest({ model: this.state.model, context: { ...this.state, messages: requestMessages }, thinkingLevel: this.state.thinkingLevel }, this.controller.signal);
+            const tools = getCurrentTools(messages).length > 0 ? this.state.tools : [];
+            const prepared = await this.options.prepareRequest({ model: this.state.model, context: { ...this.state, tools, messages: requestMessages }, thinkingLevel: this.state.thinkingLevel }, this.controller.signal);
             requestMessages = prepared?.context?.messages ? this.options.convertToLlm
               ? await this.options.convertToLlm(prepared.context.messages) : prepared.context.messages.filter((message): message is Message =>
                 message.role === "system" || message.role === "user" || message.role === "assistant" || message.role === "toolResult") : requestMessages;
@@ -372,15 +374,19 @@ export class PiRunSession {
     await this.runtime?.compact(instructions);
   }
 
-  async continue(): Promise<void> {
+  async continue(options?: { finalReplyOnly: boolean }): Promise<void> {
     this.controller.signal.throwIfAborted();
     if (!this.runtime || !this.binding) throw new Error("Pi conversation is not open.");
     await this.configuration;
+    const finalReplyOnly = options?.finalReplyOnly ?? false;
     await this.runtime.configure({ model: { provider: this.state.model.provider, modelId: this.state.model.id },
-      thinkingLevel: this.state.thinkingLevel, tools: this.state.tools.map(tool => tool.name) });
+      thinkingLevel: this.state.thinkingLevel, ...(finalReplyOnly ? {} : { tools: this.state.tools.map(tool => tool.name) }) });
     const context = await this.runtime.context();
-    const id = `continue:${context.entries.at(-1)?.id ?? 0}:${this.state.model.provider}:${this.state.model.id}`;
-    await this.runtime.continue(id);
+    const id = `${finalReplyOnly ? "final-reply" : "continue"}:${context.entries.at(-1)?.id ?? 0}:${this.state.model.provider}:${this.state.model.id}`;
+    if (finalReplyOnly) {
+      this.steer({ role: "user", content: [{ type: "text", text: EMPTY_REPLY_RETRY_NOTICE }], timestamp: Date.now() });
+    }
+    await this.runtime.continue(id, options);
     await this.refresh();
   }
 

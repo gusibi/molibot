@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
+import { contentText } from "@earendil-works/pi-ai";
 import type { JsonValue, JsonRepresentation } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { RunBudget } from "$lib/server/agent/core/runtimeBudget.js";
 import { RunBudgetStore } from "$lib/server/agent/core/runBudgetStore.js";
 import { join } from "node:path";
 import { defineDoc, defineEntry, DEFAULT_RESTART_LIMIT, GenerationTask, Harness, LiveDoc, NestedCallDoc, ToolTask,
-  AssistantEntry, UsageDoc, AgentDoc, ProviderDoc, configure as configureAgent, type AgentChange, type Conversation, type EntryRecord, type ModelRef,
+  AssistantEntry, UsageDoc, AgentDoc, ProviderDoc, configure as configureAgent, type AgentChange, type ContextEdit, type ContextView, type Conversation, type EntryRecord, type ModelRef,
   type UserInput, type Cursor, type TaskId, type EntryId, type ConversationId } from "@earendil-works/pi-durable";
 import { openPiStorage } from "$lib/server/agent/durable/piStorage.js";
 import { materializeSessionImages } from "$lib/server/agent/session/sessionImages.js";
@@ -712,14 +713,15 @@ export class PiConversationRuntime {
   }
 
   /** A native generation from committed context, with no synthetic user turn or transcript rollback. */
-  async continue(requestId: string) {
+  async continue(requestId: string, options?: { finalReplyOnly: boolean }) {
     const conversation = this.requireConversation();
     await this.assertRecovery();
-    const taskId = await this.continuationTask(conversation, requestId);
+    const finalReplyContext = options?.finalReplyOnly ? await conversation.context(BACKGROUND_CONTEXT) : undefined;
+    const taskId = await this.continuationTask(conversation, requestId, finalReplyContext);
     return this.wait(async () => { await this.harness!.waitForTask(taskId, BACKGROUND_CONTEXT); await conversation.waitForIdle(BACKGROUND_CONTEXT); });
   }
 
-  private async continuationTask(conversation: Conversation, requestId: string) {
+  private async continuationTask(conversation: Conversation, requestId: string, finalReplyContext?: ContextView) {
     return conversation.commit(async tx => {
       let cursor: Cursor | undefined;
       do {
@@ -730,8 +732,21 @@ export class PiConversationRuntime {
       } while (cursor !== undefined);
       const live = await tx.doc(LiveDoc, conversation.id);
       if (live.run) throw new Error("Pi conversation is busy.");
+      let edits: ContextEdit[] | undefined;
+      if (finalReplyContext) {
+        const index = finalReplyContext.contributions.findLastIndex(messages => messages.some(message => message.role !== "system"));
+        const response = finalReplyContext.contributions[index];
+        const assistant = response?.[0];
+        // Pi only continues a user message or tool result. Omit the empty
+        // assistant entry from model context while keeping the transcript and receipts.
+        if (response?.length === 1 && assistant?.role === "assistant" && !contentText(assistant.content).trim()) {
+          edits = [{ target: finalReplyContext.entries[index]!.id, action: "omit" }];
+        }
+        // Persist the tool restriction with admission so recovery also honors it.
+        await configureAgent(tx, conversation.id, { tools: [], maxTurns: 1 });
+      }
       const taskId = await tx.createTask(GenerationTask, {}, { ownership: { kind: "conversation" } });
-      await tx.appendEntry(Continuation, conversation.id, { data: { requestId, taskId } });
+      await tx.appendEntry(Continuation, conversation.id, { data: { requestId, taskId }, ...(edits ? { edits } : {}) });
       live.run = { taskId, inputs: [], turns: 0 };
       return taskId;
     }, BACKGROUND_CONTEXT);

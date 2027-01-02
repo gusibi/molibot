@@ -304,7 +304,7 @@ export async function beginMemoryEdit(item: DesktopMemoryItem): Promise<void> {
 
 export async function deleteMemoryItem(item: DesktopMemoryItem): Promise<void> {
   const endpoint = session.endpoint;
-  if (!endpoint || memoryStore.busyAction || !window.confirm(session.text.memoryDeleteConfirm)) return;
+  if (!endpoint || memoryStore.busyAction) return;
   memoryStore.busyAction = item.id;
   try {
     await runDesktopMemoryAction(endpoint, { action: "forget", channel: item.channel, userId: item.externalUserId, id: item.id });

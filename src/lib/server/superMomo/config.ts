@@ -191,3 +191,8 @@ export function isTargetStillAuthorized(scope: SuperMomoScope, target: SuperMomo
 }
 
 export { DEFAULT_AGENT_ID, normalizeChannelAgentId };
+
+export function isEntryStop(text: string): boolean {
+  const normalized = String(text ?? "").trim();
+  return /^(?:\/stop(?:\s+[\s\S]*)?|停止(?:当前任务)?(?:\s+[\s\S]*)?)$/i.test(normalized);
+}

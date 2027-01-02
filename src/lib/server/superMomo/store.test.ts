@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { SuperMomoStore, superMomoScopeKey, dedupeSessionRefs } from "./store.js";
+import { SuperMomoStore, superMomoScopeKey, parseSuperMomoScopeKey, dedupeSessionRefs } from "./store.js";
 import type { SuperMomoRequest, SuperMomoScope } from "$lib/shared/superMomo.js";
 
 function tempStore(t: { after(fn: () => void): void }) {
@@ -233,4 +233,116 @@ test("store focus commits ignore late lower send-sequence dispatches and persist
   t.after(() => second.close());
   assert.deepEqual(second.getFocus(scopeKey).current, sessionB);
   assert.equal(second.getFocus(scopeKey).lastFocusRequestSeq, 6);
+});
+
+test("routing ranks three conversations per Agent and project independently within seven days", t => {
+  const { store } = tempStore(t);
+  const scopeKey = "app:owner:test";
+  const now = "2026-06-15T12:00:00.000Z";
+  const ids = ["one", "two", "three", "four", "five"];
+  const opts = { scopeKey, operatorId: "owner", now, agentIds: ids, projectIds: ids, beforeSeq: 10000 };
+  for (const kind of ["agent", "project"] as const) {
+    for (const id of ids) {
+      const target = kind === "agent" ? { kind, agentId: id } : { kind, projectId: id };
+      for (let c = 0; c < 4; c++) {
+        const conversationId = kind + id + c;
+        for (let n = 0; n < 4; n++) {
+          const createdAt = c === 1 ? "2026-06-08T12:00:00.000Z" : now;
+          const r = store.createRequest(request(scopeKey, conversationId + "-" + n, {
+            conversationId, routeKind: kind, target, status: "completed", createdAt
+          }));
+          store.appendMessage({ id: "reply-" + r.id, requestId: r.id, scopeKey, conversationId, createdAt,
+            role: "assistant", retention: "standard", content: "reply " + n });
+        }
+      }
+    }
+  }
+  const beforeSeq = store.nextRequestSeq(scopeKey);
+  const base = { target: { kind: "agent" as const, agentId: "one" }, status: "completed" as const, createdAt: now };
+  for (const [id, change] of Object.entries({
+    expired: { createdAt: "2026-06-08T11:59:59.999Z" }, foreign: { operatorId: "elsewhere" },
+    revoked: { target: { kind: "agent" as const, agentId: "removed" } }, failed: { status: "failed" as const },
+    query: { action: "query" as const }, future: { createdAt: "2026-06-15T12:00:00.001Z" }
+  })) store.createRequest(request(scopeKey, id, { ...base, conversationId: id, ...change }));
+  const turns = store.listRoutingTurns(opts);
+  assert.equal(turns.length, 10 * 3 * 3);
+  for (const kind of ["agent", "project"]) for (const id of ids) {
+    for (let c = 1; c <= 3; c++) {
+      assert.deepEqual(turns.filter(t => t.request.conversationId === kind + id + c).map(t => t.assistant),
+        ["reply 1", "reply 2", "reply 3"]);
+    }
+  }
+  store.createRequest(request(scopeKey, "later", { ...base, conversationId: "later" }));
+  assert.deepEqual(store.listRoutingTurns({ ...opts, beforeSeq }), turns);
+  assert.equal(store.listRoutingTurns({ ...opts, agentIds: [], projectIds: [] }).length, 0);
+});
+
+test("store persists stale routing summaries and prefers them over the full assistant answer", (t) => {
+  const { store, dir } = tempStore(t);
+  const scopeKey = "app:owner:summary-route";
+  const now = new Date().toISOString();
+  const created = store.createRequest(request(scopeKey, "with-summary", {
+    conversationId: "conv-summary",
+    target: { kind: "agent", agentId: "default" },
+    status: "completed",
+    createdAt: now,
+    completedAt: now
+  }));
+  store.appendMessage({
+    id: "answer-with-summary", scopeKey, requestId: created.id, conversationId: "conv-summary",
+    role: "assistant", content: "完整回答原文不应进入路由上下文", createdAt: now, retention: "standard"
+  });
+  const marked = store.updateRequest(created.id, { liveSummary: "阶段摘要：主题与关键实体", liveSummaryStale: true })!;
+  assert.equal(marked.liveSummary, "阶段摘要：主题与关键实体");
+  assert.equal(marked.liveSummaryStale, true);
+  const turns = store.listRoutingTurns({
+    scopeKey, operatorId: "owner", beforeSeq: 1000, now, agentIds: ["default"], projectIds: []
+  });
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].assistant, "阶段摘要：主题与关键实体");
+  assert.equal(turns[0].request.liveSummaryStale, true);
+
+  const reopened = new SuperMomoStore(path.join(dir, "super-momo.sqlite"));
+  t.after(() => reopened.close());
+  assert.equal(reopened.getRequest(created.id)?.liveSummary, "阶段摘要：主题与关键实体");
+  assert.equal(reopened.getRequest(created.id)?.liveSummaryStale, true);
+  const refreshed = reopened.updateRequest(created.id, { liveSummary: "新的阶段摘要" })!;
+  assert.equal(refreshed.liveSummary, "新的阶段摘要");
+  assert.equal(refreshed.liveSummaryStale, undefined);
+});
+
+test("store pages and waits within one scope without mixing other scopes", async (t) => {
+  const { store } = tempStore(t);
+  const appScope = "app:owner:ws";
+  const botScope = "bot:feishu:inst:chat::sender";
+  for (let i = 0; i < 6; i += 1) {
+    const scopeKey = i % 2 === 0 ? appScope : botScope;
+    store.createRequest(storeRequest(scopeKey, `r${i}`, new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()));
+  }
+  assert.deepEqual(store.listScopeKeys().sort(), [appScope, botScope].sort());
+  const appPage = store.pageRequestGroups(appScope, undefined, 4);
+  assert.deepEqual(appPage.groups.map((group) => group.request.id), ["r4", "r2", "r0"]);
+  assert.equal(appPage.hasMore, false);
+  const botPage = store.pageRequestGroups(botScope, undefined, 4);
+  assert.deepEqual(botPage.groups.map((group) => group.request.id), ["r5", "r3", "r1"]);
+  assert.equal(botPage.hasMore, false);
+
+  const controller = new AbortController();
+  const botCursor = store.getFocus(botScope).lastCommittedSeq;
+  const wake = store.waitForChange(botScope, botCursor, controller.signal);
+  store.appendEvent({ scopeKey: botScope, type: "request_updated", payload: { status: "running" } });
+  await wake;
+  const after = store.getFocus(botScope).lastCommittedSeq;
+  assert.deepEqual(store.listEvents(appScope, botCursor).map((event) => event.scopeKey), []);
+  assert.deepEqual(store.listEvents(botScope, botCursor).map((event) => event.scopeKey), [botScope]);
+  assert.equal(store.getFocus(appScope).lastCommittedSeq, botCursor);
+  assert.equal(store.getFocus(botScope).lastCommittedSeq, after);
+});
+
+test("persisted scope keys round-trip app and bot scopes", () => {
+  const app: SuperMomoScope = { kind: "app", operatorId: "owner", workspaceId: "ws-1" };
+  const bot: SuperMomoScope = { kind: "bot", channel: "feishu", instanceId: "inst:1", chatId: "chat/1", threadId: "t-1", senderId: "ou_1" };
+  assert.deepEqual(parseSuperMomoScopeKey(superMomoScopeKey(app)), app);
+  assert.deepEqual(parseSuperMomoScopeKey(superMomoScopeKey(bot)), bot);
+  assert.equal(parseSuperMomoScopeKey("nope"), null);
 });

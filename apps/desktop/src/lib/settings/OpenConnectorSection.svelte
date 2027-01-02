@@ -104,7 +104,7 @@
       <div class="settings-form connector-config-form">
         <SettingsField label={session.text.openConnectorBaseUrl} wide><input bind:value={openConnectorStore.draft.baseUrl} autocomplete="url" spellcheck="false" /></SettingsField>
         <SettingsField label={session.text.openConnectorConsoleUrl} wide><input bind:value={openConnectorStore.draft.consoleUrl} autocomplete="url" spellcheck="false" /></SettingsField>
-        <SettingsField label={session.text.openConnectorToken} wide><SecretInput bind:value={openConnectorStore.draft.runtimeToken} placeholder={openConnectorStore.summary.config.tokenConfigured ? session.text.channelSecretConfigured : "oct_…"} revealed={tokenVisible} revealLabel={session.text.openConnectorShowToken} hideLabel={session.text.openConnectorHideToken} onToggleReveal={() => void toggleTokenVisibility()} />
+        <SettingsField label={session.text.openConnectorToken} wide><SecretInput bind:value={openConnectorStore.draft.runtimeToken} placeholder={openConnectorStore.summary.config.tokenConfigured ? session.text.channelSecretConfigured : "oct_…"} revealed={tokenVisible} revealable={Boolean(openConnectorStore.draft.runtimeToken || openConnectorStore.summary.config.tokenConfigured)} revealLabel={session.text.openConnectorShowToken} hideLabel={session.text.openConnectorHideToken} onToggleReveal={() => void toggleTokenVisibility()} />
           {#if openConnectorStore.summary.config.tokenConfigured}<label class="inline-check"><input type="checkbox" bind:checked={openConnectorStore.draft.clearRuntimeToken} /> {session.text.openConnectorClearToken}</label>{/if}
         </SettingsField>
       </div>

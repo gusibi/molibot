@@ -90,6 +90,7 @@ import {
   truncateDesktopMessages,
   saveDesktopTts,
   saveDesktopAdaptiveThinkingSettings,
+  revealDesktopDecisionModelSecret,
   stopDesktopActiveRun,
   testDesktopWebSearchSettings,
   testDesktopImageGenerateSettings,
@@ -159,6 +160,32 @@ test("decision credentials are submitted separately from the redacted settings p
   assert.equal(JSON.stringify(body?.decisionModels).includes("private-token"), false);
   assert.equal(JSON.stringify(body?.decisionModels).includes("hasApiToken"), false);
   assert.equal(JSON.stringify(body?.decisionModels).includes("hasApiKey"), false);
+});
+
+test("decision model secrets use the explicit reveal action and return only the secret", async () => {
+  const original = globalThis.fetch;
+  let captured: { url: string; method: string; body: unknown } | null = null;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    captured = {
+      url: String(url),
+      method: init?.method ?? "GET",
+      body: init?.body ? JSON.parse(String(init.body)) : null
+    };
+    return new Response(JSON.stringify({ ok: true, secret: "saved-secret" }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  }) as typeof globalThis.fetch;
+  try {
+    assert.equal(await revealDesktopDecisionModelSecret("http://127.0.0.1:3000", "siliconflow-1"), "saved-secret");
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(captured, {
+    url: "http://127.0.0.1:3000/api/settings/adaptive-thinking",
+    method: "POST",
+    body: { action: "reveal-secret", id: "siliconflow-1" }
+  });
 });
 
 test("desktop D2 rendering posts the source and resolved appearance to the service", async () => {

@@ -60,6 +60,29 @@ test("homeRunningTaskToA2uiSurface shows an ordinary task preview as the title",
   }
 });
 
+test("homeRunningTaskToA2uiSurface shows the live step and a slow-step hint", () => {
+  const surface = homeRunningTaskToA2uiSurface({
+    preview: "查珠海今日风力逐时预报",
+    elapsed: "5 min",
+    channel: "Feishu",
+    subagents: 0,
+    action: "Running a command…",
+    actionElapsed: "Running for 4 min",
+    slow: true,
+    copy: translator("en"),
+    openable: true
+  });
+
+  assert.equal(surface.components.action?.type, "text");
+  if (surface.components.action?.type === "text") {
+    assert.equal(surface.components.action.content, "Running a command… · Running for 4 min");
+  }
+  assert.equal(surface.components.slow?.type, "text");
+  if (surface.components.slow?.type === "text") {
+    assert.match(surface.components.slow.content, /may be stuck/);
+  }
+});
+
 test("homeActionNotificationToA2uiSurface delegates live approvals to approvalToA2uiSurface", () => {
   const surface = homeActionNotificationToA2uiSurface({
     item: {

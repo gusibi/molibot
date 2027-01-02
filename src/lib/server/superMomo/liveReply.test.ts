@@ -13,7 +13,10 @@ import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
 import type { SuperMomoScope, SuperMomoTarget } from "$lib/shared/superMomo.js";
 import { defaultRuntimeSettings } from "$lib/server/settings/defaults.js";
 import type { RuntimeSettings } from "$lib/server/settings/schema.js";
-import { MemoryDeliveryAdapter } from "./channelAdapter.js";
+import { MemoryDeliveryAdapter, type ChannelSendResult } from "./channelAdapter.js";
+import { SqliteOutbox } from "$lib/server/channels/shared/outbox.js";
+import { classifyFeishuOutboxError } from "$lib/server/channels/feishu/outboxErrors.js";
+import { sendFeishuText } from "$lib/server/channels/feishu/messaging.js";
 import {
   readSuperMomoLiveReplySettings,
   updateSuperMomoLiveReplySettings
@@ -26,6 +29,7 @@ import {
   resolveLiveReplyModel,
   redactEvidenceText,
   sanitizeEvidence,
+  findingProgressSentence,
   sanitizeSummaryOutput,
   type LiveReplyTiming,
   type LiveSummaryTransportInput
@@ -57,7 +61,7 @@ class LiveExecutor implements SuperMomoExecutor {
   runs: ExecutionRunInput[] = [];
   pending = new Map<string, PendingRun>();
   hooksByRequest = new Map<string, ExecutionHooks>();
-  steerCalls: Array<{ runId?: string; text: string }> = [];
+  steerCalls: Array<{ runId?: string; text: string; media?: ExecutionRunInput["media"] }> = [];
   stopCalls: Array<{ runId?: string }> = [];
   approvalCalls: Array<{ approvalRequestId: string; decision: string }> = [];
   steerAccepted = true;
@@ -95,8 +99,8 @@ class LiveExecutor implements SuperMomoExecutor {
     });
   }
 
-  async steer(input: { runId?: string; text: string }): Promise<SteerResult> {
-    this.steerCalls.push({ runId: input.runId, text: input.text });
+  async steer(input: { runId?: string; text: string; media?: ExecutionRunInput["media"] }): Promise<SteerResult> {
+    this.steerCalls.push({ runId: input.runId, text: input.text, media: input.media });
     if (!this.steerAccepted) return { accepted: false };
     const pending = [...this.pending.values()].find((entry) => !entry.stopped);
     return { accepted: true, runId: pending?.runId ?? input.runId };
@@ -163,6 +167,12 @@ class LiveExecutor implements SuperMomoExecutor {
       text: outcome.text ?? `完成：${pending.input.text}`,
       runId: pending.runId,
       ...outcome
+    });
+  }
+
+  emitProgress(requestId: string, toolName: string, label: string, hint?: string): void {
+    this.hooksByRequest.get(requestId)?.onProgress?.({
+      toolName, label, ...(hint ? { hint } : {})
     });
   }
 
@@ -262,6 +272,7 @@ function createHarness(
   t: { after(fn: () => void): void },
   options: {
     settings?: RuntimeSettings;
+    progressDelayMs?: number;
     sheet?: { firstCheckMs?: number; minIntervalMs?: number; generationTimeoutMs?: number; maxCalls?: number; editWaitMs?: number; rateLimitRetryMs?: number };
     transport?: (input: LiveSummaryTransportInput, callIndex: number) => Promise<string> | string;
     classifier?: SuperMomoRouteClassifier | null;
@@ -309,6 +320,7 @@ function createHarness(
     preferences: null,
     now: () => new Date(),
     stopWaitMs: 200,
+    progressDelayMs: options.progressDelayMs,
     resolveScopeContext,
     listProjects: () => projects,
     getProject: (id) => projects.find((project) => project.id === id),
@@ -350,6 +362,10 @@ test("live summary inputs are permission-filtered and redacted; outputs reject b
   assert.equal(sanitizeEvidence({ id: "e1", toolName: "shell_exec", summary: "rm -rf /" }), null);
   assert.equal(sanitizeEvidence({ id: "e2", toolName: "web_search", summary: "", isError: false }), null);
   assert.equal(sanitizeEvidence({ id: "e3", toolName: "web_search", summary: "{\"secret\":\"value\"}" }), null);
+  assert.equal(findingProgressSentence("甲报价含运费300元。"), "查到：甲报价含运费300元。");
+  assert.equal(findingProgressSentence("任务已完成，全部工作结束。"), null);
+  assert.equal(findingProgressSentence("建议批准该操作。"), null);
+  assert.equal(findingProgressSentence("Bearer eyJabcdefghij.klmnopqrst.uvwxyz12345"), null);
   assert.equal(sanitizeEvidence({ id: "e4", toolName: "web_search", summary: "failed", isError: true }), null);
   const clean = sanitizeEvidence({
     id: "e5", toolName: "web_search",
@@ -375,6 +391,8 @@ test("live summary inputs are permission-filtered and redacted; outputs reject b
   assert.equal(sanitizeSummaryOutput("接下来我会继续查找更多资料"), null);
   assert.equal(sanitizeSummaryOutput("目前正在核对报价，等待结果。"), null);
   assert.equal(sanitizeSummaryOutput("进度：已完成第一阶段，接下来会继续分析。"), null);
+  assert.equal(sanitizeSummaryOutput("正在执行命令。"), null);
+  assert.equal(sanitizeSummaryOutput("正在处理中。"), null);
   assert.equal(sanitizeSummaryOutput("任务已经完成，甲更便宜。"), null);
   assert.equal(sanitizeSummaryOutput("所有工作全部完成。"), null);
   assert.equal(sanitizeSummaryOutput("任务已完成，甲更便宜。"), null);
@@ -460,7 +478,8 @@ test("MR-03: evidence before first check generates once and stays quiet without 
   assert.equal(adapter.edits.length, 1);
   assert.equal(adapter.edits[0].messageId, messageIdForVisible(adapter, "完整报价比较"));
   assert.equal(adapter.visible.values().next().value, "完整报价比较：甲更优。");
-  assert.equal(h.store.getRequest(id)?.liveSummary, undefined);
+  assert.equal(h.store.getRequest(id)?.liveSummary, "甲含运费，乙未列运费，总价暂不能直接比较。");
+  assert.equal(h.store.getRequest(id)?.liveSummaryStale, true);
 });
 
 test("MR-04: continuous evidence keeps one generation in flight and respects interval, timeout and max calls without blocking main", async (t) => {
@@ -687,7 +706,8 @@ test("MR-06b: supplement and correction invalidate only A and keep old execution
   assert.ok(correction.request!.firstSendSeq > a.request!.firstSendSeq);
   const oldA = h.store.getRequest(aId)!;
   assert.ok(["cancelled", "completed", "failed"].includes(oldA.status));
-  assert.equal(oldA.liveSummary, undefined);
+  assert.equal(oldA.liveSummary, "补充摘要：按含税价比较，甲含运费。");
+  assert.equal(oldA.liveSummaryStale, true);
   await until(() => !(adapter.visible.get(aMessageId) ?? "").includes("补充摘要")
     && !(adapter.visible.get(aMessageId) ?? "").startsWith("阶段性摘要"), 1200, "old A summary withdrawn after correction");
   assert.equal(adapter.visible.get(bMessageId), "阶段性摘要：\nB摘要：会议在三楼302。");
@@ -790,7 +810,8 @@ test("MR-07: final answer always wins over in-flight or late summaries", async (
   await sleep(30);
   assert.equal(adapter2.visible.get(messageId), "终态完整答案");
   assert.equal(adapter2.sent.length, 1);
-  assert.equal(h2.store.getRequest(id2)?.liveSummary, undefined);
+  assert.equal(h2.store.getRequest(id2)?.liveSummary, "阶段性摘要第一版：甲含运费。");
+  assert.equal(h2.store.getRequest(id2)?.liveSummaryStale, true);
 });
 
 test("MR-07b: a staged message whose first send resolves after the final answer is repaired instead of left stale", async (t) => {
@@ -823,9 +844,45 @@ test("MR-07b: a staged message whose first send resolves after the final answer 
   assert.ok(adapter.sent.some((item) => item.text === "完整最终答案"));
   releaseSend();
   await until(() => adapter.liveSendHits === 1 && [...adapter.visible.values()].length >= 2
-    && [...adapter.visible.values()].every((text) => text === "完整最终答案"), 1200, "late staged send repaired to final");
+    && [...adapter.visible.values()].some((text) => text.includes("最终结果见后续消息")), 1200, "late staged send repaired to a short pointer");
   await sleep(20);
-  assert.doesNotMatch([...adapter.visible.values()].join("\n"), /阶段性摘要/);
+  const visible = [...adapter.visible.values()];
+  assert.equal(visible.filter((text) => text === "完整最终答案").length, 1);
+  assert.doesNotMatch(visible.join("\n"), /阶段性摘要：甲含运费/);
+  assert.ok(visible.some((text) => /^阶段性摘要：\n最终结果见后续消息。$/.test(text)));
+});
+
+test("MR-07c: terminal delivery is not blocked by an in-flight staged edit and repairs it on release", async (t) => {
+  const h = createHarness(t, {
+    sheet: { firstCheckMs: 8, minIntervalMs: 15, editWaitMs: 5000 },
+    transport: (input) => {
+      const payload = JSON.parse(input.userPrompt);
+      return payload.newEvidence.some((item: { text: string }) => item.text.includes("第二证据"))
+        ? "阶段性摘要第二版：乙另列运费300元。"
+        : "阶段性摘要第一版：甲含运费。";
+    }
+  });
+  const adapter = new GateableAdapter("telegram", { gateLiveEdits: true });
+  const started = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:slow-terminal", text: "终态不能被慢编辑阻塞"
+  }, { adapter });
+  const id = started.request!.id;
+  h.executor.emitEvidence(id, { id: "web:slow-1", toolName: "web_search", summary: "第一证据：甲含运费" });
+  await until(() => adapter.sent.length === 1, 1200, "initial staged summary");
+  const messageId = messageIdForVisible(adapter, "第一版");
+  let releaseGate!: () => void;
+  adapter.liveGate = new Promise<void>((resolve) => { releaseGate = resolve; });
+  h.executor.emitEvidence(id, { id: "web:slow-2", toolName: "web_search", summary: "第二证据：乙另列运费300元" });
+  await until(() => adapter.liveGateHits === 1, 1200, "second summary edit pending");
+  const completedAt = Date.now();
+  h.executor.complete(id, { text: "终态完整答案" });
+  assert.equal((await h.service.waitForRequest(id, 1200))?.status, "completed");
+  assert.ok(Date.now() - completedAt < 1000, "terminal delivery must not wait for an in-flight summary edit");
+  await until(() => adapter.visible.get(messageId) === "终态完整答案", 300, "terminal answer written while summary edit is pending");
+  releaseGate();
+  await sleep(40);
+  assert.equal(adapter.visible.get(messageId), "终态完整答案");
+  assert.equal(adapter.sent.length, 1);
 });
 
 test("MR-08a: approval pauses summaries, resumes with fresh identity and keeps one message position", async (t) => {
@@ -1107,6 +1164,48 @@ test("MR-09c: disabling or switching after a staged summary withdraws the invali
   assert.equal(adapter.edits.at(-1)?.text, "正式最终答案");
 });
 
+test("MR-09d: settings revalidation immediately withdraws a published summary without waiting for new evidence", async (t) => {
+  const h = createHarness(t, { sheet: { firstCheckMs: 5, minIntervalMs: 10 } });
+  const adapter = new MemoryDeliveryAdapter("telegram");
+  const started = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:revalidate", text: "关闭摘要立即撤回"
+  }, { adapter });
+  const id = started.request!.id;
+  h.executor.emitEvidence(id, { id: "web:rv-1", toolName: "web_search", summary: "证据：甲含运费" });
+  await until(() => adapter.sent.length === 1, 1200, "staged summary visible");
+  assert.match(adapter.sent[0].text, /^阶段性摘要：/);
+  h.setSettings(liveSettings({ enabled: false }));
+  h.service.revalidateLiveReplies();
+  await until(() => [...adapter.visible.values()].some((text) => text.includes("原结论已失效")), 1200, "summary retracted immediately");
+  assert.match(adapter.edits.at(-1)?.text ?? "", /^阶段性摘要：\n原结论已失效/);
+  assert.equal(h.spy.calls.length, 1);
+  assert.equal(h.store.getRequest(id)?.liveSummaryStale, true);
+  h.executor.complete(id, { text: "正式最终答案" });
+  assert.equal((await h.service.waitForRequest(id, 1200))?.status, "completed");
+  assert.equal([...adapter.visible.values()][0], "正式最终答案");
+  assert.equal(adapter.sent.length, 1);
+});
+
+test("final delivery timings split business retries from channel call time", async (t) => {
+  const h = createHarness(t, { sheet: { firstCheckMs: 5, minIntervalMs: 10, rateLimitRetryMs: 5 } });
+  const adapter = new MemoryDeliveryAdapter("telegram");
+  const started = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:delivery-timings", text: "发送耗时统计"
+  }, { adapter });
+  const id = started.request!.id;
+  h.executor.emitEvidence(id, { id: "web:timing-1", toolName: "web_search", summary: "证据：已核对" });
+  await until(() => adapter.sent.length === 1, 1200, "summary bound");
+  adapter.editRateLimitNext = 1;
+  adapter.editRateLimitRetryAfterMs = 5;
+  h.executor.complete(id, { text: "最终完整答案" });
+  assert.equal((await h.service.waitForRequest(id, 1500))?.status, "completed");
+  const timings = h.store.getRequest(id)?.timings;
+  assert.equal(timings?.deliveryAttempts, 2);
+  assert.equal(timings?.deliveryRetries, 1);
+  assert.ok((timings?.channelSendMs ?? -1) >= 0);
+  assert.ok((timings?.deliveryMs ?? -1) >= 5);
+});
+
 test("MR-10a: non-editable channel never calls the summary model and still receives one final answer", async (t) => {
   const h = createHarness(t, { sheet: { firstCheckMs: 6, minIntervalMs: 12 } });
   const adapter = new MemoryDeliveryAdapter("telegram", undefined, { canEdit: false });
@@ -1304,7 +1403,8 @@ test("MR-11b: restart reconciliation marks staged bindings verification_needed w
   await r.service.reconcile();
   const restarted = r.store.getRequest(id)!;
   assert.equal(restarted.status, "needs_verification");
-  assert.equal(restarted.liveSummary, undefined);
+  assert.equal(restarted.liveSummary, "阶段性发现：已核对关键信息。");
+  assert.equal(restarted.liveSummaryStale, true);
   const liveAfter = r.store.getLiveReply(id)!;
   assert.equal(liveAfter.status, "verification_needed");
   assert.equal(liveAfter.bindingStatus, "verification_needed");
@@ -1322,7 +1422,7 @@ test("MR-11b: restart reconciliation marks staged bindings verification_needed w
   assert.ok(messages.some((message) => message.role === "notice" && /重启后无法确认/.test(message.content)));
 });
 
-test("MR-12: temporary summaries stay out of messages, search, export, memory and are cleared at terminal", async (t) => {
+test("MR-12: retained stale summaries stay out of public views, messages, search, export and memory", async (t) => {
   const h = createHarness(t, { sheet: { firstCheckMs: 5, minIntervalMs: 10 } });
   const adapter = new MemoryDeliveryAdapter("telegram");
   const started = await h.service.submit({
@@ -1341,41 +1441,92 @@ test("MR-12: temporary summaries stay out of messages, search, export, memory an
   assert.doesNotMatch(JSON.stringify(h.store.listEvents(superMomoScopeKey(h.botScope), 0)), /阶段性发现/);
   h.executor.complete(id, { text: "正式最终答案" });
   assert.equal((await h.service.waitForRequest(id, 1200))?.status, "completed");
-  assert.equal(h.store.getRequest(id)?.liveSummary, undefined);
+  assert.equal(h.store.getRequest(id)?.liveSummary, ephemeral);
+  assert.equal(h.store.getRequest(id)?.liveSummaryStale, true);
   assert.doesNotMatch(JSON.stringify(h.service.exportScope(h.botScope)), /ZETA0715|阶段性发现/);
   assert.doesNotMatch(JSON.stringify(h.service.getHistory(h.botScope)), /ZETA0715|阶段性发现/);
   assert.match(JSON.stringify(h.store.listMessagesForRequest(id)), /正式最终答案/);
 });
 
-test("MR-13a: live reply settings handler validates model choice and reports thinking-off support", () => {
+test("MR-12b: a completed request's retained summary feeds routing instead of its full answer", async (t) => {
+  const seen: import("./router.js").ModelClassifyInput[] = [];
+  const h = createHarness(t, {
+    sheet: { firstCheckMs: 5, minIntervalMs: 10 },
+    classifier: async (input) => {
+      seen.push(input);
+      return input.text.includes("核对两份报价")
+        ? { intent: "new_session", target: { kind: "agent", agentId: "default" }, confidence: 0.9 }
+        : { intent: "follow_up", confidence: 0.9 };
+    },
+    transport: () => "阶段摘要：甲含运费，乙未列运费。"
+  });
+  const adapter = new MemoryDeliveryAdapter("telegram");
+  const first = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:summary-route", text: "核对两份报价"
+  }, { adapter });
+  const id = first.request!.id;
+  h.executor.emitEvidence(id, { id: "web:summary-route", toolName: "web_search", summary: "甲含运费，乙未列运费" });
+  await until(() => adapter.sent.length === 1, 1200, "staged summary before completion");
+  const finalAnswer = "完整最终答案：甲含运费，乙未列运费，甲总价更低。不应整段进入路由上下文。";
+  h.executor.complete(id, { text: finalAnswer });
+  assert.equal((await h.service.waitForRequest(id, 1200))?.status, "completed");
+  const stored = h.store.getRequest(id)!;
+  assert.equal(stored.liveSummary, "阶段摘要：甲含运费，乙未列运费。");
+  assert.equal(stored.liveSummaryStale, true);
+  const history = h.service.getHistory(h.botScope);
+  const group = history.items.find((item) => item.request.id === id);
+  assert.equal(group?.request.liveSummary, undefined);
+  assert.equal(group?.request.liveSummaryStale, undefined);
+
+  const second = await h.service.submit({
+    scope: h.botScope, sourceMessageId: "telegram:c-1:summary-route-2", text: "那乙的运费呢"
+  }, { adapter });
+  assert.equal(second.ok, true);
+  const input = seen.at(-1)!;
+  const turns = [
+    ...(input.focusedTurns ?? []),
+    ...(input.history ?? []).flatMap((item) => item.turns)
+  ];
+  assert.ok(turns.some((turn) => turn.user === "核对两份报价" && turn.assistant === "阶段摘要：甲含运费，乙未列运费。"));
+  assert.ok(turns.every((turn) => !turn.assistant?.includes("完整最终答案")));
+  h.executor.complete(second.request!.id, { text: "乙另列运费。" });
+  await h.service.waitForRequest(second.request!.id, 1200);
+});
+
+test("MR-13a: live reply settings handler validates model choice and supplies credential and thinking-off diagnostics", async () => {
   let current = liveSettings({ enabled: false, modelKey: "" });
   const runtime = {
     getSettings: () => current,
     updateSettings: (patch: Partial<RuntimeSettings>) => { current = { ...current, ...patch }; }
   };
-  const initial = readSuperMomoLiveReplySettings(runtime);
+  const initial = await readSuperMomoLiveReplySettings(runtime);
   assert.equal(initial.config.enabled, false);
   const small = initial.options.find((option) => option.key === LIVE_MODEL_KEY);
   assert.ok(small);
   assert.equal(small!.thinkingOffSupported, true);
-  const enabled = updateSuperMomoLiveReplySettings(runtime, { enabled: true, modelKey: LIVE_MODEL_KEY });
+  const enabled = await updateSuperMomoLiveReplySettings(runtime, { enabled: true, modelKey: LIVE_MODEL_KEY });
   assert.equal(enabled.config.enabled, true);
   assert.equal(enabled.config.modelConfigured, true);
   assert.equal(enabled.config.reason, undefined);
   assert.equal(enabled.config.modelKey, LIVE_MODEL_KEY);
-  assert.throws(() => updateSuperMomoLiveReplySettings(runtime, { enabled: true, modelKey: "" }), /live_reply_model_required/);
-  assert.throws(() => updateSuperMomoLiveReplySettings(runtime, { enabled: true, modelKey: "custom|missing|model" }), /live_reply_model_unavailable/);
+  await assert.rejects(() => updateSuperMomoLiveReplySettings(runtime, { enabled: true, modelKey: "" }), /live_reply_model_required/);
+  await assert.rejects(() => updateSuperMomoLiveReplySettings(runtime, { enabled: true, modelKey: "custom|missing|model" }), /live_reply_model_unavailable/);
   const locked = liveSettings({
     modelKey: "pi|anthropic|claude-opus-5-5",
     extra: { piModelProvider: "anthropic", piModelName: "claude-opus-5-5" }
   });
   current = locked;
-  const lockedView = readSuperMomoLiveReplySettings(runtime);
+  const lockedView = await readSuperMomoLiveReplySettings(runtime);
   const opus = lockedView.options.find((option) => option.key === "pi|anthropic|claude-opus-5-5");
   assert.ok(opus);
   assert.equal(opus!.thinkingOffSupported, false);
   assert.equal(lockedView.config.thinkingOffSupported, false);
   assert.equal(lockedView.config.reason, "thinking_off_unsupported");
+  const missingKey = liveSettings();
+  missingKey.customProviders[0].apiKey = "";
+  current = missingKey;
+  const missingView = await readSuperMomoLiveReplySettings(runtime);
+  assert.equal(missingView.config.reason, "missing_credential");
 });
 
 test("MR-13b: thinking-off unsupported and missing credentials skip summaries without calling another model", async (t) => {
@@ -1572,4 +1723,335 @@ test("MR-15: overlong final answers with attachments and supplements arrive comp
   assert.ok(assistant?.attachments?.some((item) => item.id === "art-2"));
   const steerRecord = h.store.getRequest(supplement.request!.id);
   assert.equal(steerRecord?.status, "completed");
+});
+
+test("App preview is transient and cannot displace the answer used by the next turn", async t => {
+  const h = createHarness(t, { settings: liveSettings({ enabled: false }), progressDelayMs: 25 });
+  const result = await h.service.submit({ scope: h.appScope, sourceMessageId: "transient", text: "比较两份报价" });
+  const id = result.request!.id;
+  await sleep(120);
+  assert.equal(h.store.getRequest(id)?.timings?.firstProgressAt, undefined, "no filler preview without a concrete step");
+  h.executor.emitProgress(id, "bash", "Sandbox: 比较两份报价");
+  await until(() => !!h.store.getRequest(id)?.timings?.firstProgressAt, 1000, "published progress");
+  const request = h.service.getHistory(h.appScope).items.find(item => item.request.id === id)!.request;
+  assert.equal(request.liveSummary, "正在比较两份报价。");
+  assert.equal(h.store.getRequest(id)?.liveSummary, undefined);
+  assert.equal(request.timings?.firstContentAt, undefined);
+  assert.equal(h.spy.calls.length, 0);
+  h.executor.complete(id, { text: "甲含运费，乙另计。" });
+  await h.service.waitForRequest(id, 1000);
+  assert.equal(h.service.getHistory(h.appScope).items[0].request.liveSummary, undefined);
+});
+
+test("App records no useful feedback during a silent first check, then previews a short finding on evidence", async t => {
+  const h = createHarness(t, { settings: liveSettings({ enabled: false }), progressDelayMs: 20 });
+  const result = await h.service.submit({ scope: h.appScope, sourceMessageId: "app-silent", text: "比较两份报价" });
+  const id = result.request!.id;
+  await sleep(80);
+  assert.ok(h.store.getRequest(id)?.timings?.noUsefulFeedbackAt);
+  assert.equal(h.store.getRequest(id)?.timings?.firstProgressAt, undefined);
+  assert.equal(h.store.getRequest(id)?.timings?.firstUsefulAt, undefined);
+  const before = h.service.getHistory(h.appScope).items.find((item) => item.request.id === id)!.request;
+  assert.equal(before.liveSummary, undefined);
+  h.executor.emitEvidence(id, { id: "web:app-1", toolName: "web_search", summary: "甲含运费300元。" });
+  await until(() => Boolean(h.store.getRequest(id)?.timings?.firstUsefulAt), 1000, "useful finding");
+  await until(() => h.service.getHistory(h.appScope).items.find((item) => item.request.id === id)?.request.liveSummary === "查到：甲含运费300元。", 1000, "App finding preview");
+  h.executor.complete(id, { text: "最终答案" });
+  assert.equal((await h.service.waitForRequest(id, 1000))?.status, "completed");
+  const after = h.service.getHistory(h.appScope).items.find((item) => item.request.id === id)!.request;
+  assert.equal(after.liveSummary, undefined);
+});
+
+test("Telegram stays quiet during a silent run, then updates the same message from a concrete step to the answer", async t => {
+  const h = createHarness(t, { progressDelayMs: 25 });
+  const adapter = new MemoryDeliveryAdapter("telegram");
+  const result = await h.service.submit({ scope: h.botScope, sourceMessageId: "telegram:c-1:32", text: "排查故障原因" }, { adapter });
+  const id = result.request!.id;
+  await sleep(140);
+  assert.equal(adapter.sent.length, 0);
+  assert.equal(h.store.getRequest(id)?.timings?.firstProgressAt, undefined);
+  assert.equal(h.store.getRequest(id)?.status, "running");
+  h.executor.emitProgress(id, "bash", "bash");
+  await sleep(80);
+  assert.equal(adapter.sent.length, 0, "vague bash steps stay silent");
+  h.executor.emitProgress(id, "bash", "bash", "检查服务状态");
+  await until(() => adapter.sent.length === 1, 1000, "concrete step update");
+  assert.equal(adapter.sent[0].text, "阶段性摘要：\n正在检查服务状态。");
+  assert.doesNotMatch(adapter.sent[0].text, /执行命令/);
+  assert.equal(h.spy.calls.length, 0);
+  h.executor.emitEvidence(id, { id: "web:1", toolName: "web_search", summary: "已核对服务状态。" });
+  await until(() => adapter.edits.length > 0, 1000, "later evidence summary");
+  h.executor.complete(id, { text: "服务已恢复。" });
+  await h.service.waitForRequest(id, 1000);
+  await until(() => adapter.edits.at(-1)?.text === "服务已恢复。", 1000, "terminal edit");
+  assert.equal(adapter.sent.length, 1);
+});
+
+test("WeChat receives staged evidence summaries within its message cap and the full answer", async (t) => {
+  const h = createHarness(t, {
+    sheet: { firstCheckMs: 5, minIntervalMs: 10, generationTimeoutMs: 200, maxCalls: 6 },
+    transport: (input) => {
+      const payload = JSON.parse(input.userPrompt);
+      const latest = payload.newEvidence.at(-1)?.text ?? "";
+      return latest.includes("乙附表")
+        ? "补充发现：乙附表另列运费300元。"
+        : "发现：甲含运费300元，乙未列运费。";
+    }
+  });
+  h.setBotAccess({
+    enabled: true, channel: "weixin", instanceId: "bot-1", agentIds: ["default"], projectIds: ["p1"],
+    defaultAgentId: "default", timezone: "Asia/Shanghai"
+  });
+  const scope: SuperMomoScope = {
+    kind: "bot", channel: "weixin", instanceId: "bot-1", chatId: "c-1", senderId: "u-1", isGroup: false
+  };
+  const adapter = new MemoryDeliveryAdapter("weixin", undefined, { canEdit: false });
+  const started = await h.service.submit({
+    scope, source: "weixin", sourceMessageId: "weixin:c-1:42", text: "核对两份报价"
+  }, { adapter });
+  assert.equal(started.ok, true);
+  const id = started.request!.id;
+  assert.equal(adapter.canEdit, false);
+
+  h.executor.emitEvidence(id, { id: "web:wx-1", toolName: "web_search", summary: "甲报价含运费300元，乙未列运费。" });
+  await until(() => adapter.sent.length === 1, 1500, "first WeChat finding");
+  assert.match(adapter.sent[0].text, /^阶段性摘要：\n/);
+  assert.match(adapter.sent[0].text, /发现：甲含运费300元/);
+  assert.equal(adapter.sent[0].replyToMessageId, "42");
+  assert.equal(adapter.edits.length, 0);
+
+  h.executor.emitEvidence(id, { id: "web:wx-2", toolName: "web_search", summary: "乙附表另列运费300元。" });
+  await until(() => adapter.sent.length === 2, 1500, "supplemental WeChat finding");
+  assert.match(adapter.sent[1].text, /^阶段性摘要：\n/);
+  assert.match(adapter.sent[1].text, /补充发现：乙附表另列运费300元/);
+  assert.notEqual(adapter.sent[0].idempotencyKey, adapter.sent[1].idempotencyKey);
+  assert.equal(adapter.edits.length, 0);
+
+  // The WeChat budget is the two original progress messages; extra evidence adds no spam.
+  h.executor.emitEvidence(id, { id: "web:wx-3", toolName: "web_search", summary: "额外第三批证据。" });
+  await sleep(80);
+  assert.equal(adapter.sent.length, 2);
+  assert.equal(h.spy.calls.length, 2);
+
+  h.executor.complete(id, { text: "完整答案：甲含运费更划算。" });
+  assert.equal((await h.service.waitForRequest(id, 1000))?.status, "completed");
+  await until(() => adapter.sent.length === 3, 1500, "WeChat final answer");
+  assert.equal(adapter.sent[2].text, "正式答案：\n完整答案：甲含运费更划算。");
+  assert.equal(adapter.sent[2].replyToMessageId, "42");
+  assert.equal(adapter.edits.length, 0);
+  const timings = h.store.getRequest(id)?.timings;
+  assert.ok(timings?.firstUsefulAt);
+  assert.ok(timings?.deliveredAt);
+});
+
+test("parallel WeChat requests keep their staged summaries and final answers on their own messages", async (t) => {
+  const h = createHarness(t, {
+    sheet: { firstCheckMs: 5, minIntervalMs: 10, generationTimeoutMs: 200, maxCalls: 6 },
+    transport: (input) => {
+      const payload = JSON.parse(input.userPrompt);
+      const requestText = String(payload.currentRequest ?? "");
+      const latest = payload.newEvidence.at(-1)?.text ?? "";
+      if (requestText.includes("任务甲")) return latest.includes("补充") ? "阶段甲补充：甲第二项。" : "阶段甲：甲事实。";
+      return latest.includes("补充") ? "阶段乙补充：乙第二项。" : "阶段乙：乙事实。";
+    }
+  });
+  h.setBotAccess({
+    enabled: true, channel: "weixin", instanceId: "bot-1", agentIds: ["default"], projectIds: ["p1"],
+    defaultAgentId: "default", timezone: "Asia/Shanghai"
+  });
+  const scope: SuperMomoScope = {
+    kind: "bot", channel: "weixin", instanceId: "bot-1", chatId: "c-1", senderId: "u-1", isGroup: false
+  };
+  const adapter = new MemoryDeliveryAdapter("weixin", undefined, { canEdit: false });
+  const a = await h.service.submit({ scope, source: "weixin", sourceMessageId: "weixin:c-1:a42", text: "任务甲 核对报价" }, { adapter });
+  const b = await h.service.submit({ scope, source: "weixin", sourceMessageId: "weixin:c-1:b43", text: "任务乙 查询会议" }, { adapter });
+  assert.equal(a.ok && b.ok, true);
+  const aId = a.request!.id;
+  const bId = b.request!.id;
+  h.executor.emitEvidence(aId, { id: "web:a-1", toolName: "web_search", summary: "甲事实已确认。" });
+  h.executor.emitEvidence(bId, { id: "web:b-1", toolName: "web_search", summary: "乙事实已确认。" });
+  await until(() => adapter.sent.length === 2, 1500, "two WeChat findings");
+  const aSummary = adapter.sent.find((item) => item.text.includes("阶段甲"));
+  const bSummary = adapter.sent.find((item) => item.text.includes("阶段乙"));
+  assert.ok(aSummary && bSummary);
+  assert.equal(aSummary!.replyToMessageId, "a42");
+  assert.equal(bSummary!.replyToMessageId, "b43");
+  assert.doesNotMatch(aSummary!.text, /阶段乙/);
+  assert.doesNotMatch(bSummary!.text, /阶段甲/);
+
+  h.executor.emitEvidence(aId, { id: "web:a-2", toolName: "web_search", summary: "甲补充事实。" });
+  await until(() => adapter.sent.some((item) => item.text.includes("阶段甲补充")), 1500, "WeChat A supplemental summary");
+  const aSupplement = adapter.sent.find((item) => item.text.includes("阶段甲补充"))!;
+  assert.equal(aSupplement.replyToMessageId, "a42");
+  assert.equal(adapter.sent.filter((item) => item.text.includes("阶段甲")).length, 2);
+  assert.equal(adapter.sent.filter((item) => item.text.includes("阶段乙")).length, 1);
+
+  h.executor.complete(bId, { text: "最终答案：会议室302。" });
+  assert.equal((await h.service.waitForRequest(bId, 1000))?.status, "completed");
+  await until(() => adapter.sent.some((item) => item.text === "正式答案：\n最终答案：会议室302。"), 1500, "WeChat B final");
+  h.executor.complete(aId, { text: "最终答案：甲报价更优。" });
+  assert.equal((await h.service.waitForRequest(aId, 1000))?.status, "completed");
+  await until(() => adapter.sent.some((item) => item.text === "正式答案：\n最终答案：甲报价更优。"), 1500, "WeChat A final");
+  const bFinal = adapter.sent.find((item) => item.text === "正式答案：\n最终答案：会议室302。")!;
+  const aFinal = adapter.sent.find((item) => item.text === "正式答案：\n最终答案：甲报价更优。")!;
+  assert.equal(aFinal.replyToMessageId, "a42");
+  assert.equal(bFinal.replyToMessageId, "b43");
+  assert.equal(adapter.sent.length, 5);
+  assert.equal(adapter.edits.length, 0);
+});
+
+class OutboxBackedAdapter extends MemoryDeliveryAdapter {
+  private outbox?: SqliteOutbox<Parameters<MemoryDeliveryAdapter["sendText"]>[0], { messageId: string }>;
+  transportAttempts = 0;
+
+  constructor() {
+    super("feishu");
+  }
+
+  configureOutbox(faults: Error[]) {
+    const queue = [...faults];
+    this.outbox = new SqliteOutbox<Parameters<MemoryDeliveryAdapter["sendText"]>[0], { messageId: string }>({
+      channel: "feishu",
+      instanceId: "bot-1",
+      dbFile: ":memory:",
+      retryDelayMs: 10,
+      maxRetryDelayMs: 40,
+      classifyError: (error) => classifyFeishuOutboxError(error),
+      deliver: async (payload) => {
+        this.transportAttempts += 1;
+        const fault = queue.shift();
+        if (fault) throw fault;
+        const result = await super.sendText(payload);
+        return { messageId: result.messageId ?? "" };
+      }
+    });
+  }
+
+  override async sendText(input: Parameters<MemoryDeliveryAdapter["sendText"]>[0]): Promise<ChannelSendResult> {
+    if (!this.outbox) return super.sendText(input);
+    const completion = await this.outbox.enqueueWithMeta(input.chatId, input, { deliveryKey: input.idempotencyKey });
+    return { messageId: completion.result.messageId, delivery: completion.meta };
+  }
+
+  closeOutbox() {
+    this.outbox?.close();
+  }
+}
+
+function feishuOutboxHarness(t: { after(fn: () => void): void }) {
+  const h = createHarness(t, { settings: liveSettings({ enabled: false }), progressDelayMs: 500 });
+  h.setBotAccess({
+    enabled: true, channel: "feishu", instanceId: "bot-1", agentIds: ["default"], projectIds: ["p1"],
+    defaultAgentId: "default", timezone: "Asia/Shanghai"
+  });
+  const scope: SuperMomoScope = {
+    kind: "bot", channel: "feishu", instanceId: "bot-1", chatId: "c-1", senderId: "u-1", isGroup: false
+  };
+  return { h, scope };
+}
+
+test("Feishu outbox fault injection: rate limit retries with Retry-After, delivers once with segmented timing, and late progress cannot overwrite", async (t) => {
+  const { h, scope } = feishuOutboxHarness(t);
+  const adapter = new OutboxBackedAdapter();
+  t.after(() => adapter.closeOutbox());
+  const rateLimit = Object.assign(new Error("Request failed with status code 429"), {
+    status: 429, retryAfterMs: 30
+  });
+  adapter.configureOutbox([rateLimit]);
+  const started = await h.service.submit({
+    scope, source: "feishu", sourceMessageId: "feishu:c-1:rl", text: "限流后的最终答案"
+  }, { adapter });
+  const id = started.request!.id;
+  h.executor.complete(id, { text: "完整最终答案" });
+  assert.equal((await h.service.waitForRequest(id, 1000))?.status, "completed");
+  await until(() => Boolean(h.store.getRequest(id)?.timings?.deliveredAt), 3000, "channel confirmation");
+  const timings = h.store.getRequest(id)!.timings!;
+  assert.equal(adapter.transportAttempts, 2);
+  assert.deepEqual(adapter.sent.map((item) => item.text), ["完整最终答案"]);
+  assert.equal(adapter.edits.length, 0);
+  assert.equal(h.store.listDeliveries(superMomoScopeKey(scope), { requestId: id })[0]?.status, "sent");
+  assert.equal(timings.outboxAttempts, 2);
+  assert.ok((timings.outboxQueuedMs ?? 0) >= 20, `Retry-After hint should drive queue wait, got ${timings.outboxQueuedMs}`);
+  assert.ok((timings.outboxSendMs ?? -1) >= 0);
+  assert.ok((timings.outboxTotalMs ?? -1) >= (timings.outboxQueuedMs ?? 0));
+  assert.ok(timings.completedAt && timings.deliveryStartedAt && timings.deliveredAt);
+  assert.ok(Date.parse(timings.deliveryStartedAt!) >= Date.parse(timings.completedAt!));
+  assert.ok(Date.parse(timings.deliveredAt!) >= Date.parse(timings.deliveryStartedAt!));
+  assert.ok((timings.generationToDeliveryMs ?? -1) >= 0);
+  assert.ok(timings.firstUsefulAt);
+
+  h.executor.emitProgress(id, "bash", "bash", "检查服务状态");
+  await sleep(120);
+  assert.deepEqual(adapter.sent.map((item) => item.text), ["完整最终答案"]);
+  assert.equal(adapter.edits.length, 0);
+  assert.equal(adapter.transportAttempts, 2);
+});
+
+test("Feishu outbox fault injection: retryable errors recover once; unknown results are never resent", async (t) => {
+  const retry = feishuOutboxHarness(t);
+  const retryAdapter = new OutboxBackedAdapter();
+  t.after(() => retryAdapter.closeOutbox());
+  retryAdapter.configureOutbox([new Error("503 Service Unavailable")]);
+  const retryStarted = await retry.h.service.submit({
+    scope: retry.scope, source: "feishu", sourceMessageId: "feishu:c-1:retry", text: "可重试错误"
+  }, { adapter: retryAdapter });
+  const retryId = retryStarted.request!.id;
+  retry.h.executor.complete(retryId, { text: "重试后的答案" });
+  assert.equal((await retry.h.service.waitForRequest(retryId, 1000))?.status, "completed");
+  await until(() => Boolean(retry.h.store.getRequest(retryId)?.timings?.deliveredAt), 3000, "retry delivered");
+  assert.equal(retryAdapter.transportAttempts, 2);
+  assert.deepEqual(retryAdapter.sent.map((item) => item.text), ["重试后的答案"]);
+  assert.equal(retry.h.store.getRequest(retryId)?.timings?.outboxAttempts, 2);
+  assert.equal(retry.h.store.listDeliveries(superMomoScopeKey(retry.scope), { requestId: retryId })[0]?.status, "sent");
+
+  const unknown = feishuOutboxHarness(t);
+  const unknownAdapter = new OutboxBackedAdapter();
+  t.after(() => unknownAdapter.closeOutbox());
+  unknownAdapter.configureOutbox([new Error("socket hang up")]);
+  const unknownStarted = await unknown.h.service.submit({
+    scope: unknown.scope, source: "feishu", sourceMessageId: "feishu:c-1:unknown", text: "结果未知"
+  }, { adapter: unknownAdapter });
+  const unknownId = unknownStarted.request!.id;
+  unknown.h.executor.complete(unknownId, { text: "可能已送达的答案" });
+  assert.equal((await unknown.h.service.waitForRequest(unknownId, 1000))?.status, "completed");
+  await until(() => unknown.h.store.listDeliveries(superMomoScopeKey(unknown.scope), { requestId: unknownId })[0]?.status === "unknown", 3000, "unknown delivery recorded");
+  await sleep(120);
+  assert.equal(unknownAdapter.transportAttempts, 1, "unknown outcome must not be resent");
+  assert.equal(unknownAdapter.sent.length, 0);
+  assert.equal(unknown.h.store.listDeliveries(superMomoScopeKey(unknown.scope), { requestId: unknownId })[0]?.status, "unknown");
+  const unknownTimings = unknown.h.store.getRequest(unknownId)?.timings;
+  assert.equal(unknownTimings?.deliveredAt, undefined);
+  assert.ok(unknown.h.store.listActivities(superMomoScopeKey(unknown.scope), { requestId: unknownId }).some((item) => item.kind === "delivery_failed"));
+});
+
+test("sendFeishuText propagates transport errors only when the outbox asks, and marks partial chunk delivery uncertain", async () => {
+  const rateError = Object.assign(new Error("Request failed with status code 429"), { status: 429 });
+  const failingClient = { im: { message: { create: async () => { throw rateError; }, reply: async () => { throw rateError; } } } } as never;
+  assert.equal(await sendFeishuText(failingClient, "oc_chat", "hello"), null);
+  await assert.rejects(
+    () => sendFeishuText(failingClient, "oc_chat", "hello", { propagateErrors: true }),
+    (error: unknown) => error === rateError
+  );
+  assert.equal(classifyFeishuOutboxError(rateError), "retryable");
+
+  let createCalls = 0;
+  const partialError = Object.assign(new Error("socket hang up"), {});
+  const partialClient = {
+    im: {
+      message: {
+        create: async () => {
+          createCalls += 1;
+          if (createCalls === 2) throw partialError;
+          return { data: { message_id: "om_first_chunk" } };
+        }
+      }
+    }
+  } as never;
+  await assert.rejects(
+    () => sendFeishuText(partialClient, "oc_chat", `${"甲".repeat(3000)}\n\n${"乙".repeat(3000)}`, { propagateErrors: true }),
+    (error: unknown) => error === partialError
+  );
+  assert.equal(createCalls, 2);
+  assert.equal((partialError as { uncertain?: boolean }).uncertain, true);
+  assert.equal(classifyFeishuOutboxError(partialError), "unknown");
 });

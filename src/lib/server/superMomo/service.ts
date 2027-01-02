@@ -1,15 +1,22 @@
+import { formatIsoInTimeZone } from "$lib/server/time.js";
 import { SUPER_MOMO_CONTINUE_DEFAULT_OPTION } from "$lib/shared/superMomo.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { getRuntime } from "$lib/server/app/runtime.js";
 import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
 import { getProjectStore, type ProjectRecord } from "$lib/server/projects/store.js";
 import { storagePaths } from "$lib/server/infra/db/storage.js";
 import { resolveRunnerChatId } from "$lib/server/web/runtimeContext.js";
-import { resolveSuperMomoAccess, resolveSuperMomoScope, findBotInstance, isTargetAllowed } from "./config.js";
+import { isEntryStop, resolveSuperMomoAccess, resolveSuperMomoScope, findBotInstance, isTargetAllowed } from "./config.js";
 import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
-import type { ExecutionHooks, ExecutionOutcome, ExecutionSession, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
+import {
+  buildSuperMomoAgentCandidates,
+  buildSuperMomoProjectCandidates,
+  buildSuperMomoRoutingContext,
+  superMomoRoutingProfileScope
+} from "./routingContext.js";
+import type { ExecutionHooks, ExecutionOutcome, ExecutionSession, InboundMedia, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
 import { defaultSuperMomoExecutor, superMomoExternalUserId } from "./executor.js";
 import { buildMemoryContext, saveExplicitPreference, type PreferenceStoreLike } from "./memory.js";
 import {
@@ -18,12 +25,13 @@ import {
   type ModelClassifyInput,
   type RouterDecision
 } from "./router.js";
-import { classifySuperMomoRoute, type SuperMomoRouteClassifier } from "./routeClassifier.js";
+import { classifySuperMomoRoute, type SuperMomoRouteClassifier, type RouteClassificationTrace, type RouteAttemptDetail, type RouteAttemptOutcome } from "./routeClassifier.js";
 import { generateAgentRoutingProfile, generateRoutingProfile } from "./agentRoutingProfile.js";
 import { searchSuperMomo, resolveLocalDayRange, type SuperMomoSearchDeps } from "./search.js";
 import {
   SuperMomoStore,
   superMomoScopeKey,
+  parseSuperMomoScopeKey,
   isGroupScope,
   sameSessionRef
 } from "./store.js";
@@ -38,6 +46,7 @@ import type {
   SuperMomoAgentRoutingOption,
   SuperMomoAgentRoutingProfile,
   SuperMomoConversationRef,
+  SuperMomoConversationSummary,
   SuperMomoDelivery,
   SuperMomoEvent,
   SuperMomoFocusState,
@@ -56,8 +65,11 @@ import type {
 } from "$lib/shared/superMomo.js";
 import {
   formatClarificationText,
+  naturalReply, progressSentence, publicStep,
   type ChannelDeliveryAdapter,
-  type ChannelSendResult
+  type ChannelSendResult,
+  type ChannelWorkContext,
+  type ChannelWorkOutcome
 } from "./channelAdapter.js";
 import {
   DEFAULT_LIVE_REPLY_TIMING,
@@ -72,15 +84,23 @@ import {
   resolveLiveReplyModel,
   sanitizeEvidence,
   sanitizeSummaryOutput,
+  findingProgressSentence,
+  isFindingProgressSentence,
   type LiveReplyTiming,
   type LiveSummaryTransport
 } from "./liveSummary.js";
 
 const APP_ROUTING_AGENT_LIMIT = 5;
+const FIRST_PROGRESS_MS = 3000;
+const WORK_FEEDBACK_REFRESH_MS = 10_000;
+const WORK_FEEDBACK_MAX_REFRESHES = 18;
+const WORK_PROGRESS_MIN_INTERVAL_MS: Record<string, number> = { feishu: 1500, weixin: 2500 };
+const WORK_PROGRESS_MAX_WRITES: Record<string, number> = { feishu: 20, weixin: 2 };
 
 export const SUPER_MOMO_CLARIFICATION_TTL_MS = 15 * 60 * 1000;
 
 export interface SuperMomoSubmitOptions {
+  media?: import("./executor.js").InboundMedia;
   adapter?: ChannelDeliveryAdapter;
 }
 
@@ -104,6 +124,7 @@ export interface SuperMomoServiceDeps {
   listProjects?: () => Array<{ id: string; name: string; instructions?: string }>;
   getProject?: (id: string) => Pick<ProjectRecord, "id" | "name" | "instructions" | "customCommands"> | undefined;
   tasks?: import("./tasks.js").DurableTaskSummary[];
+  progressDelayMs?: number;
   stopWaitMs?: number;
   /** Test seam: inject the semantic route classifier; null disables model routing. */
   routeClassifier?: SuperMomoRouteClassifier | null;
@@ -135,6 +156,13 @@ interface RequestRuntime {
   streamingClosed?: boolean;
   /** True once firstContentAt has been recorded for this runtime (actual model output only). */
   firstContentRecorded?: boolean;
+  progressTimer?: ReturnType<typeof setTimeout>;
+  progressReady?: boolean;
+  currentStep?: string;
+  progressText?: string;
+  /** Latest short, sanitized finding derived from a read-only tool result. */
+  latestFinding?: string;
+  completedLookups?: number;
   liveReply?: LiveReplyRuntimeState;
 }
 
@@ -142,6 +170,35 @@ interface LiveReplyDeliveryItem {
   kind: "summary" | "retraction";
   text?: string;
   version: number;
+}
+
+/** Transient per-request working feedback; never persisted as chat content. */
+interface WorkFeedbackState {
+  requestId: string;
+  scopeKey: string;
+  scope: Extract<SuperMomoScope, { kind: "bot" }>;
+  channel: string;
+  adapter: ChannelDeliveryAdapter;
+  sourceMessageId?: string;
+  startedAt: number;
+  refreshTimer?: ReturnType<typeof setInterval>;
+  refreshCount: number;
+  lastProgressAt?: number;
+  progressCount: number;
+  lastStep?: string;
+  media?: SuperMomoSubmitOptions["media"];
+  queueTimer?: ReturnType<typeof setTimeout>;
+  pendingStepTimer?: ReturnType<typeof setTimeout>;
+  platformMessageId?: string;
+  bindingFailed?: boolean;
+  writing?: Promise<void>;
+  indicatorPending?: Promise<void>;
+  terminal?: boolean;
+  /** Final content that must own any in-flight progress edit once the request is terminal. */
+  terminalText?: string;
+  /** Short pointer written to a progress message created after the terminal answer was delivered elsewhere. */
+  terminalPointer?: string;
+  repairing?: boolean;
 }
 
 interface LiveReplyRuntimeState {
@@ -169,6 +226,8 @@ interface LiveReplyRuntimeState {
   summaryVersion: number;
   previousSummary?: string;
   botBinding: { messageId: string } | null;
+  /** Non-editable channels send each staged summary as a new message within this cap. */
+  stagedSummaryCount: number;
   lastPublishedText?: string;
   pendingDelivery?: LiveReplyDeliveryItem;
   writingDelivery: boolean;
@@ -200,6 +259,20 @@ function dependencyOutcomeOf(status: SuperMomoRequestStatus): DependencyOutcome 
 
 function terminalStatus(status: SuperMomoRequestStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled" || status === "needs_verification";
+}
+
+/** Merge trusted inbound media from a supplement or clarification into one execution input. */
+function mergeInboundMedia(first?: InboundMedia, second?: InboundMedia): InboundMedia | undefined {
+  if (!first && !second) return undefined;
+  if (!first) return second;
+  if (!second) return first;
+  const cleanupDirs = Array.from(new Set([...(first.cleanupDirs ?? []), ...(second.cleanupDirs ?? [])]));
+  return {
+    workspaceDir: first.workspaceDir || second.workspaceDir,
+    attachments: [...first.attachments, ...second.attachments],
+    imageContents: [...first.imageContents, ...second.imageContents],
+    ...(cleanupDirs.length ? { cleanupDirs } : {})
+  };
 }
 
 function targetKeyOf(target: SuperMomoTarget | undefined): string {
@@ -239,12 +312,30 @@ export class SuperMomoService {
   private readonly runtimes = new Map<string, RequestRuntime>();
   private readonly scopeAdapters = new Map<string, ChannelDeliveryAdapter>();
   private readonly profileGenerations = new Map<string, Promise<SuperMomoAgentRoutingProfile>>();
+  private readonly defaultSessionCreations = new Map<string, Promise<ExecutionSession>>();
   private readonly savingAppRouting = new Set<string>();
   private readonly liveStates = new Map<string, LiveReplyRuntimeState>();
+  private readonly workStates = new Map<string, WorkFeedbackState>();
+  /** Trusted inbound media keyed by request id; survives transient work-feedback cleanup. */
+  private readonly pendingMedia = new Map<string, InboundMedia>();
   private liveEpoch = 0;
   private reconcilePromise?: Promise<void>;
   private reconciling = false;
   private fragmentCounter = 0;
+
+  /** Drop staged media and remove any server-owned upload directories it owns. */
+  private dropPendingMedia(requestId: string): void {
+    const media = this.pendingMedia.get(requestId);
+    if (!media) return;
+    this.pendingMedia.delete(requestId);
+    for (const dir of media.cleanupDirs ?? []) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Staging cleanup is best-effort; the uploaded bytes were already copied.
+      }
+    }
+  }
 
   constructor(deps: SuperMomoServiceDeps = {}) {
     this.deps = deps;
@@ -262,6 +353,23 @@ export class SuperMomoService {
       this.executorInstance = this.deps.executor ?? defaultSuperMomoExecutor();
     }
     return this.executorInstance;
+  }
+
+  // Progress is a view only. It must never displace a real answer in routing history.
+  private publicRequest(request: SuperMomoRequest): SuperMomoRequest {
+    const progress = this.runtimes.get(request.id)?.progressText;
+    if (!request.liveSummaryStale && (request.liveSummary || !progress)) return request;
+    const { liveSummary, liveSummaryStale, ...rest } = request;
+    return progress && request.status === "running" && !request.streamingText
+      ? { ...rest, liveSummary: progress } : rest;
+  }
+
+  private publicGroup(group: SuperMomoRequestGroup): SuperMomoRequestGroup {
+    return {
+      ...group,
+      request: this.publicRequest(group.request),
+      ...(group.corrections ? { corrections: group.corrections.map(item => this.publicGroup(item)) } : {})
+    };
   }
 
   private now(): Date {
@@ -351,7 +459,7 @@ export class SuperMomoService {
         waitingReason: "unknown_result_after_restart",
         error,
         streamingText: undefined,
-        liveSummary: undefined,
+        liveSummaryStale: true,
         completedAt: now,
         timings: { completedAt: now }
       });
@@ -418,27 +526,8 @@ export class SuperMomoService {
 
   /** Reconstruct a minimal resolved scope from the persisted scope key (for reconcile). */
   private async scopeFromKey(scopeKey: string): Promise<ResolvedScope | null> {
-    if (scopeKey.startsWith("app:")) {
-      const parts = scopeKey.split(":");
-      if (parts.length < 3) return null;
-      const scope: SuperMomoScope = {
-        kind: "app",
-        operatorId: decodeURIComponent(parts[1]),
-        workspaceId: decodeURIComponent(parts.slice(2).join(":"))
-      };
-      return this.resolveScope(scope);
-    }
-    const parts = scopeKey.split(":");
-    if (parts[0] !== "bot" || parts.length < 6) return null;
-    const scope: SuperMomoScope = {
-      kind: "bot",
-      channel: decodeURIComponent(parts[1]),
-      instanceId: decodeURIComponent(parts[2]),
-      chatId: decodeURIComponent(parts[3]),
-      threadId: parts[4] ? decodeURIComponent(parts[4]) : undefined,
-      senderId: parts[5] ? decodeURIComponent(parts[5]) : undefined
-    };
-    return this.resolveScope(scope);
+    const scope = parseSuperMomoScopeKey(scopeKey);
+    return scope ? this.resolveScope(scope) : null;
   }
 
   private assertEnabled(resolved: ResolvedScope): void {
@@ -451,37 +540,28 @@ export class SuperMomoService {
 
   private projectCandidates(resolved: ResolvedScope) {
     const projects = this.deps.listProjects ? this.deps.listProjects() : getProjectStore().list();
-    const profiles = new Map(this.store.listProjectProfiles(resolved.workspaceId).map((profile) => [profile.projectId, profile]));
-    const generated = this.store.listProjectRoutingProfiles(resolved.workspaceId);
-    return projects
-      .filter((project) => resolved.scope.kind === "app" || resolved.access.projectIds.includes(project.id))
-      .map((project) => {
-        const profile = profiles.get(project.id);
-        const routingProfile = generated.get(project.id);
-        return {
-          id: project.id,
-          name: project.name,
-          description: routingProfile?.description ?? profile?.description ?? "",
-          aliases: profile?.aliases ?? [],
-          routingDescription: routingProfile?.description ?? profile?.description ?? "",
-          ...(routingProfile ? { routingProfile } : {})
-        };
-      });
+    const profileScope = superMomoRoutingProfileScope({
+      scopeKind: resolved.scope.kind, scopeKey: resolved.scopeKey, workspaceId: resolved.workspaceId
+    });
+    return buildSuperMomoProjectCandidates({
+      store: this.store,
+      projects,
+      workspaceId: profileScope.workspaceId,
+      allowedProjectIds: resolved.scope.kind === "app" ? undefined : resolved.access.projectIds
+    });
   }
 
   private agentCandidates(resolved: ResolvedScope): Array<SuperMomoAgentRoutingOption & {
     useWhen?: string; avoidWhen?: string; aliases?: string[];
   }> {
-    const ids = new Set(resolved.access.agentIds);
-    const profiles = resolved.scope.kind === "app" ? this.store.listAppAgentRoutingProfiles(resolved.scopeKey) : undefined;
-    return resolved.settings.agents.filter((agent) => ids.has(agent.id)).map((agent) => {
-      const routingProfile = profiles?.get(agent.id);
-      if (!routingProfile) return { id: agent.id, name: agent.name, description: agent.description };
-      return {
-        id: agent.id, name: routingProfile.name, description: routingProfile.description,
-        useWhen: routingProfile.useWhen, avoidWhen: routingProfile.avoidWhen,
-        aliases: [agent.name], routingProfile
-      };
+    const profileScope = superMomoRoutingProfileScope({
+      scopeKind: resolved.scope.kind, scopeKey: resolved.scopeKey, workspaceId: resolved.workspaceId
+    });
+    return buildSuperMomoAgentCandidates({
+      store: this.store,
+      agents: resolved.settings.agents,
+      agentIds: resolved.access.agentIds,
+      profileScopeKey: profileScope.agentProfileScopeKey
     });
   }
 
@@ -687,35 +767,106 @@ export class SuperMomoService {
     });
   }
 
-  async getState(scope: SuperMomoScope): Promise<SuperMomoStateView> {
+  /** The desktop app scope plus every channel bot scope the owner may open. */
+  private accessibleScopeKeys(resolved: ResolvedScope): string[] {
+    const keys = this.store.listScopeKeys().filter((key) => key.startsWith("bot:"));
+    return Array.from(new Set([resolved.scopeKey, ...keys]));
+  }
+
+  /** Reads stay on one scope: the desktop app by default, or one explicitly selected conversation. */
+  private selectedScopeKey(resolved: ResolvedScope, scopeKey?: string): string {
+    if (!scopeKey) return resolved.scopeKey;
+    if (!this.accessibleScopeKeys(resolved).includes(scopeKey)) throw new Error("unknown_super_momo_scope");
+    return scopeKey;
+  }
+
+  /** One conversation per SuperMomo scope: desktop app plus each bot/chat scope. */
+  listConversations(scope: SuperMomoScope): SuperMomoConversationSummary[] {
+    const resolved = this.resolveScope(scope);
+    this.assertEnabled(resolved);
+    this.reconcilePendingClarifications(resolved);
+    const rows = this.store.listScopeConversations(this.accessibleScopeKeys(resolved));
+    const compact = (text: string, limit: number): string => {
+      const clean = String(text ?? "").replace(/\s+/g, " ").trim();
+      return clean.length > limit ? `${clean.slice(0, limit)}…` : clean;
+    };
+    const items: SuperMomoConversationSummary[] = [];
+    for (const row of rows) {
+      const parsed = parseSuperMomoScopeKey(row.scopeKey);
+      if (!parsed) continue;
+      const preview = this.store.latestAssistantMessage(row.scopeKey);
+      if (parsed.kind === "app") {
+        items.push({
+          scopeKey: row.scopeKey,
+          kind: "app",
+          source: "desktop",
+          title: compact(row.latest.text, 160),
+          ...(preview ? { preview: compact(preview.content, 280) } : {}),
+          createdAt: row.firstCreatedAt,
+          updatedAt: row.updatedAt,
+          requestCount: row.requestCount,
+          status: row.status,
+          active: row.active
+        });
+        continue;
+      }
+      const instance = resolved.settings.channels?.[parsed.channel]?.instances
+        ?.find((candidate) => candidate.id === parsed.instanceId);
+      items.push({
+        scopeKey: row.scopeKey,
+        kind: "bot",
+        source: parsed.channel,
+        channel: parsed.channel,
+        instanceId: parsed.instanceId,
+        instanceName: instance?.name?.trim() || parsed.instanceId,
+        chatId: parsed.chatId,
+        title: compact(row.latest.text, 160),
+        ...(preview ? { preview: compact(preview.content, 280) } : {}),
+        createdAt: row.firstCreatedAt,
+        updatedAt: row.updatedAt,
+        requestCount: row.requestCount,
+        status: row.status,
+        active: row.active
+      });
+    }
+    return items.sort((left, right) => {
+      const diff = Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
+      return Number.isFinite(diff) && diff !== 0 ? diff : right.scopeKey.localeCompare(left.scopeKey);
+    });
+  }
+
+  async getState(scope: SuperMomoScope, options: { scopeKey?: string } = {}): Promise<SuperMomoStateView> {
     await this.ensureReconciled();
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
     this.reconcilePendingClarifications(resolved);
-    const focus = this.store.getFocus(resolved.scopeKey);
-    const requests = this.store.listRequests({ scopeKey: resolved.scopeKey, limit: 200 });
-    const activeSessions = this.buildActiveSessions(resolved.scopeKey, requests);
-    const clarifications = this.store.listPendingClarifications(resolved.scopeKey, this.now().toISOString())
-      .filter((item) => !item.operatorId || item.operatorId === resolved.operatorId);
+    const scopeKey = this.selectedScopeKey(resolved, options.scopeKey);
+    const focus = this.store.getFocus(scopeKey);
+    const requests = this.store.listRequests({ scopeKey, limit: 200 });
+    const activeSessions = this.buildActiveSessions(requests);
+    const nowIso = this.now().toISOString();
+    const clarifications = this.store.listPendingClarifications(scopeKey, nowIso)
+      .filter((item) => scopeKey !== resolved.scopeKey || !item.operatorId || item.operatorId === resolved.operatorId);
     return {
       scope,
       focus,
       activeSessions,
-      requests,
+      requests: requests.map(request => this.publicRequest(request)),
       clarifications,
       cursor: focus.lastCommittedSeq
     };
   }
 
-  private buildActiveSessions(scopeKey: string, requests: SuperMomoRequest[]): SuperMomoStateView["activeSessions"] {
+  private buildActiveSessions(requests: SuperMomoRequest[]): SuperMomoStateView["activeSessions"] {
     const byKey = new Map<string, SuperMomoStateView["activeSessions"][number]>();
     for (const request of requests) {
       if (!request.conversationId || !request.target) continue;
       if (request.parentRequestId && (request.action === "supplement" || request.action === "steer")) continue;
-      const key = `${targetKeyOf(request.target)}:${request.conversationId}`;
+      const key = `${request.scopeKey}:${targetKeyOf(request.target)}:${request.conversationId}`;
       let entry = byKey.get(key);
       if (!entry) {
         entry = {
+          scopeKey: request.scopeKey,
           conversationRef: request.target.kind === "project"
             ? { kind: "project", projectId: request.target.projectId, conversationId: request.conversationId, sessionId: request.sessionId ?? request.conversationId }
             : { kind: "agent", agentId: request.target.agentId, conversationId: request.conversationId, sessionId: request.sessionId ?? request.conversationId },
@@ -741,20 +892,20 @@ export class SuperMomoService {
     return [...byKey.values()];
   }
 
-  getHistory(scope: SuperMomoScope, options: { cursor?: string | null; limit?: number; watch?: string[] } = {}): SuperMomoPage {
+  getHistory(scope: SuperMomoScope, options: { cursor?: string | null; limit?: number; watch?: string[]; scopeKey?: string } = {}): SuperMomoPage {
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
     this.reconcilePendingClarifications(resolved);
-    const page = this.store.pageRequestGroups(resolved.scopeKey, options.cursor, options.limit ?? 50);
+    const scopeKey = this.selectedScopeKey(resolved, options.scopeKey);
+    const page = this.store.pageRequestGroups(scopeKey, options.cursor, options.limit ?? 50);
     const watchedItems: SuperMomoRequestGroup[] = [];
     const pageIds = new Set(page.groups.map((group) => group.request.id));
     const watchIds = [...new Set(options.watch ?? [])].filter((id) => !pageIds.has(id));
     if (watchIds.length > 0) {
-      const byId = new Map(this.store.getRequestsByIds(watchIds, resolved.scopeKey).map((request) => [request.id, request]));
+      const byId = new Map(this.store.getRequestsByIds(watchIds, scopeKey).map((request) => [request.id, request]));
       const watchedRequests = watchIds
         .map((id) => byId.get(id))
-        .filter((request): request is SuperMomoRequest =>
-          Boolean(request) && request!.scopeKey === resolved.scopeKey && !request!.parentRequestId);
+        .filter((request): request is SuperMomoRequest => Boolean(request) && !request!.parentRequestId);
       watchedItems.push(...this.store.buildRequestGroups(watchedRequests));
     }
     const groups = [...page.groups, ...watchedItems];
@@ -776,36 +927,46 @@ export class SuperMomoService {
         group.pendingApproval = { requestId: request.id, summary: attempt?.approvalRequestId ? `approval:${attempt.approvalRequestId}` : undefined, decisionStillValid };
       }
     }
-    return { items: page.groups, watchedItems, nextCursor: page.nextCursor, hasMore: page.hasMore };
+    return {
+      items: page.groups.map(group => this.publicGroup(group)),
+      watchedItems: watchedItems.map(group => this.publicGroup(group)),
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore
+    };
   }
 
-  async waitForChange(scope: SuperMomoScope, cursor: number, signal: AbortSignal) {
+  async waitForChange(scope: SuperMomoScope, cursor: number, signal: AbortSignal, options: { scopeKey?: string } = {}) {
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
     const store = this.store;
-    await store.waitForChange(resolved.scopeKey, cursor, signal);
+    const scopeKey = this.selectedScopeKey(resolved, options.scopeKey);
+    await store.waitForChange(scopeKey, cursor, signal);
     if (signal.aborted || store !== this.store) return null;
     this.assertEnabled(this.resolveScope(scope));
     // Only pure text changes can skip the authoritative state/history refresh.
     // Send snapshots so a concurrent refresh cannot duplicate a fragment.
-    const events = store.listEvents(resolved.scopeKey, cursor, 32);
+    const events = store.listEvents(scopeKey, cursor, 32);
     const previewTypes = new Set(["request_delta", "request_summary"]);
     if (!events.length || events.length === 32 || events.some(event => !previewTypes.has(event.type) || !event.requestId)) return null;
     const ids = [...new Set(events.map(event => event.requestId!))];
-    const requests = store.getRequestsByIds(ids, resolved.scopeKey);
-    if (requests.length !== ids.length || requests.some(request => request.status !== "running")) return null;
+    const requests = store.getRequestsByIds(ids, scopeKey);
+    if (requests.length !== ids.length
+      || requests.some(request => request.scopeKey !== scopeKey)
+      || requests.some(request => request.status !== "running")) return null;
     return {
       cursor: events[events.length - 1].seq,
-      previews: requests.map(({ id, streamingText, liveSummary }) => ({
-        id, streamingText, ...(liveSummary !== undefined ? { liveSummary } : {})
-      }))
+      previews: requests.map(request => {
+        const { id, streamingText, liveSummary } = this.publicRequest(request);
+        return { id, streamingText, ...(liveSummary !== undefined ? { liveSummary } : {}) };
+      })
     };
   }
 
-  listEvents(scope: SuperMomoScope, afterSeq = 0): SuperMomoEvent[] {
+  listEvents(scope: SuperMomoScope, afterSeq = 0, options: { scopeKey?: string } = {}): SuperMomoEvent[] {
     const resolved = this.resolveScope(scope);
     this.assertEnabled(resolved);
-    return this.store.listEvents(resolved.scopeKey, afterSeq, 500);
+    const scopeKey = this.selectedScopeKey(resolved, options.scopeKey);
+    return this.store.listEvents(scopeKey, afterSeq, 500);
   }
 
   private async handleClarificationSelection(
@@ -850,6 +1011,7 @@ export class SuperMomoService {
     }
     if (clarification.expiresAt <= nowIso) {
       this.store.updateClarification(clarification.id, { status: "expired", resolvedAt: nowIso });
+      this.dropPendingMedia(clarification.requestId);
       const request = this.store.getRequest(clarification.requestId);
       if (request) {
         this.store.updateRequest(request.id, {
@@ -1008,17 +1170,23 @@ export class SuperMomoService {
     });
     if (admitted.duplicate) return { ok: true, ...admitted };
     const inboundId = admitted.request.id;
+    if (options.media) this.pendingMedia.set(inboundId, options.media);
     const adapter = options.adapter;
-    if (resolved.scope.kind === "bot" && adapter?.showTyping) {
+    if (resolved.scope.kind === "bot" && adapter) {
+      this.startWorkFeedback(inboundId, resolved, adapter, input.sourceMessageId);
+      const state = this.workStates.get(inboundId)!;
+      state.media = options.media;
       const store = this.store;
-      const showTyping = async () => {
-        if (store !== this.store) return;
-        const current = store.getRequest(inboundId);
-        if (current?.status === "running" || current?.waitingReason === "routing") await adapter.showTyping?.();
-      };
-      setTimeout(() => {
-        void showTyping().catch(() => { /* Optional indicator, never retry as a message. */ });
-      }, 200).unref();
+      state.queueTimer = setTimeout(() => {
+        if (store.isClosed || store !== this.store) return;
+        if (state.terminal || this.workStates.get(inboundId) !== state) return;
+        const current = this.store.getRequest(inboundId);
+        if (current?.status !== "queued") return;
+        // Routing is usually brief; an "I'm checking the context" filler only pollutes the channel.
+        if (current.waitingReason === "routing") return;
+        this.enqueueProgress(state, "这条消息需要接着上一项任务处理，正在等它返回结果。");
+      }, this.deps.progressDelayMs ?? FIRST_PROGRESS_MS);
+      state.queueTimer.unref?.();
     }
     try {
       const result = await this.processInbound({ ...input, inboundId }, options, resolved, admitted.request, previous);
@@ -1034,8 +1202,12 @@ export class SuperMomoService {
       if (settled && !settled.conversationId && terminalStatus(settled.status)) {
         await this.releaseWaiters(resolved, inboundId, dependencyOutcomeOf(settled.status));
       }
+      if (settled && terminalStatus(settled.status)) {
+        await this.finishWorkFeedback(inboundId, settled.status === "failed" ? "error" : settled.status === "cancelled" ? "aborted" : "cleared");
+      }
       return result;
     } catch (error) {
+      this.dropPendingMedia(inboundId);
       if (this.store.getRequest(inboundId)?.waitingReason === "routing") {
         const failedAt = this.now().toISOString();
         this.store.updateRequest(inboundId, {
@@ -1044,6 +1216,7 @@ export class SuperMomoService {
         });
         await this.releaseWaiters(resolved, inboundId, "unknown");
       }
+      await this.finishWorkFeedback(inboundId, "error");
       throw error;
     }
   }
@@ -1066,16 +1239,42 @@ export class SuperMomoService {
       statuses: ["queued", "running", "waiting_approval"],
       limit: 100
     }).filter((request) => request.firstSendSeq < inbound.firstSendSeq && request.operatorId === resolved.operatorId && !(request.parentRequestId && (request.action === "supplement" || request.action === "steer")));
+    if (isEntryStop(text) && !input.attachments?.length
+      && !options.media?.imageContents.length && !options.media?.attachments.length) {
+      const candidates = activeRequests.filter(r => r.waitingReason === "routing" || isTargetAllowed(resolved.access, r.target));
+      if (candidates.length !== 1) {
+        const notice = candidates.length ? "有多个任务在进行，请说明要停止哪一项。" : "当前没有可停止的任务。";
+        await this.deliverRawNotice(runtime, inbound.id, notice);
+        return { ok: true, notice };
+      }
+      return this.stopRequest(input.scope, { requestId: candidates[0].id, adapter: options.adapter, sourceMessageId: input.sourceMessageId });
+    }
     const focus = this.store.getFocus(resolved.scopeKey);
+    let classification: RouteClassificationTrace | undefined;
+    const attempts: RouteAttemptOutcome[] = [];
+    const attemptDetails: RouteAttemptDetail[] = [];
+    let routeContext: { estimatedTokens: number; serializedBytes: number; truncated: boolean } | undefined;
+    let modelCalls = 0;
     const routeClassifier = this.deps.routeClassifier === null
       ? undefined
       : (this.deps.routeClassifier
-        ?? ((classifyInput: ModelClassifyInput) => classifySuperMomoRoute(classifyInput, { settings: resolved.settings })));
-    let modelCalls = 0;
+        ?? ((classifyInput: ModelClassifyInput) => classifySuperMomoRoute(classifyInput, {
+          settings: resolved.settings,
+          onAttempt: outcome => { attempts.push(outcome); modelCalls += 1; },
+          onAttemptDetail: detail => { attemptDetails.push(detail); },
+          onContext: context => {
+            routeContext = {
+              estimatedTokens: context.estimatedTokens,
+              serializedBytes: context.serializedBytes,
+              truncated: context.truncated
+            };
+          },
+          onDecision: value => { classification = value; }
+        })));
     let modelMs = 0;
     const timedClassifier = routeClassifier
       ? async (classifyInput: ModelClassifyInput) => {
-        modelCalls += 1;
+        if (this.deps.routeClassifier) modelCalls += 1;
         const startedAt = Date.now();
         try {
           return await routeClassifier(classifyInput);
@@ -1084,49 +1283,43 @@ export class SuperMomoService {
         }
       }
       : undefined;
-    const focusAgent = focus.current?.kind === "agent" ? focus.current.agentId : undefined;
-    const focusConversation = focus.current?.conversationId ?? focus.current?.sessionId;
-    const focusedRequest = routeClassifier && focusConversation && focusAgent && resolved.access.agentIds.includes(focusAgent)
-      ? this.store.listRequests({
-        scopeKey: resolved.scopeKey, conversationId: focusConversation,
-        statuses: ["running", "waiting_approval", "completed"], limit: 1
-      })[0]
-      : undefined;
-    const focusRequestText = focusedRequest?.operatorId === resolved.operatorId
-      && focusedRequest?.target?.kind === "agent" && focusedRequest.target.agentId === focusAgent
-      ? focusedRequest.text : undefined;
     const routeStartedAt = Date.now();
-    const decision = await routeSuperMomoRequest({
-      text,
-      scope: resolved.scope.kind,
+    const routingContext = buildSuperMomoRoutingContext({
+      store: this.store,
+      scope: resolved.scope,
       access: resolved.access,
+      scopeKey: resolved.scopeKey,
+      operatorId: resolved.operatorId,
+      timezone: resolved.access.timezone,
+      text,
+      firstSendSeq: inbound.firstSendSeq,
+      focus,
+      activeRequests,
+      pending,
       projects: this.projectCandidates(resolved),
       agents: this.agentCandidates(resolved),
-      focus: focus.current,
-      focusRequestText,
-      recentSessions: focus.recentSessions,
-      activeRequests,
-      recentRequests: this.store.listRequests({ scopeKey: resolved.scopeKey, statuses: ["completed", "failed", "cancelled", "needs_verification"], limit: 50 })
-        .filter(r => r.firstSendSeq < inbound.firstSendSeq && r.action !== "query" && r.action !== "steer" && r.action !== "supplement" && !!r.conversationId),
-      pendingClarifications: pending.filter(item => (!item.operatorId || item.operatorId === resolved.operatorId)
-        && (!input.clarificationId || input.clarificationId === item.id)).map((item) => ({
-        id: item.id, requestId: item.requestId, expiresAt: item.expiresAt,
-        options: item.options.map((option) => ({ id: option.id, label: option.label, target: option.target, session: option.session }))
-      })),
+      useModel: Boolean(timedClassifier),
+      nowIso: this.now().toISOString(),
       explicitTarget: input.explicitTarget,
       explicitConversationId: input.explicitConversationId,
       explicitSession: input.explicitSession,
       explicitTaskId: input.explicitTaskId,
-      ...(previous?.target ? { correction: { requestId: previous.id, target: previous.target } } : {}),
-      selectedClarificationOptionId: input.clarificationOptionId,
-      operatorId: resolved.operatorId,
-      now: this.now().toISOString(),
+      clarificationId: input.clarificationId,
+      clarificationOptionId: input.clarificationOptionId,
+      previous
+    });
+    const decision = await routeSuperMomoRequest({
+      ...routingContext,
       ...(timedClassifier ? { classifyWithModel: timedClassifier } : {})
     });
     const accumulatedModelCalls = modelCalls + (priorMetrics?.modelCalls ?? 0);
     const accumulatedModelMs = modelMs + (priorMetrics?.modelMs ?? 0);
     const routeMs = Math.max(0, Date.now() - routeStartedAt) + (priorMetrics?.routeMs ?? 0);
     const routingMetrics = {
+      ...(classification ? { classification } : {}),
+      ...(attempts.length ? { attempts } : {}),
+      ...(attemptDetails.length ? { attemptDetails } : {}),
+      ...(routeContext ? { routeContext } : {}),
       routeMs,
       ...(accumulatedModelCalls > 0 ? { modelCalls: accumulatedModelCalls, modelMs: accumulatedModelMs } : {})
     };
@@ -1234,7 +1427,7 @@ export class SuperMomoService {
           const conversationId = option.session?.conversationId ?? option.session?.sessionId;
           if (!conversationId) return option;
           const recent = this.store.listRequests({ scopeKey: resolved.scopeKey, conversationId, limit: 1 })[0];
-          if (!recent || targetKeyOf(recent.target) !== targetKeyOf(option.target)) return option;
+          if (!recent || recent.operatorId !== resolved.operatorId || targetKeyOf(recent.target) !== targetKeyOf(option.target)) return option;
           const summary = recent.text.replace(/\s+/g, " ").trim();
           const title = summary.length > 44 ? `${summary.slice(0, 44)}…` : summary;
           const time = new Date(recent.createdAt).toLocaleString("zh-CN", {
@@ -1316,10 +1509,10 @@ export class SuperMomoService {
           if (decision.action === "steer") {
             // Race: parent hasn't started run yet -> supplement merges before start.
           }
-          return this.mergeSupplementBeforeStart(parent, input, resolved);
+          return this.mergeSupplementBeforeStart(parent, input, resolved, options);
         }
         if (parent.status === "running") {
-          return this.steerRunningRequest(parent, text, input, resolved, runtime);
+          return this.steerRunningRequest(parent, text, input, resolved, runtime, options);
         }
         if (parent.status === "waiting_approval") {
           const nowIso = this.now().toISOString();
@@ -1330,11 +1523,21 @@ export class SuperMomoService {
           })!;
           this.store.addActivity({
             id: randomUUID(), scopeKey: resolved.scopeKey, requestId: waiting.id, kind: "request_routed",
-            summary: `等待依赖请求完成：${parent.id}`, detail: { waitingFor: parent.id }, createdAt: nowIso
+            summary: `等待依赖请求完成：${parent.id}`, detail: { waitingFor: parent.id, ...routingMetrics }, createdAt: nowIso
           });
           return { ok: true, request: waiting, notice: "已排队，等待依赖的请求完成。" };
         }
-        // Parent already ended: explicit task follow-up continues in the source session.
+        const outcome = dependencyOutcomeOf(parent.status);
+        if (outcome !== "completed") {
+          const blocked = this.blockedDependencyNotice(outcome, false);
+          const request = this.createBasicRequest(resolved, text, input, "supplement", decision.routeKind, parent.target ?? decision.target, "queued");
+          this.dropPendingMedia(request.id);
+          await this.markWaiterBlockedAndRelease(resolved, request, blocked.reason, blocked.notice);
+          const updated = this.store.getRequest(request.id) ?? request;
+          await this.deliverNotice(runtime, updated, "needs_verification", blocked.notice, "notice");
+          return { ok: true, request: updated, notice: blocked.notice };
+        }
+        // A successfully completed parent can only receive a new follow-up in its session.
         const request = this.createBasicRequest(resolved, text, input, "start", decision.routeKind, parent.target ?? decision.target, "queued");
         const parentSession = parent.target && parent.conversationId
           ? (parent.target.kind === "project"
@@ -1371,7 +1574,7 @@ export class SuperMomoService {
           const updated = this.store.updateRequest(request.id, { waitingReason: `waiting_for_request:${decision.waitForRequestId}` })!;
           this.store.addActivity({
             id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_routed",
-            summary: `等待依赖请求完成：${decision.waitForRequestId}`, detail: { waitingFor: decision.waitForRequestId }, createdAt: nowIso
+            summary: `等待依赖请求完成：${decision.waitForRequestId}`, detail: { waitingFor: decision.waitForRequestId, ...routingMetrics }, createdAt: nowIso
           });
           this.store.appendEvent({
             scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
@@ -1422,11 +1625,22 @@ export class SuperMomoService {
   private mergeSupplementBeforeStart(
     parent: SuperMomoRequest,
     input: AdmittedInput,
-    resolved: ResolvedScope
+    resolved: ResolvedScope,
+    options: SuperMomoSubmitOptions
   ): SuperMomoSubmitResult {
     const nowIso = this.now().toISOString();
     const merged = this.store.mergeQueuedMessage(parent.id, input.inboundId, nowIso);
     if (!merged) return { ok: false, error: "supplement_merge_race", notice: "原请求状态已变更，补充未合并。" };
+    const parentMedia = this.pendingMedia.get(parent.id) ?? this.workStates.get(parent.id)?.media;
+    const supplementMedia = this.pendingMedia.get(input.inboundId) ?? this.workStates.get(input.inboundId)?.media ?? options.media;
+    const mergedMedia = mergeInboundMedia(parentMedia, supplementMedia);
+    if (mergedMedia && mergedMedia !== parentMedia) {
+      this.pendingMedia.set(parent.id, mergedMedia);
+      const parentWork = this.workStates.get(parent.id);
+      if (parentWork) parentWork.media = mergedMedia;
+    }
+    // The merged media now belongs to the parent; drop only the supplement's map entry.
+    this.pendingMedia.delete(input.inboundId);
     const { supplement, mergedText } = merged;
     this.store.updateRequest(supplement.id, { timings: { completedAt: nowIso } });
     this.store.addActivity({
@@ -1446,7 +1660,8 @@ export class SuperMomoService {
     text: string,
     input: AdmittedInput,
     resolved: ResolvedScope,
-    runtime: RequestRuntime
+    runtime: RequestRuntime,
+    options: SuperMomoSubmitOptions
   ): Promise<SuperMomoSubmitResult> {
     const nowIso = this.now().toISOString();
     const supplement = this.finishRouting(input, {
@@ -1456,8 +1671,10 @@ export class SuperMomoService {
       agentId: parent.agentId, projectId: parent.projectId,
       createdAt: nowIso
     });
+    const supplementMedia = this.pendingMedia.get(supplement.id) ?? this.workStates.get(supplement.id)?.media ?? options.media;
     const session = sessionFromRequest(resolved.scope, parent);
     if (!session) {
+      this.dropPendingMedia(supplement.id);
       const updated = this.store.updateRequest(supplement.id, {
         status: "needs_verification", error: "原请求缺少会话信息，无法注入补充。",
         waitingReason: "steer_unknown_session", completedAt: nowIso, timings: { completedAt: nowIso }
@@ -1473,10 +1690,11 @@ export class SuperMomoService {
     const attempt = this.store.listAttempts(parent.id).find((item) => item.status === "running" || item.status === "waiting_approval");
     let steer: SteerResult;
     try {
-      steer = await this.executor.steer({ session, runId: attempt?.runId, text });
+      steer = await this.executor.steer({ session, runId: attempt?.runId, text, media: supplementMedia });
     } catch {
       steer = { accepted: false };
     }
+    this.dropPendingMedia(supplement.id);
     if (!steer.accepted) {
       const updated = this.store.updateRequest(supplement.id, {
         status: "needs_verification", error: "原任务已结束或无法接收补充，未自动重放。",
@@ -1545,36 +1763,30 @@ export class SuperMomoService {
     }
     const forceNew = decision.action === "new_session" || decision.action === "independent";
     const targetKey = targetKeyOf(target);
-    let chosenConversation = decision.session;
-    if (!forceNew && !chosenConversation) {
-      chosenConversation = this.store.getDefaultSession(resolved.scopeKey, targetKey) ?? undefined;
-    }
+    const chosenConversation = decision.session
+      ?? (forceNew ? undefined : this.store.getDefaultSession(resolved.scopeKey, targetKey) ?? undefined);
+    const defaultSessionKey = !forceNew && !chosenConversation ? JSON.stringify([resolved.scopeKey, targetKey]) : undefined;
     let session: ExecutionSession;
     let sessionCreated = false;
     try {
-      session = await this.executor.createOrResolveSession({
-        scope: resolved.scope,
-        workspaceId: resolved.workspaceId,
-        target,
-        conversation: chosenConversation,
-        newSession: forceNew || !chosenConversation
-      });
-      sessionCreated = sessionCreated || (session.created ?? (forceNew || !chosenConversation));
-      // Concurrent first requests may both start without a default session.
-      // The loser must adopt the committed default instead of leaking an extra
-      // orphan session and running twice in parallel.
-      if (!forceNew && !decision.session && !chosenConversation) {
-        const existingDefault = this.store.getDefaultSession(resolved.scopeKey, targetKey);
-        if (existingDefault) {
-          chosenConversation = existingDefault;
-          session = await this.executor.createOrResolveSession({
-            scope: resolved.scope,
-            workspaceId: resolved.workspaceId,
-            target,
-            conversation: existingDefault,
-            newSession: false
-          });
-          sessionCreated = sessionCreated || (session.created ?? false);
+      const pending = defaultSessionKey ? this.defaultSessionCreations.get(defaultSessionKey) : undefined;
+      if (pending) {
+        session = await pending;
+      } else {
+        const creation = this.executor.createOrResolveSession({
+          scope: resolved.scope,
+          workspaceId: resolved.workspaceId,
+          target,
+          conversation: chosenConversation,
+          newSession: forceNew || !chosenConversation
+        });
+        // Share the first implicit creation before either dispatch can persist a default.
+        if (defaultSessionKey) this.defaultSessionCreations.set(defaultSessionKey, creation);
+        try {
+          session = await creation;
+          sessionCreated = session.created ?? (forceNew || !chosenConversation);
+        } finally {
+          if (defaultSessionKey) this.defaultSessionCreations.delete(defaultSessionKey);
         }
       }
     } catch (error) {
@@ -1603,7 +1815,6 @@ export class SuperMomoService {
     }
     const wasNew = !chosenConversation || forceNew;
     if (!forceNew && this.hasActiveSessionRequest(resolved.scopeKey, session.conversationId, request.id)) {
-      const queuedNotice = "该会话当前有请求在执行，已排队等待它完成（同一会话互斥）。";
       const queued = this.store.updateRequest(request.id, {
         status: "queued",
         routeKind: target.kind === "project" ? "project" : "agent",
@@ -1625,7 +1836,6 @@ export class SuperMomoService {
         scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id, conversationId: session.conversationId,
         payload: { status: "queued", waitingReason: queued.waitingReason }, createdAt: nowIso
       });
-      await this.deliverNotice(runtime, queued, "session_busy", queuedNotice, "notice");
       return;
     }
     if (wasNew && !(decision.action === "independent") && !this.store.getDefaultSession(resolved.scopeKey, targetKey)) {
@@ -1666,6 +1876,10 @@ export class SuperMomoService {
 
   private scheduleStreamingFlush(requestId: string, attemptId: string, runtime: RequestRuntime): void {
     if (runtime.streamingClosed || runtime.streamTimer) return;
+    if (runtime.fragmentSeq === 1) {
+      this.flushStreaming(requestId, attemptId, runtime);
+      return;
+    }
     runtime.streamTimer = setTimeout(() => {
       runtime.streamTimer = undefined;
       this.flushStreaming(requestId, attemptId, runtime);
@@ -1714,6 +1928,21 @@ export class SuperMomoService {
     return state.runtime.adapter ?? this.scopeAdapters.get(state.resolved.scopeKey);
   }
 
+  /** Whether a bot scope can receive staged summaries: in-place or budgeted separate messages. */
+  private supportsStagedSummary(adapter: ChannelDeliveryAdapter | undefined, channel: string): boolean {
+    if (adapter?.canEdit && adapter.editText) return true;
+    return channel === "weixin" && (WORK_PROGRESS_MAX_WRITES[channel] ?? 0) > 0;
+  }
+
+  private liveDeliveryMode(state: LiveReplyRuntimeState): "edit" | "separate" | null {
+    const adapter = this.liveAdapter(state);
+    if (!adapter) return null;
+    if (adapter.canEdit && adapter.editText) return "edit";
+    const scope = state.resolved.scope;
+    if (scope.kind === "bot" && this.supportsStagedSummary(adapter, scope.channel)) return "separate";
+    return null;
+  }
+
   private startLiveReply(request: SuperMomoRequest, attemptId: string, runtime: RequestRuntime): void {
     const previous = this.liveStates.get(request.id) ?? runtime.liveReply;
     if (previous) this.closeLiveReplyState(previous, { clearSummary: false, status: "closed" });
@@ -1721,15 +1950,17 @@ export class SuperMomoService {
     const freshResolved = this.resolveScope(scope);
     const config = inspectLiveReplyConfig(freshResolved.settings);
     if (!config.enabled || config.reason || !config.modelConfigured) return;
+    let separateSummary = false;
     if (scope.kind === "bot") {
       const adapter = runtime.adapter ?? this.scopeAdapters.get(runtime.resolved.scopeKey);
-      if (!adapter?.canEdit || !adapter.editText) return;
+      if (!this.supportsStagedSummary(adapter, scope.channel)) return;
+      separateSummary = !(adapter?.canEdit && adapter.editText);
     }
     const now = this.now();
     const row = this.store.ensureLiveReply(request.id, request.scopeKey, now.toISOString());
     if (scope.kind === "bot") {
       if (row.bindingStatus === "unknown" || row.bindingStatus === "failed" || row.bindingStatus === "verification_needed") return;
-      if (row.bindingStatus === "bound" && !row.platformMessageId) return;
+      if (row.bindingStatus === "bound" && !row.platformMessageId && !separateSummary) return;
     }
     const lastStartedAt = row.lastGenerationAt ? Date.parse(row.lastGenerationAt) : undefined;
     const state: LiveReplyRuntimeState = {
@@ -1751,10 +1982,11 @@ export class SuperMomoService {
       generationCount: row.generationCount,
       lastStartedAt: Number.isFinite(lastStartedAt) ? lastStartedAt : undefined,
       summaryVersion: row.summaryVersion,
-      previousSummary: request.liveSummary,
-      botBinding: scope.kind === "bot" && row.bindingStatus === "bound" && row.platformMessageId
-        ? { messageId: row.platformMessageId }
+      previousSummary: request.liveSummaryStale ? undefined : request.liveSummary,
+      botBinding: scope.kind === "bot" && row.bindingStatus === "bound"
+        ? { messageId: row.platformMessageId ?? "" }
         : null,
+      stagedSummaryCount: scope.kind === "bot" && row.bindingStatus === "bound" ? 1 : 0,
       writingDelivery: false
     };
     runtime.liveReply = state;
@@ -1790,16 +2022,16 @@ export class SuperMomoService {
     if (state.runtime.liveReply === state) state.runtime.liveReply = undefined;
     if (options.clearSummary) {
       const request = this.store.getRequest(state.requestId);
-      if (request?.liveSummary) {
+      if (request?.liveSummary && !request.liveSummaryStale) {
         state.summaryVersion += 1;
         state.previousSummary = undefined;
-        this.store.updateRequest(state.requestId, { liveSummary: undefined });
+        this.store.updateRequest(state.requestId, { liveSummaryStale: true });
         this.store.updateLiveReply(state.requestId, { summaryVersion: state.summaryVersion });
         this.store.appendEvent({
           scopeKey: state.resolved.scopeKey,
           type: "request_summary",
           requestId: state.requestId,
-          payload: { attemptId: state.attemptId, summaryVersion: state.summaryVersion, cleared: true },
+          payload: { attemptId: state.attemptId, summaryVersion: state.summaryVersion, stale: true },
           createdAt: this.now().toISOString()
         });
       }
@@ -1826,6 +2058,21 @@ export class SuperMomoService {
     if (state) {
       if (state.runtime.liveReply === state) state.runtime.liveReply = undefined;
       this.liveStates.delete(requestId);
+    }
+  }
+
+  /** Re-check active staged summaries after settings, model or access changes. */
+  revalidateLiveReplies(): void {
+    for (const state of [...this.liveStates.values()]) {
+      if (state.closed) continue;
+      const fresh = this.resolveScope(state.resolved.scope);
+      const request = this.store.getRequest(state.requestId);
+      const authorized = Boolean(fresh.access.enabled && !fresh.access.bindingError
+        && request?.target && isTargetAllowed(fresh.access, request.target));
+      const config = inspectLiveReplyConfig(fresh.settings);
+      if (!authorized || !config.enabled || config.reason || config.modelKey !== state.modelKey) {
+        this.closeLiveForRejection(state);
+      }
     }
   }
 
@@ -1900,6 +2147,8 @@ export class SuperMomoService {
   private setLiveMainTextVisible(requestId: string, runtime: RequestRuntime, visible: boolean): void {
     const state = runtime.liveReply;
     if (!state || state.closed) return;
+    // Only the App renders model deltas. A Bot draft is not yet a delivered message.
+    if (state.resolved.scope.kind === "bot") return;
     if (state.mainTextVisible === visible) return;
     state.mainTextVisible = visible;
     if (visible) {
@@ -1924,10 +2173,10 @@ export class SuperMomoService {
     state.pendingDelivery = undefined;
     state.inflight?.controller.abort();
     const request = this.store.getRequest(requestId);
-    if (request?.liveSummary) {
+    if (request?.liveSummary && !request.liveSummaryStale) {
       state.summaryVersion += 1;
       state.previousSummary = undefined;
-      this.store.updateRequest(requestId, { liveSummary: undefined });
+      this.store.updateRequest(requestId, { liveSummaryStale: true });
       this.store.updateLiveReply(requestId, { summaryVersion: state.summaryVersion });
       this.store.appendEvent({
         scopeKey: state.resolved.scopeKey,
@@ -1950,8 +2199,9 @@ export class SuperMomoService {
     if (state.generationCount >= this.liveTiming.maxCalls) return;
     if (state.evidenceVersion <= state.attemptedEvidenceVersion) return;
     if (state.resolved.scope.kind === "bot") {
-      const adapter = this.liveAdapter(state);
-      if (!adapter?.canEdit || !adapter.editText) return;
+      const mode = this.liveDeliveryMode(state);
+      if (!mode) return;
+      if (mode === "separate" && state.stagedSummaryCount >= (WORK_PROGRESS_MAX_WRITES[state.resolved.scope.channel] ?? 0)) return;
       const row = this.store.getLiveReply(state.requestId);
       if (row && (row.bindingStatus === "failed" || row.bindingStatus === "unknown" || row.bindingStatus === "verification_needed")) return;
     }
@@ -1979,8 +2229,9 @@ export class SuperMomoService {
     if (!request || request.status !== "running" || this.runtimes.get(state.requestId) !== runtime) return;
     const scope = runtime.resolved.scope;
     if (scope.kind === "bot") {
-      const adapter = runtime.adapter ?? this.scopeAdapters.get(runtime.resolved.scopeKey);
-      if (!adapter?.canEdit || !adapter.editText) return;
+      const mode = this.liveDeliveryMode(state);
+      if (!mode) return;
+      if (mode === "separate" && state.stagedSummaryCount >= (WORK_PROGRESS_MAX_WRITES[scope.channel] ?? 0)) return;
     }
     const fresh = this.resolveScope(scope);
     if (!fresh.access.enabled || fresh.access.bindingError || !request.target || !isTargetAllowed(fresh.access, request.target)) {
@@ -2021,7 +2272,7 @@ export class SuperMomoService {
         requestText: currentRequest.text,
         supplements,
         evidence: [...state.evidence],
-        previousSummary: state.previousSummary ?? currentRequest.liveSummary,
+        previousSummary: state.previousSummary ?? (currentRequest.liveSummaryStale ? undefined : currentRequest.liveSummary),
         visibleBody: runtime.streamText && runtime.streamText.trim() ? runtime.streamText : undefined
       });
       const epoch = state.epoch;
@@ -2061,10 +2312,10 @@ export class SuperMomoService {
           this.closeLiveForRejection(state);
           return;
         }
-        const text = sanitizeSummaryOutput(raw, state.previousSummary ?? latest.liveSummary);
+        const activeCurrent = latest.liveSummaryStale ? undefined : latest.liveSummary;
+        const text = sanitizeSummaryOutput(raw, state.previousSummary ?? activeCurrent);
         if (text) {
-          const current = this.store.getRequest(state.requestId)?.liveSummary;
-          if (!(current && normalizeSummaryKey(current) === normalizeSummaryKey(text))) {
+          if (!(activeCurrent && normalizeSummaryKey(activeCurrent) === normalizeSummaryKey(text))) {
             this.publishLiveSummary(state, text);
           }
         }
@@ -2084,7 +2335,11 @@ export class SuperMomoService {
     state.summaryVersion += 1;
     state.previousSummary = text;
     const nowIso = this.now().toISOString();
-    this.store.updateRequest(state.requestId, { liveSummary: text });
+    this.store.updateRequest(state.requestId, { liveSummary: text, liveSummaryStale: false });
+    if (state.resolved.scope.kind === "app") {
+      this.markProgress(state.requestId);
+      this.markFirstUseful(state.requestId);
+    }
     this.store.updateLiveReply(state.requestId, {
       summaryVersion: state.summaryVersion,
       evidenceVersion: state.evidenceVersion
@@ -2104,10 +2359,10 @@ export class SuperMomoService {
   private withdrawLiveSummary(state: LiveReplyRuntimeState, reason: string, publishRetraction: boolean): void {
     const request = this.store.getRequest(state.requestId);
     if (!request) return;
-    if (!request.liveSummary && !state.previousSummary) return;
+    if ((!request.liveSummary || request.liveSummaryStale) && !state.previousSummary) return;
     state.summaryVersion += 1;
     state.previousSummary = undefined;
-    this.store.updateRequest(state.requestId, { liveSummary: undefined });
+    this.store.updateRequest(state.requestId, { liveSummaryStale: true });
     this.store.updateLiveReply(state.requestId, { summaryVersion: state.summaryVersion });
     this.store.appendEvent({
       scopeKey: state.resolved.scopeKey,
@@ -2149,8 +2404,9 @@ export class SuperMomoService {
     if (item.version !== state.summaryVersion) return;
     if (item.kind === "summary" && (state.paused || state.mainTextVisible)) return;
     if (item.kind === "retraction" && !state.botBinding) return;
-    const adapter = this.liveAdapter(state);
-    if (!adapter?.canEdit || !adapter.editText) return;
+    const mode = this.liveDeliveryMode(state);
+    if (!mode) return;
+    if (mode === "separate" && item.kind !== "summary") return;
     if (!this.liveDeliveryAuthorized(state, item)) {
       state.deliveryDisabled = true;
       return;
@@ -2175,7 +2431,14 @@ export class SuperMomoService {
     const scope = state.resolved.scope;
     if (!request || scope.kind !== "bot") return;
     const adapter = this.liveAdapter(state);
-    if (!adapter?.canEdit || !adapter.editText) return;
+    if (!adapter) return;
+    const mode = this.liveDeliveryMode(state);
+    if (!mode) return;
+    if (mode === "separate") {
+      await this.performSeparateSummaryDelivery(state, item, adapter, request, scope);
+      return;
+    }
+    if (!adapter.canEdit || !adapter.editText) return;
     const timing = this.liveTiming;
     if (!state.botBinding) {
       if (item.kind !== "summary") return;
@@ -2219,6 +2482,7 @@ export class SuperMomoService {
             status: "active"
           });
           state.botBinding = { messageId: result.messageId };
+          this.markProgress(state.requestId);
           state.lastPublishedText = formatted;
           if (state.closed && state.terminalText) {
             await this.repairTerminalWrite(state, adapter, scope, request.id);
@@ -2310,6 +2574,110 @@ export class SuperMomoService {
     }
   }
 
+  /** Non-editable channels (WeChat) send each summary as a budgeted new message. */
+  private async performSeparateSummaryDelivery(
+    state: LiveReplyRuntimeState,
+    item: LiveReplyDeliveryItem,
+    adapter: ChannelDeliveryAdapter,
+    request: SuperMomoRequest,
+    scope: Extract<SuperMomoScope, { kind: "bot" }>
+  ): Promise<void> {
+    if (item.kind !== "summary") return;
+    if (state.closed || state.mainTextVisible || state.deliveryDisabled) return;
+    const limit = WORK_PROGRESS_MAX_WRITES[scope.channel] ?? 0;
+    if (state.stagedSummaryCount >= limit) return;
+    if (!this.liveDeliveryAuthorized(state, item)) {
+      state.deliveryDisabled = true;
+      return;
+    }
+    const formatted = formatStagedSummary(item.text ?? "");
+    if (formatted === state.lastPublishedText) return;
+    const timing = this.liveTiming;
+    const first = state.stagedSummaryCount === 0;
+    if (first) {
+      this.store.updateLiveReply(state.requestId, {
+        attemptId: state.attemptId,
+        channel: scope.channel,
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        bindingStatus: "sending"
+      });
+    }
+    try {
+      const replyTo = this.replyToMessageIdFor(request, scope);
+      const result: ChannelSendResult | void = await adapter.sendText({
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        ...(replyTo ? { replyToMessageId: replyTo } : {}),
+        text: formatted,
+        idempotencyKey: `${request.scopeKey}:${request.id}:live:${item.version}`
+      });
+      if (result?.uncertain) {
+        if (first) this.store.updateLiveReply(state.requestId, { bindingStatus: "unknown", status: "unknown" });
+        state.deliveryDisabled = true;
+        state.paused = true;
+        state.inflight?.controller.abort();
+        this.store.addActivity({
+          id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+          kind: "delivery_failed", summary: "阶段性摘要发送结果未知",
+          detail: { kind: "live_summary", uncertain: true }, createdAt: this.now().toISOString()
+        });
+        return;
+      }
+      state.stagedSummaryCount += 1;
+      state.lastPublishedText = formatted;
+      if (!state.botBinding) state.botBinding = { messageId: result?.messageId ?? "" };
+      this.store.updateLiveReply(state.requestId, {
+        attemptId: state.attemptId,
+        channel: scope.channel,
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        ...(result?.messageId && first ? { platformMessageId: result.messageId } : {}),
+        bindingStatus: "bound",
+        status: state.closed ? "closed" : "active",
+        summaryVersion: state.summaryVersion
+      });
+      this.markProgress(state.requestId);
+      this.markFirstUseful(state.requestId);
+    } catch (error) {
+      const err = error as { message?: string; code?: string; retryAfterMs?: number; uncertain?: boolean } | null;
+      const message = err?.message ?? String(error);
+      const rateLimited = err?.code === "rate_limited" || typeof err?.retryAfterMs === "number"
+        || /rate.?limit|429|too many requests/i.test(message);
+      if (rateLimited) {
+        if (item.version === state.summaryVersion && !state.closed && !state.deliveryDisabled) {
+          if (!state.pendingDelivery) state.pendingDelivery = item;
+          if (!state.rateLimitTimer) {
+            const wait = Math.max(0, Math.min(60_000, Number(err?.retryAfterMs ?? timing.rateLimitRetryMs) || timing.rateLimitRetryMs));
+            state.rateLimitTimer = setTimeout(() => {
+              state.rateLimitTimer = undefined;
+              if (!state.closed && !state.deliveryDisabled && state.pendingDelivery) void this.drainLiveDelivery(state);
+            }, wait);
+            state.rateLimitTimer.unref?.();
+          }
+        }
+        return;
+      }
+      const uncertain = Boolean(err?.uncertain);
+      state.deliveryDisabled = true;
+      if (first) {
+        this.store.updateLiveReply(state.requestId, {
+          bindingStatus: uncertain ? "unknown" : "failed",
+          status: uncertain ? "unknown" : "paused"
+        });
+      }
+      if (uncertain) {
+        state.paused = true;
+        state.inflight?.controller.abort();
+      }
+      this.store.addActivity({
+        id: randomUUID(), scopeKey: request.scopeKey, requestId: request.id,
+        kind: "delivery_failed", summary: uncertain ? "阶段性摘要发送结果未知" : "阶段性摘要发送失败",
+        detail: { kind: "live_summary", error: message, uncertain }, createdAt: this.now().toISOString()
+      });
+    }
+  }
+
   private async repairTerminalWrite(
     state: LiveReplyRuntimeState,
     adapter: ChannelDeliveryAdapter,
@@ -2341,21 +2709,317 @@ export class SuperMomoService {
     return id;
   }
 
-  private waitLiveWrites(requestId: string, timeoutMs: number): Promise<void> {
-    const state = this.liveStates.get(requestId);
-    const pending = state?.currentWrite;
-    if (!pending) return Promise.resolve();
-    return new Promise<void>((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(finish, Math.max(0, timeoutMs));
-      pending.then(finish, finish);
+  private workContext(state: WorkFeedbackState): ChannelWorkContext {
+    return {
+      requestId: state.requestId,
+      sourceMessageId: state.sourceMessageId,
+      elapsedMs: Date.now() - state.startedAt
+    };
+  }
+
+  private stopWorkRefresh(state: WorkFeedbackState): void {
+    clearTimeout(state.queueTimer);
+    clearTimeout(state.pendingStepTimer);
+    if (!state.refreshTimer) return;
+    clearInterval(state.refreshTimer);
+    state.refreshTimer = undefined;
+  }
+
+  /** Signal immediately on receipt, then refresh while the request is still active. */
+  private startWorkFeedback(
+    requestId: string,
+    resolved: ResolvedScope,
+    adapter: ChannelDeliveryAdapter,
+    sourceMessageId?: string
+  ): void {
+    if (resolved.scope.kind !== "bot") return;
+    const previous = this.workStates.get(requestId);
+    if (previous) this.stopWorkRefresh(previous);
+    const state: WorkFeedbackState = {
+      requestId,
+      scopeKey: resolved.scopeKey,
+      scope: resolved.scope,
+      channel: adapter.channel,
+      adapter,
+      sourceMessageId,
+      startedAt: Date.now(),
+      refreshCount: 0,
+      progressCount: 0,
+      media: undefined
+    };
+    this.workStates.set(requestId, state);
+    const signal = (context: ChannelWorkContext) => {
+      const tail = (state.indicatorPending ?? Promise.resolve())
+        .then(() => {
+          if (state.terminal) return;
+          return Promise.allSettled([adapter.showWorking?.(context), adapter.showTyping?.()]);
+        })
+        .then(() => {});
+      state.indicatorPending = tail;
+      void tail.finally(() => {
+        if (state.indicatorPending === tail) state.indicatorPending = undefined;
+      });
+    };
+    signal(this.workContext(state));
+    const store = this.store;
+    state.refreshTimer = setInterval(() => {
+      if (store.isClosed || store !== this.store) return this.stopWorkRefresh(state);
+      const current = this.store.getRequest(requestId);
+      if (!current || current.completedAt || state.terminal || state.refreshCount >= WORK_FEEDBACK_MAX_REFRESHES) {
+        this.stopWorkRefresh(state);
+        return;
+      }
+      state.refreshCount += 1;
+      signal(this.workContext(state));
+    }, WORK_FEEDBACK_REFRESH_MS);
+    state.refreshTimer.unref?.();
+  }
+
+  private async awaitWorkPending(state: WorkFeedbackState, pending?: Promise<void>): Promise<void> {
+    if (!pending) return;
+    await Promise.race([
+      pending.catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, this.liveTiming.editWaitMs).unref?.())
+    ]);
+  }
+
+  private async waitWorkWrites(requestId: string): Promise<void> {
+    const state = this.workStates.get(requestId);
+    if (!state) return;
+    // Seal the progress channel immediately: a terminal delivery must never wait
+    // for an in-flight progress write. Late writes repair themselves on resolve.
+    state.terminal = true;
+    state.terminalPointer ??= "阶段性状态：\n最终结果见后续消息。";
+    this.stopWorkRefresh(state);
+  }
+
+  private async repairWorkTerminal(
+    state: WorkFeedbackState,
+    adapter: ChannelDeliveryAdapter,
+    scope: Extract<SuperMomoScope, { kind: "bot" }>,
+    messageId: string,
+    text: string
+  ): Promise<void> {
+    if (!adapter.canEdit || !adapter.editText || state.repairing) return;
+    state.repairing = true;
+    try {
+      await adapter.editText({
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        messageId,
+        text,
+        idempotencyKey: `${state.scopeKey}:${state.requestId}:work-terminal-repair:${messageId}`
+      });
+    } catch {
+      // The terminal delivery recorded its own outcome; progress repair is best effort.
+    } finally {
+      state.repairing = false;
+    }
+  }
+
+  private async finishWorkFeedback(requestId: string, outcome: ChannelWorkOutcome): Promise<void> {
+    const state = this.workStates.get(requestId);
+    if (!state) return;
+    this.workStates.delete(requestId);
+    this.stopWorkRefresh(state);
+    state.terminal = true;
+    await this.awaitWorkPending(state, state.indicatorPending);
+    try {
+      await state.adapter.finishWorking?.({ ...this.workContext(state), outcome });
+    } catch {
+      // Platform indicator cleanup is best-effort and never blocks delivery.
+    }
+  }
+
+  private markProgress(requestId: string): void {
+    const request = this.store.getRequest(requestId);
+    if (request && !request.completedAt && !request.timings?.firstProgressAt) {
+      this.store.updateRequest(requestId, { timings: { firstProgressAt: this.now().toISOString() } });
+    }
+  }
+
+  private markFirstUseful(requestId: string): void {
+    const request = this.store.getRequest(requestId);
+    if (request && !request.timings?.firstUsefulAt) {
+      this.store.updateRequest(requestId, { timings: { firstUsefulAt: this.now().toISOString() } });
+    }
+  }
+
+  private markNoUsefulFeedback(requestId: string): void {
+    const request = this.store.getRequest(requestId);
+    if (request && !request.completedAt && !request.timings?.noUsefulFeedbackAt) {
+      this.store.updateRequest(requestId, { timings: { noUsefulFeedbackAt: this.now().toISOString() } });
+    }
+  }
+
+  private progressTextFor(request: SuperMomoRequest, runtime: RequestRuntime): string {
+    if (runtime.currentStep) return progressSentence(request.text, runtime.currentStep, 0);
+    return runtime.latestFinding ?? "";
+  }
+
+  private hasPublicProgress(runtime: RequestRuntime, request: SuperMomoRequest): boolean {
+    return Boolean(runtime.currentStep || runtime.latestFinding || runtime.progressText || runtime.streamText || request.liveSummary);
+  }
+
+  private reportProgress(requestId: string, runtime: RequestRuntime): void {
+    if (!runtime.progressReady || runtime.streamingClosed || this.runtimes.get(requestId) !== runtime) return;
+    const request = this.store.getRequest(requestId);
+    if (!request || request.status !== "running" || request.completedAt) return;
+    const text = this.progressTextFor(request, runtime);
+    if (!text) return;
+    const live = runtime.liveReply;
+    if (live?.previousSummary || live?.paused || live?.closed) return;
+    if (runtime.resolved.scope.kind === "app") {
+      if (runtime.streamText || request.liveSummary || runtime.progressText === text) return;
+      runtime.progressText = text;
+      this.markProgress(requestId);
+      if (isFindingProgressSentence(text)) this.markFirstUseful(requestId);
+      this.store.appendEvent({ scopeKey: request.scopeKey, type: "request_summary", requestId,
+        payload: { attemptId: this.inflight.get(requestId)?.attemptId, summaryVersion: 0 }, createdAt: this.now().toISOString() });
+      return;
+    }
+    const state = this.workStates.get(requestId);
+    if (!state || state.terminal || state.bindingFailed) return;
+    if (live) {
+      // Non-editable staged channels send findings through the summary model only;
+      // step hints would consume their tiny message budget before evidence arrives.
+      if (this.liveDeliveryMode(live) === "separate") return;
+      if (state.progressCount) return;
+      if (!live.botBinding && !live.writingDelivery && !live.pendingDelivery && !live.mainTextVisible) {
+        this.queueLiveDelivery(live, { kind: "summary", text, version: live.summaryVersion });
+      }
+      return;
+    }
+    this.enqueueProgress(state, text);
+  }
+
+  private enqueueProgress(state: WorkFeedbackState, text: string): void {
+    const now = Date.now();
+    if (state.terminal || state.bindingFailed) return;
+    if (state.progressCount >= (WORK_PROGRESS_MAX_WRITES[state.channel] ?? 20) || state.lastStep === text) return;
+    const remaining = (state.lastProgressAt ?? 0) + (WORK_PROGRESS_MIN_INTERVAL_MS[state.channel] ?? 1500) - now;
+    clearTimeout(state.pendingStepTimer);
+    if (remaining > 0) {
+      const store = this.store;
+      state.pendingStepTimer = setTimeout(() => {
+        if (store.isClosed || store !== this.store) return;
+        const active = this.runtimes.get(state.requestId);
+        if (active && !active.liveReply) this.reportProgress(state.requestId, active);
+      }, remaining);
+      state.pendingStepTimer.unref?.();
+      return;
+    }
+    state.lastProgressAt = now;
+    state.lastStep = text;
+    state.progressCount += 1;
+    const version = state.progressCount;
+    const write = (state.writing ?? Promise.resolve()).catch(() => {})
+      .then(() => version === state.progressCount ? this.writeWorkProgress(state, text) : undefined);
+    const tail = write.finally(() => {
+      if (state.writing === tail) state.writing = undefined;
     });
+    state.writing = tail;
+    void tail.catch(() => {});
+  }
+
+  private async writeWorkProgress(state: WorkFeedbackState, text: string): Promise<void> {
+    if (state.terminal || state.bindingFailed) return;
+    const request = this.store.getRequest(state.requestId);
+    if (!request || request.completedAt || !["running", "queued"].includes(request.status)) return;
+    const { adapter, scope, scopeKey, requestId } = state;
+    const { access } = this.resolveScope(scope);
+    if (!access.enabled || access.bindingError || (request.target && !isTargetAllowed(access, request.target))) return;
+    const canEdit = Boolean(adapter.canEdit && adapter.editText);
+    const idempotencyKey = `${scopeKey}:${requestId}:work`;
+    try {
+      if (canEdit) {
+        const row = this.store.ensureLiveReply(requestId, scopeKey);
+        if (row.bindingStatus === "unknown" || row.bindingStatus === "failed" || row.bindingStatus === "verification_needed") {
+          state.bindingFailed = true;
+          return;
+        }
+        const messageId = row.bindingStatus === "bound" ? row.platformMessageId : undefined;
+        if (messageId) {
+          state.platformMessageId = messageId;
+          const result = await adapter.editText!({
+            chatId: scope.chatId,
+            threadId: scope.threadId,
+            messageId,
+            text,
+            idempotencyKey: `${idempotencyKey}:${state.progressCount}`
+          });
+          if (result?.uncertain) { state.bindingFailed = true; return; }
+          if (state.terminal) {
+            // The terminal delivery may have landed while this edit was in flight;
+            // restore the terminal text so progress never overwrites the answer.
+            await this.repairWorkTerminal(state, adapter, scope, messageId, state.terminalText ?? text);
+          } else if (isFindingProgressSentence(text)) {
+            this.markFirstUseful(requestId);
+          }
+          return;
+        }
+        if (row.bindingStatus !== "none") {
+          state.bindingFailed = true;
+          return;
+        }
+        this.store.updateLiveReply(requestId, {
+          attemptId: this.inflight.get(requestId)?.attemptId,
+          channel: scope.channel,
+          chatId: scope.chatId,
+          threadId: scope.threadId,
+          bindingStatus: "sending"
+        });
+        const result = await adapter.sendText({
+          chatId: scope.chatId,
+          threadId: scope.threadId,
+          replyToMessageId: this.replyToMessageIdFor(request, scope),
+          text,
+          idempotencyKey
+        });
+        if (result?.uncertain || !result?.messageId) {
+          this.store.updateLiveReply(requestId, { bindingStatus: "unknown", status: "unknown" });
+          state.bindingFailed = true;
+          return;
+        }
+        if (state.terminal) {
+          // The final answer was already delivered in its own message; turn this
+          // late progress message into a short pointer instead of a stale step.
+          state.platformMessageId = result.messageId;
+          const pointer = state.terminalPointer ?? "阶段性状态：\n最终结果见后续消息。";
+          await this.repairWorkTerminal(state, adapter, scope, result.messageId, pointer);
+          this.store.updateLiveReply(requestId, {
+            bindingStatus: "bound",
+            platformMessageId: result.messageId,
+            status: "closed"
+          });
+          return;
+        }
+        this.markProgress(requestId);
+        if (isFindingProgressSentence(text)) this.markFirstUseful(requestId);
+        state.platformMessageId = result.messageId;
+        this.store.updateLiveReply(requestId, {
+          bindingStatus: "bound",
+          platformMessageId: result.messageId,
+          status: "active"
+        });
+        return;
+      }
+      const sent = await adapter.sendText({
+        chatId: scope.chatId,
+        threadId: scope.threadId,
+        replyToMessageId: this.replyToMessageIdFor(request, scope),
+        text,
+        idempotencyKey: `${idempotencyKey}:${state.progressCount}`
+      });
+      if (!sent?.uncertain && !state.terminal) {
+        this.markProgress(requestId);
+        if (isFindingProgressSentence(text)) this.markFirstUseful(requestId);
+      }
+    } catch {
+      // Progress is transient: any channel failure stops updates without affecting the run.
+      if (canEdit) this.store.updateLiveReply(requestId, { bindingStatus: "failed" });
+      state.bindingFailed = true;
+    }
   }
 
   private makeHooks(requestId: string, attemptId: string, runtime: RequestRuntime): ExecutionHooks {
@@ -2363,8 +3027,10 @@ export class SuperMomoService {
       if (runtime.firstContentRecorded) return;
       runtime.firstContentRecorded = true;
       const current = this.store.getRequest(requestId);
-      if (!current || current.timings?.firstContentAt) return;
-      this.store.updateRequest(requestId, { timings: { firstContentAt: this.now().toISOString() } });
+      if (current && !current.timings?.firstContentAt) {
+        this.store.updateRequest(requestId, { timings: { firstContentAt: this.now().toISOString() } });
+      }
+      if (runtime.resolved.scope.kind === "app") this.markFirstUseful(requestId);
     };
     return {
       onRunStarted: ({ runId, stage }) => {
@@ -2398,7 +3064,15 @@ export class SuperMomoService {
         this.scheduleStreamingFlush(requestId, attemptId, runtime);
       },
       onEvidence: (evidence) => {
+        const sanitized = sanitizeEvidence(evidence);
+        if (sanitized) {
+          runtime.completedLookups = (runtime.completedLookups ?? 0) + 1;
+          const finding = findingProgressSentence(sanitized.text);
+          if (finding) runtime.latestFinding = finding;
+        }
+        runtime.currentStep = undefined;
         this.handleLiveEvidence(requestId, runtime, evidence);
+        this.reportProgress(requestId, runtime);
       },
       onApproval: (info) => {
         const nowIso = this.now().toISOString();
@@ -2420,7 +3094,12 @@ export class SuperMomoService {
           payload: { approvalRequestId: info.approvalRequestId, summary: info.summary }, createdAt: nowIso
         });
       },
-      onProgress: () => {},
+      onProgress: ({ toolName, label, hint }) => {
+        const step = publicStep(toolName, label) || (hint ? publicStep(toolName, hint) : "");
+        if (!step) return;
+        runtime.currentStep = step;
+        this.reportProgress(requestId, runtime);
+      },
       onArtifact: (ref) => {
         runtime.artifacts.push(ref);
       }
@@ -2437,6 +3116,23 @@ export class SuperMomoService {
     this.cancelStreaming(runtime);
     runtime.streamingClosed = false;
     this.startLiveReply(request, attemptId, runtime);
+    const work = this.workStates.get(request.id);
+    clearTimeout(work?.queueTimer);
+    const media = this.pendingMedia.get(request.id) ?? work?.media;
+    const elapsed = work ? Date.now() - work.startedAt : Math.max(0, this.now().getTime() - Date.parse(request.createdAt));
+    const store = this.store;
+    runtime.progressTimer = setTimeout(() => {
+      if (store.isClosed || store !== this.store) return;
+      runtime.progressReady = true;
+      this.reportProgress(request.id, runtime);
+      const current = this.store.getRequest(request.id);
+      if (current && !current.completedAt && !this.hasPublicProgress(runtime, current)) {
+        // No step, finding, summary or body is safe to publish yet: keep the real
+        // weak working indicator and record that no useful feedback exists so far.
+        this.markNoUsefulFeedback(request.id);
+      }
+    }, Math.max(0, (this.deps.progressDelayMs ?? FIRST_PROGRESS_MS) - elapsed));
+    runtime.progressTimer.unref?.();
     const hooks = this.makeHooks(request.id, attemptId, runtime);
     try {
       const outcome = await this.executor.run({
@@ -2447,6 +3143,7 @@ export class SuperMomoService {
         target,
         text: request.text,
         attachments: request.attachments,
+        media,
         hooks
       });
       await this.finalizeOutcome(request.id, attemptId, session, outcome, runtime);
@@ -2465,11 +3162,13 @@ export class SuperMomoService {
     outcome: ExecutionOutcome,
     runtime: RequestRuntime
   ): Promise<void> {
+    clearTimeout(runtime.progressTimer);
     this.cancelStreaming(runtime, true);
     const resolved = runtime.resolved;
     const nowIso = this.now().toISOString();
     const request = this.store.getRequest(requestId);
     if (!request) return;
+    if (outcome.status === "completed") outcome = { ...outcome, text: naturalReply(outcome.text, request.text) };
     if (outcome.status === "waiting_approval") {
       const approvalRequestId = outcome.approvalRequestId;
       this.closeLiveReply(requestId, { clearSummary: true, status: "paused" });
@@ -2479,7 +3178,7 @@ export class SuperMomoService {
       });
       const updated = this.store.updateRequest(requestId, {
         status: "waiting_approval", approvalRequestId, waitingReason: "waiting_for_approval",
-        streamingText: undefined, liveSummary: undefined
+        streamingText: undefined, liveSummaryStale: true
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId, conversationId: session.conversationId,
@@ -2529,10 +3228,11 @@ export class SuperMomoService {
     const hasTextContent = outcome.text.trim().length > 0;
     const firstContentAt = hasTextContent && !request.timings?.firstContentAt ? nowIso : undefined;
     const updated = this.store.updateRequest(requestId, {
-      status: finalStatus, completedAt: nowIso, streamingText: undefined, liveSummary: undefined,
+      status: finalStatus, completedAt: nowIso, streamingText: undefined, liveSummaryStale: true,
       error: error ?? undefined, waitingReason: finalStatus === "needs_verification" ? "needs_verification" : undefined,
       timings: { completedAt: nowIso, ...(firstContentAt ? { firstContentAt } : {}) }
     })!;
+    if (resolved.scope.kind === "app" && outcome.text.trim()) this.markFirstUseful(requestId);
     this.store.addActivity({
       id: randomUUID(), scopeKey: resolved.scopeKey, requestId, conversationId: session.conversationId,
       kind: finalStatus === "completed" ? "request_completed"
@@ -2567,6 +3267,8 @@ export class SuperMomoService {
       await this.deliverNotice(runtime, updated, "needs_verification", notice, "notice");
     }
     this.releaseLiveReplyState(requestId);
+    this.dropPendingMedia(requestId);
+    await this.finishWorkFeedback(requestId, finalStatus === "completed" ? "success" : finalStatus === "failed" || finalStatus === "needs_verification" ? "error" : "aborted");
   }
 
   private blockedDependencyNotice(outcome: Exclude<DependencyOutcome, "completed">, sessionScoped: boolean): { reason: string; notice: string } {
@@ -3018,6 +3720,7 @@ export class SuperMomoService {
     runtime: RequestRuntime,
     options: { suppressNotice?: boolean } = {}
   ): Promise<{ stopped: boolean; unknown: boolean; request: SuperMomoRequest }> {
+    if (options.suppressNotice) await this.finishWorkFeedback(request.id, "cleared");
     const nowIso = this.now().toISOString();
     this.store.appendEvent({
       scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id,
@@ -3059,7 +3762,7 @@ export class SuperMomoService {
       if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", approvalStatus: "rejected", completedAt: nowIso });
       const updated = this.store.updateRequest(request.id, {
         status: "cancelled", waitingReason: "cancelled_while_waiting_approval", completedAt: nowIso, streamingText: undefined,
-        liveSummary: undefined, timings: { completedAt: nowIso }
+        liveSummaryStale: true, timings: { completedAt: nowIso }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "request_cancelled",
@@ -3097,11 +3800,19 @@ export class SuperMomoService {
       if (stopResult.stopped && !inflight) {
         this.closeLiveReply(request.id, { clearSummary: true, status: "closed" });
         const updated = this.store.updateRequest(request.id, {
-          status: "cancelled", completedAt: nowIso, streamingText: undefined, liveSummary: undefined, timings: { completedAt: nowIso }
+          status: "cancelled", completedAt: nowIso, streamingText: undefined, liveSummaryStale: true, timings: { completedAt: nowIso }
         })!;
         if (attempt) this.store.updateAttempt(attempt.id, { status: "cancelled", completedAt: nowIso });
         this.store.appendEvent({ scopeKey: resolved.scopeKey, type: "request_updated", requestId: request.id, payload: { status: "cancelled" }, createdAt: nowIso });
         await this.releaseWaiters(resolved, request.id, "cancelled");
+        const notice = "任务已停止，部分结果（如有）已标记为未完成。";
+        if (!options.suppressNotice) {
+          this.store.appendMessage({
+            id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, role: "notice",
+            content: notice, retention: "standard", createdAt: nowIso
+          });
+          await this.deliverNotice(runtime, updated, "stopped", notice, "notice");
+        }
         return { stopped: true, unknown: false, request: updated };
       }
       // Stop failed or terminal state could not be verified: unknown, never replay.
@@ -3112,7 +3823,7 @@ export class SuperMomoService {
       if (attempt) this.store.updateAttempt(attempt.id, { status: "needs_verification", completedAt: nowIso, error: notice });
       const updated = this.store.updateRequest(request.id, {
         status: "needs_verification", waitingReason: "stop_result_unknown", error: notice, completedAt: nowIso,
-        liveSummary: undefined, timings: { completedAt: nowIso }
+        liveSummaryStale: true, timings: { completedAt: nowIso }
       })!;
       this.store.addActivity({
         id: randomUUID(), scopeKey: resolved.scopeKey, requestId: request.id, kind: "recovery_unknown",
@@ -3158,15 +3869,10 @@ export class SuperMomoService {
     }
     const result = await this.stopActiveRequest(resolved, target, runtime, {});
     const notice = result.stopped
-      ? (result.request.status === "cancelled" ? "任务已停止，部分结果（如有）已标记为未完成。" : "任务已停止。")
+      ? (result.request.waitingReason === "cancelled_before_start" ? "已取消排队的任务。"
+        : result.request.waitingReason === "cancelled_while_waiting_approval" ? "已停止等待审批的任务。"
+        : result.request.status === "cancelled" ? "任务已停止，部分结果（如有）已标记为未完成。" : "任务已停止。")
       : (result.request.error ?? "无法确认任务是否停止。");
-    if (result.stopped && result.request.status === "cancelled") {
-      this.store.appendMessage({
-        id: randomUUID(), scopeKey: resolved.scopeKey, requestId: result.request.id, role: "notice",
-        content: "任务已停止，部分结果（如有）已标记为未完成。", retention: "standard", createdAt: this.now().toISOString()
-      });
-      await this.deliverNotice(runtime, result.request, `stop_notice:${options.sourceMessageId ?? randomUUID()}`, notice, "notice");
-    }
     if (result.stopped) this.releaseLiveReplyState(result.request.id);
     return { ok: result.stopped, request: result.request, notice, error: result.unknown ? "stop_result_unknown" : undefined };
   }
@@ -3223,6 +3929,7 @@ export class SuperMomoService {
     let resolvedApproval: { resolved: boolean; resumed: boolean; completion?: Promise<ExecutionOutcome> };
     try {
       resolvedApproval = await this.executor.resolveApproval({
+        scope: resolved.scope,
         workspaceId: resolved.workspaceId,
         session,
         target: target.target!,
@@ -3307,11 +4014,12 @@ export class SuperMomoService {
       if (!request) return null;
       const inflight = this.inflight.get(requestId);
       if (!inflight && (terminalStatus(request.status) || request.status === "waiting_approval" || request.status === "needs_clarification")) {
-        return request;
+        return this.publicRequest(request);
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    return this.store.getRequest(requestId);
+    const request = this.store.getRequest(requestId);
+    return request ? this.publicRequest(request) : null;
   }
 
   async search(input: SuperMomoSearchQuery & { scope: SuperMomoScope }): Promise<SuperMomoSearchResult> {
@@ -3427,6 +4135,7 @@ export class SuperMomoService {
     sourceMessageId: string;
     text: string;
     attachments?: SuperMomoAttachmentRef[];
+    media?: SuperMomoSubmitOptions["media"];
     adapter: ChannelDeliveryAdapter;
     operatorId?: string;
   }): Promise<SuperMomoSubmitResult> {
@@ -3434,10 +4143,10 @@ export class SuperMomoService {
       scope: input.scope,
       source: input.scope.channel,
       sourceMessageId: input.sourceMessageId,
-      text: input.text,
+      text: input.text.trim() || (input.media?.imageContents.length || input.media?.attachments.length ? "请查看随消息发来的附件。" : ""),
       attachments: input.attachments,
       operatorId: input.operatorId ?? input.scope.senderId
-    }, { adapter: input.adapter });
+    }, { adapter: input.adapter, media: input.media });
   }
 
   private async deliverRawNotice(runtime: RequestRuntime, key: string, text: string): Promise<void> {
@@ -3465,10 +4174,72 @@ export class SuperMomoService {
     kind: "answer" | "notice" | "clarification",
     clarification?: SuperMomoClarification
   ): Promise<void> {
+    await this.waitWorkWrites(request.id);
+    await this.awaitSeparateLiveWrite(request.id);
+    try {
+      await this.deliverNoticeInner(runtime, request, suffix, content, kind, clarification);
+    } finally {
+      const status = this.store.getRequest(request.id)?.status;
+      if (status && terminalStatus(status)) this.dropPendingMedia(request.id);
+      const outcome: ChannelWorkOutcome = kind === "answer"
+        ? (status === "failed" || status === "needs_verification") ? "error" : status === "cancelled" ? "aborted" : "success"
+        : kind === "notice" && status === "cancelled" ? "aborted"
+        : kind === "notice" && (status === "failed" || status === "needs_verification") ? "error"
+        : "cleared";
+      await this.finishWorkFeedback(request.id, outcome);
+    }
+  }
+
+  /**
+   * Non-editable staged channels cannot repair a summary message after the final
+   * answer lands. Wait only its bounded in-flight send so the answer stays last.
+   */
+  private async awaitSeparateLiveWrite(requestId: string): Promise<void> {
+    const state = this.liveStates.get(requestId) ?? this.runtimes.get(requestId)?.liveReply;
+    if (!state || this.liveDeliveryMode(state) !== "separate") return;
+    const pending = state.currentWrite;
+    if (!pending) return;
+    const limit = this.liveTiming.editWaitMs;
+    await Promise.race([
+      pending.catch(() => {}),
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, Math.max(0, limit));
+        timer.unref?.();
+      })
+    ]);
+  }
+
+  private async deliverNoticeInner(
+    runtime: RequestRuntime,
+    request: SuperMomoRequest,
+    suffix: string,
+    content: string,
+    kind: "answer" | "notice" | "clarification",
+    clarification?: SuperMomoClarification
+  ): Promise<void> {
     const scope = runtime.resolved.scope;
     if (scope.kind !== "bot") return;
     const adapter = runtime.adapter ?? this.scopeAdapters.get(runtime.resolved.scopeKey);
     if (!adapter) return;
+    const deliveryStartedAt = performance.now();
+    const deliveryStartedAtIso = this.now().toISOString();
+    let deliveredAtIso: string | undefined;
+    let deliveryAttempts = 0;
+    let channelSendMs = 0;
+    let outboxDelivery: NonNullable<ChannelSendResult["delivery"]> | undefined;
+    const timedDelivery = async <T>(call: () => Promise<T>): Promise<T> => {
+      deliveryAttempts += 1;
+      const callStartedAt = performance.now();
+      try {
+        return await call();
+      } finally {
+        channelSendMs += performance.now() - callStartedAt;
+      }
+    };
+    const observeDelivery = (result: ChannelSendResult | void): void => {
+      if (result?.delivery) outboxDelivery = result.delivery;
+    };
+    try {
     const nowIso = this.now().toISOString();
     const idempotencyKey = `${runtime.resolved.scopeKey}:${request.id}:${suffix}`;
     const { delivery, created } = this.store.ensureDelivery({
@@ -3480,18 +4251,9 @@ export class SuperMomoService {
       if (delivery.status === "sent" || delivery.status === "sending" || delivery.status === "unknown") return;
     }
     this.store.updateDelivery(delivery.id, { status: "sending" });
-    const liveStateBefore = this.liveStates.get(request.id);
-    if (liveStateBefore?.currentWrite) {
-      await this.waitLiveWrites(request.id, this.liveTiming.editWaitMs);
-    }
     const liveState = this.liveStates.get(request.id);
+    const workState = this.workStates.get(request.id);
     const row = this.store.getLiveReply(request.id);
-    if (liveState && liveState.currentWrite && !liveState.botBinding && row?.bindingStatus === "sending") {
-      // A first staged send is still unresolved after the bounded wait. Keep the
-      // terminal content on the state so that if it lands late, that message is
-      // immediately repaired instead of leaving a staged summary behind.
-      liveState.terminalText = content;
-    }
     const stagedBinding = liveState?.botBinding
       ?? (row?.bindingStatus === "bound" && row.platformMessageId
         ? { messageId: row.platformMessageId }
@@ -3499,6 +4261,19 @@ export class SuperMomoService {
     const stagedOtherwise = row?.bindingStatus === "unknown"
       || row?.bindingStatus === "verification_needed"
       || (row?.bindingStatus === "failed" && Boolean(row.platformMessageId));
+    const editsBoundMessage = Boolean(stagedBinding && adapter.canEdit && adapter.editText && kind !== "clarification");
+    // Claim terminal ownership before any channel write: an in-flight progress or
+    // summary write that resolves later repairs itself instead of overwriting this.
+    if (liveState) {
+      if (editsBoundMessage) liveState.terminalText = content;
+      else if (!liveState.botBinding && row?.bindingStatus === "sending") {
+        liveState.terminalText = "阶段性摘要：\n最终结果见后续消息。";
+      }
+    }
+    if (workState) {
+      if (editsBoundMessage) workState.terminalText = content;
+      else workState.terminalPointer ??= "阶段性状态：\n最终结果见后续消息。";
+    }
     const replyToMessageId = this.replyToMessageIdFor(request, scope);
     const fallbackText = (() => {
       if (kind === "clarification") return content;
@@ -3507,9 +4282,9 @@ export class SuperMomoService {
       }
       return content;
     })();
-    if (stagedBinding && adapter.canEdit && adapter.editText && kind !== "clarification") {
+    if (editsBoundMessage) {
       const latestState = this.liveStates.get(request.id);
-      const messageId = latestState?.botBinding?.messageId ?? stagedBinding.messageId;
+      const messageId = latestState?.botBinding?.messageId ?? stagedBinding!.messageId;
       const editInput = {
         chatId: scope.chatId,
         threadId: scope.threadId,
@@ -3521,7 +4296,7 @@ export class SuperMomoService {
         let result: ChannelSendResult | void;
         for (let attempt = 0; ; attempt += 1) {
           try {
-            result = await adapter.editText(editInput);
+            result = await timedDelivery(() => adapter.editText!(editInput));
             break;
           } catch (error) {
             const err = error as { code?: string; retryAfterMs?: number; message?: string } | null;
@@ -3532,6 +4307,7 @@ export class SuperMomoService {
             await new Promise<void>((resolve) => setTimeout(resolve, delay));
           }
         }
+        observeDelivery(result);
         if (result && result.uncertain) {
           this.store.updateDelivery(delivery.id, { status: "unknown", platformMessageId: messageId, error: "delivery_outcome_uncertain" });
           this.store.updateLiveReply(request.id, { bindingStatus: "unknown", status: "unknown" });
@@ -3544,6 +4320,8 @@ export class SuperMomoService {
         if (latestState) latestState.terminalText = content;
         this.store.updateDelivery(delivery.id, { status: "sent", platformMessageId: messageId });
         this.store.updateLiveReply(request.id, { status: "closed" });
+        deliveredAtIso = this.now().toISOString();
+        this.markFirstUseful(request.id);
         this.store.addActivity({
           id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
           kind: "delivery_sent", summary: "回执已发送到原聊天", detail: { deliveryId: delivery.id, kind, edited: true }, createdAt: this.now().toISOString()
@@ -3563,15 +4341,17 @@ export class SuperMomoService {
         }
         // Editing is definitively unavailable for this message: remove the staged
         // label if possible, then send one clearly labeled final answer instead.
-        const clearText = "阶段性摘要：\n最终结果见后续消息。";
+        const clearText = liveState
+          ? "阶段性摘要：\n最终结果见后续消息。"
+          : "阶段性状态：\n最终结果见后续消息。";
         try {
-          await adapter.editText({
+          await timedDelivery(() => adapter.editText!({
             chatId: scope.chatId,
             threadId: scope.threadId,
             messageId,
             text: clearText,
             idempotencyKey: `${idempotencyKey}:clear`
-          });
+          }));
           if (latestState) latestState.terminalText = clearText;
         } catch {
           // The old message may be gone; fall back to the labeled final answer.
@@ -3588,8 +4368,9 @@ export class SuperMomoService {
         idempotencyKey
       };
       const result = kind === "clarification" && clarification && adapter.sendClarification
-        ? await adapter.sendClarification({ ...input, clarification })
-        : await adapter.sendText(input);
+        ? await timedDelivery(() => adapter.sendClarification!({ ...input, clarification }))
+        : await timedDelivery(() => adapter.sendText(input));
+      observeDelivery(result);
       if (result && result.uncertain) {
         this.store.updateDelivery(delivery.id, { status: "unknown", platformMessageId: result.messageId, error: "delivery_outcome_uncertain" });
         this.store.addActivity({
@@ -3599,6 +4380,8 @@ export class SuperMomoService {
         return;
       }
       this.store.updateDelivery(delivery.id, { status: "sent", platformMessageId: result?.messageId });
+      deliveredAtIso = this.now().toISOString();
+      this.markFirstUseful(request.id);
       this.store.addActivity({
         id: randomUUID(), scopeKey: runtime.resolved.scopeKey, requestId: request.id,
         kind: "delivery_sent", summary: "回执已发送到原聊天", detail: { deliveryId: delivery.id, kind }, createdAt: this.now().toISOString()
@@ -3613,6 +4396,39 @@ export class SuperMomoService {
         detail: { deliveryId: delivery.id, error: message }, createdAt: this.now().toISOString()
       });
     }
+    } finally {
+      if (deliveryAttempts > 0) {
+        const timings: Partial<SuperMomoRequestTimings> = {
+          deliveryStartedAt: deliveryStartedAtIso,
+          deliveryMs: Math.round(performance.now() - deliveryStartedAt),
+          channelSendMs: Math.round(channelSendMs),
+          deliveryAttempts,
+          deliveryRetries: Math.max(0, deliveryAttempts - 1)
+        };
+        if (deliveredAtIso) {
+          timings.deliveredAt = deliveredAtIso;
+          const completedAt = this.store.getRequest(request.id)?.timings?.completedAt ?? request.completedAt;
+          const completedMs = completedAt ? Date.parse(completedAt) : NaN;
+          const deliveredMs = Date.parse(deliveredAtIso);
+          if (Number.isFinite(completedMs) && Number.isFinite(deliveredMs)) {
+            timings.generationToDeliveryMs = Math.max(0, deliveredMs - completedMs);
+          }
+        }
+        if (outboxDelivery?.attemptCount !== undefined) {
+          timings.outboxAttempts = outboxDelivery.attemptCount;
+        }
+        if (outboxDelivery?.queuedMs !== undefined) {
+          timings.outboxQueuedMs = Math.round(outboxDelivery.queuedMs);
+        }
+        if (outboxDelivery?.sendMs !== undefined) {
+          timings.outboxSendMs = Math.round(outboxDelivery.sendMs);
+        }
+        if (outboxDelivery?.totalMs !== undefined) {
+          timings.outboxTotalMs = Math.round(outboxDelivery.totalMs);
+        }
+        this.store.updateRequest(request.id, { timings });
+      }
+    }
   }
 }
 
@@ -3625,4 +4441,9 @@ export function getSuperMomoService(): SuperMomoService {
 
 export function setSuperMomoServiceForTests(service: SuperMomoService | undefined): void {
   sharedService = service;
+}
+
+/** Runtime settings hook: withdraw invalid staged summaries from the shared service, if any. */
+export function revalidateSharedSuperMomoLiveReplies(): void {
+  sharedService?.revalidateLiveReplies();
 }

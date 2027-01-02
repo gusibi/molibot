@@ -57,7 +57,7 @@
   font-weight: 600;
   color: var(--primary);
   text-decoration: none;
-  transition: opacity 160ms ease;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .routing-hero-link:hover { opacity: 0.75; }
@@ -298,7 +298,7 @@
   padding: 1.5rem;
   cursor: pointer;
   user-select: none;
-  transition: background-color 150ms ease;
+  transition: background-color var(--duration-instant) var(--ease-standard);
 }
 
 .routing-accordion-header:hover {
@@ -308,7 +308,7 @@
 .routing-accordion-chevron {
   font-size: 0.75rem;
   color: var(--muted-foreground);
-  transition: transform 200ms ease;
+  transition: transform var(--duration-fast) var(--ease-spring);
   flex-shrink: 0;
   margin-top: 0.125rem;
 }
@@ -392,7 +392,7 @@
   font-weight: 600;
   color: var(--primary);
   text-decoration: none;
-  transition: opacity 160ms ease;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .providers-hero-link:hover { opacity: 0.75; }
@@ -470,7 +470,7 @@
   letter-spacing: 0.04em;
   color: var(--muted-foreground);
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .providers-sidebar-tab--active {
@@ -528,7 +528,7 @@
   cursor: pointer;
   text-align: left;
   width: 100%;
-  transition: background 150ms ease;
+  transition: background-color var(--duration-instant) var(--ease-standard);
 }
 
 .providers-sidebar-item:hover {
@@ -739,7 +739,7 @@
   font-size: 0.6875rem;
   color: color-mix(in oklab, var(--primary) 70%, var(--foreground));
   text-decoration: none;
-  transition: background 150ms ease;
+  transition: background-color var(--duration-instant) var(--ease-standard);
 }
 
 .providers-detail-auth-link:hover {
@@ -862,7 +862,7 @@
   cursor: pointer;
   font-size: 0.875rem;
   flex-shrink: 0;
-  transition: background 150ms ease;
+  transition: background-color var(--duration-instant) var(--ease-standard);
 }
 
 .providers-key-eye:hover {
@@ -908,7 +908,7 @@
   border-radius: 0.25rem;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background-color var(--duration-instant) var(--ease-standard), color var(--duration-instant) var(--ease-standard);
 }
 .model-tab-button:hover {
   color: var(--foreground);
@@ -982,7 +982,7 @@
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: 0.8125rem;
-  transition: border-color 150ms ease;
+  transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 .providers-table-input:focus {
@@ -1012,7 +1012,7 @@
   font-size: 0.625rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .providers-cap-badge:hover {
@@ -1053,7 +1053,7 @@
   color: var(--muted-foreground);
   font-size: 1rem;
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .providers-remove-btn:hover {
@@ -1112,7 +1112,7 @@
   font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 160ms ease;
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .providers-btn-primary-sm:hover:not(:disabled) {
@@ -1135,7 +1135,7 @@
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .providers-btn-outline:hover:not(:disabled) {
@@ -1159,7 +1159,7 @@
   font-size: 0.75rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .providers-btn-outline-sm:hover:not(:disabled) {
@@ -1182,7 +1182,7 @@
   font-size: 0.75rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .providers-btn-danger-sm:hover {
@@ -1613,7 +1613,7 @@
   border: 1px solid color-mix(in oklab, var(--border) 68%, transparent);
   border-radius: 0.5rem;
   background: color-mix(in oklab, var(--card) 86%, var(--background));
-  transition: border-color 150ms ease, background 150ms ease;
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
 }
 
 .providers-model-row:hover {
@@ -2018,7 +2018,7 @@
   border-radius: 0.5rem;
   border: 1px solid color-mix(in oklab, var(--border) 50%, transparent);
   padding: 0.75rem;
-  transition: background-color 150ms ease;
+  transition: background-color var(--duration-instant) var(--ease-standard);
 }
 
 .usage-detail-row:hover {
@@ -2341,7 +2341,7 @@
   background: transparent;
   color: var(--foreground);
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .errors-config-item:hover {
@@ -3116,7 +3116,7 @@
   background: var(--background);
   color: var(--muted-foreground);
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .search-icon-btn:hover {
@@ -3355,7 +3355,7 @@
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background-color var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard);
 }
 
 .channel-sidebar-btn:hover {
@@ -3588,7 +3588,7 @@
   cursor: pointer;
   inset: 0;
   background-color: var(--border);
-  transition: background-color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color var(--duration-normal) var(--ease-standard);
   border-radius: 20px;
 }
 
@@ -3600,7 +3600,7 @@
   left: 2px;
   bottom: 2px;
   background-color: var(--card);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform var(--duration-normal) var(--ease-spring);
   border-radius: 50%;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
@@ -3647,7 +3647,7 @@
   font-weight: 600;
   font-size: 0.875rem;
   color: var(--foreground);
-  transition: background 0.15s ease;
+  transition: background-color var(--duration-instant) var(--ease-standard);
   list-style: none;
   user-select: none;
 }
@@ -3660,7 +3660,7 @@
   content: "▼";
   font-size: 0.625rem;
   color: var(--muted-foreground);
-  transition: transform 0.2s ease;
+  transition: transform var(--duration-fast) var(--ease-spring);
 }
 
 .channel-accordion-item[open] summary::after {
@@ -4330,9 +4330,9 @@
   border: 1px solid color-mix(in oklab, var(--border) 56%, transparent);
   border-radius: 1.35rem;
   background: var(--card);
-  animation: embedding-rise 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: embedding-rise var(--duration-panel) var(--ease-spring) both;
   animation-delay: calc(var(--i, 0) * 55ms);
-  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  transition: border-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-spring), box-shadow var(--duration-fast) var(--ease-standard);
 }
 .embedding-lab-card:hover {
   transform: translateY(-3px);
@@ -4458,7 +4458,7 @@
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
-  transition: border-color 180ms ease, background 180ms ease, color 180ms ease;
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 .embedding-lab-add-card:hover {
   border-color: color-mix(in oklab, var(--foreground) 52%, transparent);
@@ -4554,7 +4554,7 @@
   justify-content: flex-end;
   background: color-mix(in oklab, #000 46%, transparent);
   backdrop-filter: blur(7px);
-  animation: embedding-fade 180ms ease both;
+  animation: embedding-fade var(--duration-fast) var(--ease-standard) both;
 }
 .embedding-lab-editor {
   display: flex;
@@ -4567,7 +4567,7 @@
   border-left: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
   background: var(--background);
   box-shadow: -30px 0 80px color-mix(in oklab, #000 22%, transparent);
-  animation: embedding-slide 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: embedding-slide var(--duration-normal) var(--ease-spring) both;
 }
 .embedding-lab-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .embedding-lab-editor-head h2 { margin: 0.35rem 0 0; font-size: 1.8rem; letter-spacing: -0.05em; }

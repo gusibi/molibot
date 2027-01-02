@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { completeSimple } from "@earendil-works/pi-ai/compat";
+import type { completeSimple } from "@earendil-works/pi-ai/compat";
+import { streamWithPiRuntime } from "$lib/server/providers/piRuntime.js";
 import type { AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import type { AdaptiveThinkingSettings, DecisionModelSettings, RuntimeSettings, RuntimeThinkingLevel, ThinkingStrategy } from "$lib/server/settings/index.js";
 import { RUNTIME_THINKING_LEVELS } from "$lib/server/settings/index.js";
@@ -389,7 +390,7 @@ export class LlmDecisionProvider implements DecisionProvider {
   constructor(
     private readonly model: Model<any>,
     private readonly apiKey: string,
-    private readonly complete: typeof completeSimple = completeSimple
+    private readonly complete: typeof completeSimple = (model, context, options) => streamWithPiRuntime(model, context, options).result()
   ) {}
 
   async decide(input: { context: DecisionContext; question?: DecisionQuestion; signal: AbortSignal }): Promise<DecisionProviderResult> {
@@ -421,6 +422,26 @@ export class LlmDecisionProvider implements DecisionProvider {
       provider: this.model.provider,
       model: this.model.id
     };
+  }
+
+  matchesModel(model: Model<any>): boolean {
+    return this.model.provider === model.provider && this.model.id === model.id;
+  }
+
+  async generateJson(input: { instructions: string; data: string; signal: AbortSignal }): Promise<unknown> {
+    const response = await this.complete(this.model, {
+      systemPrompt: input.instructions,
+      messages: [{ role: "user", content: input.data, timestamp: Date.now() }],
+      tools: []
+    }, {
+      apiKey: this.apiKey,
+      maxTokens: 2048,
+      signal: input.signal
+    });
+    if (input.signal.aborted || response.stopReason === "aborted") throw new Error("momo_routing_profile_timeout");
+    if (response.stopReason === "error") throw new Error("momo_routing_profile_provider_error");
+    if (response.stopReason !== "stop" || !textFromAssistantMessage(response)) throw new Error("momo_routing_profile_empty");
+    return JSON.parse(textFromAssistantMessage(response).replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
   }
 
   async evaluateTestCase(id: EvaluationCaseId, signal: AbortSignal): Promise<EvaluationCaseResult> {

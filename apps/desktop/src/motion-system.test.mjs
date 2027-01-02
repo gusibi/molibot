@@ -15,7 +15,7 @@ test("desktop and web share the exact same motion duration and easing tokens", (
     "--duration-normal: 240ms;",
     "--duration-panel: 300ms;",
     "--ease-standard: cubic-bezier(0.2, 0, 0, 1);",
-    "--ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.1);"
+    "--ease-spring: cubic-bezier(0.32, 0.72, 0, 1);"
   ];
   for (const token of tokens) {
     assert.ok(desktopStyles.includes(token), `desktop styles missing token: ${token}`);

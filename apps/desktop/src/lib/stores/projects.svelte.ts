@@ -64,18 +64,81 @@ export const projectsView = toStore(() => ({
 let projectSelectionGeneration = 0;
 let sessionSelectionGeneration = 0;
 
-export async function loadProjects(endpoint: string): Promise<void> {
+// The project catalog is shared state, not a ProjectTree side effect. Entry
+// points such as notifications, search, plans and navigation restore select a
+// project before (or without) the sidebar tree ever mounting — for example
+// when the sidebar starts collapsed. Key the cache by endpoint so a reconnect
+// to a different service reloads it.
+let catalogEndpoint = "";
+let catalogLoaded = false;
+let catalogRequest: Promise<boolean> | null = null;
+let catalogGeneration = 0;
+
+function prepareCatalogEndpoint(endpoint: string): void {
   projectsStore.endpoint = endpoint;
+  if (catalogEndpoint === endpoint) return;
+  const switchingEndpoints = catalogEndpoint !== "";
+  catalogEndpoint = endpoint;
+  catalogLoaded = false;
+  catalogRequest = null;
+  catalogGeneration += 1;
+  if (switchingEndpoints) projectsStore.projects = [];
+}
+
+function startCatalogRequest(endpoint: string): Promise<boolean> {
+  if (catalogRequest) return catalogRequest;
+  const generation = catalogGeneration;
+  let request: Promise<boolean> | null = null;
+  request = (async (): Promise<boolean> => {
+    try {
+      const projects = await loadDesktopProjects(endpoint);
+      if (generation !== catalogGeneration || projectsStore.endpoint !== endpoint) return false;
+      projectsStore.projects = Array.isArray(projects) ? projects : [];
+      catalogLoaded = true;
+      return true;
+    } catch (cause) {
+      if (generation === catalogGeneration && projectsStore.endpoint === endpoint) {
+        projectsStore.error = cause instanceof Error ? cause.message : String(cause);
+      }
+      return false;
+    } finally {
+      if (catalogRequest === request) catalogRequest = null;
+    }
+  })();
+  catalogRequest = request;
+  return request;
+}
+
+/**
+ * Loads the project catalog once for the current endpoint. Every caller that
+ * needs `projectsStore.projects` populated (selection, notifications, search,
+ * artifacts, rooms) awaits this instead of assuming ProjectTree mounted.
+ */
+export async function ensureProjectsLoaded(endpoint = projectsStore.endpoint): Promise<boolean> {
+  if (!endpoint) return false;
+  prepareCatalogEndpoint(endpoint);
+  if (catalogLoaded) return true;
+  return startCatalogRequest(endpoint);
+}
+
+/** Fetches the catalog again, coalescing simultaneous requests. */
+export async function refreshProjects(endpoint = projectsStore.endpoint): Promise<boolean> {
+  if (!endpoint) return false;
+  prepareCatalogEndpoint(endpoint);
+  return startCatalogRequest(endpoint);
+}
+
+export async function loadProjects(endpoint: string): Promise<void> {
+  if (!endpoint) return;
   projectsStore.loading = true;
   projectsStore.error = "";
   try {
-    projectsStore.projects = await loadDesktopProjects(endpoint);
+    const loaded = await refreshProjects(endpoint);
+    if (!loaded) return;
     if (!projectsStore.projects.some((item) => item.id === projectsStore.selectedProjectId)) {
       projectsStore.selectedProjectId = projectsStore.projects[0]?.id ?? "";
     }
     if (projectsStore.selectedProjectId) await selectProject(projectsStore.selectedProjectId);
-  } catch (cause) {
-    projectsStore.error = cause instanceof Error ? cause.message : String(cause);
   } finally {
     projectsStore.loading = false;
   }
@@ -119,13 +182,22 @@ export async function pickProjectDirectory(): Promise<string> {
   }
 }
 
-export async function selectProject(id: string): Promise<void> {
+/**
+ * Selects a project and its session list. Returns whether the project exists
+ * in the loaded catalog, so callers can report a deleted source instead of
+ * leaving ProjectDetail on its "connect a working directory" welcome state.
+ */
+export async function selectProject(id: string): Promise<boolean> {
   ++projectSelectionGeneration;
   projectsStore.selectedProjectId = id;
   projectsStore.selectedSessionId = "";
   projectsStore.messages = [];
   projectsStore.error = "";
-  await refreshProjectSessionList(id);
+  await Promise.all([
+    ensureProjectsLoaded(),
+    refreshProjectSessionList(id)
+  ]);
+  return projectsStore.projects.some((item) => item.id === id);
 }
 
 async function createAndSelectProjectSession(projectId: string, projectGeneration = projectSelectionGeneration): Promise<void> {
@@ -147,6 +219,9 @@ export async function selectProjectSession(id: string, projectId = projectsStore
   ++projectSelectionGeneration;
   projectsStore.selectedProjectId = projectId;
   projectsStore.selectedSessionId = id;
+  // Direct callers (forked child sessions, restored panes) may run before
+  // selectProject ever waited on the catalog; load it alongside the transcript.
+  void ensureProjectsLoaded();
   // Cache-first: a session the user already opened keeps its transcript in its
   // pinned registry entry, so show that immediately and revalidate behind it.
   // Clearing to `[]` here made EVERY re-visit pay the full round trip plus a
@@ -251,6 +326,7 @@ export async function newProjectSession(projectId = projectsStore.selectedProjec
   ++projectSelectionGeneration;
   projectsStore.selectedProjectId = projectId;
   projectsStore.busy = "session";
+  void ensureProjectsLoaded();
   try {
     await createAndSelectProjectSession(projectId);
   } catch (cause) {

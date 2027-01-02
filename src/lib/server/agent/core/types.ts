@@ -167,6 +167,8 @@ export type RunnerUiEvent =
       toolName: string;
       displayName?: string;
       label: string;
+      /** Safe, concrete description derived from the call when the model label is generic. */
+      progressHint?: string;
       /** Project-relative paths the call touches, when the tool takes a file path. */
       paths?: string[];
       /** True when those paths are written rather than read. */
@@ -332,6 +334,8 @@ export interface MomContext {
   submitKanbanReceipt?: ToolExecutionContext["submitKanbanReceipt"];
   sessionPlanProgress?: SessionPlanProgress;
   executionHistory?: string;
+  preferEarlyReply?: boolean;
+  replyChannel?: "telegram" | "feishu" | "weixin" | "qq";
   onDurablePromotion?: (input: DurablePromotionRequest) => Promise<DurablePromotionResult>;
 }
 
@@ -339,6 +343,6 @@ export interface RunnerLike {
   isRunning(): boolean;
   run(ctx: MomContext): Promise<RunResult>;
   abort(): void;
-  steer(text: string): boolean;
+  steer(text: string, options?: { images?: ImageContent[]; attachmentPaths?: string[] }): boolean;
   followUp(text: string): boolean;
 }

@@ -25,6 +25,8 @@ export class OutboxDeliveryError extends Error {
   readonly status: OutboxTerminalFailureStatus;
   readonly deliveryKey: string | null;
   readonly attemptCount: number;
+  /** True when the outcome is unknown, so callers must not blindly resend. */
+  readonly uncertain: boolean;
 
   constructor(
     status: OutboxTerminalFailureStatus,
@@ -36,6 +38,7 @@ export class OutboxDeliveryError extends Error {
     this.status = status;
     this.deliveryKey = options?.deliveryKey ?? null;
     this.attemptCount = options?.attemptCount ?? 0;
+    this.uncertain = status === "unknown";
   }
 }
 
@@ -53,6 +56,50 @@ interface OutboxRow {
   completed_at: string | null;
   result_json: string | null;
 }
+
+export interface OutboxDeliveryMeta {
+  /** Number of transport attempts, including the successful one. */
+  attemptCount: number;
+  /** Wall time from enqueue commit to delivery completion. */
+  totalMs: number;
+  /** Time from enqueue commit to the start of the successful transport attempt. */
+  queuedMs: number;
+  /** Duration of the successful transport attempt itself. */
+  sendMs: number;
+}
+
+export interface OutboxCompletion<TResult> {
+  result: TResult;
+  meta: OutboxDeliveryMeta;
+}
+
+export type OutboxTelemetryEvent =
+  | {
+      type: "retry_scheduled";
+      chatId: string;
+      deliveryKey: string | null;
+      attemptCount: number;
+      delayMs: number;
+      pendingCount: number;
+    }
+  | {
+      type: "delivered";
+      chatId: string;
+      deliveryKey: string | null;
+      attemptCount: number;
+      totalMs: number;
+      queuedMs: number;
+      sendMs: number;
+      pendingCount: number;
+    }
+  | {
+      type: "terminal_failure";
+      chatId: string;
+      deliveryKey: string | null;
+      status: OutboxTerminalFailureStatus;
+      attemptCount: number;
+      pendingCount: number;
+    };
 
 interface PendingWaiter<TResult> {
   resolve: (value: TResult) => void;
@@ -99,6 +146,7 @@ export interface SqliteOutboxOptions<TPayload, TResult> {
   now?: () => number;
   beforeDeliver?: (payload: TPayload, record: OutboxRecord<TPayload>) => Promise<OutboxGateResult> | OutboxGateResult;
   classifyError?: (error: unknown, payload: TPayload, record: OutboxRecord<TPayload>) => OutboxErrorDisposition;
+  onTelemetry?: (event: OutboxTelemetryEvent) => void;
   deliver: (payload: TPayload, record: OutboxRecord<TPayload>) => Promise<TResult>;
 }
 
@@ -120,9 +168,10 @@ export class SqliteOutbox<TPayload, TResult> {
   private readonly now: () => number;
   private readonly beforeDeliver?: (payload: TPayload, record: OutboxRecord<TPayload>) => Promise<OutboxGateResult> | OutboxGateResult;
   private readonly classifyError?: (error: unknown, payload: TPayload, record: OutboxRecord<TPayload>) => OutboxErrorDisposition;
+  private readonly onTelemetry?: (event: OutboxTelemetryEvent) => void;
   private readonly deliver: (payload: TPayload, record: OutboxRecord<TPayload>) => Promise<TResult>;
 
-  private readonly pending = new Map<number, PendingWaiter<TResult>[]>();
+  private readonly pending = new Map<number, PendingWaiter<OutboxCompletion<TResult>>[]>();
   private drainPromise: Promise<void> | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
   private retryTimerTargetAt: number | null = null;
@@ -147,12 +196,17 @@ export class SqliteOutbox<TPayload, TResult> {
     this.now = options.now ?? (() => Date.now());
     this.beforeDeliver = options.beforeDeliver;
     this.classifyError = options.classifyError;
+    this.onTelemetry = options.onTelemetry;
     this.deliver = options.deliver;
 
     this.ensureSchema();
   }
 
   enqueue(chatId: string, payload: TPayload, options?: OutboxEnqueueOptions): Promise<TResult> {
+    return this.enqueueWithMeta(chatId, payload, options).then((completion) => completion.result);
+  }
+
+  enqueueWithMeta(chatId: string, payload: TPayload, options?: OutboxEnqueueOptions): Promise<OutboxCompletion<TResult>> {
     if (this.closed) {
       return Promise.reject(new Error("Outbox is closed."));
     }
@@ -417,10 +471,20 @@ export class SqliteOutbox<TPayload, TResult> {
     return row ?? null;
   }
 
-  private settleExistingRow(row: OutboxRow): Promise<TResult> {
+  private settleExistingRow(row: OutboxRow): Promise<OutboxCompletion<TResult>> {
     if (row.status === "sent") {
       const parsed = row.result_json ? (JSON.parse(row.result_json) as TResult) : (undefined as TResult);
-      return Promise.resolve(parsed);
+      const createdAt = Date.parse(row.created_at);
+      const completedAt = Date.parse(row.completed_at ?? row.updated_at);
+      return Promise.resolve({
+        result: parsed,
+        meta: {
+          attemptCount: row.attempt_count + 1,
+          totalMs: Number.isFinite(createdAt) && Number.isFinite(completedAt) ? Math.max(0, completedAt - createdAt) : 0,
+          queuedMs: 0,
+          sendMs: 0
+        }
+      });
     }
     if (row.status === "failed" || row.status === "expired" || row.status === "cancelled" || row.status === "unknown") {
       return Promise.reject(
@@ -435,8 +499,8 @@ export class SqliteOutbox<TPayload, TResult> {
     return promise;
   }
 
-  private addWaiter(id: number): Promise<TResult> {
-    return new Promise<TResult>((resolve, reject) => {
+  private addWaiter(id: number): Promise<OutboxCompletion<TResult>> {
+    return new Promise<OutboxCompletion<TResult>>((resolve, reject) => {
       const list = this.pending.get(id);
       if (list) {
         list.push({ resolve, reject });
@@ -446,12 +510,12 @@ export class SqliteOutbox<TPayload, TResult> {
     });
   }
 
-  private resolveWaiters(id: number, result: TResult): void {
+  private resolveWaiters(id: number, result: TResult, meta: OutboxDeliveryMeta): void {
     const waiters = this.pending.get(id);
     if (!waiters) return;
     this.pending.delete(id);
     for (const waiter of waiters) {
-      waiter.resolve(result);
+      waiter.resolve({ result, meta });
     }
   }
 
@@ -659,7 +723,13 @@ export class SqliteOutbox<TPayload, TResult> {
   }
 
   private complete(id: number, result: TResult): void {
-    const nowIso = new Date(this.now()).toISOString();
+    const now = this.now();
+    const info = this.db.prepare(`
+      SELECT chat_id, delivery_key, attempt_count, created_at, sending_at
+      FROM outbound_messages
+      WHERE id = ?
+    `).get(id) as { chat_id: string; delivery_key: string | null; attempt_count: number; created_at: string; sending_at: number | null } | undefined;
+    const nowIso = new Date(now).toISOString();
     this.db.prepare(`
       UPDATE outbound_messages
       SET status = 'sent',
@@ -671,7 +741,22 @@ export class SqliteOutbox<TPayload, TResult> {
       WHERE id = ?
     `).run(nowIso, nowIso, JSON.stringify(result ?? null), id);
 
-    this.resolveWaiters(id, result);
+    const createdAt = info ? Date.parse(info.created_at) : now;
+    const sendingAt = typeof info?.sending_at === "number" ? info.sending_at : createdAt;
+    const meta: OutboxDeliveryMeta = {
+      attemptCount: (info?.attempt_count ?? 0) + 1,
+      totalMs: Math.max(0, now - (Number.isFinite(createdAt) ? createdAt : now)),
+      queuedMs: Math.max(0, sendingAt - (Number.isFinite(createdAt) ? createdAt : now)),
+      sendMs: Math.max(0, now - sendingAt)
+    };
+    this.resolveWaiters(id, result, meta);
+    this.emitTelemetry({
+      type: "delivered",
+      chatId: info?.chat_id ?? "",
+      deliveryKey: info?.delivery_key ?? null,
+      ...meta,
+      pendingCount: this.pendingCount()
+    });
   }
 
   private settleTerminal(
@@ -702,6 +787,16 @@ export class SqliteOutbox<TPayload, TResult> {
         cause
       })
     );
+    if (status !== "cancelled") {
+      this.emitTelemetry({
+        type: "terminal_failure",
+        chatId: row.chat_id,
+        deliveryKey: row.delivery_key,
+        status,
+        attemptCount,
+        pendingCount: this.pendingCount()
+      });
+    }
   }
 
   private handleFailure(row: OutboxRow, payload: TPayload, record: OutboxRecord<TPayload>, error: unknown): void {
@@ -727,7 +822,10 @@ export class SqliteOutbox<TPayload, TResult> {
     }
 
     const now = this.now();
-    const delayMs = Math.min(this.maxRetryDelayMs, this.retryDelayMs * Math.pow(2, nextAttemptCount - 1));
+    const hintedDelay = retryAfterMsFromError(error);
+    const delayMs = hintedDelay !== null
+      ? Math.min(this.maxRetryDelayMs, Math.max(0, hintedDelay))
+      : Math.min(this.maxRetryDelayMs, this.retryDelayMs * Math.pow(2, nextAttemptCount - 1));
     const nextAttemptAt = now + delayMs;
     this.db.prepare(`
       UPDATE outbound_messages
@@ -742,6 +840,23 @@ export class SqliteOutbox<TPayload, TResult> {
     `).run(nextAttemptCount, nextAttemptAt, message, new Date(now).toISOString(), row.id);
 
     this.scheduleRetryAt(nextAttemptAt);
+    this.emitTelemetry({
+      type: "retry_scheduled",
+      chatId: row.chat_id,
+      deliveryKey: row.delivery_key,
+      attemptCount: nextAttemptCount,
+      delayMs,
+      pendingCount: this.pendingCount()
+    });
+  }
+
+  private emitTelemetry(event: OutboxTelemetryEvent): void {
+    if (!this.onTelemetry) return;
+    try {
+      this.onTelemetry(event);
+    } catch {
+      // Telemetry must never affect delivery.
+    }
   }
 
   private scheduleNextPendingTimer(): void {
@@ -776,6 +891,31 @@ export class SqliteOutbox<TPayload, TResult> {
       void this.resume();
     }, waitMs);
   }
+}
+
+function retryAfterMsFromError(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null;
+  const value = error as {
+    retryAfterMs?: unknown;
+    retry_after_ms?: unknown;
+    retryAfter?: unknown;
+    headers?: Record<string, unknown>;
+    response?: { headers?: Record<string, unknown> };
+  };
+  for (const candidate of [value.retryAfterMs, value.retry_after_ms]) {
+    if (typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0) return candidate;
+  }
+  const header = value.headers?.["retry-after"] ?? value.headers?.["Retry-After"]
+    ?? value.response?.headers?.["retry-after"] ?? value.response?.headers?.["Retry-After"]
+    ?? value.retryAfter;
+  if (typeof header === "number" && Number.isFinite(header) && header >= 0) return header * 1000;
+  if (typeof header === "string" && header.trim()) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+    const at = Date.parse(header);
+    if (Number.isFinite(at)) return Math.max(0, at - Date.now());
+  }
+  return null;
 }
 
 function normalizeDeliveryKey(key: string | undefined): string | null {

@@ -106,6 +106,10 @@ const TEMPLATE_SIZE_LIMITS = {
 // (`references/doc.md`) and ratios (`TAM / SAM`) never have a lowercase word
 // immediately after the slash, so they do not match.
 const SLASH_COMMAND_DECLARATION = /(?:^|[\s(|（"'`])\/[a-z][a-z0-9-]*/;
+// A fixed opening label like "结论：" on every reply makes professional agents
+// sound alike and fights natural conversation; keep role guidance about what
+// matters, not a mandatory reply template.
+const FORCED_CONCLUSION_OPENING = /先给结论|先说结论|以[「“"']?结论[：:]?[」”"']?开头|每条回复(?:都)?(?:要|需|必须)?先(?:给|说)结论/;
 
 test("shipped Agent templates follow the v2 authoring standard", () => {
   const templatesRoot = resolveBuiltInAgentTemplatesRoot();
@@ -140,6 +144,14 @@ test("shipped Agent templates follow the v2 authoring standard", () => {
         SLASH_COMMAND_DECLARATION,
         `${id}/${fileName} declares a slash command; skills-protocol owns /skill-name`
       );
+      assert.doesNotMatch(
+        body,
+        FORCED_CONCLUSION_OPENING,
+        `${id}/${fileName} forces a conclusion-label opening on every reply`
+      );
     }
   }
+  const defaultSoul = readFileSync(path.join(templatesRoot, "SOUL.template.md"), "utf8");
+  assert.match(defaultSoul, /不要求每条回复都“先结论后展开”/);
+  assert.doesNotMatch(defaultSoul, FORCED_CONCLUSION_OPENING);
 });

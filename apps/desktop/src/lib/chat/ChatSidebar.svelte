@@ -3,7 +3,7 @@
   import Dialog from "../icons/duotone/components/Dialog.svelte";
   import Pen from "../icons/duotone/components/Pen.svelte";
   import RulerPen from "../icons/duotone/components/RulerPen.svelte";
-  import Compass from "../icons/duotone/components/Compass.svelte";
+  import MomoMark from "../superMomo/MomoMark.svelte";
   import Users2 from "../icons/duotone/components/Users2.svelte";
   import Package from "reicon-svelte/icons/Package";
   import SendClock from "reicon-svelte/icons/SendClock";
@@ -131,7 +131,7 @@
   } = $props();
 
   const workspaceItems = $derived([
-    { key: "superMomo", label: copy.superMomoNav, icon: Compass, active: activeWorkspacePane === "superMomo", badge: 0, onSelect: onOpenSuperMomo },
+    { key: "superMomo", label: copy.superMomoNav, icon: MomoMark, active: activeWorkspacePane === "superMomo", badge: 0, onSelect: onOpenSuperMomo },
     { key: "automations", label: copy.autoTasks, icon: SendClock, active: activeWorkspacePane === "automations", badge: automationUnreadCount, onSelect: onOpenAutoTasks },
     { key: "skills", label: copy.skillsSquare, icon: RulerPen, active: activeWorkspacePane === "skills", badge: 0, onSelect: onOpenSkills }
   ]);
@@ -385,6 +385,9 @@
   .rail-item:hover { background: var(--fill, rgba(0, 0, 0, 0.05)); color: var(--label-primary, #171717); }
   .rail-item.active { background: var(--fill, rgba(0, 0, 0, 0.05)); color: var(--label-primary, #171717); }
   .rail-item.active :global(svg) { color: var(--accent, #006bff); }
+  /* The pug persona mark sits one step smaller in the icon rail so its fuller
+     face reads at the same weight as the 18px duotone glyphs beside it. */
+  .rail-item :global(.momo-mark) { width: 16px; height: 16px; }
   .rail-notification { position: absolute; top: 2px; right: 2px; display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-full, 999px); background: var(--accent, #006bff); color: var(--on-accent); font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; font-variant-numeric: tabular-nums; }
   .rail-spacer { flex: 1 1 auto; }
   .rail-avatar {

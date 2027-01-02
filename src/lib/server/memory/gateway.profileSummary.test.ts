@@ -131,3 +131,16 @@ test("captured Agent scopes recheck owner sharing and deletion before mutations"
     assert.equal(observed.length, 4);
   } finally { h.cleanup(); }
 });
+
+test("turn snapshots inject governed records without a summary model call", async t => {
+  const h = harness([record("pref", "请先给简短的结论")]);
+  t.after(h.cleanup);
+  let calls = 0;
+  h.backend.get = async () => h.records[0];
+  h.gateway.setProfileSummarizer(async () => { calls++; return "画像概览"; });
+  const turn = await h.gateway.createProfileTurnSnapshot("fast-turn", h.scope);
+  assert.deepEqual(turn.effectiveItems.map(item => item.memoryId), ["pref"]);
+  assert.equal(calls, 0);
+  assert.equal((await h.gateway.buildProfile(h.scope)).summary, "画像概览");
+  assert.equal(calls, 1);
+});

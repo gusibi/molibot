@@ -5,7 +5,9 @@ import { PiRecoveryStore, type PiRecoveryRecord } from "$lib/server/agent/core/p
 import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
 import { isDirectEventDelivery } from "$lib/server/agent/events.js";
 import { HomeNotificationStore } from "$lib/server/app/homeNotifications.js";
-import { recordReflectionHomeNotification, recordMaterialsHomeNotification, recordTaskHomeNotification, recordFollowUpHomeNotification } from "$lib/server/app/homeNotificationWriters.js";
+import { recordReflectionHomeNotification, recordMaterialsHomeNotification, recordFollowUpHomeNotification } from "$lib/server/app/homeNotificationWriters.js";
+import { reconcileRuntimeAttentionDigest } from "$lib/server/app/taskAttentionRuntime.js";
+import { getRecentAttentionSignals, syncAttentionSources } from "$lib/server/plugins/attentionSources/service.js";
 import { desktopHomeMemoryNamespaces } from "$lib/server/app/desktopMemory.js";
 import { recordDesktopBackgroundJobNotification } from "$lib/server/app/desktopBackgroundJobs.js";
 import { decodeExternalSessionId } from "$lib/server/app/externalSessionsFromContexts.js";
@@ -690,6 +692,9 @@ function initializeRuntime(): RuntimeState {
       }
       state.settingsStore.save(state.settings);
       reconcileRoomAgents();
+      void import("$lib/server/superMomo/service.js")
+        .then((module) => module.revalidateSharedSuperMomoLiveReplies())
+        .catch(() => {});
       void embeddingResolver?.ensure().catch((error) => {
         console.error(`${memoryLabel("memory")} embedding_probe_failed`, error);
       });
@@ -1030,6 +1035,22 @@ function initializeRuntime(): RuntimeState {
         );
         return { kind: "github-issues-poll" };
       }
+      if (event.internal?.kind === "attention-sources-poll") {
+        const sync = await syncAttentionSources(currentSettings.value);
+        if (sync.errors.length > 0) {
+          console.warn(`[attention-sources-poll] ${sync.errors.join("; ")}`);
+        }
+        reconcileRuntimeAttentionDigest({
+          getSettings: () => currentSettings.value,
+          homeNotifications,
+          sessions
+        }, getRecentAttentionSignals());
+        return {
+          kind: "attention-sources-poll",
+          createdCandidates: sync.items.length,
+          completedTargets: 1
+        };
+      }
       if (event.internal?.kind === "plugin-trigger") {
         const spec = event.internal.pluginTrigger;
         const pluginId = String(spec?.pluginId ?? "").trim();
@@ -1131,12 +1152,13 @@ function initializeRuntime(): RuntimeState {
       // A direct text delivery (a reminder) already reached the user's channel;
       // there is no result to review, so it does not open a notification.
       if (isDirectEventDelivery(context.event.delivery ?? "agent")) return;
-      recordTaskHomeNotification(homeNotifications, {
-        taskId: context.taskId,
-        executionId: context.executionId,
-        text: context.event.text,
-        status: context.status,
-        error: context.error
+      // Scheduled-task results are filtered and coalesced into one daily digest
+      // instead of one home card per run. Internal events write their own typed
+      // notifications and are skipped by onTaskTerminal.
+      reconcileRuntimeAttentionDigest({
+        getSettings: () => currentSettings.value,
+        homeNotifications,
+        sessions
       });
     });
     const channelManagers = new Map<string, Map<string, ChannelManager>>();

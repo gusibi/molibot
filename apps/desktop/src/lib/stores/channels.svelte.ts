@@ -210,7 +210,7 @@ export async function saveChannelEditor(): Promise<void> {
 
 export async function removeChannelInstance(channel: DesktopExternalChannel, instanceId: string): Promise<void> {
   const endpoint = session.endpoint;
-  if (!endpoint || channelsStore.saving || !window.confirm(session.text.channelDeleteConfirm)) return;
+  if (!endpoint || channelsStore.saving) return;
   channelsStore.saving = true;
   try {
     channelsStore.channels = await deleteDesktopChannel(endpoint, channel, instanceId);

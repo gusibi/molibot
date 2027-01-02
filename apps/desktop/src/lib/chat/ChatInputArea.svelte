@@ -3,7 +3,7 @@
   import Microphone from "reicon-svelte/icons/Microphone";
   import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
   import X from "reicon-svelte/icons/X";
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import {
     DESKTOP_THINKING_LEVELS,
     type DesktopModelOption,
@@ -22,6 +22,7 @@
   import { deriveSessionUsageView, formatContextTokens } from "../presentation";
   import ChatComposerShell from "./ChatComposerShell.svelte";
   import { makePastedTextAttachment, textFromPastedAttachment } from "./composerAttachments";
+  import { createComposerRecorder } from "./composerRecorder";
   import { shouldSubmitComposer } from "./composerInput";
   import { compressImageFiles, isCompressibleImage } from "./imageCompression";
   import ComposerContextMenu from "./ComposerContextMenu.svelte";
@@ -54,16 +55,12 @@
   export let thinkingLevelLabel = "";
   export let autoAvailable = false;
   export let error = "";
-  export let recordingError = "";
   export let queuedMessages: string[] = [];
   export let pendingFiles: File[] = [];
   export let attachLongPastes = false;
   export let enhanceDraftEditor = false;
   export let editorKey = "";
   export let requestBodyLimitBytes: number | null | undefined = undefined;
-  export let pendingAudioUrls = new Map<File, string>();
-  export let recording = false;
-  export let recordingSeconds = 0;
   /**
    * Live turn signals for the pinned status row inside the card. Hosts that
    * only know "a run is in flight" may leave the text empty; the row still
@@ -74,9 +71,11 @@
   export let activities: DesktopActivityEntry[] = [];
   export let activity = "";
   export let showSettingsAction = false;
+  /** Surface switches: hosts hide optional controls without forking the composer. */
   export let showFileTool = true;
   export let showRecordingTool = true;
   export let showModelMenu = true;
+  export let showPermissionSelector = true;
   export let fileToolDisabled = false;
   export let recordingToolDisabled = false;
   export let inferAttachmentKind: (file: File) => "image" | "audio" | "video" | "file";
@@ -85,14 +84,11 @@
   export let onKeydown: (event: KeyboardEvent) => void;
   /** Both paste and drop hand files to the same sink; they are one operation. */
   export let onAddFiles: (files: File[]) => void;
-  export let onToggleRecording: () => void;
-  export let onFinishRecording: (send: boolean) => void;
   export let onRemoveQueued: (index: number) => void;
   /** Optional: inject a queued message into the running turn (steer). */
   export let onSteerQueued: ((index: number) => void) | null = null;
   export let onRemoveFile: (index: number) => void;
   export let onDismissError: () => void;
-  export let onDismissRecordingError: () => void;
   export let onOpenSettings: () => void;
   export let onChangeModel: (value: string) => void;
   export let onChangeThinking: (value: DesktopThinkingSelection) => void;
@@ -117,6 +113,34 @@
   let fileInput: HTMLInputElement;
   /** Add operations in flight; each one still owns the attachments it accepted. */
   let preparingFiles = 0;
+  let recording = false;
+  let recordingSeconds = 0;
+  let recordingError = "";
+  let recordingBusy = false;
+  const recorder = createComposerRecorder({
+    unsupportedMessage: () => copy.recordingUnsupported,
+    onState: (state) => {
+      recording = state.recording;
+      recordingSeconds = state.seconds;
+      recordingBusy = state.busy;
+    },
+    onError: (message) => {
+      recordingError = message;
+    },
+    onFiles: (files) => {
+      void addFiles(files);
+    }
+  });
+
+  function toggleRecording(): void {
+    void recorder.toggle();
+  }
+
+  function finishRecording(send: boolean): void {
+    void recorder.finish(send);
+  }
+
+  onDestroy(() => recorder.dispose());
 
   /**
    * The single attachment entry point for pick, paste and drop. Large images
@@ -349,7 +373,7 @@
     <div class="composer-error" role="alert">
       <TriangleWarning size={16} aria-hidden="true" />
       <span><strong>{copy.chatErrorTitle}</strong>{recordingError}</span>
-      <button type="button" aria-label={copy.chatErrorDismiss} onclick={onDismissRecordingError}><X size={14} aria-hidden="true" /></button>
+      <button type="button" aria-label={copy.chatErrorDismiss} onclick={() => (recordingError = "")}><X size={14} aria-hidden="true" /></button>
     </div>
   {/if}
 
@@ -369,7 +393,7 @@
   {#if preparingFiles > 0}
     <p class="pending-upload-info" role="status">{copy.preparingAttachments}</p>
   {/if}
-  <PendingFilesBar files={pendingFiles} audioUrls={pendingAudioUrls} {copy} showDetails={enhanceDraftEditor} {requestBodyLimitBytes} disabled={sending} inferKind={inferAttachmentKind} onRemove={onRemoveFile} onRestoreText={restorePastedText} />
+  <PendingFilesBar files={pendingFiles} {copy} showDetails={enhanceDraftEditor} {requestBodyLimitBytes} disabled={sending} inferKind={inferAttachmentKind} onRemove={onRemoveFile} onRestoreText={restorePastedText} />
 
   <ChatComposerShell
     bind:this={shell}
@@ -408,8 +432,8 @@
         cancelLabel={copy.cancel}
         finishLabel={copy.finishRecording}
         seconds={recordingSeconds}
-        onCancel={() => onFinishRecording(false)}
-        onFinish={() => onFinishRecording(true)}
+        onCancel={() => finishRecording(false)}
+        onFinish={() => finishRecording(true)}
       />
     {/if}
     <div class="composer-tools" slot="tools">
@@ -424,7 +448,7 @@
           onclick={pickFiles}
         ><Paperclip size={18} aria-hidden="true" /></button>
       {/if}
-      {#if onChangePermissionMode && permissionModeOptions.length > 1}
+      {#if showPermissionSelector && onChangePermissionMode && permissionModeOptions.length > 1}
         <ComposerPermissionMenu
           {copy}
           value={permissionMode}
@@ -463,8 +487,8 @@
           aria-label={recording ? copy.finishRecording : copy.startRecording}
           title={recording ? copy.finishRecording : copy.startRecording}
           aria-pressed={recording}
-          disabled={recordingToolDisabled}
-          onclick={onToggleRecording}
+          disabled={recordingToolDisabled || recordingBusy}
+          onclick={toggleRecording}
         ><Microphone size={18} aria-hidden="true" /></button>
       {/if}
     </svelte:fragment>

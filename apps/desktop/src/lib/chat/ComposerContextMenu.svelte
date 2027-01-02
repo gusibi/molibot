@@ -181,7 +181,7 @@
                 aria-valuemax={100}
                 aria-valuenow={Math.round(usage.percent)}
               >
-                <div class="composer-context-bar-fill" style={`width: ${Math.max(usage.percent, usage.usedTokens > 0 ? 1.5 : 0)}%`}></div>
+                <div class="composer-context-bar-fill" style={`--bar-frac:${Math.min(100, Math.max(usage.percent, usage.usedTokens > 0 ? 1.5 : 0)) / 100}`}></div>
               </div>
             {/if}
             {#if usage.categories.length > 0}

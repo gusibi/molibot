@@ -88,7 +88,7 @@
 | Bug 修复 | 新增的复现 / 守卫用例 |
 
 - 全量回归（`pnpm verify:feature`、完整 Playwright UI 套件、完整原生 App 套件）是发版或整体验收前的预留验证：助手不自动执行，在交付说明里列出命令，由用户主动执行。
-- 零基线失败门禁：`pnpm gate` 串联根/桌面类型检查、smoke、构建身份、service bootstrap 与桌面 JS/TS 单元/守卫，不设 skip / allowlist；任何失败都保持红灯。CI 同名 workflow 为 `.github/workflows/verify.yml`。改动后先跑 `pnpm gate`；若只做定向开发，至少运行受影响步骤并在交付说明列出未跑步骤。
+- 零基线失败门禁：`pnpm gate` 串联根/桌面类型检查、smoke、SuperMomo 事故回归集、SuperMomo 路由用例表、构建身份、service bootstrap 与桌面 JS/TS 单元/守卫，不设 skip / allowlist；任何失败都保持红灯。CI 同名 workflow 为 `.github/workflows/verify.yml`。改动后先跑 `pnpm gate`；若只做定向开发，至少运行受影响步骤并在交付说明列出未跑步骤。
 - **冷启动走查**（UI / 桌面改动）：重启服务 → 首次打开 / 点击受影响面板 → 切换 Session / 页面 → 服务中断后恢复。"首次打开空白 / 点击无反应 / 重启后配置重置"必须在这一步拦住。优先用隔离实例；需要中断用户正在用的服务又未获授权时，跳过该步并标为未完成。
 - 报告"已生效"前，确认实际运行服务的构建来源和启动时间（pitfall #53）。
 
@@ -97,6 +97,8 @@
 - 新增用户可见行为：同一 slice 内补测试，至少覆盖成功路径和一条失败/边界路径；只为已实现的入口写测试。
 - settings、持久化结构、队列 / 恢复 / 审批逻辑：用集成测试；UI 测试只验证界面表现。
 - 按测试层验证结果：纯函数测输入输出，持久化测真实读写，UI 测界面反馈；关键链路覆盖业务状态与实际结果。Bug 回归用例必须在修复前失败、修复后通过。竞态优先用可控时序复现；仅在排查不稳定性时重复运行，并说明目的，不统一要求连续跑 5 次。
+- 已修复的 MOMO / 渠道投递事故登记到 `tests/regression/super-momo-cases.mjs` 事故回归集，用 `pnpm test:super-momo-regression` 一键复跑（`pnpm gate` 也会执行）。新增事故时同步登记测试标题，详见 `tests/regression/README.md`。
+- MOMO 语义路由的对话预期用例统一维护在 `tests/routing/super-momo-route-cases.md` 表格中（按桌面/微信/飞书/Telegram 分端，每轮标注继续、新开、选择 Agent/Project、澄清或任务操作）。离线自检用 `pnpm test:super-momo-route-cases` 或 `pnpm momo:route-cases`；加 `--send` 会按生产决策 Provider 链（已配置决策模型、故障切换与默认文本模型兜底）全量跑一遍并对比预期（默认不联网）。历史真实请求可用 `scripts/momo-route-jev.ts --request <id>` 从数据库快照重建与线上相同的路由输入。
 
 **维护用例**
 

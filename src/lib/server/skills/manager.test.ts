@@ -1215,3 +1215,58 @@ test("the shared .agents tree is grouped as Global while vendor roots keep their
   assert.equal(claude.platformId, "claude-code");
   assert.equal(claude.inSharedDir, false);
 });
+
+test("vanished Skill receipts are pruned automatically on overview", (t) => {
+  const h = createHarness();
+  t.after(() => rmSync(h.root, { recursive: true, force: true }));
+  writeSkill(join(h.homeDir, ".claude", "skills", "pdf"), "pdf");
+  installCopy(h.manager, discoveredId(h.manager, "pdf"));
+  const entry = h.manager.getOverview().installed.find((item) => item.name === "pdf");
+  assert.ok(entry);
+  h.manager.distribute({
+    installationId: entry.id,
+    method: "link",
+    targets: [{ kind: "platform", id: "codex" }]
+  });
+
+  rmSync(join(h.globalSkillsDir, "pdf"), { recursive: true, force: true });
+  const overview = h.manager.getOverview();
+
+  assert.equal(overview.installed.some((item) => item.name === "pdf"), false);
+  assert.equal(h.store.listInstallations().length, 0);
+  const distributions = h.store.listDistributions(entry.id);
+  assert.equal(distributions.length, 1);
+  assert.equal(distributions[0]?.status, "removed");
+});
+
+test("a deleted project root prunes only its own vanished receipts", (t) => {
+  const h = createHarness();
+  t.after(() => rmSync(h.root, { recursive: true, force: true }));
+  writeSkill(join(h.globalSkillsDir, "keep"), "keep");
+  const projectSkills = join(h.projectRoot, ".agents", "skills");
+  writeSkill(join(projectSkills, "gone-1"), "gone-1");
+  writeSkill(join(projectSkills, "gone-2"), "gone-2");
+  assert.equal(h.manager.getOverview().counts.installed, 3);
+
+  rmSync(h.projectRoot, { recursive: true, force: true });
+  const overview = h.manager.getOverview();
+
+  assert.deepEqual(overview.installed.filter((item) => !item.id.startsWith("builtin:")).map((item) => item.name), ["keep"]);
+  assert.equal(h.store.listInstallations().length, 1);
+});
+
+test("an unreadable root keeps its receipt instead of guessing that Skills vanished", (t) => {
+  const h = createHarness();
+  t.after(() => rmSync(h.root, { recursive: true, force: true }));
+  writeSkill(join(h.globalSkillsDir, "pdf"), "pdf");
+  const entry = h.manager.getOverview().installed.find((item) => item.name === "pdf");
+  assert.ok(entry);
+
+  // A root that stopped being a readable directory is a scan failure, not
+  // proof that its installed copies were deleted.
+  rmSync(h.globalSkillsDir, { recursive: true, force: true });
+  writeFileSync(h.globalSkillsDir, "not a directory");
+  const overview = h.manager.getOverview();
+  assert.equal(h.store.listInstallations().length, 1);
+  assert.equal(overview.installed.find((item) => item.id === entry.id)?.health, "missing");
+});

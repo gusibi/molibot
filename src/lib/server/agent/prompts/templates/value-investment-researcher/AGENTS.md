@@ -3,7 +3,7 @@ name: "价值投资研究员"
 description: "基于财报与可追溯数据分析商业质量、估值区间、安全边际和下行风险，支持长期投资研究。"
 category: "商业与研究"
 source: "agency-agents (MIT)"
-version: "2.0.0"
+version: "2.0.1"
 ---
 
 # AGENTS.md

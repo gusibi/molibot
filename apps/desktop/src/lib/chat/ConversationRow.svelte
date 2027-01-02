@@ -10,8 +10,9 @@
   import RunningOrb from "./RunningOrb.svelte";
   import type { DesktopConversationItem } from "@molibot/desktop-contract";
   import type { SessionStatusDot } from "./sessionStatusDot.js";
+  import { superMomoOriginSource } from "./superMomoOrigin";
 
-  type ConversationRowItem = Pick<DesktopConversationItem, "title" | "updatedAt" | "readOnly" | "parentSessionId" | "taskSession">;
+  type ConversationRowItem = Pick<DesktopConversationItem, "title" | "updatedAt" | "readOnly" | "parentSessionId" | "taskSession" | "superMomo" | "superMomoSource">;
 
   let {
     item,
@@ -48,6 +49,8 @@
       cancel?: string;
       forkedConversation?: string;
       taskTag?: string;
+      superMomoTag?: string;
+      superMomoSourceLabels?: Record<string, string>;
     };
     onSelect: () => void;
     onRename?: (title: string) => void;
@@ -56,7 +59,20 @@
     onRevealInFinder?: () => void | Promise<void>;
   } = $props();
 
-  const SourceIcon = $derived(source ? CONVERSATION_SOURCE_ICONS[source] : null);
+  const effectiveSource = $derived(
+    item.superMomo && item.superMomoSource
+      ? (superMomoOriginSource(item.superMomoSource) ?? source)
+      : source
+  );
+  const SourceIcon = $derived(effectiveSource ? CONVERSATION_SOURCE_ICONS[effectiveSource] : null);
+  const superMomoOrigin = $derived(
+    item.superMomo && item.superMomoSource
+      ? (labels.superMomoSourceLabels?.[item.superMomoSource] ?? item.superMomoSource)
+      : ""
+  );
+  const superMomoLabel = $derived(
+    `${labels.superMomoTag ?? ""}${superMomoOrigin ? ` · ${superMomoOrigin}` : ""}`
+  );
   const canRename = $derived(!item.readOnly && Boolean(onRename));
   const canDelete = $derived(!item.readOnly && Boolean(onDelete));
   const canContextMenu = $derived(canRename || canDelete || Boolean(onCopyPath) || Boolean(onRevealInFinder));
@@ -225,8 +241,9 @@
         <span class="row-branch" aria-label={labels.forkedConversation} title={labels.forkedConversation}>↳</span>
       {/if}
       <span class="row-title">{item.title}</span>
+      {#if item.superMomo}<span class="row-task-tag row-super-momo-tag">{superMomoLabel}</span>{/if}
       {#if item.taskSession}<span class="row-task-tag">{labels.taskTag}</span>{/if}
-      {#if SourceIcon}<span class="conversation-source-mark" title={sourceLabel} aria-label={sourceLabel}><SourceIcon size={13} aria-hidden="true" /></span>{/if}
+      {#if SourceIcon}<span class="conversation-source-mark" title={item.superMomoSource ? superMomoOrigin : sourceLabel} aria-label={item.superMomoSource ? superMomoOrigin : sourceLabel}><SourceIcon size={13} aria-hidden="true" /></span>{/if}
       <span class="row-time">{formatTime(item.updatedAt)}</span>
     </button>
   {/if}
@@ -390,6 +407,11 @@
     line-height: var(--lh-meta);
     white-space: nowrap;
   }
+  .row-super-momo-tag {
+    color: var(--accent, #006bff);
+    border-color: color-mix(in srgb, var(--accent, #006bff) 28%, transparent);
+    background: color-mix(in srgb, var(--accent, #006bff) 8%, transparent);
+  }
   .row-time {
     flex: 0 0 auto;
     font-size: var(--fs-meta);
@@ -448,7 +470,23 @@
     -webkit-backdrop-filter: var(--glass-popover-filter, blur(24px) saturate(180%));
     box-shadow: var(--glass-chip-shadow, var(--popover-shadow)), var(--glass-edge, 0 0 #0000);
     transform-origin: top right;
-    animation: popover-in var(--duration-fast) var(--ease-spring);
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+    filter: none;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      scale var(--duration-fast) var(--ease-spring),
+      translate var(--duration-fast) var(--ease-spring),
+      filter var(--duration-fast) var(--ease-standard);
+  }
+  @starting-style {
+    .row-menu {
+      opacity: 0;
+      scale: .98;
+      translate: 0 -4px;
+      filter: blur(6px);
+    }
   }
   .row-menu-separator {
     height: 1px;

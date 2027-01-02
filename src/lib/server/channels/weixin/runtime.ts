@@ -15,7 +15,7 @@ import type { MemoryGateway } from "$lib/server/memory/gateway.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
-import { isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
+import { isEntryStop, isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
 import { getSuperMomoService } from "$lib/server/superMomo/service.js";
 import type { ChannelDeliveryAdapter } from "$lib/server/superMomo/channelAdapter.js";
 import type { SuperMomoAttachmentRef } from "$lib/shared/superMomo.js";
@@ -361,17 +361,34 @@ export class WeixinManager extends BaseChannelRuntime {
       return;
     }
 
-    if (isSuperMomoEnabled(this.getSettings(), "weixin", this.instanceId) && !text.trim().startsWith("/")) {
+    if (isSuperMomoEnabled(this.getSettings(), "weixin", this.instanceId) && (!text.trim().startsWith("/") || isEntryStop(text))) {
       try {
+        const bot = this.bot;
+        let typing: Promise<void> | undefined;
         const adapter: ChannelDeliveryAdapter = {
           channel: "weixin",
+          showTyping: async () => {
+            typing = bot?.sendTyping(chatId);
+            await typing;
+          },
+          finishWorking: async () => {
+            const pending = typing;
+            typing = undefined;
+            if (pending) await pending.then(() => bot?.stopTyping(chatId)).catch(() => {});
+            else if (bot) await bot.stopTyping(chatId).catch(() => {});
+          },
           sendText: async (input) => {
+            // A slow typing ticket can arrive after the answer. Clear it in
+            // order without holding up the outgoing message.
+            void typing?.then(() => bot?.stopTyping(chatId)).catch(() => {});
+            typing = undefined;
             const source = this.sourceMessages.get(input.chatId) ?? message;
             await this.sendText(input.chatId, source, input.text, false);
             return {};
           }
         };
         await getSuperMomoService().ingestChannelInbound({
+          media: { workspaceDir: this.store.getWorkspaceDir(), attachments, imageContents },
           scope: {
             kind: "bot", channel: "weixin", instanceId: this.instanceId,
             chatId, senderId: chatId, isGroup: false

@@ -174,6 +174,7 @@ export interface MemorySearchInput {
   query: string;
   limit?: number;
   mode?: MemorySearchMode;
+  embeddingTimeoutMs?: number;
 }
 
 export interface MemoryPromptSnapshot {
@@ -272,7 +273,7 @@ export interface MemoryBackend {
     deps: Omit<import("#mory").MoryDreamDeps, "storage" | "embedder" | "now">
   ): Promise<import("#mory").DreamPassResult[]>;
   versions?(scope: MemoryScope, id: string): Promise<MemoryRecord[]>;
-  configureEmbedder?(embedder?: (text: string) => Promise<number[]>, modelVersion?: string): void;
+  configureEmbedder?(embedder?: (text: string, signal?: AbortSignal) => Promise<number[]>, modelVersion?: string): void;
   backfillEmbeddings?(limit?: number): Promise<{ scannedCount: number; updatedCount: number; remainingCount: number }>;
   searchAll(input: MemorySearchInput): Promise<MemoryRecord[]>;
   delete(scope: MemoryScope, id: string): Promise<boolean>;

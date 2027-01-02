@@ -1,3 +1,16 @@
+import type { JsonObject } from "@earendil-works/pi-ai";
+
+/** Structured JSON state stays structured; plain-text contexts keep their provider default. */
+export function parseDecisionState(state: string): JsonObject | null {
+  try {
+    const parsed = JSON.parse(state);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as JsonObject;
+  } catch {
+    // Plain-text context, e.g. adaptive thinking.
+  }
+  return null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }

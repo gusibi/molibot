@@ -10,6 +10,7 @@
 - **图标体系 (Reicon Outline & Sidebar Duotone)**：
   - 桌面端主内容区（消息操作栏、输入区控件、顶栏动作、搜索栏、面板工具栏、空状态、欢迎面板、状态标记）统一通过 `reicon-svelte/icons/*` 子路径导入（`pitfall #45`），默认渲染 **Outline** 线性字重以保证高清晰度。
   - **侧栏导航保留 Duotone / Filled**：侧栏主导航与分组头（`ChatSidebar`、`SidebarLists`、`GroupHeader`、`AgentNavigation` 及设置侧栏底栏返回 Agent 首页）继续使用 `scripts/generate-duotone-icons.mjs` 生成的 duotone 组件（严禁手改生成模块）：技能 → `ruler-pen-duotone`、Agent → `users2-duotone`、Agent Team → `dialog-duotone`、小程序 → `widget2-duotone`、新对话 → `pen-duotone`、分组头 → `folder` / `folder-open` / `notebook` / `more` duotone；主导航 Filled 例外：项目 → Filled `Package`、自动任务 → Filled `SendClock`、计划 → Filled `Bulb2`、设置入口（侧栏底栏与项目顶栏）→ Filled `Settings2`、Agent 顶栏文件与附件 → Filled `Library`。
+  - **MOMO 人格徽标**使用 `lib/superMomo/MomoMark.svelte`。图形适用于 16–18px 的导航图标。沿用侧栏的同色双色阶，头部使用 50% 不透明度，折耳与五官使用实色。
   - **着色规则**：图标通过 `currentColor`（duotone 含内置 50% 次级透明度）自动继承主题与亮度颜色，严禁单独覆写子图层颜色。
 
 ## 2. 毛玻璃材质系统 (Glass Materials)

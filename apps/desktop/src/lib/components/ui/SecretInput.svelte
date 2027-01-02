@@ -11,6 +11,7 @@
     autocomplete = "new-password",
     disabled = false,
     revealed = undefined,
+    revealable = undefined,
     revealLabel = undefined,
     hideLabel = undefined,
     onInput = undefined,
@@ -22,6 +23,7 @@
     autocomplete?: FullAutoFill;
     disabled?: boolean;
     revealed?: boolean;
+    revealable?: boolean;
     revealLabel?: string;
     hideLabel?: string;
     onInput?: (value: string) => void;
@@ -29,7 +31,9 @@
   } = $props();
 
   let localRevealed = $state(false);
-  const isRevealed = $derived(revealed !== undefined ? revealed : localRevealed);
+  const hasValue = $derived(String(value ?? "").length > 0);
+  const canReveal = $derived(revealable !== undefined ? revealable : hasValue);
+  const isRevealed = $derived(canReveal && (revealed !== undefined ? revealed : localRevealed));
   const toggleLabel = $derived(
     isRevealed
       ? (hideLabel ?? revealLabel ?? session.text.toggleReveal)
@@ -38,6 +42,7 @@
 
   function handleToggle(event: MouseEvent): void {
     event.preventDefault();
+    if (!canReveal || disabled) return;
     if (onToggleReveal) {
       onToggleReveal();
     } else {
@@ -46,7 +51,7 @@
   }
 </script>
 
-<div class="secret-input">
+<div class="secret-input" class:has-reveal={canReveal}>
   <input
     type={isRevealed ? "text" : "password"}
     aria-label={ariaLabel}
@@ -61,14 +66,16 @@
       onInput?.(next);
     }}
   />
-  <button
-    class="secret-reveal"
-    type="button"
-    aria-label={toggleLabel}
-    title={toggleLabel}
-    {disabled}
-    onclick={handleToggle}
-  >
-    {#if isRevealed}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}
-  </button>
+  {#if canReveal}
+    <button
+      class="secret-reveal"
+      type="button"
+      aria-label={toggleLabel}
+      title={toggleLabel}
+      {disabled}
+      onclick={handleToggle}
+    >
+      {#if isRevealed}<EyeSlash size={16} aria-hidden="true" />{:else}<Eye size={16} aria-hidden="true" />{/if}
+    </button>
+  {/if}
 </div>

@@ -666,6 +666,30 @@ export const defaultRuntimeSettings: RuntimeSettings = {
   },
   sessionAutoArchive: { ...defaultSessionAutoArchiveSettings, bots: {} },
   superMomoLiveReply: { enabled: false, modelKey: "" },
+  attentionDigest: {
+    enabled: true,
+    includeTaskResults: true,
+    quietHoursStart: 22,
+    quietHoursEnd: 9,
+    maxConditionalPerDay: 2,
+    sourceCooldownHours: 24,
+    sources: {
+      githubActions: {
+        enabled: true,
+        repos: ["gusibi/molibot"],
+        pollIntervalMinutes: 15,
+        onlyFailures: true
+      },
+      enterpriseMail: {
+        enabled: true,
+        projectName: "onlinestool",
+        pollIntervalMinutes: 15,
+        importantSenders: [],
+        keywords: ["需要确认", "审批", "失败", "告警", "账单", "到期", "urgent", "action required"],
+        maxItemsPerPoll: 10
+      }
+    }
+  },
   display: {
     toolProgress: "all",
     showReasoning: "off",

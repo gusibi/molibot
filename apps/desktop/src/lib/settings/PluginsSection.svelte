@@ -33,6 +33,7 @@
     type DesktopPluginTriggerRunRecord
   } from "../api";
   import SettingsField from "../components/ui/SettingsField.svelte";
+  import AlertDialog from "../components/ui/AlertDialog.svelte";
 
   type PluginGroupKey = "core" | DesktopPluginCategory;
 
@@ -75,6 +76,13 @@
   let importingPlugin = $state(false);
   let showManualImport = $state(false);
   let manualImportPath = $state("");
+  let pendingImportPath = $state<string | null>(null);
+  let pendingLifecycle = $state<{
+    action: "uninstall" | "clear-cache" | "delete-config" | "delete-data";
+    title: string;
+    description: string;
+    confirmLabel: string;
+  } | null>(null);
   let detailMessage = $state("");
   let formValues = $state<Record<string, unknown>>({});
   let secretReplacements = $state<Record<string, string>>({});
@@ -335,10 +343,16 @@
     return iconUri.startsWith("/") ? `${session.endpoint}${iconUri}` : iconUri;
   }
 
-  async function submitDirectoryImport(directoryPath: string): Promise<void> {
+  function submitDirectoryImport(directoryPath: string): void {
     const trimmed = directoryPath.trim();
     if (!session.endpoint || !trimmed || importingPlugin) return;
-    if (!window.confirm(`${copy.importTrustWarning}\n\n${trimmed}`)) return;
+    pendingImportPath = trimmed;
+  }
+
+  async function confirmDirectoryImport(): Promise<void> {
+    const trimmed = pendingImportPath;
+    pendingImportPath = null;
+    if (!session.endpoint || !trimmed || importingPlugin) return;
     importingPlugin = true;
     listMessage = "";
     try {
@@ -530,13 +544,28 @@
     }
   }
 
-  async function handleLifecycleAction(action: "uninstall" | "clear-cache" | "delete-config" | "delete-data", confirmText: string): Promise<void> {
-    if (!session.endpoint || !contractDetail || !confirm(confirmText)) return;
+  function handleLifecycleAction(action: "uninstall" | "clear-cache" | "delete-config" | "delete-data"): void {
+    if (!session.endpoint || !contractDetail) return;
+    const meta = action === "clear-cache"
+      ? { title: copy.clearCache, description: copy.clearCacheDescription, confirmLabel: copy.clear }
+      : action === "delete-config"
+        ? { title: copy.deleteConfig, description: copy.deleteConfigDescription, confirmLabel: copy.remove }
+        : action === "delete-data"
+          ? { title: copy.deleteData, description: copy.deleteDataDescription, confirmLabel: copy.remove }
+          : { title: copy.uninstall, description: copy.uninstallDescription, confirmLabel: copy.uninstallAction };
+    pendingLifecycle = { action, ...meta };
+  }
+
+  async function confirmLifecycleAction(): Promise<void> {
+    const target = pendingLifecycle;
+    pendingLifecycle = null;
+    const pluginId = contractDetail?.item.id;
+    if (!session.endpoint || !pluginId || !target) return;
     detailMessage = "";
     try {
-      await performDesktopContractPluginLifecycle(session.endpoint, contractDetail.item.id, action);
-      if (action === "uninstall") backToList();
-      else await openPluginDetail(contractDetail.item.id);
+      await performDesktopContractPluginLifecycle(session.endpoint, pluginId, target.action);
+      if (target.action === "uninstall") backToList();
+      else await openPluginDetail(pluginId);
     } catch (error) {
       detailMessage = error instanceof Error ? error.message : String(error);
     }
@@ -873,10 +902,10 @@
 
       {#if contractDetail}
         <SettingGroup title={copy.storageLifecycle}>
-          <SettingRow title={copy.clearCache} description={copy.clearCacheDescription}><button class="secondary-button" type="button" onclick={() => handleLifecycleAction("clear-cache", `${copy.clearCache}?`)}>{copy.clear}</button></SettingRow>
-          {#if contractDetail.retainedState.hasConfig}<SettingRow title={copy.deleteConfig} description={copy.deleteConfigDescription}><button class="secondary-button danger-action" type="button" onclick={() => handleLifecycleAction("delete-config", `${copy.deleteConfig}?`)}>{copy.remove}</button></SettingRow>{/if}
-          {#if contractDetail.retainedState.hasData}<SettingRow title={copy.deleteData} description={copy.deleteDataDescription}><button class="secondary-button danger-action" type="button" onclick={() => handleLifecycleAction("delete-data", `${copy.deleteData}?`)}>{copy.remove}</button></SettingRow>{/if}
-          <SettingRow title={copy.uninstall} description={copy.uninstallDescription}><button class="secondary-button danger-action" type="button" onclick={() => handleLifecycleAction("uninstall", `${copy.uninstall}?`)}>{copy.uninstallAction}</button></SettingRow>
+          <SettingRow title={copy.clearCache} description={copy.clearCacheDescription}><button class="secondary-button" type="button" onclick={() => handleLifecycleAction("clear-cache")}>{copy.clear}</button></SettingRow>
+          {#if contractDetail.retainedState.hasConfig}<SettingRow title={copy.deleteConfig} description={copy.deleteConfigDescription}><button class="secondary-button danger-action" type="button" onclick={() => handleLifecycleAction("delete-config")}>{copy.remove}</button></SettingRow>{/if}
+          {#if contractDetail.retainedState.hasData}<SettingRow title={copy.deleteData} description={copy.deleteDataDescription}><button class="secondary-button danger-action" type="button" onclick={() => handleLifecycleAction("delete-data")}>{copy.remove}</button></SettingRow>{/if}
+          <SettingRow title={copy.uninstall} description={copy.uninstallDescription}><button class="secondary-button danger-action" type="button" onclick={() => handleLifecycleAction("uninstall")}>{copy.uninstallAction}</button></SettingRow>
         </SettingGroup>
       {/if}
 
@@ -886,3 +915,52 @@
     {/if}
   {/if}
 </div>
+
+{#if pendingImportPath}
+  <AlertDialog
+    open={Boolean(pendingImportPath)}
+    busy={importingPlugin}
+    contentClass="modal-card"
+    labelledBy="plugin-import-title"
+    describedBy="plugin-import-desc"
+    onOpenChange={(open) => { if (!open) pendingImportPath = null; }}
+  >
+    <header class="modal-head"><strong id="plugin-import-title">{copy.importFromDirectory}</strong></header>
+    <div class="modal-body">
+      <p id="plugin-import-desc">{copy.importTrustWarning}</p>
+      <p class="plugin-import-path">{pendingImportPath}</p>
+    </div>
+    <footer class="provider-modal-foot">
+      <button class="secondary-button" type="button" disabled={importingPlugin} onclick={() => (pendingImportPath = null)}>{copy.importCancel}</button>
+      <button class="primary-button" type="button" disabled={importingPlugin} onclick={() => void confirmDirectoryImport()}>{importingPlugin ? copy.importing : copy.importConfirmAction}</button>
+    </footer>
+  </AlertDialog>
+{/if}
+
+{#if pendingLifecycle}
+  <AlertDialog
+    open={Boolean(pendingLifecycle)}
+    contentClass="modal-card"
+    labelledBy="plugin-lifecycle-title"
+    describedBy="plugin-lifecycle-desc"
+    onOpenChange={(open) => { if (!open) pendingLifecycle = null; }}
+  >
+    <header class="modal-head"><strong id="plugin-lifecycle-title">{pendingLifecycle.title}</strong></header>
+    <div class="modal-body"><p id="plugin-lifecycle-desc">{pendingLifecycle.description}</p></div>
+    <footer class="provider-modal-foot">
+      <button class="secondary-button" type="button" onclick={() => (pendingLifecycle = null)}>{copy.importCancel}</button>
+      <button class={pendingLifecycle.action === "clear-cache" ? "primary-button" : "primary-button danger-action"} type="button" onclick={() => void confirmLifecycleAction()}>{pendingLifecycle.confirmLabel}</button>
+    </footer>
+  </AlertDialog>
+{/if}
+
+
+<style>
+  .plugin-import-path {
+    margin: 10px 0 0;
+    color: var(--label-secondary);
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
+    overflow-wrap: anywhere;
+  }
+</style>

@@ -58,10 +58,10 @@ export const SOFT_TIMEOUT_RUNTIME_NOTICE = [
   "[/runtime notice]"
 ].join("\n");
 
-export const THINKING_ONLY_EMPTY_RETRY_NOTICE = [
+export const EMPTY_REPLY_RETRY_NOTICE = [
   "[runtime notice]",
-  "Your previous response contained only internal reasoning with no visible reply text.",
-  "Write the final user-facing answer directly now.",
+  "The previous response contained no visible reply text.",
+  "Write only the final user-facing answer using the conversation and any completed tool results. Do not call tools.",
   "[/runtime notice]"
 ].join("\n");
 
@@ -79,7 +79,7 @@ const TRANSIENT_RUNTIME_NOTICES = new Set([
   SUBAGENT_DELEGATION_RUNTIME_NOTICE,
   POST_TOOL_OVERFLOW_CONTINUATION_NOTICE,
   SOFT_TIMEOUT_RUNTIME_NOTICE,
-  THINKING_ONLY_EMPTY_RETRY_NOTICE,
+  EMPTY_REPLY_RETRY_NOTICE,
   LEGACY_SUBAGENT_DELEGATION_RUNTIME_NOTICE
 ]);
 

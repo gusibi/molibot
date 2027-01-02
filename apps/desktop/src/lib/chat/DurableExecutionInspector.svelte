@@ -11,6 +11,7 @@
   import { loadDesktopDurableEvidence, loadDesktopDurableExecution, runDesktopDurableExecutionAction } from "../api";
   import type { Translation } from "../i18n";
   import A2uiSurface from "../a2ui/A2uiSurface.svelte";
+  import AlertDialog from "../components/ui/AlertDialog.svelte";
   import { durableInspectionToA2uiSurfaces } from "../a2ui/workflowAdapters";
 
   let {
@@ -29,7 +30,7 @@
     copy: Translation;
     onClose: () => void;
     motionClosing?: boolean;
-    onMotionEnd?: (event: AnimationEvent) => void;
+    onMotionEnd?: (event: TransitionEvent) => void;
     onChanged?: () => void;
     onResumed?: (executionId: string) => void;
     onRequestFeedback?: () => void;
@@ -39,6 +40,7 @@
   let loading = $state(false);
   let busy = $state(false);
   let error = $state("");
+  let cancelConfirmOpen = $state(false);
   let loadedKey = $state("");
   let evidenceReads = $state<Record<string, DesktopDurableExecutionEvidenceRead>>({});
   let evidenceExpanded = $state<Record<string, boolean>>({});
@@ -112,7 +114,6 @@
 
   async function runAction(action: "activate" | "pause" | "resume" | "cancel"): Promise<void> {
     if (!detail || busy) return;
-    if (action === "cancel" && !window.confirm(copy.durableCancelConfirm)) return;
     const input: DesktopDurableExecutionActionRequest = action === "activate"
       ? { action: "activate", executionId, expectedVersion: detail.execution.version }
       : action === "pause"
@@ -236,7 +237,7 @@
   });
 </script>
 
-<aside class="durable-inspector" class:motion-closing={motionClosing} aria-label={copy.durableExecution} onanimationend={onMotionEnd}>
+<aside class="durable-inspector" class:motion-closing={motionClosing} aria-label={copy.durableExecution} ontransitionend={onMotionEnd}>
   <header class="durable-inspector-head">
     <div>
       <p class="durable-inspector-eyebrow">{copy.durableExecution} · {detail?.execution.shortHandle ?? "…"}</p>
@@ -273,12 +274,30 @@
           <button type="button" class="secondary-button" disabled={busy} onclick={() => void runAction("pause")}>{copy.durablePause}</button>
         {/if}
         {#if !["completed", "failed", "cancelled"].includes(detail.execution.status) && detail.projection.waiting?.kind !== "review"}
-          <button type="button" class="danger-button" disabled={busy} onclick={() => void runAction("cancel")}>{copy.durableCancel}</button>
+          <button type="button" class="danger-button" disabled={busy} onclick={() => (cancelConfirmOpen = true)}>{copy.durableCancel}</button>
         {/if}
       </footer>
     {/if}
   {/if}
 </aside>
+
+{#if cancelConfirmOpen}
+  <AlertDialog
+    open={true}
+    busy={busy}
+    contentClass="modal-card"
+    labelledBy="durable-cancel-title"
+    describedBy="durable-cancel-description"
+    onOpenChange={(next) => { if (!next) cancelConfirmOpen = false; }}
+  >
+    <header class="modal-head"><strong id="durable-cancel-title">{copy.durableCancel}</strong></header>
+    <div class="modal-body"><p id="durable-cancel-description">{copy.durableCancelConfirm}</p></div>
+    <footer class="provider-modal-foot">
+      <button class="secondary-button" type="button" disabled={busy} onclick={() => (cancelConfirmOpen = false)}>{copy.cancel}</button>
+      <button class="danger-button" type="button" disabled={busy} onclick={() => { cancelConfirmOpen = false; void runAction("cancel"); }}>{copy.durableCancel}</button>
+    </footer>
+  </AlertDialog>
+{/if}
 
 <style>
   .durable-inspector {

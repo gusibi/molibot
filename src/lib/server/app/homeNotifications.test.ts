@@ -153,6 +153,24 @@ test("pending reconcile mirrors items, never rewrites read rows, and resolves le
   assert.equal(store.get(row.id)?.status, "resolved");
 }));
 
+test("pending reconcile carries the Project id so the home can open a Project Session", () => withStore((store) => {
+  reconcilePendingNotifications(store, [{
+    id: "broker:recovery-review:r1",
+    kind: "approval",
+    title: "recovery_review",
+    createdAt: "2026-11-07T01:00:00Z",
+    agentId: "default",
+    sessionId: "s-project",
+    projectId: "onlinestool",
+    requestId: "recovery-review:r1",
+    actionable: false
+  }]);
+  const row = store.listUnreadByType("action-required")[0];
+  assert.equal(row.projectId, "onlinestool");
+  assert.equal(row.payload.projectId, "onlinestool");
+  assert.equal(row.payload.sessionId, "s-project");
+}));
+
 test("cross-channel aggregate reopens on newer replies and only 已阅 ends it", () => withStore((store) => {
   reconcileCrossChannelNotification(store, { count: 3, channels: ["feishu", "weixin"], latestAt: "2026-11-07T09:00:00Z" });
   const row = store.listUnreadByType("cross-channel")[0];

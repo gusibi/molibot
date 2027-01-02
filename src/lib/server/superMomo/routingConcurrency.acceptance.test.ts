@@ -6,7 +6,7 @@ import test from "node:test";
 import { SuperMomoStore, superMomoScopeKey } from "./store.js";
 import { SuperMomoService } from "./service.js";
 import { searchSuperMomo } from "./search.js";
-import type { SuperMomoRouteClassifier } from "./routeClassifier.js";
+import { classifySuperMomoRoute, type SuperMomoRouteClassifier } from "./routeClassifier.js";
 import type { ModelClassifyInput, ModelClassifyResult } from "./router.js";
 import type { SuperMomoAccess, SuperMomoScopeContext } from "./config.js";
 import type { ExecutionOutcome, ExecutionRunInput, ExecutionSession, SteerResult, StopResult, SuperMomoExecutor } from "./executor.js";
@@ -264,6 +264,8 @@ test("01 no history: two investment Agents match and A is best -> A, 1 new sessi
 });
 
 test("02 supplement during routing merges in send order, invalidates old decision, runs once with one new session", async (t) => {
+  const analysis = "帮我分析一下长鑫存储和中芯国际";
+  const supplement = "补充一下，还要看现金流。";
   const entered = deferred();
   const resumeFirst = deferred();
   let firstRouteCall = 0;
@@ -273,7 +275,7 @@ test("02 supplement during routing merges in send order, invalidates old decisio
   const h = harness(t, {
     routeClassifier: async (input) => {
       classifierCalls += 1;
-      if (input.text.includes("分析甲乙")) {
+      if (input.text.startsWith(analysis)) {
         firstRouteCall += 1;
         if (firstRouteCall === 1) {
           entered.resolve();
@@ -282,7 +284,7 @@ test("02 supplement during routing merges in send order, invalidates old decisio
         }
         return { intent: "new_task", target: { kind: "agent", agentId: "buffett" }, confidence: 0.9 };
       }
-      assert.match(input.text, /现金流对比/);
+      assert.equal(input.text, supplement);
       if (input.requests?.some((request) => request.id === firstId && request.waitingReason === "routing")) {
         secondClassifierSawRoutingSource = true;
       }
@@ -290,10 +292,10 @@ test("02 supplement during routing merges in send order, invalidates old decisio
     }
   });
   const scopeKey = superMomoScopeKey(h.appScope);
-  const firstSubmit = h.service.submit({ scope: h.appScope, sourceMessageId: "m-02-a", text: "分析甲乙" });
+  const firstSubmit = h.service.submit({ scope: h.appScope, sourceMessageId: "m-02-a", text: analysis });
   await entered.promise;
   firstId = h.store.getRequestBySource(scopeKey, "m-02-a")!.id;
-  const second = await h.service.submit({ scope: h.appScope, sourceMessageId: "m-02-b", text: "补充现金流对比" });
+  const second = await h.service.submit({ scope: h.appScope, sourceMessageId: "m-02-b", text: supplement });
   assert.equal(second.request?.action, "supplement");
   assert.equal(second.request?.parentRequestId, firstId);
   assert.equal(h.executor.runs.length, 0);
@@ -306,11 +308,125 @@ test("02 supplement during routing merges in send order, invalidates old decisio
   assert.equal(secondClassifierSawRoutingSource, true);
   assert.equal(h.executor.sessions.length, 1);
   assert.equal(h.executor.runs.length, 1);
-  assert.equal(h.executor.runs[0].text, "分析甲乙\n补充现金流对比");
+  assert.equal(h.executor.runs[0].text, `${analysis}\n${supplement}`);
   const scopeMessages = h.store.listMessagesInRange([scopeKey], {});
   const rawUserTexts = scopeMessages.filter((message) => message.role === "user").map((message) => message.content);
-  assert.deepEqual(rawUserTexts, ["分析甲乙", "补充现金流对比"]);
+  assert.deepEqual(rawUserTexts, [analysis, supplement]);
   assert.ok(classifierCalls >= 3);
+});
+
+test("investment history lookup keeps the research focus and starts no session or execution", async (t) => {
+  const previousAnalysis = "分析一下 白酒 ETF ，今年整体趋势";
+  const analysis = "帮我分析一下长鑫存储和中芯国际";
+  const history = "我刚还分析过哪个基金或者股票";
+  const followUp = "毛利率差距呢？";
+  const h = harness(t, {
+    routeClassifier: (input) => classifySuperMomoRoute(input, {
+      provider: {
+        async decide({ context }) {
+          const state = JSON.parse(context.state) as {
+            request: string;
+            currentSession?: string;
+            targets: Array<{ id: string; name: string; sessions: Array<{ id: string; turns: Array<{ user: string }> }> }>;
+          };
+          if (state.request === history) return { level: "recall", confidence: 0.95 };
+          const researcher = state.targets.find((target) => target.name === "Buffett")!;
+          if (state.request === analysis || state.request === previousAnalysis) {
+            return { level: "new_" + researcher.id, confidence: 0.95 };
+          }
+          assert.equal(state.request, followUp);
+          const focused = researcher.sessions.find((session) => session.id === state.currentSession);
+          assert.deepEqual(focused?.turns.map((turn) => turn.user), [analysis]);
+          return { level: "continue_" + focused!.id, confidence: 0.95 };
+        }
+      }
+    })
+  });
+  const scope = h.appScope;
+  const scopeKey = superMomoScopeKey(scope);
+  const previous = await submitAndWait(h.service, { scope, text: previousAnalysis });
+  const original = await submitAndWait(h.service, { scope, text: analysis });
+  const conversationId = original.request?.conversationId;
+  const previousConversationId = previous.request?.conversationId;
+  assert.ok(previousConversationId);
+  assert.ok(conversationId);
+  assert.notEqual(previousConversationId, conversationId);
+  assert.equal(original.request?.agentId, "buffett");
+  const focusBeforeQuery = h.store.getFocus(scopeKey);
+  assert.equal(focusBeforeQuery.current?.conversationId, conversationId);
+  assert.equal(h.executor.sessions.length, 2);
+  assert.equal(h.executor.runs.length, 2);
+
+  const result = await h.service.submit({ scope, text: history });
+  assert.equal(result.ok, true);
+  assert.equal(result.request?.action, "query");
+  assert.equal(result.request?.status, "completed");
+  assert.equal(result.request?.conversationId, undefined);
+  assert.deepEqual(h.store.listAttempts(result.request!.id), []);
+  assert.match(result.notice ?? "", /长鑫存储和中芯国际/);
+  assert.match(result.notice ?? "", /白酒 ETF/);
+  assert.doesNotMatch(result.notice ?? "", /我刚还分析过哪个基金或者股票/);
+  assert.equal(h.executor.sessions.length, 2);
+  assert.equal(h.executor.runs.length, 2);
+  const focusAfterQuery = h.store.getFocus(scopeKey);
+  assert.deepEqual(focusAfterQuery.current, focusBeforeQuery.current);
+  assert.deepEqual(focusAfterQuery.recentSessions, focusBeforeQuery.recentSessions);
+  assert.equal(focusAfterQuery.lastFocusRequestSeq, focusBeforeQuery.lastFocusRequestSeq);
+
+  const resumed = await submitAndWait(h.service, { scope, text: followUp });
+  assert.equal(resumed.request?.status, "completed");
+  assert.equal(resumed.request?.agentId, "buffett");
+  assert.equal(resumed.request?.conversationId, conversationId);
+  assert.equal(h.executor.sessions.length, 2);
+  assert.deepEqual(h.executor.runs.map(({ text, session }) => [text, session.conversationId]), [
+    [previousAnalysis, previousConversationId],
+    [analysis, conversationId],
+    [followUp, conversationId]
+  ]);
+});
+
+test("late supplement rechecks the original run and only follows up after successful completion", async (t) => {
+  for (const status of ["completed", "failed", "cancelled"] as const) {
+    await t.test(status, async (t) => {
+      const entered = deferred();
+      const resume = deferred();
+      const analysis = "整理销售报告（阻塞）";
+      const supplement = "再加上按地区拆分的数字";
+      let parentId = "";
+      const h = harness(t, {
+        routeClassifier: async (input) => {
+          if (input.text === analysis) return { intent: "new_task", target: { kind: "agent", agentId: "buffett" } };
+          assert.equal(input.text, supplement);
+          assert.equal(input.requests?.find((request) => request.id === parentId)?.status, "running");
+          entered.resolve();
+          await resume.promise;
+          return { intent: "supplement", requestId: parentId, confidence: 0.95 };
+        }
+      });
+      const scope = h.appScope;
+      const parent = await h.service.submit({ scope, text: analysis });
+      parentId = parent.request!.id;
+      const pending = h.service.submit({ scope, text: supplement });
+      await entered.promise;
+      h.executor.complete(h.executor.pendingRunIds()[0], { status, text: status === "completed" ? "报告已完成" : "" });
+      assert.equal((await h.service.waitForRequest(parentId, 1000))?.status, status);
+      resume.resolve();
+      const result = await pending;
+      const request = await h.service.waitForRequest(result.request!.id, 1000);
+      assert.equal(h.executor.sessions.length, 1);
+      assert.equal(h.executor.steerCalls.length, 0);
+      if (status === "completed") {
+        assert.equal(request?.status, "completed");
+        assert.equal(request?.conversationId, parent.request?.conversationId);
+        assert.deepEqual(h.executor.runs.map((run) => run.text), [analysis, supplement]);
+      } else {
+        assert.equal(request?.status, "needs_verification");
+        assert.equal(request?.waitingReason, "dependency_" + status);
+        assert.deepEqual(h.executor.runs.map((run) => run.text), [analysis]);
+        assert.deepEqual(h.store.listAttempts(request!.id), []);
+      }
+    });
+  }
 });
 
 test("03 bound queued request merges a supplement before start and includes it when execution begins", async (t) => {

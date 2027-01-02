@@ -30,7 +30,7 @@
     onOpenPlanBoard?: (() => void) | null;
     onSelectPlan?: ((item: DesktopKanbanBoardItem) => void) | null;
     motionClosing?: boolean;
-    onMotionEnd?: (event: AnimationEvent) => void;
+    onMotionEnd?: (event: TransitionEvent) => void;
   } = $props();
 
   const zh = $derived(locale === "zh-CN");
@@ -111,7 +111,7 @@
   class="session-plan-inspector"
   class:motion-closing={motionClosing}
   aria-label={zh ? "任务计划" : copy.planBoardTitle}
-  onanimationend={onMotionEnd}
+  ontransitionend={onMotionEnd}
 >
   <header class="file-panel-head">
     <div class="inspector-head-title">

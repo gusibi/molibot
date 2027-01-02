@@ -469,11 +469,11 @@
     font-weight: 700;
     line-height: 1.1;
     transition:
-      color 160ms ease,
-      background-color 160ms ease,
-      border-color 160ms ease,
-      box-shadow 160ms ease,
-      transform 160ms ease;
+      color var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard);
   }
 
   .wb-tabs button,
@@ -864,10 +864,10 @@
     color: var(--foreground);
     text-align: left;
     transition:
-      border-color 160ms ease,
-      background-color 160ms ease,
-      transform 160ms ease,
-      box-shadow 160ms ease;
+      border-color var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
   }
 
   .wb-config-item:hover,
@@ -1258,9 +1258,9 @@
     color: var(--foreground);
     font-weight: 800;
     transition:
-      background-color 0.16s ease,
-      border-color 0.16s ease,
-      transform 0.16s ease;
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard);
   }
 
   .usage-board .range-tabs button {

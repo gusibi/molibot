@@ -30,6 +30,7 @@
     type DesktopModelOption,
     type DesktopAgentItem,
     type DesktopAgentActivityItem,
+    type DesktopAgentActivityRunItem,
     type DesktopBackgroundJobItem,
     type DesktopChannelsSummary,
     type DesktopApprovalDecision,
@@ -82,6 +83,7 @@
     loadDesktopBootstrap,
     loadDesktopChannels,
     loadDesktopExternalTranscript,
+    loadDesktopProjectSession,
     loadDesktopHandover,
     acknowledgeDesktopHandover,
     loadDesktopNotifications,
@@ -145,6 +147,9 @@
   const sessionPermissionModes = new Map<string, PermissionMode>();
   let permissionHydrationSession = "";
   import ChatWorkspacePane from "./lib/chat/ChatWorkspacePane.svelte";
+  import { SuperMomoViewState, activeSuperMomoRequests } from "./lib/superMomo/viewState.svelte";
+  import SuperMomoDrawer, { type SuperMomoDrawerPanel } from "./lib/superMomo/SuperMomoDrawer.svelte";
+  import SuperMomoConversationsPanel from "./lib/superMomo/SuperMomoConversationsPanel.svelte";
   import SessionActivityInspector from "./lib/chat/SessionActivityInspector.svelte";
   import { isBackgroundJobActive } from "./lib/chat/backgroundJobsView";
   import Refresh from "reicon-svelte/icons/Refresh";
@@ -196,7 +201,7 @@
   import RoomWorkspace from "./lib/chat/RoomWorkspace.svelte";
   import { roomsCopy } from "./lib/chat/roomsCopy";
   import type { AgentRoom } from "@molibot/shared/rooms";
-  import { loadDesktopRooms, actOnDesktopRoom } from "./lib/api";
+  import { loadDesktopRooms, actOnDesktopRoom, isTauriRuntime } from "./lib/api";
   import AgentNavigation from "./lib/chat/AgentNavigation.svelte";
   import AgentAvatar from "./lib/components/ui/AgentAvatar.svelte";
   import {
@@ -217,6 +222,7 @@
   import MiniAppActionToast from "./lib/miniapps/MiniAppActionToast.svelte";
   import MiniAppsInspector from "./lib/miniapps/MiniAppsInspector.svelte";
   import {
+    ensureProjectsLoaded,
     projectsStore,
     projectsView,
     refreshProjectSessionList,
@@ -508,6 +514,12 @@
   let roomNavigationRevision = 0;
   let requestedPlanId = "";
   let workspacePane: ChatWorkspacePaneName = requestedWorkspacePane;
+  let superMomoView = new SuperMomoViewState();
+  let superMomoEndpoint = "";
+  $: if (serviceEndpoint && serviceEndpoint !== superMomoEndpoint) {
+    superMomoEndpoint = serviceEndpoint;
+    superMomoView = new SuperMomoViewState();
+  }
   let appliedRequestedWorkspacePane: ChatWorkspacePaneName =
     requestedWorkspacePane;
   let agentActivities: DesktopAgentActivityItem[] = [];
@@ -1032,10 +1044,36 @@
       return true;
     }
     if (input.projectId && input.sessionId && endpoint) {
-      notificationsReturnState = null;
       projectsStore.endpoint = endpoint;
-      await selectProject(input.projectId);
+      const projectExists = await selectProject(input.projectId);
+      if (generation !== connectionGeneration || endpoint !== connectedEndpoint || !connectionReady) return false;
+      const projectSessions = projectsStore.sessionsByProject[input.projectId];
+      const absentFromList =
+        !projectsStore.sessionListErrors[input.projectId] &&
+        Array.isArray(projectSessions) &&
+        !projectSessions.some((item) => item.conversationId === input.sessionId);
+      if (!projectExists) {
+        handoverError = copy.handoverSourceMissing;
+        void refreshHandover();
+        return false;
+      }
+      // Project automation sessions are hidden from the sidebar list, so an
+      // absent id may still be a real transcript the handover can open. Probe
+      // the session route before declaring the source gone.
+      if (absentFromList) {
+        try {
+          await loadDesktopProjectSession(endpoint, input.projectId, input.sessionId);
+        } catch {
+          if (generation !== connectionGeneration || endpoint !== connectedEndpoint || !connectionReady) return false;
+          handoverError = copy.handoverSourceMissing;
+          void refreshHandover();
+          return false;
+        }
+        if (generation !== connectionGeneration || endpoint !== connectedEndpoint || !connectionReady) return false;
+      }
+      notificationsReturnState = null;
       await selectProjectSession(input.sessionId, input.projectId);
+      if (generation !== connectionGeneration || endpoint !== connectedEndpoint || !connectionReady) return false;
       closeAgentSettings();
       agentFilesActive = false;
       agentHistoryActive = false;
@@ -1515,28 +1553,57 @@
   function clampSidebarWidth(value: number): number {
     return Math.min(sidebarMaxWidth, Math.max(SIDEBAR_MIN, Math.round(value)));
   }
+  type ViewTransitionDocument = Document & {
+    startViewTransition?: (callback: () => void | Promise<void>) => unknown;
+  };
+  function motionReduced(): boolean {
+    return (
+      document.documentElement.dataset.performance === "low" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+  // Sidebar collapse changes the window grid track. A view transition lets the
+  // browser snapshot both geometries and play the resize as one compositor
+  // layer, avoiding per-frame reflow of a long transcript. Browsers without
+  // support (and reduced-motion/low-performance tiers) apply the new layout
+  // immediately with the same state result.
+  function runLayoutTransition(mutate: () => void): void {
+    const doc = document as ViewTransitionDocument;
+    if (motionReduced() || typeof doc.startViewTransition !== "function") {
+      mutate();
+      return;
+    }
+    doc.startViewTransition(() => {
+      mutate();
+      return tick();
+    });
+  }
   function toggleSidebarCollapse(): void {
     if (homeNarrow) {
       homeSidebarOpen = !homeSidebarOpen;
       return;
     }
-    sidebarCollapsed = !sidebarCollapsed;
-    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(sidebarCollapsed));
-    // Either direction starts with no flyout; the lists stay one click away.
-    collapsedFlyout = null;
-    if (!sidebarCollapsed && sidebarWidth < SIDEBAR_MIN) {
-      sidebarWidth =
-        lastExpandedSidebarWidth >= SIDEBAR_MIN
-          ? lastExpandedSidebarWidth
-          : SIDEBAR_DEFAULT;
-      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
-    }
+    runLayoutTransition(() => {
+      sidebarCollapsed = !sidebarCollapsed;
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(sidebarCollapsed));
+      // Either direction starts with no flyout; the lists stay one click away.
+      collapsedFlyout = null;
+      if (!sidebarCollapsed && sidebarWidth < SIDEBAR_MIN) {
+        sidebarWidth =
+          lastExpandedSidebarWidth >= SIDEBAR_MIN
+            ? lastExpandedSidebarWidth
+            : SIDEBAR_DEFAULT;
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+      }
+    });
   }
   // Opening one list closes the other; clicking the open one closes the flyout.
   function toggleCollapsedFlyout(
     section: Exclude<CollapsedFlyout, null>,
   ): void {
-    collapsedFlyout = collapsedFlyout === section ? null : section;
+    runLayoutTransition(() => {
+      collapsedFlyout = collapsedFlyout === section ? null : section;
+    });
   }
   // The collapsed title-bar cluster's new-chat slot: a fresh draft only reads as
   // feedback if the session list is visible, so open the conversation flyout
@@ -1697,6 +1764,7 @@
     durablePanelOpen && serviceState === "ready" && Boolean(connectedEndpoint);
   const RIGHT_RAIL_W = 44;
   $: rightRailVisible = !startupPending && serviceState === "ready";
+  $: momoActiveCount = activeSuperMomoRequests(superMomoView.stateView?.requests).length;
   $: rightRailChatContext =
     workspacePane === "chat" &&
     !agentFilesActive &&
@@ -1716,30 +1784,44 @@
     inspector?.kind === "session-activity" &&
     serviceState === "ready" &&
     activityRailVisible;
+  $: momoDrawerVisible =
+    inspector?.kind === "superMomoPanel" &&
+    serviceState === "ready" &&
+    workspacePane === "superMomo";
+  $: superMomoConversationsVisible =
+    inspector?.kind === "momoConversations" &&
+    serviceState === "ready" &&
+    workspacePane === "superMomo";
   $: inspectorVisible =
     artifactPanelVisible ||
     durablePanelVisible ||
     historyInspectorVisible ||
+    superMomoConversationsVisible ||
     miniAppsInspectorVisible ||
+    momoDrawerVisible ||
     inspector?.kind === "session-plan" ||
     activityInspectorVisible;
   $: activeRightRailPanel = (
     !inspector || inspectorClosing
       ? null
-      : inspector.kind === "history"
-        ? "history"
-        : inspector.kind === "session-plan" ||
-            inspector.kind === "durable-execution"
-          ? "plan"
-          : inspector.kind === "session-activity"
-            ? "activity"
-            : inspector.kind === "miniapps"
-              ? "miniapps"
-              : inspector.kind === "artifact"
-                ? inspector.miniApp
-                  ? "miniapps"
-                  : "files"
-                : null
+      : inspector.kind === "superMomoPanel"
+        ? `momo${inspector.panel[0].toUpperCase()}${inspector.panel.slice(1)}`
+        : inspector.kind === "history"
+          ? "history"
+          : inspector.kind === "momoConversations"
+            ? "momoConversations"
+            : inspector.kind === "session-plan" ||
+              inspector.kind === "durable-execution"
+            ? "plan"
+            : inspector.kind === "session-activity"
+              ? "activity"
+              : inspector.kind === "miniapps"
+                ? "miniapps"
+                : inspector.kind === "artifact"
+                  ? inspector.miniApp
+                    ? "miniapps"
+                    : "files"
+                  : null
   ) as RightRailPanel | null;
   // Taper the chat floor below the narrow breakpoint so crossing it does not
   // move the divider by the full difference between the two floors.
@@ -1848,7 +1930,9 @@
     | { kind: "session-plan" }
     | { kind: "session-activity"; tab: ActivityInspectorTab }
     | { kind: "history" }
+    | { kind: "momoConversations" }
     | { kind: "miniapps" }
+    | { kind: "superMomoPanel"; panel: SuperMomoDrawerPanel }
     | null;
   let inspector: ChatInspector = null;
   let inspectorClosing = false;
@@ -2449,6 +2533,7 @@
   $: if (requestedWorkspacePane !== appliedRequestedWorkspacePane) {
     appliedRequestedWorkspacePane = requestedWorkspacePane;
     workspacePane = requestedWorkspacePane;
+    if (requestedWorkspacePane === "superMomo") defaultCollapseSidebarForMomo();
   }
   $: activeBotName = selectedAgent?.name ?? selectedAgentId ?? copy.bot;
   $: activeAgentName =
@@ -2764,7 +2849,10 @@
     try {
       if (input.projectId && input.sessionId) {
         projectsStore.endpoint = connectedEndpoint;
-        await selectProject(input.projectId);
+        if (!(await selectProject(input.projectId))) {
+          chatStore.setActiveError(copy.planBoardSourceMissing);
+          return;
+        }
         await selectProjectSession(input.sessionId, input.projectId);
         projectPaneActive = true;
         viewMode = "local";
@@ -3450,13 +3538,20 @@
       activeProjectSessionId = projectsStore.selectedSessionId;
       return;
     }
-    const project = projectsStore.projects[0];
-    if (!project) return;
-    void refreshProjectSessionList(project.id).then(() => {
+    projectsStore.endpoint = connectedEndpoint || projectsStore.endpoint;
+    void ensureProjectsLoaded().then(async (loaded) => {
+      if (!loaded || !projectPaneActive) return;
+      const project =
+        projectsStore.projects.find(
+          (item) => item.id === projectsStore.selectedProjectId,
+        ) ?? projectsStore.projects[0];
+      if (!project) return;
+      if (!(await selectProject(project.id))) return;
+      if (!projectPaneActive) return;
       const session = projectsStore.sessionsByProject[project.id]?.[0];
       if (!session) return;
       activeProjectSessionId = session.conversationId;
-      void selectProjectSession(session.conversationId, project.id);
+      await selectProjectSession(session.conversationId, project.id);
     });
   }
 
@@ -3500,11 +3595,26 @@
       const sessionId = projectsStore.selectedSessionId;
       if (!projectId || !sessionId) return null;
       return () => {
-        projectPaneActive = true;
-        workspacePane = "chat";
-        viewMode = "local";
-        activeProjectSessionId = sessionId;
-        void selectProjectSession(sessionId, projectId);
+        const endpoint = connectedEndpoint;
+        if (!endpoint) return;
+        projectsStore.endpoint = endpoint;
+        void (async () => {
+          const exists = await selectProject(projectId);
+          if (connectedEndpoint !== endpoint || !connectionReady) return;
+          if (!exists) {
+            // The project was deleted while disconnected; do not restore a
+            // dangling selection onto ProjectDetail's welcome state.
+            projectPaneActive = false;
+            openAgentChat(selectedAgentId || defaultAgentId);
+            return;
+          }
+          projectPaneActive = true;
+          workspacePane = "chat";
+          viewMode = "local";
+          activeProjectSessionId = sessionId;
+          await selectProjectSession(sessionId, projectId);
+          if (connectedEndpoint !== endpoint || !connectionReady) return;
+        })();
       };
     }
     if (viewMode === "external" && activeExternalSessionId) {
@@ -3548,12 +3658,22 @@
       return;
     }
     if (saved.page === "project" && saved.projectId) {
-      await selectProject(saved.projectId);
-      if (saved.sessionId)
-        await selectProjectSession(saved.sessionId, saved.projectId);
-      projectPaneActive = true;
-      workspacePane = "chat";
-      return;
+      projectsStore.endpoint = connectedEndpoint;
+      const restored = await selectProject(saved.projectId);
+      if (generation !== connectionGeneration || agentNavigation !== saved)
+        return;
+      if (restored) {
+        if (saved.sessionId)
+          await selectProjectSession(saved.sessionId, saved.projectId);
+        if (generation !== connectionGeneration || agentNavigation !== saved)
+          return;
+        projectPaneActive = true;
+        workspacePane = "chat";
+        return;
+      }
+      // The project was deleted while the app was closed: fall through to the
+      // normal conversation / default-agent restore instead of showing the
+      // project welcome pane with a dangling selection.
     }
     if (
       ["agents", "skills", "plans", "miniapps", "automations", "backgroundJobs", "superMomo"].includes(
@@ -3996,6 +4116,17 @@
     browserOpen = false;
     expandedChannels = { ...expandedChannels, [item.channel]: true };
     persistSidebarTree();
+    // SuperMomo Agent sessions are read-only here (driven by the entry), but
+    // they are real Agent sessions: open the local read-only transcript view
+    // instead of the external-channel mirror route.
+    if (item.superMomo) {
+      openTaskMemberSession({
+        sessionId: item.sessionId,
+        agentId: item.agentId || selectedAgentId || defaultAgentId,
+        title: item.title,
+      });
+      return;
+    }
     if (item.readOnly) {
       projectPaneActive = false;
       void openExternalTranscript(
@@ -4050,12 +4181,65 @@
     void refreshFiles(input.agentId, input.sessionId);
   }
 
+  /**
+   * Opens the conversation behind a live activity run. Ordinary sessions route
+   * through openSession. SuperMomo Agent sessions are now returned by ordinary
+   * lists flagged `superMomo`; openSession routes them to the read-only local
+   * transcript view. Older or already-deleted sessions still fall back to the
+   * same read-only member view by id.
+   */
+  async function openAgentActivityRun(
+    run: DesktopAgentActivityRunItem,
+    agentId: string,
+  ): Promise<void> {
+    const sessionId = run.sessionId;
+    if (!sessionId) {
+      openAgentOverview(agentId);
+      return;
+    }
+    const known = [...ordinarySessions, ...agentHomeSessions].find(
+      (item) => item.sessionId === sessionId || item.agentSessionId === sessionId,
+    );
+    if (known) {
+      await openSession(known);
+      return;
+    }
+    if (run.channel !== "web") {
+      await openHandoverSource({ sessionId, agentId, channel: run.channel });
+      return;
+    }
+    const endpoint = connectedEndpoint;
+    const generation = connectionGeneration;
+    if (endpoint && connectionReady) {
+      try {
+        const lookup = await listDesktopConversations(endpoint, {
+          channel: "web",
+          allAgents: true,
+          includeArchived: true,
+          sessionId,
+          limit: 1,
+        });
+        if (generation !== connectionGeneration || endpoint !== connectedEndpoint || !connectionReady) return;
+        const found = lookup.items.find(
+          (item) => item.sessionId === sessionId || item.agentSessionId === sessionId,
+        );
+        if (found) {
+          await openSession(found);
+          return;
+        }
+      } catch {
+        // Fall through: the read-only task-session view still opens by id.
+      }
+    }
+    openTaskMemberSession({ sessionId, agentId, title: "" });
+  }
+
   function openSuperMomoSession(input: { conversationId: string; agentId?: string; projectId?: string }): void {
     if (!connectedEndpoint) return;
     if (input.projectId) {
       projectsStore.endpoint = connectedEndpoint;
       void (async () => {
-        await selectProject(input.projectId!);
+        if (!(await selectProject(input.projectId!))) return;
         await selectProjectSession(input.conversationId, input.projectId!);
         projectPaneActive = true;
         workspacePane = "chat";
@@ -4099,9 +4283,9 @@
 
   let agentDeleteBusy = false;
   async function deleteAgentConversation(
-    item: Pick<DesktopConversationItem, "sessionId" | "botId" | "agentId">,
+    item: Pick<DesktopConversationItem, "sessionId" | "botId" | "agentId"> & { readOnly?: boolean },
   ): Promise<void> {
-    if (agentDeleteBusy) return;
+    if (agentDeleteBusy || item.readOnly) return;
     agentDeleteBusy = true;
     try {
       const result = await deleteConversationSelection(connectedEndpoint, [
@@ -4214,7 +4398,11 @@
     if (item.source === "project" && item.projectId) {
       notificationsReturnState = null;
       projectsStore.endpoint = connectedEndpoint;
-      await selectProject(item.projectId);
+      const projectExists = await selectProject(item.projectId);
+      if (!projectExists) {
+        showMiniAppFeedback(copy.handoverSourceMissing);
+        return;
+      }
       await selectProjectSession(item.sessionId, item.projectId);
       projectPaneActive = true;
       agentNotificationsActive = false;
@@ -4235,6 +4423,7 @@
       channel: item.channel,
       purpose: "conversation",
       readOnly: item.readOnly,
+      ...(item.superMomo ? { superMomo: true, ...(item.superMomoSource ? { superMomoSource: item.superMomoSource } : {}) } : {}),
       latestMessagePreview: item.latestMessagePreview,
     });
   }
@@ -4434,28 +4623,6 @@
 
   function removePendingFile(index: number): void {
     pendingFiles = pendingFiles.filter((_, position) => position !== index);
-  }
-
-  const pendingAudioTracked = new Map<File, string>();
-  let pendingAudioUrls = new Map<File, string>();
-  $: pendingAudioUrls = computePendingAudioUrls(pendingFiles);
-  function computePendingAudioUrls(files: File[]): Map<File, string> {
-    const present = new Set(files);
-    for (const [file, url] of pendingAudioTracked) {
-      if (!present.has(file)) {
-        URL.revokeObjectURL(url);
-        pendingAudioTracked.delete(file);
-      }
-    }
-    for (const file of files) {
-      if (
-        !pendingAudioTracked.has(file) &&
-        inferAttachmentKind(file) === "audio"
-      ) {
-        pendingAudioTracked.set(file, URL.createObjectURL(file));
-      }
-    }
-    return new Map(pendingAudioTracked);
   }
 
   let messageMediaUrls = new Map<string, string>();
@@ -5518,6 +5685,9 @@
     } else if (event.key === "Escape" && collapsedFlyout) {
       event.preventDefault();
       collapsedFlyout = null;
+    } else if (event.key === "Escape" && !event.defaultPrevented && momoDrawerVisible) {
+      event.preventDefault();
+      closeInspector();
     }
   }
 
@@ -5640,14 +5810,15 @@
     )?.execution;
     if (source?.sourceProjectId && source.sourceUiSessionId) {
       projectsStore.endpoint = connectedEndpoint;
-      await selectProject(source.sourceProjectId);
-      await selectProjectSession(
-        source.sourceUiSessionId,
-        source.sourceProjectId,
-      );
-      projectPaneActive = true;
-      viewMode = "local";
-      activeProjectSessionId = source.sourceUiSessionId;
+      if (await selectProject(source.sourceProjectId)) {
+        await selectProjectSession(
+          source.sourceUiSessionId,
+          source.sourceProjectId,
+        );
+        projectPaneActive = true;
+        viewMode = "local";
+        activeProjectSessionId = source.sourceUiSessionId;
+      }
     } else if (source?.sourceUiSessionId) {
       const conversation = Object.values(channelItems)
         .flat()
@@ -5669,12 +5840,28 @@
     }
   }
 
-  function selectRightRailPanel(panel: RightRailPanel): void {
+  let momoDrawerTrigger: HTMLElement | undefined;
+
+  function selectRightRailPanel(panel: RightRailPanel, trigger?: HTMLElement): void {
     if (activeRightRailPanel === panel) {
       closeInspector();
       return;
     }
     maybeCollapseSidebarForInspector();
+    if (panel === "momoStatus" || panel === "momoSearch" || panel === "momoMemory" || panel === "momoData" || panel === "momoSettings") {
+      momoDrawerTrigger = trigger;
+      inspectorClosing = false;
+      inspector = {
+        kind: "superMomoPanel",
+        panel: panel.slice(4).toLowerCase() as SuperMomoDrawerPanel
+      };
+      return;
+    }
+    if (panel === "momoConversations") {
+      inspectorClosing = false;
+      inspector = { kind: "momoConversations" };
+      return;
+    }
     if (panel === "history") {
       inspectorClosing = false;
       inspector = { kind: "history" };
@@ -5732,6 +5919,7 @@
   }
 
   function clearInspector(): void {
+    momoDrawerTrigger = undefined;
     sessionPlanInspector.set(null);
     inspector = null;
     inspectorClosing = false;
@@ -5740,6 +5928,12 @@
 
   function closeInspector(immediate = false): void {
     if (!inspector || inspectorClosing) return;
+    if (inspector.kind === "superMomoPanel") {
+      const trigger = momoDrawerTrigger;
+      clearInspector();
+      void tick().then(() => trigger?.focus());
+      return;
+    }
     if (immediate || inspectorMotionDisabled()) {
       clearInspector();
       return;
@@ -5747,10 +5941,37 @@
     inspectorClosing = true;
   }
 
-  function finishInspectorClose(event: AnimationEvent): void {
-    if (!inspectorClosing || event.animationName !== "motion-inspector-out")
+  function finishInspectorClose(event: TransitionEvent): void {
+    if (!inspectorClosing || event.propertyName !== "opacity")
       return;
     clearInspector();
+  }
+
+  let sidebarCollapsedBeforeMomo: boolean | null = null;
+  let momoPaneWasActive = false;
+  $: if (workspacePane === "superMomo") {
+    momoPaneWasActive = true;
+  } else if (momoPaneWasActive) {
+    momoPaneWasActive = false;
+    restoreSidebarAfterMomo();
+  }
+
+  function defaultCollapseSidebarForMomo(): void {
+    if (sidebarCollapsedBeforeMomo === null) {
+      sidebarCollapsedBeforeMomo = sidebarCollapsed;
+    }
+    if (!sidebarCollapsed) {
+      sidebarCollapsed = true;
+      collapsedFlyout = null;
+    }
+  }
+
+  function restoreSidebarAfterMomo(): void {
+    if (sidebarCollapsedBeforeMomo === null) return;
+    const previous = sidebarCollapsedBeforeMomo;
+    sidebarCollapsedBeforeMomo = null;
+    sidebarCollapsed = previous;
+    collapsedFlyout = null;
   }
 
   function openWorkspacePane(
@@ -5758,6 +5979,7 @@
     planId = "",
   ): void {
     requestedPlanId = pane === "plans" ? planId : "";
+    if (pane === "superMomo") defaultCollapseSidebarForMomo();
     closeAgentSettings();
     agentFilesActive = false;
     agentNotificationsActive = false;
@@ -5841,189 +6063,6 @@
     reconnectScheduler = null;
   }
 
-  type NativeRecordingResult = {
-    audioBase64: string;
-    mimeType: string;
-    durationMs: number;
-    sampleRate: number;
-    channels: number;
-  };
-
-  let recording = false;
-  let recordingError = "";
-  let recordingSeconds = 0;
-  let recordingBusy = false;
-  let recordingTimer: ReturnType<typeof setInterval> | null = null;
-  let mediaRecorder: MediaRecorder | null = null;
-  let recordingChunks: Blob[] = [];
-  let recordingStream: MediaStream | null = null;
-
-  function isTauriRuntime(): boolean {
-    return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-  }
-
-  function startRecordingTimer(): void {
-    recordingSeconds = 0;
-    recordingTimer = setInterval(() => {
-      recordingSeconds += 1;
-    }, 1000);
-  }
-
-  function stopRecordingTimer(): void {
-    if (recordingTimer) {
-      clearInterval(recordingTimer);
-      recordingTimer = null;
-    }
-  }
-
-  function teardownRecordingStream(): void {
-    recordingStream?.getTracks().forEach((track) => track.stop());
-    recordingStream = null;
-    mediaRecorder = null;
-    recordingChunks = [];
-  }
-
-  function base64ToBytes(value: string): Uint8Array {
-    const binary = atob(value);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes;
-  }
-
-  function receiveRecording(files: File[]): void {
-    if (roomPaneActive) roomWorkspace?.addFiles(files);
-    else pendingFiles = [...pendingFiles, ...files];
-  }
-
-  async function toggleRecording(): Promise<void> {
-    if (recordingBusy) return;
-    if (recording) {
-      void finishRecording(true);
-      return;
-    }
-    if ((!activeSessionId && !roomPaneActive) || !modelReady) return;
-    recordingError = "";
-
-    if (isTauriRuntime()) {
-      recordingBusy = true;
-      try {
-        await invoke("start_recording");
-        recording = true;
-        startRecordingTimer();
-      } catch (cause) {
-        recordingError = cause instanceof Error ? cause.message : String(cause);
-      } finally {
-        recordingBusy = false;
-      }
-      return;
-    }
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      recordingError = copy.recordingUnsupported;
-      return;
-    }
-    try {
-      recordingStream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-      });
-    } catch (cause) {
-      recordingError = cause instanceof Error ? cause.message : String(cause);
-      return;
-    }
-    recordingChunks = [];
-    try {
-      mediaRecorder = new MediaRecorder(recordingStream);
-    } catch (cause) {
-      recordingError = cause instanceof Error ? cause.message : String(cause);
-      teardownRecordingStream();
-      return;
-    }
-    mediaRecorder.ondataavailable = (event) => {
-      if (event.data.size > 0) recordingChunks.push(event.data);
-    };
-    mediaRecorder.onstop = () => {
-      teardownRecordingStream();
-    };
-    mediaRecorder.start();
-    recording = true;
-    startRecordingTimer();
-  }
-
-  async function finishRecording(send: boolean): Promise<void> {
-    if (!recording || recordingBusy) return;
-
-    if (isTauriRuntime()) {
-      recordingBusy = true;
-      stopRecordingTimer();
-      try {
-        if (!send) {
-          await invoke("cancel_recording");
-          return;
-        }
-        const result = await invoke<NativeRecordingResult>("stop_recording");
-        const bytes = base64ToBytes(result.audioBase64);
-        if (bytes.length === 0) return;
-        const mimeType = result.mimeType || "audio/wav";
-        const file = new File(
-          [bytes.buffer as ArrayBuffer],
-          `recording-${Date.now()}.wav`,
-          { type: mimeType },
-        );
-        receiveRecording([file]);
-      } catch (cause) {
-        recordingError = cause instanceof Error ? cause.message : String(cause);
-        try {
-          await invoke("cancel_recording");
-        } catch {
-          /* ignore */
-        }
-      } finally {
-        recording = false;
-        recordingBusy = false;
-      }
-      return;
-    }
-
-    if (!mediaRecorder) {
-      recording = false;
-      return;
-    }
-    stopRecordingTimer();
-    const recorder = mediaRecorder;
-    const chunks = recordingChunks;
-    const stopped = new Promise<void>((resolve) => {
-      if (recorder.state === "inactive") {
-        resolve();
-        return;
-      }
-      recorder.onstop = () => {
-        teardownRecordingStream();
-        resolve();
-      };
-    });
-    try {
-      recorder.stop();
-    } catch {
-      /* ignore */
-    }
-    await stopped;
-    recording = false;
-    if (!send) return;
-    if (chunks.length === 0) return;
-    const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-    const ext = blob.type.includes("mp4")
-      ? "m4a"
-      : blob.type.includes("ogg")
-        ? "ogg"
-        : "webm";
-    const file = new File([blob], `recording-${Date.now()}.${ext}`, {
-      type: blob.type,
-    });
-    receiveRecording([file]);
-  }
-
   onDestroy(() => {
     homeInbox.setEndpoint("");
     closeAgentSettings();
@@ -6047,15 +6086,6 @@
     backgroundJobsHeader.set(EMPTY_BACKGROUND_JOBS_HEADER);
     chatStore.disposeAll();
     projectChatStore.disposeAll();
-    stopRecordingTimer();
-    if (recording && isTauriRuntime()) {
-      void invoke("cancel_recording").catch(() => {
-        /* ignore */
-      });
-    }
-    teardownRecordingStream();
-    for (const url of pendingAudioTracked.values()) URL.revokeObjectURL(url);
-    pendingAudioTracked.clear();
     for (const url of messageMediaUrls.values()) URL.revokeObjectURL(url);
     closePreview();
     window.removeEventListener(SETTINGS_CHANGED_EVENT, requestSettingsRefresh);
@@ -6100,16 +6130,12 @@
     thinkingLevelLabel={thinkingLabel}
     changingModel={changingModel || modelSelectionHydrating}
     error={error || chatError}
-    {recordingError}
     {queuedMessages}
     {pendingFiles}
     attachLongPastes
     enhanceDraftEditor
     editorKey={activeDraftKey}
     {requestBodyLimitBytes}
-    {pendingAudioUrls}
-    {recording}
-    {recordingSeconds}
     showSettingsAction={true}
     fileToolDisabled={(!draftMode && !activeSessionId) ||
       sending ||
@@ -6124,8 +6150,6 @@
     onStop={stopRun}
     onKeydown={handleComposerKeydown}
     onAddFiles={addPastedFiles}
-    onToggleRecording={toggleRecording}
-    onFinishRecording={(send) => void finishRecording(send)}
     onRemoveQueued={removeQueued}
     onSteerQueued={(index) => void steerQueued(index)}
     onRemoveFile={removePendingFile}
@@ -6133,7 +6157,6 @@
       error = "";
       chatStore.clearActiveError?.();
     }}
-    onDismissRecordingError={() => (recordingError = "")}
     onOpenSettings={() => openSettings()}
     onChangeModel={changeModel}
     onChangeThinking={changeThinking}
@@ -6175,16 +6198,21 @@
   class:home-nav-open={homeSidebarOpen}
   class:with-files={inspectorVisible}
   class:with-right-rail={rightRailVisible}
+  class:momo-minimal={workspacePane === "superMomo"}
   class:resizing={resizingSidebar || resizingFiles}
   class:resizing-sidebar={resizingSidebar}
   style={`--sidebar-w:${effectiveSidebarWidth}px; --files-w:${effectiveFilesWidth}px`}
 >
-  {#if homeNarrow && homeSidebarOpen}
-    <Button
-      variant="icon"
-      class="home-nav-scrim"
-      ariaLabel={copy.collapseSidebar}
-      onclick={closeHomeSidebar}><span aria-hidden="true"></span></Button
+  {#if homeNarrow}
+    <button
+      type="button"
+      class="home-nav-scrim icon-button"
+      class:open={homeSidebarOpen}
+      aria-label={copy.collapseSidebar}
+      aria-hidden={!homeSidebarOpen}
+      tabindex={homeSidebarOpen ? 0 : -1}
+      inert={!homeSidebarOpen}
+      onclick={closeHomeSidebar}><span aria-hidden="true"></span></button
     >
   {/if}
   <div class="window-material" aria-hidden="true"></div>
@@ -6464,7 +6492,9 @@
   <div class="workspace-main" inert={homeNarrow && homeSidebarOpen}>
     <!-- The card owns its identity row, so the page title/actions sit inside
          the surface instead of a background band above it. -->
-    <ChatSessionHead {locale} hideActivityTrigger={rightRailVisible} />
+    {#if workspacePane !== "superMomo"}
+      <ChatSessionHead {locale} hideActivityTrigger={rightRailVisible} />
+    {/if}
     {#if agentSettingsActive}
       {#if !agentSettingsLoading && agentsStore.agentEdit}
         <AgentSettingsPage
@@ -6524,14 +6554,7 @@
           ? "auto"
           : globalThinkingLevel}
         autoAvailable={globalAutoAvailable}
-        {recording}
-        {recordingSeconds}
-        {recordingError}
-        {pendingAudioUrls}
         {inferAttachmentKind}
-        onToggleRecording={toggleRecording}
-        onFinishRecording={(send) => void finishRecording(send)}
-        onDismissRecordingError={() => (recordingError = "")}
         onOpenSettings={() => openSettings()}
         onSessionChanged={() => {
           void loadExpandedChannels();
@@ -6580,6 +6603,7 @@
             onOpenMemberSession={openTaskMemberSession}
             onOpenBackgroundJobSession={openBackgroundJobSession}
             onOpenSuperMomoSession={openSuperMomoSession}
+            {superMomoView}
           />
         {:else}
           <ChatHeader
@@ -7019,6 +7043,8 @@
                     )}
                     activityReady={agentActivityReady}
                     onActivity={() => openAgentOverview(selectedAgentId)}
+                    onOpenRun={(run) =>
+                      void openAgentActivityRun(run, selectedAgentId)}
                     composer={conversationComposer}
                     agent={selectedAgent}
                     sessions={agentHomeDisplaySessions}
@@ -7349,6 +7375,25 @@
         />
       {/if}
 
+      {#if superMomoConversationsVisible}
+        <SuperMomoConversationsPanel
+          {copy}
+          endpoint={connectedEndpoint || serviceEndpoint || ""}
+          serviceReady={serviceState === "ready"}
+          {locale}
+          formatTime={formatListTime}
+          activeScopeKey={superMomoView.selectedScopeKey}
+          motionClosing={inspectorClosing}
+          onMotionEnd={finishInspectorClose}
+          onSelect={(conversation, label) => {
+            if (conversation.kind === "app") superMomoView.clearConversationScope();
+            else superMomoView.selectConversation(conversation.scopeKey, label);
+            closeInspector(true);
+          }}
+          onClose={closeInspector}
+        />
+      {/if}
+
       {#if miniAppsInspectorVisible}
         <MiniAppsInspector
           {copy}
@@ -7394,17 +7439,39 @@
           onMotionEnd={finishInspectorClose}
         />
       {/if}
+
+      {#if momoDrawerVisible && inspector?.kind === "superMomoPanel"}
+        <SuperMomoDrawer
+          {copy}
+          endpoint={connectedEndpoint || serviceEndpoint || ""}
+          serviceReady={serviceState === "ready"}
+          view={superMomoView}
+          panel={inspector.panel}
+          formatTime={formatListTime}
+          onClose={() => closeInspector()}
+          onRoutingChanged={() => superMomoView.requestRefresh()}
+          onOpenSession={openSuperMomoSession}
+        />
+      {/if}
     </div>
   {/if}
 
   {#if rightRailVisible}
     <RightUtilityRail
       activePanel={activeRightRailPanel}
+      showMomoStatus={workspacePane === "superMomo"}
+      showMomoConversations={workspacePane === "superMomo"}
+      showMomoSearch={workspacePane === "superMomo"}
+      showMomoMemory={workspacePane === "superMomo"}
+      showMomoData={workspacePane === "superMomo"}
+      showMomoSettings={workspacePane === "superMomo"}
+      {momoActiveCount}
       showHistory={rightRailChatContext && !projectPaneActive && !roomPaneActive}
       showPlan={true}
       showActivity={activityRailVisible}
       showFiles={rightRailChatContext && !roomPaneActive}
       showMiniApps={true}
+      showGeneralTools={workspacePane !== "superMomo"}
       planActiveCount={durableActiveCount + ($sessionPlanInspector ? 1 : 0)}
       activityActiveCount={$backgroundJobsHeader.activeCount}
       filesCount={filesBadgeState.count}

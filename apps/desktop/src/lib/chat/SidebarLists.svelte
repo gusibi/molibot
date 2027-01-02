@@ -135,6 +135,15 @@
     cancel: copy.cancelAction,
     forkedConversation: copy.forkedConversation,
     taskTag: copy.sessionTaskTag,
+    superMomoTag: copy.superMomoConversationTag,
+    superMomoSourceLabels: {
+      feishu: copy.channelFeishu,
+      weixin: copy.channelWeixin,
+      telegram: copy.channelTelegram,
+      qq: copy.channelQq,
+      web: copy.channelWeb,
+      desktop: copy.superMomoSourceDesktop
+    },
     newChat: copy.newChat,
     loading: copy.loading
   });

@@ -5,7 +5,47 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { OutboxDeliveryError, SqliteOutbox } from "$lib/server/channels/shared/outbox.js";
+import { OutboxDeliveryError, SqliteOutbox, type OutboxTelemetryEvent } from "$lib/server/channels/shared/outbox.js";
+import { classifyFeishuOutboxError } from "$lib/server/channels/feishu/outboxErrors.js";
+
+test("SqliteOutbox reports delivery metadata and telemetry across retries", async () => {
+  const events: OutboxTelemetryEvent[] = [];
+  let attempts = 0;
+  const outbox = new SqliteOutbox<{ text: string }, { ok: true }>({
+    channel: "test",
+    instanceId: "bot-meta",
+    dbFile: ":memory:",
+    retryDelayMs: 10,
+    onTelemetry: (event) => events.push(event),
+    deliver: async () => {
+      attempts += 1;
+      await delay(5);
+      if (attempts === 1) throw new Error("transient");
+      return { ok: true };
+    }
+  });
+
+  const completion = await outbox.enqueueWithMeta("chat-1", { text: "with meta" }, { deliveryKey: "meta-1" });
+  assert.deepEqual(completion.result, { ok: true });
+  assert.equal(completion.meta.attemptCount, 2);
+  assert.ok(completion.meta.queuedMs >= 9);
+  assert.ok(completion.meta.sendMs >= 4);
+  assert.ok(completion.meta.totalMs >= completion.meta.queuedMs + completion.meta.sendMs - 2);
+  assert.deepEqual(events.map((event) => event.type), ["retry_scheduled", "delivered"]);
+  const retry = events[0];
+  assert.equal(retry.type, "retry_scheduled");
+  if (retry.type === "retry_scheduled") {
+    assert.equal(retry.attemptCount, 1);
+    assert.equal(retry.delayMs, 10);
+  }
+  const delivered = events[1];
+  assert.equal(delivered.type, "delivered");
+  if (delivered.type === "delivered") {
+    assert.equal(delivered.attemptCount, 2);
+    assert.equal(delivered.pendingCount, 0);
+  }
+  outbox.close();
+});
 
 test("SqliteOutbox resolves an enqueued message after successful delivery", async () => {
   const delivered: string[] = [];
@@ -362,4 +402,86 @@ test("SqliteOutbox cancel stops a pending delivery and pruneReceipts clears old 
   assert.equal(outbox.getReceipt("done-1"), null);
   assert.equal(outbox.getReceipt("cancel-1"), null);
   outbox.close();
+});
+
+test("Feishu outbox fault injection distinguishes rate limits, retryable failures and unknown outcomes", async () => {
+  assert.equal(classifyFeishuOutboxError(Object.assign(new Error("Request failed with status code 429"), { status: 429 })), "retryable");
+  assert.equal(classifyFeishuOutboxError(Object.assign(new Error("frequency limit"), { response: { data: { code: 99991400 } } })), "retryable");
+  assert.equal(classifyFeishuOutboxError(new Error("503 Service Unavailable")), "retryable");
+  assert.equal(classifyFeishuOutboxError(new Error("Invalid access token")), "permanent");
+  assert.equal(classifyFeishuOutboxError(Object.assign(new Error("Bad Request"), { response: { status: 400 } })), "permanent");
+  assert.equal(classifyFeishuOutboxError(new Error("socket hang up")), "unknown");
+  assert.equal(classifyFeishuOutboxError(new Error("request timed out")), "unknown");
+  assert.equal(classifyFeishuOutboxError(Object.assign(new Error("stream ended"), { uncertain: true })), "unknown");
+
+  const events: OutboxTelemetryEvent[] = [];
+  let rateCalls = 0;
+  const rateOutbox = new SqliteOutbox<{ text: string }, { messageId: string }>({
+    channel: "feishu",
+    instanceId: "feishu-fault",
+    dbFile: ":memory:",
+    retryDelayMs: 60,
+    maxRetryDelayMs: 100,
+    classifyError: (error) => classifyFeishuOutboxError(error),
+    onTelemetry: (event) => events.push(event),
+    deliver: async () => {
+      rateCalls += 1;
+      if (rateCalls === 1) {
+        throw Object.assign(new Error("Request failed with status code 429"), { status: 429, retryAfterMs: 20 });
+      }
+      return { messageId: "om-rate-ok" };
+    }
+  });
+  const completion = await rateOutbox.enqueueWithMeta("chat-1", { text: "rate limited" }, { deliveryKey: "feishu-rate" });
+  assert.deepEqual(completion.result, { messageId: "om-rate-ok" });
+  assert.equal(rateCalls, 2);
+  assert.equal(completion.meta.attemptCount, 2);
+  assert.ok(completion.meta.queuedMs >= 15, `Retry-After should set queue wait, got ${completion.meta.queuedMs}`);
+  assert.ok(completion.meta.sendMs >= 0);
+  assert.ok(completion.meta.totalMs >= completion.meta.queuedMs + completion.meta.sendMs - 2);
+  const retryEvent = events.find((event) => event.type === "retry_scheduled");
+  assert.ok(retryEvent && retryEvent.type === "retry_scheduled" && retryEvent.delayMs === 20);
+  rateOutbox.close();
+
+  let permanentCalls = 0;
+  const permanentOutbox = new SqliteOutbox<{ text: string }, { ok: true }>({
+    channel: "feishu",
+    instanceId: "feishu-fault",
+    dbFile: ":memory:",
+    retryDelayMs: 5,
+    maxAttempts: 4,
+    classifyError: (error) => classifyFeishuOutboxError(error),
+    deliver: async () => {
+      permanentCalls += 1;
+      throw Object.assign(new Error("Bad Request"), { response: { status: 400, data: { code: 230001 } } });
+    }
+  });
+  await assert.rejects(
+    () => permanentOutbox.enqueue("chat-1", { text: "permanent" }, { deliveryKey: "feishu-permanent" }),
+    (err: unknown) => err instanceof OutboxDeliveryError && err.status === "failed" && err.attemptCount === 1 && !err.uncertain
+  );
+  assert.equal(permanentCalls, 1);
+  assert.equal(permanentOutbox.getReceipt("feishu-permanent")?.status, "failed");
+  permanentOutbox.close();
+
+  let unknownCalls = 0;
+  const unknownOutbox = new SqliteOutbox<{ text: string }, { messageId: string }>({
+    channel: "feishu",
+    instanceId: "feishu-fault",
+    dbFile: ":memory:",
+    retryDelayMs: 5,
+    maxAttempts: 4,
+    classifyError: (error) => classifyFeishuOutboxError(error),
+    deliver: async () => {
+      unknownCalls += 1;
+      throw new Error("socket hang up");
+    }
+  });
+  await assert.rejects(
+    () => unknownOutbox.enqueue("chat-1", { text: "unknown" }, { deliveryKey: "feishu-unknown" }),
+    (err: unknown) => err instanceof OutboxDeliveryError && err.status === "unknown" && err.uncertain && err.attemptCount === 1
+  );
+  assert.equal(unknownCalls, 1);
+  assert.equal(unknownOutbox.getReceipt("feishu-unknown")?.status, "unknown");
+  unknownOutbox.close();
 });

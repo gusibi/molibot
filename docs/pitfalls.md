@@ -24,6 +24,10 @@
 - **#91** 已绑定 Durable 的计划在 `/api/stream` 只能走观察流，绝不能因裸 `catch` 或 TDZ 异常落入普通前台 Runner 造成双跑。
 - **#98** 无 user 间隔的独立续报 run 必须切分展示消息；绑定丢失的占位行不得回填其他 run 的 `finalText`，重复的 `sourceEntryId` 声明按创建时间修复。
 
+- **#100** MOMO 按目标和会话组织问答识别追问，区分历史查询与带日期的执行请求，分类后按最新权限准入；分类失败时继续可用的焦点 Agent 会话，不落回旧默认会话。
+- **#101** MOMO 历史分页、检索与流式输出不能把规模上限写进查询路径：先查最新 500 再过滤、逐组 N+1、逐 delta 全行写入都会随历史增长失真或放大写入；过滤下推 SQL、批量组装、合并写入并按命中 requestId 核对实时授权。
+- **#107** 项目目录由共享 store 按端点加载，`selectProject` 返回存在性；所有项目导航入口校验项目存在后再激活面板，不能依赖 `ProjectTree` 已挂载。
+
 **布局、样式与主题**
 
 - **#4** 亮度看 `data-resolved-appearance`；主题族用语义 token，族级形态只挂 `data-theme-region`。
@@ -78,13 +82,20 @@
 - **#70** 日志停在 `tool_start` + 固定超时 `fetch failed`，先查待审批请求，不是服务崩溃。
 - **#71** 请求级覆盖值缺失时保持 `undefined`，不伪造默认值。
 - **#72** 上下文预算守在最终 Provider 边界（含 system prompt 和工具 schema）；只裁剪送模副本。
-- **#75** 父 Agent 失败重试只在失败后计数；子任务预算 / 超时作为失败工具结果交回。
+- **#75** 父 Agent 失败重试只在失败后计数；空回复续写保留工具结果并禁用工具；子任务预算和超时作为失败工具结果交回。
 - **#78** Chord `Context` 用官方派生 API 保留取消、遥测与值，不用对象展开复制。
 - **#79** OpenCode 会话头依赖 Pi 的 `sessionId`；分别验证连接探测与后台请求的出站头。
 - **#83** 版本是唤醒的 CAS 键：任何写版本的动作都要重排触发；实时检查点必须以执行 + 轮次为键，且交付后不得回写 `running`。
 - **#94** 命令自身超时是已知终态，不是“结果未知”；准备阶段必须先于 intent。长时间命令用服务端后台进程监督 + 同会话续报，不用一次性 `runtimeTask` / watched event 文件；重启接管先核对 PID 身份，无法核对则不杀。
 - **#85** 单次模型请求共用瞬时错误分类，按入口应用重试上限。传输重试保留工具回执。恢复轮询以任务终态、审批卡片和持久化活动为准。
 - **#93** 父级生成的瞬时传输失败在输出前原位吸收（45s 窗口 + 指数退避 + 次数上限）；模型流量用专用 dispatcher 拉长连接超时，先量真实握手耗时再判断超时。
+- **#102** MOMO 终态投递不等待在途进度/摘要写入：先 seal 并记录终态文本，迟到写入返回后修复为终态答案或短指针；摘要配置/权限变化立即 revalidate。
+- **#103** MOMO 入站媒体不能只挂临时 workState：submit 进入独立 pendingMedia，排队补充合并 attachments/imageContents，steer 与澄清全链路传递，终态清理。
+- **#104** 入口停止命令统一由 `isEntryStop` 识别，通知只由 `stopActiveRequest` 发一次，取消任务 outcome 映射为 `aborted`。
+- **#105** 渠道投递 timings 分离业务重试耗时与 outbox 排队/尝试耗时；飞书 outbox 记录重试、慢排队与终态失败遥测。
+- **#106** 路由分类候选按实际模型去重，默认文本模型与已配置决策模型相同时不重复尝试。
+- **#110** 同一入口和目标的并发首次默认会话准备共用在途创建，回归检查实际会话存储。
+- **#111** 插队匹配原运行 ID，模型返回和附件准备完成后分别核对任务状态与运行 ID。
 
 **输入、工具与载荷**
 
@@ -437,6 +448,8 @@ webview 源是 Tauri 自定义协议、sidecar API 在 `http://127.0.0.1:<port>`
 
 ## 75. 模型失败重试与成功轮数分开
 
+Pi 在模型上下文以助手回复结尾时直接结束续写。空回复重试应只从模型上下文略过末尾的空助手条目，保留用户输入、工具回执和原始记录。续写准入同时禁用工具。真实 Runner 回归验证重试发出了模型请求、保留写入回执、只执行一次写入，以及用尽重试后报告失败。
+
 父 Agent 的失败重试预算只在模型失败后计数，不能在每次生成前扣减；空回复重试与子 Agent 的失败重试预算各自独立。修改原生模型生命周期时，用真实 Runner 验证超过默认重试上限的成功工具循环，并覆盖失败重试、持久化恢复与同一失败去重。子任务预算或超时停止必须作为失败工具结果交回父任务，包含进度与原因；不得调用父任务的恢复失败通道。父模型空回复或静默时仍须给出未完成结论。守卫：真实 Runner 的子任务失败/静默收尾，以及原生子任务超过 12 轮、失败重试耗尽与已完成写入不重放回归。
 
 
@@ -653,3 +666,148 @@ Pi 底层会话观察器可能在投影仍处理前一条更新时断开。观�
 - 多个 metadata 行声明同一个 `sourceEntryId` 说明旧投影曾误绑定；只有创建时间不早于源条目时间的声明才有效，其余重新按顺序匹配并持久化修复绑定。
 
 守卫：`src/lib/server/app/conversationProjection.test.ts` 的 “a separately recorded background continuation…”“a background continuation after an errored run…”“duplicate stored sourceEntryId claims repair…”“an unbound assistant row never replays the turn summary…” 用例。
+
+## 99. 消失的项目根留下永久「文件缺失」技能卡片，顶部筛选控件右缘被裁切
+
+（2026-12-29，用户反馈技能页「我的能力 193」里 Talkshow 项目下 88 张「不可用 · 文件缺失」卡片，且不会自动清理。）根因两层：
+
+(a) `skill_installations` 只记录安装收据，项目目录/外置 iCloud 文件夹被移动或删除后，收据仍在；`getOverview()` 曾有意把所有磁盘上找不到的 managed 收据都渲染成 `health: "missing"` 卡片，且没有任何自动对账，于是过期收据无限累积并虚增分类/来源计数。规则：文件系统权威，但“找不到”必须区分证明删除与读取失败——在可读、未截断的根下 `lstatSync(entryDir)` 返回 `ENOENT`/`ENOTDIR` 时直接删除收据并把其 active distribution 标为 `removed`，绝不留下幽灵卡片；`EACCES`/`EPERM` / 未读全的根一律保留收据，避免瞬时卸载抹掉来源与基线。内置 Skill 的可恢复占位卡（`builtin:<id>`）不是安装收据，继续保留。
+
+(b) 技能页右上角搜索框与筛选/排序下拉紧贴容器右缘，`.skills-filter-controls` 为 `flex: none`、`.skills-source-filter` 为固定 basis，控件在桌面 WebView 下越过内容卡片右内边距被裁掉右框与箭头；异常状态标签 `.installed-skill-state` 又一律用 `--online` 绿色，让「文件缺失」看起来像正常。规则：工作区顶部工具与筛选控件必须 `min-width: 0` / `max-width: 100%` 且允许收缩；桌面 WebView 的右侧栏会吃掉筛选栏外侧的一部分右内边距，技能页筛选栏须额外声明 `padding-right: 44px`（窄容器查询再收回 12px），确保最后一个下拉的右边框与箭头可见；状态色按 `data-health` 区分（`missing`/`broken` 用 `--danger`，`invalid` 用 `--warning`）。
+
+守卫：`src/lib/server/skills/manager.test.ts` 覆盖单项/整项目根消失后收据与 distribution 清理、以及不可读根保留收据；桌面 `svelte-check` 与无头浏览器多宽度几何检查确认顶部与筛选控件不越界。
+
+
+## 100. MOMO 选中目标后仍可能跳过派发或使用过期授权
+
+日期词曾把行情和项目数据请求送入 MOMO 历史查询。点名不可用目标和分类失败也共用默认分派。分类等待期间的候选授权可能变化，状态查询的兜底分支还可能读到其他目标的旧回复。
+
+规则是按查询对象识别历史查询，保留显式目标意图。分类不可用时，若无活跃请求或待选澄清且当前焦点是仍可用的 Agent 会话，就继续该焦点会话，不能落回按目标保存的旧默认会话或新建会话；没有当前 Agent 会话的普通独立请求才交给默认 Agent。点名失败、项目依赖或历史指代不明仍需单独处理。分类返回后和执行前重新核对准入权限，读取状态结果时同时核对源任务和目标。
+
+只提供上一条用户问题会丢掉助手引入的对象。全局只取最近几轮还会让活跃目标挤掉其他目标的会话。同一项目可能有多个会话，只选中项目无法确定应该继续哪一段。决策输入按目标分别取历史，再按会话排列带时间的问答。续聊绑定具体会话，同一会话只给一个续聊选项。独立新建不能误用项目默认会话。
+
+排查时对照路由活动中的尝试结果、原始选择、置信度和最终动作。模型全部失败时，默认分派仍可能碰巧回到正确会话，不能据此认定模型命中。共享超时必须给备用模型预留时间，测试同时覆盖首选忽略取消信号和用户主动取消。测试检查正常路径只提交一道题、运行中的任务关联对应会话、跨目标续聊后 Runner 只收到所选会话的历史。
+
+守卫由 `superMomo/service.test.ts` 复现误判、静默改派、分类失败落回旧默认会话及撤权场景。`superMomo/router.test.ts` 断言分类失败继续焦点 Agent 会话且不新建。`superMomo/dispatch.integration.test.ts` 使用本地模拟模型检查实际分类输入、会话归属和 Runner 输出。分类期间原请求结束时，服务层必须在登记依赖后重新检查原请求状态，避免跟进请求一直排队。
+
+
+「Agent 项目有哪些技术要点」中的「项目」描述主题。目录匹配只接受明确的项目选择、完整名称或别名。一般技术问题可由领域 Agent 或默认 Agent 处理。普通目标澄清提供经用户选择的默认 Agent 路径，继续原请求一次。明确指定但不可用的项目不列无关项目。守卫见 MOMO 的路由、服务及桌面连续对话测试。
+
+
+## 101. MOMO 大历史下分页、检索与流式写入的隐性上限
+
+（2026-12-30，第一性原理性能审查与临时库基准。）根因四层：
+
+(a) `pageRequestGroups` 对每页 50 组逐组执行子请求、消息、尝试、澄清查询，且缺 `(scope_key, parent_request_id, first_send_seq)`、`entry_clarifications(request_id)`、活动按类型和请求查找的索引；历史越大单次首页越重。
+
+(b) `nextRequestSeq` 的 `MAX+1` 与 INSERT 不在同一写事务，多个连接可能拿到同一序号；`createRequest` 现整体包在 `BEGIN IMMEDIATE` 中。
+
+(c) 流式回调每个 token 调用 `updateRequest` 重写整行并追加携带累计 `fullText` 的 `request_delta` 事件，长回答写入随长度超线性增长；现改为 100ms 合并、单列更新与增量/替换紧凑事件，终态前取消定时器并关闭流式通道，停止结果未知时也关闭，避免后台运行继续写终态行。
+
+(d) 检索先 `listRequests(limit:500)`、`listActivities(limit:500)` 再在内存按日期/关键词/类型过滤，超过 500 条的最新记录会遮住旧命中；服务端撤权过滤也只读最新 500 条请求，旧命中可能漏过目标授权。规则是所有可选过滤在 SQL 条数限制前下推，命中后按引用 `requestId` 批量取回请求再做实时授权；任务证据从同一请求映射读取。
+
+MOMO 执行适配器从 Runner 的 `assistant_message_event/text_delta` 接收正文。只监听 `respond` 会漏掉正常流式回答。预览与最终回复分别处理，避免把工具前的正文或失败草稿当成最终答案。真实 Runner 集成用例在模拟模型输出首段后暂停，通过历史 API 验证正文在任务结束前可见。
+
+守卫：`store.test.ts` 的并发句柄序号唯一、分页批量组装、流式单列更新用例；`service.test.ts` 的流式合并/替换/终态清理与路由耗时指标用例；`search.test.ts` 的超过最新 500 行检索与撤权隐藏用例；`routeClassifier.test.ts` 的 Provider failover 共享截止时间用例。未覆盖：真实 Provider 网络错误与旧库迁移后的实际查询计划（新增索引均为 `IF NOT EXISTS`，由下次打开连接幂等创建）。
+
+## 102. MOMO 终态投递等待在途写入被拖住，迟到编辑覆盖最终答案
+
+（2027-01-01，长任务提前反馈收口审查。）最终回答交付前等待进度/阶段摘要写入，会让一个限流或慢渠道编辑把终态拖满数秒；而在途编辑晚于终态返回时，又会把刚写好的最终答案覆盖回旧进度或摘要。
+
+规则：
+- 终态先取得所有权：seal 进度与摘要状态（设置 `terminal`、停止刷新与定时器，记录 `terminalText` 或独立消息的短指针），不等待在途 `editText`/`sendText`；`deliverNotice` 只等待平台 indicator，不等待正文写入。
+- 迟到的进度或摘要编辑在每次 `await` 返回后检查终态；若终态已独占绑定消息，重新 `editText` 修复为最终文本；若终态走独立新消息，则把迟到消息改成短指针，不复制第二份完整答案。
+- 关闭阶段摘要、切换摘要模型或目标撤权时立即 `revalidateLiveReplies()`，失效的进行中摘要停止生成并撤回已展示内容。
+
+守卫：`workFeedback.test.ts` 延迟进度编辑与终态耗时断言；`liveReply.test.ts` MR-07b/MR-07c/MR-09d 迟到摘要与配置变化撤下用例。
+
+## 103. MOMO 入站媒体只挂临时 workState 会在排队、插队与澄清后丢失
+
+（2027-01-01，附件链路审查。）入站附件与图片原先只保存在临时 `workStates`，而合并队列补充、运行中 `steer`、澄清恢复与终态清理各有生命周期；补充请求的附件没有合并进父请求，`steer` 链路也丢弃图片，导致模型实际没有收到用户发来的文件。
+
+规则：
+- `SuperMomoService` 使用独立 `pendingMedia` 保存每个请求的 `InboundMedia`，`runAttempt` 从它读取；终态、取消、过期或澄清失效时清理，不依赖可能被清理的 `workState.media`。
+- 排队补充合并时同时合并 `attachments`、`imageContents` 与 `workspaceDir`，把合并后的附件引用写回父请求 `entry_requests.attachments`。
+- `steer` 从 service → executor → runner 全链路传 `media`：executor 校验并落盘附件，Runner 将图片内容与附件路径加入 user 消息；被拒绝或失败时如实告知且清理临时媒体。
+- 澄清恢复沿用原请求的 `pendingMedia`。桌面 MOMO 目前没有上传入口，不伪造附件支持。
+
+守卫：`service.test.ts` 排队补充/steer/澄清媒体用例，executor 与 Runner 的媒体输入测试。
+
+## 104. 停止命令多套语法、重复通知与取消结果映射
+
+（2027-01-01，超级入口停止路径审查。）Telegram 单独拦截 `/stop`，其他入口与 App 的快速停止条件不一致；`stopRequest` 与 `stopActiveRequest` 各发一次通知，同一次停止可能收到两条提示；取消的工作结果被映射为非中止状态，平台工作标记与任务语义不一致。
+
+规则：
+- 所有入口共用一个 `isEntryStop` 判断（支持 `/stop`、`停止`、`停止当前任务` 及尾部说明），带真实附件/图片的请求不走无附件快速停止。
+- 通知只由 `stopActiveRequest` 发一次：排队、等待审批、运行中无 inflight、未知结果各自一条；`stopRequest` 不再追加或再次投递。
+- 取消任务的交付 outcome 统一映射为 `aborted`，让平台 indicator 与状态一致。
+
+守卫：`service.test.ts` 停止单通知与 `aborted` outcome 用例、路由入口停止空白字符用例。
+
+## 105. 渠道投递耗时混算 outbox 排队/重试，飞书阻塞不可见
+
+（2027-01-01，投放耗时与飞书 outbox 审查。）`timings` 只记录请求完成时间，无法区分最终渠道写入耗时、业务层限流重试与 outbox 队列阻塞；飞书 `sendText` 经持久化 outbox，`editText` 直接调用 API，两者延迟口径不同，重试和慢排队也缺少结构化日志。
+
+规则：
+- 请求 `timings` 拆分 `deliveryMs`、`channelSendMs`、`deliveryAttempts`、`deliveryRetries`、`outboxAttempts`、`outboxQueuedMs`、`outboxSendMs`，业务重试等待不算入渠道调用时间。
+- `SqliteOutbox.enqueueWithMeta` 返回尝试次数、排队、发送与总耗时；`onTelemetry` 报告重试调度、成功与终态失败；飞书记录 `outbox_retry_scheduled`、`outbox_delivery_slow` 与 `outbox_delivery_failed` 日志（不记录消息正文）。
+- 修改渠道耗时口径时同时核对 `sendText` 与 `editText` 两条路径，避免把 outbox 等待错误归因给模型或业务重试。
+
+守卫：`outbox.test.ts` 重试元数据与遥测用例、`service.test.ts` 投递耗时用例、`liveReply.test.ts` 业务重试用例。
+
+## 106. 路由分类器为同一默认文本模型重复尝试
+
+（2027-01-01，路由候选审查。）用户把配置好的决策模型设为默认文本模型后，`resolveSuperMomoRouteProviders` 先加入配置的 `LlmDecisionProvider`，又无条件追加默认文本模型 Provider；两者实际是同一模型，失败时会用同一凭据重复请求并浪费预算。
+
+规则：追加默认文本模型前用 `LlmDecisionProvider.matchesModel(selection.model)` 判重；相同 provider/model 不再追加，配置了其他决策模型时仍保留默认文本模型作为后备。
+
+守卫：`routeClassifier.test.ts` 的配置模型与默认文本模型相同只返回一个候选用例。
+
+## 107. 项目对话入口依赖 ProjectTree 挂载后的目录副作用
+
+（2027-01-01，通知中心项目对话入口审查。）项目目录 `projectsStore.projects` 原本只由 `ProjectTree` 挂载/拉取时填充；侧栏折叠（`ProjectTree` 未挂载）或通知中心、搜索、计划续跑、会话恢复等入口直接 `selectProject` / `selectProjectSession` 时目录为空，`ProjectDetail` 落到“连接你的真实工作目录”欢迎空态；同根因还包括重连恢复项目时未设置 endpoint、项目已删除仍激活项目面板。
+
+规则：
+- 项目目录属于共享 store 状态：按 endpoint 缓存、去重请求并用 generation 守卫；`ensureProjectsLoaded` / `refreshProjects` 为唯一加载入口，`ProjectTree` 只调用 `refreshProjects`。
+- `selectProject(id)` 返回 `Promise<boolean>` 表示目录中是否存在该项目；所有项目导航入口（通知中心、搜索、计划、Durable 面板、MOMO、导航恢复、重连恢复、项目区打开）await 其存在性，缺失时给出反馈或回退，不得留下挂空的 `selectedProjectId`。
+- 重连恢复项目前校验 endpoint 与连接代次，项目已被删除则回退到普通会话，不恢复项目面板。
+
+守卫：`projectsStore.test.ts` 无侧栏树挂载时选项目用例、`chat-ui.test.mjs` 恢复已删项目回退用例、`tests/ui/notification-project-open.spec.ts`。
+
+## 108. MOMO 通用进度文案与排队状态误导
+
+（2027-01-02，桌面 MOMO 反馈审查。）分类期间请求状态是 `queued`，界面直接映射成「排队中」，只有一条消息也像在等前序任务；Bash 进度把模型标签经窄白名单过滤后回退成「执行命令」，没有任何具体动作时还生成与请求无关的填充句，阶段摘要也缺少明确的泛化状态拦截。
+
+规则：
+- `queued` 且 `waitingReason === "routing"` 显示「正在选择助手」；等待原因只展示人类可读映射（如等待前一项任务完成），不得把 `waiting_for_request:` / `waiting_for_session:` 等内部代码直接放进界面。
+- 进度动作只接受具体的公开动词短语，允许中英混合但阻断路径、参数、数字长串与凭据词；Bash 标签优先取模型描述，缺失或不安全时按命令映射到固定分类（安装依赖、运行测试、构建项目等），仍无具体动作时保持静默，不输出「正在执行命令」或通用填充句。
+- App 与 Bot 的进度与摘要都不得输出泛化状态；`progressSentence` 无步骤且无已完成查询时返回空串，调用方跳过写入。
+- 阶段摘要提示词与输出校验同时拒绝泛化状态文案。
+
+守卫：`channelAdapter.test.ts` 公开动作与静默用例、`toolDisplay.test.ts` 命令分类用例、`workFeedback.test.ts` 泛化步骤静默用例、`liveReply.test.ts` 泛化摘要拒绝用例、`super-momo-composer.test.mjs` 路由状态与等待原因用例。
+
+## 109. MOMO 路由把结构化状态再包成字符串，误新建会话后原因标签还误导
+
+（2027-01-02，微信 MOMO 路由排查。）「那算了 我不试用了」被判定为 `new_A1`（`confidence=0.46`），路由新建了默认 Agent 会话。回放确认聚焦会话 S1 及两轮 RWKV 对话已正确传入，但 TypeSafe JEV 把整段状态 JSON 再作为字符串塞进 `state.request`（双重编码）；路由记录只保存 choice/confidence，没有概率和上下文规模，无法判断模型为何误选；模型选择新建会话的 reason 仍写成 `explicit_new_session`，容易误判为显式新会话。
+
+规则：
+- JEV provider 收到可解析为 JSON 对象的决策状态时按结构化字段发送；仅纯文本上下文包装为 `{ request }`。路由状态本身是 JSON，必须保持结构化。
+- 路由分类 trace 记录 choice、confidence、probabilities 与上下文规模（estimatedTokens、serializedBytes、truncated、focusedTurns、historySessions、choices）；完整决策请求只在 `MOM_LOG_VERBOSE=1` 时输出。
+- 模型选择的 new session 使用 `semantic_new_session`；`explicit_new_session` 只用于用户明确要求新会话。
+- 存在聚焦 Agent 会话时，低于置信度阈值的普通 Agent 续聊与默认 Agent 新会话选择返回 `null`，交给路由默认连续性逻辑沿用当前聚焦会话；显式专家 Agent 目标、Project 路由与控制动作保留原有置信度/澄清规则，避免破坏领域路由与临时路由安全。
+- 路由等待期间不发送「我在核对这条消息…」之类填充进度；无具体动作保持静默。
+- 路由 state 顶层给出 `currentSession`，指令明确要求对「那算了」「不试用了」「好的」「继续」这类短回复结合最后一条助手发言、`secondsSinceLastReply` 与本地时间判断是否续聊当前会话。
+
+守卫：`typesafe.test.ts` JSON 状态结构化用例、`routeClassifier.test.ts` Jev 请求结构与低置信度拒绝用例、`service.test.ts` 低置信度 new_A 沿用聚焦会话用例、`workFeedback.test.ts` 路由等待静默用例；`scripts/momo-route-jev.ts` 可用于手动重建和校验 JEV 请求体。
+
+## 110. 并发首次选择默认 Agent 留下空会话
+
+同一入口的两条请求同时选定默认 Agent 时，派发分别创建了会话，随后才让后来的请求采用已登记的默认会话。两条请求虽然用同一个会话执行，实际会话列表仍留下一个空会话。
+
+同一入口和目标的首次隐式派发共用在途创建。显式新建及独立任务各自准备会话。回归用例同时核对两个请求的执行会话和实际存储中的会话列表。见 [派发集成测试](../src/lib/server/superMomo/dispatch.integration.test.ts)。
+
+## 111. 迟到的插队请求可能启动新执行或注入后继运行
+
+路由期间原任务可能已经结束。原任务成功时，同主题补充可以成为原会话的新一轮。失败、取消或结果未知时保留提示，不启动业务执行。
+
+附件准备期间同一会话也可能切换运行。插队开始准备前和真正注入前都必须核对原运行 ID。见 [并发验收](../src/lib/server/superMomo/routingConcurrency.acceptance.test.ts) 和 [派发集成测试](../src/lib/server/superMomo/dispatch.integration.test.ts)。

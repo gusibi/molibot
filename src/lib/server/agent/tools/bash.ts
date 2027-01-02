@@ -29,12 +29,61 @@ import {
   type BackgroundJobPublicInfo
 } from "$lib/server/agent/backgroundJobs/index.js";
 
+/** Applied when an ordinary foreground command omits `timeout`. */
+export const DEFAULT_BASH_TIMEOUT_SECONDS = 120;
+/** Applied to downloads, installs and builds when `timeout` is omitted. */
+export const LONG_COMMAND_BASH_TIMEOUT_SECONDS = 600;
+
+/**
+ * Commands whose natural runtime is routinely longer than a normal shell
+ * command: network transfers, package installs/updates, dependency fetches and
+ * build pipelines. This only widens the default foreground timeout; an explicit
+ * `timeout` always wins and very long work still belongs in background jobs.
+ */
+const LONG_RUNNING_COMMAND_PATTERNS: readonly RegExp[] = [
+  /\b(?:curl|wget|aria2c|axel|scp|rsync|sftp|ftp)\b/i,
+  /\bgit\s+(?:clone|fetch|pull|submodule|lf[s]\s+pull)\b/i,
+  /\bgh\s+(?:repo\s+clone|release\s+download)\b/i,
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:install|add|ci|i|update|upgrade|create|dlx)\b/i,
+  /\bnpx\b/i,
+  /\b(?:pip3?|uv\s+pip|poetry|pdm|conda|mamba)\s+(?:install|add|sync|update|upgrade|create)\b/i,
+  /\b(?:brew|port|apt|apt-get|yum|dnf|apk|pacman|mas|gem|composer)\s+(?:install|add|upgrade|update|reinstall)\b/i,
+  /\b(?:cargo|swift|dotnet)\s+(?:build|install|fetch|update|test|publish)\b/i,
+  /\bgo\s+(?:build|install|test|get|mod\s+download)\b/i,
+  /\b(?:docker|podman)\s+(?:build|pull|push|compose\s+(?:build|pull|up))\b/i,
+  /\b(?:make|cmake\s+--build|ninja|gradle|mvn|xcodebuild|msbuild)\b/i,
+  /\b(?:tsc|webpack|esbuild|rollup|vite\s+build|next\s+build|turbo|nx)\b/i,
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build\b/i,
+  /\bplaywright\s+install\b/i,
+  /\b(?:ffmpeg|unzip|tar\s+[-\w]*x)\b/i
+];
+
+export function isLongRunningBashCommand(command: unknown): boolean {
+  const text = String(command ?? "").trim();
+  if (!text) return false;
+  return LONG_RUNNING_COMMAND_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+export function defaultBashTimeoutSeconds(command?: unknown): number {
+  return isLongRunningBashCommand(command)
+    ? LONG_COMMAND_BASH_TIMEOUT_SECONDS
+    : DEFAULT_BASH_TIMEOUT_SECONDS;
+}
+
+export function effectiveBashTimeoutSeconds(timeout: unknown, command?: unknown): number {
+  return typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0
+    ? timeout
+    : defaultBashTimeoutSeconds(command);
+}
+
 const bashBaseProperties = {
-  label: Type.String(),
+  label: Type.String({
+    description: "Short user-facing progress label in the user's language describing what this command checks or does, using a specific action phrase (e.g. 安装依赖, 运行测试, 检查项目结构, 查看代码改动). Never include shell arguments, paths, credentials or private details."
+  }),
   command: Type.Optional(Type.String({
-    description: "Shell command to run. Required unless jobAction is set."
+    description: "Shell command to run. Required unless jobAction is set. Always bound network requests. For quick API/status calls use `curl -sS --connect-timeout 5 --max-time 20 ...` or `wget --timeout=10 --tries=2 ...` (curl's default connect timeout is 300s); for downloads and large transfers allow a longer bound (e.g. `--max-time 600`) or use background: true."
   })),
-  timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (not ms). Ignored for background jobs." })),
+  timeout: Type.Optional(Type.Number({ description: `Timeout in seconds (not ms). Ignored for background jobs. Defaults to ${DEFAULT_BASH_TIMEOUT_SECONDS}; downloads, installs and builds default to ${LONG_COMMAND_BASH_TIMEOUT_SECONDS}. Pass a value to override or use background: true for longer work.` })),
   background: Type.Optional(Type.Boolean({
     description: "Run detached on the server for slow commands (downloads/builds/installs); returns jobId/logPath and auto-continues when done—do not poll. Incompatible with hostApproval."
   })),
@@ -907,7 +956,7 @@ export function getBashToolDefinition(
         }
         const executed = await executeApprovedHostBash({
           tool: current, cwd: executionContext.cwd, originalCommand: parsed.originalCommand,
-          args: parsed.args, timeoutSeconds: params.timeout, signal: executionContext.signal,
+          args: parsed.args, timeoutSeconds: effectiveBashTimeoutSeconds(params.timeout, params.command), signal: executionContext.signal,
           onOutput: output => executionContext.onUpdate?.({ content: [{ type: "text", text: output }], details: {} })
         });
         if (!executed.ok) return { ok: false, error: executed.error, details: executed.details };
@@ -936,7 +985,7 @@ export function getBashToolDefinition(
     }
     const shellRunOptions = () => ({
       cwd: ctx.cwd,
-      timeoutMs: params.timeout ? params.timeout * 1000 : undefined,
+      timeoutMs: effectiveBashTimeoutSeconds(params.timeout, params.command) * 1000,
       onOutput: (output: string) => ctx.onUpdate?.({ content: [{ type: "text", text: output }], details: {} })
     });
     const prepareShellRun = async (): Promise<PreparedShellRun> => {
@@ -1002,10 +1051,11 @@ export function getBashToolDefinition(
     const details = built.details;
 
     if (result.timedOut) {
-      const timeoutSeconds = result.timeoutSeconds ?? params.timeout;
+      const timeoutSeconds = result.timeoutSeconds ?? effectiveBashTimeoutSeconds(params.timeout, params.command);
+      const hint = params.timeout ? "" : " Pass a larger timeout or use background: true for long commands.";
       return {
         ok: false,
-        error: `${rendered}\n\nCommand timed out after ${timeoutSeconds} seconds and was terminated.`.trim(),
+        error: `${rendered}\n\nCommand timed out after ${timeoutSeconds} seconds and was terminated.${hint}`.trim(),
         details: { ...(details ?? {}), timedOut: true, timeoutSeconds }
       };
     }
@@ -1022,7 +1072,7 @@ export function getBashToolDefinition(
           && options.hostApproval.store.getSessionHostApprovalMode(options.hostApproval.scopeId, options.hostApproval.sessionId) === "session";
         if (sessionApproved) {
           const fallback = () => execCommand(wrapCommandWithVenv(params.command), {
-            cwd: ctx.cwd, timeoutSeconds: params.timeout, inheritProcessEnv: true, signal: ctx.signal,
+            cwd: ctx.cwd, timeoutSeconds: effectiveBashTimeoutSeconds(params.timeout, params.command), inheritProcessEnv: true, signal: ctx.signal,
             onOutput: output => ctx.onUpdate?.({ content: [{ type: "text", text: output }], details: {} })
           });
           const fallbackResult = ctx.preparationEffects
@@ -1037,7 +1087,7 @@ export function getBashToolDefinition(
           fallbackOutput = normalizeCommandOutput(stripAnsi(fallbackOutput));
           const fallbackTimedOut = fallbackResult.timedOut === true;
           const fallbackTimeoutSeconds = fallbackTimedOut
-            ? (fallbackResult.timeoutSeconds ?? params.timeout)
+            ? (fallbackResult.timeoutSeconds ?? effectiveBashTimeoutSeconds(params.timeout, params.command))
             : undefined;
           const fallbackBuilt = buildBashOutput(
             ctx.cwd,
@@ -1116,7 +1166,7 @@ export function getBashToolDefinition(
     id: "bash",
     name: "bash",
     description:
-      `Execute shell commands for scripts, builds, tests, installs, and data processing. Do NOT use bash for ordinary file reading, writing, or editing — use read, write, edit, grep, or find instead. For slow commands, set background: true (returns jobId/logPath; do not poll; use jobAction status/list/kill to manage).${exposeHostApproval ? " Commands run sandboxed; pass hostApproval (with non-empty reason) only for host-only capabilities, omit or null otherwise." : ""} Output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
+      `Execute shell commands for scripts, builds, tests, installs, and data processing. Do NOT use bash for ordinary file reading, writing, or editing — use read, write, edit, grep, or find instead. Foreground commands time out after ${DEFAULT_BASH_TIMEOUT_SECONDS} seconds by default; downloads, installs and builds default to ${LONG_COMMAND_BASH_TIMEOUT_SECONDS} seconds. Pass timeout to override, or set background: true for slower work (returns jobId/logPath; do not poll; use jobAction status/list/kill to manage). Always bound network requests: for quick API/status calls use --connect-timeout and --max-time (e.g. curl -sS --connect-timeout 5 --max-time 20 <url>); for downloads or large transfers allow a longer --max-time (e.g. 600) or use background: true.${exposeHostApproval ? " Commands run sandboxed; pass hostApproval (with non-empty reason) only for host-only capabilities, omit or null otherwise." : ""} Output is truncated to ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
     inputSchema: exposeHostApproval ? bashSchema : bashDirectSchema,
     risk: "high",
     source: "host",

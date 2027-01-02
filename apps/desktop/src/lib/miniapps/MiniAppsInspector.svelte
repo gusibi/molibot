@@ -33,7 +33,7 @@
     onOpenLaunchpad?: () => void;
     onClose: () => void;
     motionClosing?: boolean;
-    onMotionEnd?: (event: AnimationEvent) => void;
+    onMotionEnd?: (event: TransitionEvent) => void;
   } = $props();
 
   let query = $state("");
@@ -146,7 +146,7 @@
   class="miniapps-inspector"
   class:motion-closing={motionClosing}
   aria-label={copy.miniAppsNav}
-  onanimationend={onMotionEnd}
+  ontransitionend={onMotionEnd}
 >
   <header class="file-panel-head">
     <div class="inspector-head-title">

@@ -47,3 +47,28 @@ export function resolveDesktopBrokerApproval(
   });
   return resolved.request ? { status } : null;
 }
+
+/**
+ * Resolves a runtime recovery review from the home. It is a Broker approval
+ * parked by the runtime itself, with no Session waiter to resume: resolving it
+ * fires the global approval listener, which continues or abandons the parked
+ * run. Other Broker approvals still resolve only from their source Session.
+ */
+export function resolveDesktopRecoveryReview(
+  broker: ApprovalBroker,
+  input: {
+    requestId: string;
+    decision: DesktopApprovalDecision;
+  }
+): { status: "approved" | "rejected" } | null {
+  const request = broker.getRequest(input.requestId);
+  if (request?.status !== "pending" || request.capability !== "recovery_review") return null;
+
+  const status = input.decision === "reject" ? "rejected" : "approved";
+  const resolved = broker.resolveRequest({
+    requestId: input.requestId,
+    status,
+    ...(status === "approved" ? { selectedScope: "once" as const } : {})
+  });
+  return resolved.request ? { status } : null;
+}

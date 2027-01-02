@@ -21,4 +21,5 @@ export {
 } from "./activityTracker.js";
 export { lcuComputerUseAdapter } from "./adapters/lcu.js";
 export { dshComputerUseAdapter } from "./adapters/dsh.js";
+export { cuaDriverComputerUseAdapter } from "./adapters/cua.js";
 export { extractComputerUseScreenshot } from "./screenshot.js";

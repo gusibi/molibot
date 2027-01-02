@@ -4,7 +4,11 @@ import { getApprovalBroker } from "$lib/server/approval/approvalBroker.js";
 import { resolveDesktopBrokerApproval } from "$lib/server/app/desktopApprovals.js";
 import { resumeSuspendedBrokerApproval } from "$lib/server/channels/shared/brokerApprovalResume.js";
 import { getTurnOrchestrator } from "$lib/server/agent/core/turnOrchestrator.js";
-import type { RunnerUiEvent } from "$lib/server/agent/core/types.js";
+import { readFile, realpath } from "node:fs/promises";
+import path from "node:path";
+import { naturalReply } from "./channelAdapter.js";
+import type { MomRuntimeStore } from "$lib/server/agent/session/store.js";
+import type { ChannelInboundMessage, RunnerUiEvent } from "$lib/server/agent/core/types.js";
 import { buildRunnerProjectContext } from "$lib/server/projects/context.js";
 import { getProjectStore } from "$lib/server/projects/store.js";
 import { requireEnabledAgent } from "$lib/server/sessions/sessionAgentService.js";
@@ -40,7 +44,7 @@ export interface ExecutionHooks {
   onApproval?(info: { approvalRequestId: string; runId?: string; summary?: string }): void;
   /** Tool result text for the current request; the shared service filters/redacts before any summary use. */
   onEvidence?(evidence: { id: string; toolName: string; isError: boolean; summary: string }): void;
-  onProgress?(summary: string): void;
+  onProgress?(step: { toolName: string; label: string; hint?: string }): void;
   onArtifact?(ref: SuperMomoAttachmentRef): void;
 }
 
@@ -55,7 +59,22 @@ export interface ExecutionOutcome {
   sideEffects?: Array<{ kind: string; id?: string; target?: string; status?: "planned" | "started" | "completed" | "unknown" }>;
 }
 
+/** Trusted inbound data only. Public attachment refs never authorize a filesystem read. */
+export type InboundMediaAttachment = ChannelInboundMessage["attachments"][number] & {
+  /** Per-file root when merged media came from more than one upload staging directory. */
+  workspaceDir?: string;
+};
+
+export interface InboundMedia {
+  attachments: InboundMediaAttachment[];
+  imageContents: ChannelInboundMessage["imageContents"];
+  workspaceDir: string;
+  /** Server-owned staging directories removed when the request settles. */
+  cleanupDirs?: string[];
+}
+
 export interface ExecutionRunInput {
+  media?: InboundMedia;
   scope: SuperMomoScope;
   workspaceId: string;
   requestId: string;
@@ -92,6 +111,7 @@ export interface SuperMomoExecutor {
     session: ExecutionSession;
     runId?: string;
     text: string;
+    media?: InboundMedia;
   }): Promise<SteerResult>;
   stop(input: {
     session: ExecutionSession;
@@ -99,6 +119,7 @@ export interface SuperMomoExecutor {
     reason?: string;
   }): Promise<StopResult>;
   resolveApproval(input: {
+    scope?: SuperMomoScope;
     workspaceId: string;
     session: ExecutionSession;
     target: SuperMomoTarget;
@@ -199,8 +220,11 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
     const messageId = now.getTime();
     const ts = String(messageId / 1000);
     const workspaceId = resolveWorkspaceId();
+    const sessionStore = runtimeStore.store.forSession(input.session.runnerChatId, input.session.conversationId);
+    const media = input.media;
+    const attachments = await this.loadInboundAttachments(input.session, sessionStore, media, ts);
     sessions.appendMessage(input.session.conversationId, "user", input.text, {
-      attachments: undefined,
+      attachments: attachments.length ? attachments : undefined,
       sourceEntryId: input.requestId,
       retention: "standard"
     });
@@ -213,8 +237,8 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
       userName: input.session.externalUserId,
       text: input.text,
       ts,
-      attachments: [],
-      imageContents: [],
+      attachments,
+      imageContents: media?.imageContents ?? [],
       sessionId: input.session.conversationId
     };
     // Prepare the turn ourselves so the exact runId is known for steering and stopping.
@@ -234,6 +258,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
       message,
       hooks: input.hooks,
       stage: "run",
+      scope: input.scope,
       preparedRunId: prepared.runId,
       ts,
       workspaceId
@@ -249,13 +274,14 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
     message: Record<string, unknown>;
     hooks: ExecutionHooks;
     stage: "run" | "resume";
+    scope?: SuperMomoScope;
     preparedRunId?: string;
     ts: string;
     workspaceId: string;
   }): Promise<ExecutionOutcome> {
     const { runner, runtimeStore, session, hooks } = input;
     const project = session.projectId ? getProjectStore().get(session.projectId) : undefined;
-    const store = runtimeStore.store;
+    const store = runtimeStore.store.forSession(session.runnerChatId, session.conversationId);
     const runnerChatId = session.runnerChatId;
     let finalText = "";
     let streaming = "";
@@ -271,6 +297,8 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
 
     const result = await (runner as any).run({
       channel: "web",
+      preferEarlyReply: true,
+      replyChannel: input.scope?.kind === "bot" ? input.scope.channel : undefined,
       workspaceDir: store.getWorkspaceDir(),
       chatDir: store.getChatDir(runnerChatId),
       project: buildRunnerProjectContext(project, store.getScratchDir(runnerChatId)),
@@ -285,8 +313,8 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
         userName: session.externalUserId,
         text: String(input.message.text ?? ""),
         ts: input.ts,
-        attachments: [],
-        imageContents: [],
+        attachments: input.message.attachments ?? [],
+        imageContents: input.message.imageContents ?? [],
         sessionId: session.conversationId,
         ...(input.message.runId ? { runId: input.message.runId } : {}),
         ...(input.message.isEvent ? { isEvent: true } : {}),
@@ -329,6 +357,10 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
         hooks.onArtifact?.({ kind: "artifact", id: randomUUID(), name: title ?? filePath.split(/[\\/]/).pop() ?? "artifact", ref: filePath });
       },
       onRunnerEvent: async (event: RunnerUiEvent) => {
+        if (event.type === "assistant_message_event" && event.event.type === "thinking_start") {
+          hooks.onProgress?.({ toolName: "thinking", label: "思考并规划" });
+          return;
+        }
         if (event.type === "assistant_message_event" && event.event.type === "text_delta") {
           appendPreview(event.event.delta);
           return;
@@ -355,7 +387,11 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
           });
         }
         if (event.type === "tool_execution_start") {
-          hooks.onProgress?.(event.toolName);
+          hooks.onProgress?.({
+            toolName: event.toolName,
+            label: event.label || event.displayName || event.toolName,
+            ...(event.progressHint ? { hint: event.progressHint } : {})
+          });
         }
       }
     });
@@ -373,7 +409,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
 
     // Streamed deltas can be pre-tool text or a failed draft. The transcript
     // uses the committed reply or the existing non-streamed response path.
-    const answer = finalText.trim() || (result?.stopReason === "waiting_for_approval" ? "" : respondedText.trim());
+    const answer = naturalReply(finalText.trim() || (result?.stopReason === "waiting_for_approval" ? "" : respondedText.trim()), String(input.message.text ?? ""));
     if (result?.stopReason !== "waiting_for_approval") {
       try {
         getRuntime().sessions.appendMessage(session.conversationId, "assistant", answer, {
@@ -424,19 +460,51 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
     };
   }
 
+  private async loadInboundAttachments(
+    session: ExecutionSession,
+    sessionStore: MomRuntimeStore,
+    media: InboundMedia | undefined,
+    ts: string
+  ): Promise<ChannelInboundMessage["attachments"]> {
+    const attachments: ChannelInboundMessage["attachments"] = [];
+    if (!media?.attachments.length) return attachments;
+    for (const file of media.attachments) {
+      const root = await realpath(file.workspaceDir ?? media.workspaceDir);
+      const source = await realpath(path.resolve(root, file.local));
+      const relative = path.relative(root, source);
+      if (relative.startsWith("..") || path.isAbsolute(relative) || path.basename(path.dirname(source)) !== "attachments") {
+        throw new Error("invalid_channel_attachment");
+      }
+      if (source === path.resolve(sessionStore.getWorkspaceDir(), file.local)) {
+        attachments.push(file);
+        continue;
+      }
+      const bytes = await readFile(source);
+      attachments.push(sessionStore.saveAttachment(session.runnerChatId, file.original, ts, bytes, file));
+    }
+    return attachments;
+  }
+
   private liveRunner(session: ExecutionSession) {
     const runtimeStore = this.runtimeFor({ workspaceId: "", session });
     const runner = runtimeStore.pool.get(session.runnerChatId, session.conversationId);
     return { runtimeStore, runner };
   }
 
-  async steer(input: { session: ExecutionSession; runId?: string; text: string }): Promise<SteerResult> {
+  async steer(input: { session: ExecutionSession; runId?: string; text: string; media?: InboundMedia }): Promise<SteerResult> {
+    const runtimeStore = this.runtimeFor({ workspaceId: "", session: input.session });
     const { runner } = this.liveRunner(input.session);
-    const snapshot = runner.snapshotActiveRun();
-    if (!snapshot) return { accepted: false };
-    if (input.runId && snapshot.runId && snapshot.runId !== input.runId) return { accepted: false };
-    const accepted = runner.steer(input.text);
-    return { accepted, runId: snapshot.runId };
+    const runId = input.runId;
+    if (!runId || runner.snapshotActiveRun()?.runId !== runId) return { accepted: false };
+    const sessionStore = runtimeStore.store.forSession(input.session.runnerChatId, input.session.conversationId);
+    const attachments = await this.loadInboundAttachments(input.session, sessionStore, input.media, String(Date.now() / 1000));
+    if (runner.snapshotActiveRun()?.runId !== runId) return { accepted: false };
+    const workspaceDir = sessionStore.getWorkspaceDir();
+    const accepted = runner.steer(input.text, {
+      images: input.media?.imageContents ?? [],
+      attachmentPaths: attachments.map((attachment) => `${workspaceDir}/${attachment.local}`)
+    });
+    return { accepted, runId };
   }
 
   async stop(input: { session: ExecutionSession; runId?: string; reason?: string }): Promise<StopResult> {
@@ -460,6 +528,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
   }
 
   async resolveApproval(input: {
+    scope?: SuperMomoScope;
     workspaceId: string;
     session: ExecutionSession;
     target: SuperMomoTarget;
@@ -508,6 +577,7 @@ export class RealSuperMomoExecutor implements SuperMomoExecutor {
             message: message as unknown as Record<string, unknown>,
             hooks: input.hooks,
             stage: "resume",
+            scope: input.scope,
             preparedRunId: message.runId,
             ts: message.ts,
             workspaceId

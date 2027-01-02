@@ -224,12 +224,47 @@ export interface SuperMomoRequestTimings {
   startedAt?: string;
   /** When the first real model content arrived (receipt notices never count). */
   firstContentAt?: string;
+  /** First published progress (App preview or channel send acknowledged), excluding typing. */
+  firstProgressAt?: string;
+  /**
+   * First substantive content the user can act on: a verified finding in a
+   * progress update, a staged live summary, model body text, or the final answer.
+   * Concrete action hints, tool counts, queueing and typing indicators do not count.
+   */
+  firstUsefulAt?: string;
+  /**
+   * First check completed with no publishable step, finding, summary or body.
+   * Keeps silent tasks visible in latency metrics instead of dropping them.
+   */
+  noUsefulFeedbackAt?: string;
   completedAt?: string;
   routeMs?: number;
   modelCalls?: number;
   modelMs?: number;
   /** True when dispatching this request created a brand-new execution session. */
   sessionCreated?: boolean;
+  /** When final delivery started after generation finished (ISO timestamp). */
+  deliveryStartedAt?: string;
+  /** When the channel confirmed the final delivery (ISO timestamp). */
+  deliveredAt?: string;
+  /** Time from generation completion to channel confirmation, if delivered. */
+  generationToDeliveryMs?: number;
+  /** Total wall time of the final channel delivery, including business retries and queue wait. */
+  deliveryMs?: number;
+  /** Sum of measured channel adapter call durations (excludes business retry sleeps). */
+  channelSendMs?: number;
+  /** Number of channel adapter call attempts made for the final delivery. */
+  deliveryAttempts?: number;
+  /** Extra channel attempts beyond the first (business-level retries such as rate limits). */
+  deliveryRetries?: number;
+  /** Outbox-level attempts reported by the channel transport, including transport retries. */
+  outboxAttempts?: number;
+  /** Time spent waiting in the channel outbox queue before the successful send. */
+  outboxQueuedMs?: number;
+  /** Time spent inside the successful outbox transport send call. */
+  outboxSendMs?: number;
+  /** Wall time from outbox enqueue commit to successful delivery, including retry waits. */
+  outboxTotalMs?: number;
 }
 
 export interface SuperMomoRequest {
@@ -262,8 +297,10 @@ export interface SuperMomoRequest {
   firstSendSeq: number;
   /** Presentation-only streaming text for the current attempt. */
   streamingText?: string;
-  /** Temporary staged summary shown only while active; cleared on terminal states. */
+  /** Staged live summary. Kept after it goes stale so routing can use it; only non-stale summaries are presented. */
   liveSummary?: string;
+  /** True when a retained summary is no longer the current live display and is used only for routing. */
+  liveSummaryStale?: boolean;
   /** Stage timestamps and routing metrics recorded per request. */
   timings?: SuperMomoRequestTimings;
 }
@@ -304,6 +341,8 @@ export interface SuperMomoFocusState {
 }
 
 export interface SuperMomoActiveSessionView {
+  /** Owning scope when a view aggregates desktop and channel scopes. */
+  scopeKey?: string;
   conversationRef: SuperMomoConversationRef;
   agentId?: string;
   projectId?: string;
@@ -312,6 +351,28 @@ export interface SuperMomoActiveSessionView {
   requestIds: string[];
   unreadRequestIds: string[];
   lastActivityAt: string;
+}
+
+/** One aggregated SuperMomo conversation: an app thread or one bot/chat scope. */
+export interface SuperMomoConversationSummary {
+  scopeKey: string;
+  kind: "app" | "bot";
+  /** "desktop" for the app conversation, otherwise the channel id. */
+  source: string;
+  channel?: string;
+  instanceId?: string;
+  /** Live channel instance name; falls back to the id when the instance is gone. */
+  instanceName?: string;
+  chatId?: string;
+  /** Latest user turn text. */
+  title: string;
+  /** Latest assistant reply preview. */
+  preview?: string;
+  createdAt: string;
+  updatedAt: string;
+  requestCount: number;
+  status: SuperMomoRequestStatus;
+  active: boolean;
 }
 
 export interface SuperMomoRequestGroup {

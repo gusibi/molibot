@@ -26,18 +26,20 @@
   } from "./homePresence";
   import type {
     DesktopAgentActivityItem,
+    DesktopAgentActivityRunItem,
     DesktopConversationItem,
     DesktopHandover,
     DesktopHandoverPending
   } from "@molibot/desktop-contract";
   import type { Translation } from "../i18n";
   import type { HomeInbox } from "./homeInbox";
-  import { agentActivityLabel } from "./agentActivity";
+  import { agentActionLabel, agentActivityLabel, agentElapsedLabel, agentStepIsSlow } from "./agentActivity";
 
   let {
     activity,
     activityReady = false,
     onActivity,
+    onOpenRun,
     agent,
     sessions,
     sessionCount = sessions.length,
@@ -81,6 +83,8 @@
     activity?: DesktopAgentActivityItem;
     activityReady?: boolean;
     onActivity?: () => void;
+    /** Opens the live run's conversation; falls back to onActivity when the run has no session. */
+    onOpenRun?: (run: DesktopAgentActivityRunItem) => void;
     onDelete?: (item: DesktopConversationItem) => void | Promise<void>;
     onCopyPath?: (item: DesktopConversationItem) => void | Promise<void>;
     onRevealInFinder?: (item: DesktopConversationItem) => void | Promise<void>;
@@ -110,7 +114,7 @@
     handoverError?: string;
     handoverBusyId?: string;
     agentLabel?: (agentId: string) => string;
-    onHandoverOpen?: (input: { sessionId?: string; channel?: string; title?: string; agentId?: string; planId?: string; executionId?: string }) => boolean | Promise<boolean>;
+    onHandoverOpen?: (input: { sessionId?: string; projectId?: string; channel?: string; title?: string; agentId?: string; planId?: string; executionId?: string }) => boolean | Promise<boolean>;
     onHandoverResolve?: (items: DesktopHandoverPending[], decision: "approve_once" | "reject") => void;
     onHandoverAnswer?: (item: DesktopHandoverPending, answer: string) => void;
     onHandoverPlan?: (item: DesktopHandoverPending, mode: "manual" | "accept_edits") => void;
@@ -135,11 +139,30 @@
   const StatusIcon = $derived(activityStatus === "working" ? Run : activityStatus === "completed" ? Check : activityStatus === "error" ? X : activityStatus === "disabled" ? Minus : activityStatus === "unknown" ? CircleInfo : MoonSleep);
   const activityTitle = $derived([agent.name, activityLabel, activityStatus === "working" ? taskHeadline(activity?.taskPreview, copy) : "", onActivity ? copy.agentViewActivity : ""].filter(Boolean).join(" · "));
 
-  const liveRun = $derived(activityStatus === "working" ? activity : null);
+  const liveRun = $derived.by((): DesktopAgentActivityRunItem | null => {
+    if (activityStatus !== "working" || !activity) return null;
+    const runs = activity.runs ?? [];
+    return runs.find((run) => run.runId === activity.runId && run.status === "working")
+      ?? runs.find((run) => run.status === "working")
+      ?? null;
+  });
   const liveElapsed = $derived.by(() => {
     if (!liveRun) return "";
     const started = Date.parse(String(liveRun.startedAt ?? ""));
-    return Number.isFinite(started) ? elapsedLabel(clock - started) : "";
+    return Number.isFinite(started) ? agentElapsedLabel(clock - started, copy) : "";
+  });
+  const liveAction = $derived.by(() => {
+    if (!liveRun) return { label: "", elapsed: "", slow: false };
+    const action = liveRun.currentAction;
+    const active = action && (action.status === "working" || action.status === "waiting");
+    const started = active ? action?.startedAt : liveRun.startedAt;
+    const startedMs = Date.parse(String(started ?? ""));
+    const elapsedMs = Number.isFinite(startedMs) ? Math.max(0, clock - startedMs) : 0;
+    return {
+      label: active ? agentActionLabel(action, copy) : "",
+      elapsed: active && elapsedMs > 0 ? agentElapsedLabel(elapsedMs, copy) : "",
+      slow: Boolean(active && agentStepIsSlow(action?.startedAt, clock))
+    };
   });
   const liveSummary = $derived.by(() => {
     if (!liveRun) return "";
@@ -162,8 +185,11 @@
           elapsed: liveElapsed,
           channel: liveRun.channel ? channelLabel(liveRun.channel) : "",
           subagents: liveRun.subagents?.length ?? 0,
+          action: liveAction.label,
+          actionElapsed: liveAction.elapsed,
+          slow: liveAction.slow,
           copy,
-          openable: Boolean(onActivity)
+          openable: Boolean(liveRun && (onOpenRun || onActivity))
         })
       : null
   );
@@ -214,15 +240,6 @@
     if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) attentive = false;
   }
 
-  function elapsedLabel(ms: number): string {
-    if (!Number.isFinite(ms) || ms < 60_000) {
-      return copy.handoverElapsedSeconds.replace("{count}", String(Math.max(1, Math.round(ms / 1000))));
-    }
-    if (ms < 3_600_000) {
-      return copy.handoverElapsedMinutes.replace("{count}", String(Math.max(1, Math.round(ms / 60_000))));
-    }
-    return copy.handoverElapsedHours.replace("{count}", String(Math.max(1, Math.round(ms / 3_600_000))));
-  }
 
   function channelLabel(channel: string): string {
     if (channel === "feishu") return copy.channelFeishu;
@@ -245,7 +262,7 @@
       {#if sessions.length}
         <nav class="agent-home-recent-links" aria-label={copy.homeRecent}>
           {#each sessions.slice(0, 2) as item (item.sessionId)}
-            <AgentConversationRow {item} source={item.channel} sourceLabel={channelLabel(item.channel)} {locale} {formatTime} showSource onSelect={() => onSession(item)} onDelete={onDelete ? () => onDelete(item) : undefined} onCopyPath={onCopyPath ? () => onCopyPath(item) : undefined} onRevealInFinder={onRevealInFinder ? () => onRevealInFinder(item) : undefined} />
+            <AgentConversationRow {item} source={item.channel} sourceLabel={channelLabel(item.channel)} {locale} {formatTime} showSource onSelect={() => onSession(item)} onDelete={onDelete && !item.readOnly ? () => onDelete(item) : undefined} onCopyPath={onCopyPath ? () => onCopyPath(item) : undefined} onRevealInFinder={onRevealInFinder ? () => onRevealInFinder(item) : undefined} />
           {/each}
         </nav>
       {:else}
@@ -297,7 +314,10 @@
                 ctx={{
                   copy,
                   onAction: (action) => {
-                    if (action.kind === "command" && action.command === "open_agent_activity") onActivity?.();
+                    if (action.kind === "command" && action.command === "open_agent_activity") {
+                      if (liveRun && onOpenRun) onOpenRun(liveRun);
+                      else onActivity?.();
+                    }
                   }
                 }}
               />

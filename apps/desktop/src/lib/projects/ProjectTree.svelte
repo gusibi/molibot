@@ -28,12 +28,13 @@
     pickProjectDirectory,
     projectsStore,
     removeProject,
+    removeProjectSession,
     renameProject,
-    selectProjectSession,
+    renameProjectSession,
+    refreshProjects,
     refreshProjectSessionList,
     refreshProjectSessionLists,
-    renameProjectSession,
-    removeProjectSession
+    selectProjectSession
   } from "../stores/projects.svelte";
 
   let {
@@ -180,22 +181,18 @@
   $effect(() => {
     if (endpoint === loadedEndpoint) return;
     loadedEndpoint = endpoint;
-    projectsStore.endpoint = endpoint;
     if (endpoint) void loadProjects();
   });
 
   async function loadProjects(): Promise<void> {
     const requestEndpoint = endpoint;
-    const { loadDesktopProjects } = await import("../api");
-    try {
-      const projects = await loadDesktopProjects(requestEndpoint);
-      if (endpoint !== requestEndpoint) return;
-      projectsStore.projects = projects;
-      for (const project of projectsStore.projects) {
-        if (expandedProjects[project.id]) void refreshProjectSessionList(project.id, true);
-      }
-    } catch (cause) {
-      projectsStore.error = cause instanceof Error ? cause.message : String(cause);
+    // The catalog lives in the shared store so selection, notifications and
+    // restore no longer depend on this tree being mounted; the tree refreshes
+    // it on mount to pick up projects created outside this window.
+    const loaded = await refreshProjects(requestEndpoint);
+    if (!loaded || endpoint !== requestEndpoint) return;
+    for (const project of projectsStore.projects) {
+      if (expandedProjects[project.id]) void refreshProjectSessionList(project.id, true);
     }
   }
 

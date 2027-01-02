@@ -303,6 +303,52 @@ test("One approval owned by both Host Bash and a Durable execution is listed onc
   assert.equal(handover.pending.length, 1, "PA-HD9 keeps one row per approval");
 });
 
+test("A pending approval in a Project Session carries its Project so the home can open the source", () => {
+  const handover = readDesktopHandover(readDeps({
+    sessions: { getConversationProjectId: (sessionId) => sessionId === "s-project" ? "onlinestool" : null },
+    brokerPending: () => [{
+      id: "recovery-review:run-project",
+      runId: "run-project",
+      sessionId: "s-project",
+      workspaceId: "personal",
+      actorId: "EVENT",
+      capability: "recovery_review",
+      riskLevel: "high",
+      action: { type: "network", toolName: "recovery_review" },
+      reason: "Automatic recovery paused",
+      status: "pending",
+      requestedBy: { agentId: "default", depth: 0 },
+      scopeOptions: ["once"],
+      createdAt: "2026-10-22T08:59:00.000Z"
+    }]
+  }));
+
+  const item = handover.pending.find((entry) => entry.id === "broker:recovery-review:run-project");
+  assert.ok(item, "the Project Session approval must reach the home");
+  assert.equal(item?.sessionId, "s-project");
+  assert.equal(item?.projectId, "onlinestool");
+  assert.equal(item?.actionable, true, "a recovery review resolves from the home, not only its source Session");
+
+  const ordinary = readDesktopHandover(readDeps({
+    brokerPending: () => [{
+      id: "recovery-review:run-ordinary",
+      runId: "run-ordinary",
+      sessionId: "s-ordinary",
+      workspaceId: "personal",
+      actorId: "EVENT",
+      capability: "recovery_review",
+      riskLevel: "high",
+      action: { type: "network", toolName: "recovery_review" },
+      reason: "Automatic recovery paused",
+      status: "pending",
+      requestedBy: { agentId: "default", depth: 0 },
+      scopeOptions: ["once"],
+      createdAt: "2026-10-22T08:59:00.000Z"
+    }]
+  }));
+  assert.equal(ordinary.pending.find((entry) => entry.id === "broker:recovery-review:run-ordinary")?.projectId, undefined);
+});
+
 
 test("A provider failure reaches the page as a short reason instead of the raw diagnostic", () => {
   const raw = [

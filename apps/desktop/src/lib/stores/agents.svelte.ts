@@ -214,7 +214,7 @@ export async function saveAgentEditor(bindings: DesktopAgentBindingChange[] = []
 
 export async function removeAgent(agentId: string): Promise<void> {
   const endpoint = session.endpoint;
-  if (!endpoint || agentsStore.saving || !window.confirm(session.text.agentDeleteConfirm)) return;
+  if (!endpoint || agentsStore.saving) return;
   agentsStore.saving = true;
   session.error = "";
   try {

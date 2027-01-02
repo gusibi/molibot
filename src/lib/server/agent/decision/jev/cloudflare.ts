@@ -1,6 +1,6 @@
 import { THINKING_LEVEL_INSTRUCTIONS, THINKING_LEVEL_CRITERIA } from "../rubric.js";
 import type { DecisionContext, DecisionProvider, DecisionProviderResult, DecisionQuestion } from "../contracts.js";
-import { parseChoiceAnswer } from "./protocol.js";
+import { parseChoiceAnswer, parseDecisionState } from "./protocol.js";
 import { evaluationCase, parseEvaluationAnswers, type EvaluationCaseId, type EvaluationCaseResult } from "./evaluationCases.js";
 
 const CLOUDFLARE_JEV_MODEL = "typesafe/jev";
@@ -32,7 +32,7 @@ export class CloudflareJevProvider implements DecisionProvider {
       body: JSON.stringify({
         model: CLOUDFLARE_JEV_MODEL,
         input: {
-          state: input.context.state,
+          state: parseDecisionState(input.context.state) ?? input.context.state,
           questions: { [question.id]: { type: "choice", instructions: question.instructions, criteria: question.criteria } }
         }
       }),

@@ -15,6 +15,7 @@
   import SettingGroup from "../components/ui/SettingGroup.svelte";
   import { session } from "../stores/session.svelte";
   import { agentsStore, loadAgents } from "../stores/agents.svelte";
+  import { loadDesktopProjects } from "../api";
   import { PROFILE_FILE_NAMES } from "./profileFiles";
   import { labeledOptions, progressOptionLabels, reasoningOptionLabels, type ProgressValue, type ReasoningValue } from "./displaySettings";
   import type { DesktopChannelDisplaySettings, DesktopChannelInstance, DesktopExternalChannel } from "@molibot/desktop-contract";
@@ -53,6 +54,18 @@
   });
   const shown = $derived(filteredGroups.reduce((total, group) => total + group.instances.length, 0));
   let deletingChannelInstance = $state<{ channel: DesktopExternalChannel; id: string; name: string } | null>(null);
+  let projectOptions = $state<Array<{ id: string; name: string }>>([]);
+  let projectsLoading = $state(false);
+  let projectsError = $state("");
+  let projectsEndpoint = "";
+  const projectPickerOptions = $derived.by(() => {
+    const known = new Set(projectOptions.map((project) => project.id));
+    const saved = channelsStore.channelEdit?.superMomo.allowedProjectIds ?? [];
+    return [
+      ...projectOptions.map((project) => ({ ...project, unavailable: false })),
+      ...saved.filter((id) => !known.has(id)).map((id) => ({ id, name: id, unavailable: true }))
+    ];
+  });
 
   // Inherit-first option lists; the inherit label shows the current global value
   // so "follow global" is never a blind choice.
@@ -116,6 +129,51 @@
     const endpoint = session.serviceReady ? session.endpoint : null;
     if (endpoint) untrack(() => { if (endpoint !== agentsStore.endpoint) void loadAgents(endpoint); });
   });
+  $effect(() => {
+    const endpoint = session.serviceReady ? session.endpoint : null;
+    const enabled = Boolean(channelsStore.channelEdit?.superMomo.enabled);
+    if (!endpoint || !enabled || endpoint === projectsEndpoint) return;
+    untrack(() => void loadProjectOptions(endpoint));
+  });
+
+  async function loadProjectOptions(endpoint: string): Promise<void> {
+    projectsLoading = true;
+    projectsError = "";
+    try {
+      const list = await loadDesktopProjects(endpoint);
+      if (session.endpoint !== endpoint) return;
+      projectOptions = list.map((project) => ({ id: project.id, name: project.name }));
+      projectsEndpoint = endpoint;
+    } catch {
+      if (session.endpoint === endpoint) projectsError = session.text.superMomoProjectsLoadFailed;
+    } finally {
+      if (session.endpoint === endpoint) projectsLoading = false;
+    }
+  }
+
+  function toggleSuperMomoAgent(id: string, checked: boolean): void {
+    updateChannelEdit((draft) => ({
+      ...draft,
+      superMomo: {
+        ...draft.superMomo,
+        allowedAgentIds: checked
+          ? [...new Set([...draft.superMomo.allowedAgentIds, id])]
+          : draft.superMomo.allowedAgentIds.filter((item) => item !== id)
+      }
+    }));
+  }
+
+  function toggleSuperMomoProject(id: string, checked: boolean): void {
+    updateChannelEdit((draft) => ({
+      ...draft,
+      superMomo: {
+        ...draft.superMomo,
+        allowedProjectIds: checked
+          ? [...new Set([...draft.superMomo.allowedProjectIds, id])]
+          : draft.superMomo.allowedProjectIds.filter((item) => item !== id)
+      }
+    }));
+  }
 
   async function handleConfirmDelete(): Promise<void> {
     if (!deletingChannelInstance) return;
@@ -344,13 +402,26 @@
             <SettingsField label={session.text.superMomoAllowedAgents} wide>
               <div class="inline-check-list">
                 {#each agentsStore.agents?.items.filter((agent) => agent.enabled) ?? [] as agent (agent.id)}
-                  <label class="inline-check"><input type="checkbox" checked={channelsStore.channelEdit.superMomo.allowedAgentIds.includes(agent.id)} onchange={(event) => { const checked = (event.currentTarget as HTMLInputElement).checked; updateChannelEdit((draft) => ({ ...draft, superMomo: { ...draft.superMomo, allowedAgentIds: checked ? [...draft.superMomo.allowedAgentIds, agent.id] : draft.superMomo.allowedAgentIds.filter((id) => id !== agent.id) } })); }} /> {agent.name}</label>
+                  <label class="inline-check"><input type="checkbox" checked={channelsStore.channelEdit.superMomo.allowedAgentIds.includes(agent.id)} onchange={(event) => toggleSuperMomoAgent(agent.id, (event.currentTarget as HTMLInputElement).checked)} /> {agent.name}</label>
                 {/each}
               </div>
               <small>{session.text.superMomoAllowedAgentsHint}</small>
             </SettingsField>
             <SettingsField label={session.text.superMomoAllowedProjects} wide>
-              <textarea rows="2" value={channelsStore.channelEdit.superMomo.allowedProjectIds.join("\n")} placeholder={session.text.superMomoAllowedProjectsPlaceholder} autocomplete="off" spellcheck="false" oninput={(event) => updateChannelEdit((draft) => ({ ...draft, superMomo: { ...draft.superMomo, allowedProjectIds: (event.currentTarget as HTMLTextAreaElement).value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean) } }))}></textarea>
+              {#if projectsLoading}
+                <small>{session.text.loading}</small>
+              {:else if projectsError}
+                <small role="alert">{projectsError}</small>
+              {:else}
+                <div class="inline-check-list">
+                  {#each projectPickerOptions as project (project.id)}
+                    <label class="inline-check"><input type="checkbox" checked={channelsStore.channelEdit.superMomo.allowedProjectIds.includes(project.id)} onchange={(event) => toggleSuperMomoProject(project.id, (event.currentTarget as HTMLInputElement).checked)} /> {project.name}{#if project.unavailable} <span>({session.text.superMomoUnavailableProject})</span>{/if}</label>
+                  {/each}
+                </div>
+                {#if projectPickerOptions.length === 0}
+                  <small>{session.text.superMomoNoProjects}</small>
+                {/if}
+              {/if}
               <small>{session.text.superMomoAllowedProjectsHint}</small>
             </SettingsField>
           </div>

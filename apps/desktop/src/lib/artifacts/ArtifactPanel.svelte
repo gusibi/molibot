@@ -166,7 +166,7 @@
     copy: Translation;
     onClose: () => void;
     motionClosing?: boolean;
-    onMotionEnd?: (event: AnimationEvent) => void;
+    onMotionEnd?: (event: TransitionEvent) => void;
     isMaximized?: boolean;
     onToggleMaximize?: () => void;
   } = $props();
@@ -1274,7 +1274,7 @@
   bind:this={panelElement}
   bind:clientWidth={panelWidth}
   onkeydown={onPanelKeydown}
-  onanimationend={onMotionEnd}
+  ontransitionend={onMotionEnd}
 >
   <div class="file-panel-head" data-tauri-drag-region>
     {#if singleFlowPreview && activeTab}

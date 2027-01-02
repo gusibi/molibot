@@ -48,6 +48,29 @@ test("resolves DeepSeek Harness CUA calls and their explicit descriptions", () =
   assert.equal(resolveComputerUseCall("mcp__computer-use-dsh__cua_reset")?.action, "reset");
 });
 
+test("resolves Cua Driver packed and legacy tools", () => {
+  const computer = resolveComputerUseCall("mcp__computer-use-cua__computer", {
+    view: 7,
+    actions: [{ tool: "click", args: { element_token: "s1:2" } }, { tool: "type_text", args: { text: "hi" } }]
+  });
+  assert.ok(computer);
+  assert.equal(computer.engineId, "cua-driver");
+  assert.equal(computer.engineShortName, "Cua Driver");
+  assert.equal(computer.action, "run");
+  assert.equal(computer.task, "click → type_text");
+  assert.match(computer.detail ?? "", /element_token/);
+
+  assert.equal(resolveComputerUseCall("mcp__computer-use-cua__apps", { launch: "Calculator" })?.task, "Launch Calculator");
+  assert.equal(resolveComputerUseCall("mcp__computer-use-cua__apps", {})?.action, "other");
+  assert.equal(resolveComputerUseCall("mcp__computer-use-cua__browser", { query: "Sign in" })?.task, 'Search page for "Sign in"');
+  assert.equal(resolveComputerUseCall("mcp__computer-use-cua__computer", { stop: true })?.action, "reset");
+
+  const legacy = resolveComputerUseCall("mcp__computer-use-cua__get_window_state", { query: "Save" });
+  assert.equal(legacy?.task, "Inspect a window");
+  assert.equal(resolveComputerUseCall("mcp__computer-use-cua__end_session")?.action, "reset");
+  assert.equal(resolveComputerUseCall("mcp__computer-use-cua__browser_cdp", { method: "Page.navigate" })?.task, "Browser: Page.navigate");
+});
+
 test("ordinary tools are not treated as Computer Use", () => {
   assert.equal(resolveComputerUseCall("bash", { command: "ls" }), undefined);
   assert.equal(resolveComputerUseCall("mcp__other__js", { code: "1 + 1" }), undefined);

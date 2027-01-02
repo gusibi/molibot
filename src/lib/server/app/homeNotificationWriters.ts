@@ -164,6 +164,7 @@ export function reconcilePendingNotifications(store: HomeNotificationStore, pend
       dedupeKey,
       refId: item.id,
       botId: item.agentId,
+      ...(item.projectId ? { projectId: item.projectId } : {}),
       payload: {
         kind: item.kind,
         title: item.title,
@@ -177,6 +178,7 @@ export function reconcilePendingNotifications(store: HomeNotificationStore, pend
         ...(item.decisionId ? { decisionId: item.decisionId } : {}),
         ...(item.planId ? { planId: item.planId } : {}),
         ...(item.sessionId ? { sessionId: item.sessionId } : {}),
+        ...(item.projectId ? { projectId: item.projectId } : {}),
         ...(item.channel ? { channel: item.channel } : {}),
         ...(item.options?.length ? { options: item.options } : {}),
         ...(item.goal ? { goal: item.goal } : {}),

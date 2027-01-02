@@ -3,6 +3,8 @@ import test from "node:test";
 import type { DesktopHomeNotification } from "@molibot/desktop-contract";
 import {
   actionOpens,
+  attentionDigestItems,
+  attentionDigestSummary,
   crossChannelSessionLabel,
   crossChannelSessions,
   displayTime,
@@ -38,17 +40,38 @@ test("resolveActionOpenTarget falls back to payload fields when live pending ite
       title: "重构工作台",
       planId: "plan-42",
       sessionId: "sess-9",
+      projectId: "proj-onlinestool",
       channel: "web"
     }
   });
   assert.equal(actionOpens(resolved), true);
   assert.deepEqual(resolveActionOpenTarget(resolved), {
     sessionId: "sess-9",
+    projectId: "proj-onlinestool",
     channel: "web",
     title: "重构工作台",
     agentId: "default",
     planId: "plan-42"
   });
+});
+
+test("resolveActionOpenTarget keeps the Project id of a live pending item", () => {
+  const resolved = resolveActionOpenTarget(
+    makeNotification({ type: "action-required", payload: { sessionId: "sess-1" } }),
+    {
+      id: "broker:recovery-review:r1",
+      kind: "approval",
+      title: "recovery_review",
+      createdAt: "2026-11-10T08:00:00.000Z",
+      agentId: "default",
+      sessionId: "sess-1",
+      projectId: "proj-onlinestool",
+      requestId: "recovery-review:r1",
+      actionable: false
+    }
+  );
+  assert.equal(resolved.projectId, "proj-onlinestool");
+  assert.equal(resolved.sessionId, "sess-1");
 });
 
 test("matchesNotificationCategory groups plan, memory, task, action and channel notifications accurately", () => {
@@ -166,4 +189,37 @@ test("cross-channel notifications parse sessions and format direct conversation 
   assert.equal(crossChannelSessionLabel(parsed[0], { zh: true, multiChannel: true, showCount: true }), "微信 · 周末聚餐 (2 条)");
   assert.equal(crossChannelSessionLabel(parsed[1], { zh: true, multiChannel: true, showCount: true }), "飞书 · 请确认发版窗口");
   assert.equal(crossChannelSessionLabel(parsed[0], { zh: true, multiChannel: false, showCount: true }), "周末聚餐 (2 条)");
+});
+
+test("attention digest renders as one dated card with structured items", () => {
+  const digest = makeNotification({
+    type: "attention-digest",
+    payload: {
+      localDate: "2027-01-02",
+      count: 2,
+      items: [
+        { source: "github-actions", sourceKey: "gh:a:1", title: "gusibi/molibot · Verify 失败", summary: "main · failure", severity: "error", at: "2027-01-02T01:00:00.000Z" },
+        { source: "mail", sourceKey: "mail:m1", title: "邮件 · 账单到期提醒", summary: "billing@onlinestool.com", severity: "warn", at: "2027-01-02T02:00:00.000Z" }
+      ]
+    }
+  });
+  assert.equal(notificationTitle(digest, true), "2027-01-02 关注摘要");
+  assert.equal(notificationTypeLabel(digest.type, true), "关注摘要");
+  assert.equal(openActionLabel(digest, true), "打开自动任务");
+  assert.equal(attentionDigestSummary(digest, true), "2 项需要留意");
+  assert.equal(attentionDigestItems(digest).length, 2);
+  assert.equal(matchesNotificationCategory(digest, "task"), true);
+});
+
+test("follow-up notifications use their task title instead of the generic task label", () => {
+  const followUp = makeNotification({
+    type: "follow-up",
+    refId: "exec-7",
+    payload: { planId: "exec-7", title: "监控发版分支", summary: "每两小时检查一次" }
+  });
+  assert.equal(notificationTitle(followUp, true), "监控发版分支");
+  assert.equal(openActionLabel(followUp, true), "查看任务");
+  const untitled = makeNotification({ type: "follow-up", payload: {} });
+  assert.equal(notificationTitle(untitled, true), "跟进检查");
+  assert.equal(notificationTitle(untitled, false), "Follow-up check");
 });

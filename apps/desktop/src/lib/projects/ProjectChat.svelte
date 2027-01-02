@@ -4,7 +4,6 @@
   import X from "reicon-svelte/icons/X";
   import { onDestroy, tick } from "svelte";
   import { ActivityScheduler, desktopStatusPolicy, documentActivityVisibility } from "../native/activityScheduler";
-  import { invoke } from "@tauri-apps/api/core";
   import {
     DESKTOP_THINKING_LEVELS,
     clampDesktopThinkingLevel,
@@ -505,28 +504,6 @@
     pendingFiles = pendingFiles.filter((_, position) => position !== index);
   }
 
-  // Object URLs for replaying pending (not-yet-sent) audio, e.g. a fresh
-  // recording. Tracked separately so the reactive statement only depends on
-  // `pendingFiles` and never writes the map it reads (avoiding a reactive loop).
-  const pendingAudioTracked = new Map<File, string>();
-  let pendingAudioUrls = new Map<File, string>();
-  $: pendingAudioUrls = computePendingAudioUrls(pendingFiles);
-  function computePendingAudioUrls(files: File[]): Map<File, string> {
-    const present = new Set(files);
-    for (const [file, url] of pendingAudioTracked) {
-      if (!present.has(file)) {
-        URL.revokeObjectURL(url);
-        pendingAudioTracked.delete(file);
-      }
-    }
-    for (const file of files) {
-      if (!pendingAudioTracked.has(file) && inferAttachmentKind(file) === "audio") {
-        pendingAudioTracked.set(file, URL.createObjectURL(file));
-      }
-    }
-    return new Map(pendingAudioTracked);
-  }
-
   async function sendMessage(): Promise<void> {
     const sessionId = projectsStore.selectedSessionId;
     const text = message;
@@ -991,145 +968,6 @@
     }
   }
 
-  // --- Voice recording (mirrors ChatView so project chat has parity) ---
-  type NativeRecordingResult = {
-    audioBase64: string;
-    mimeType: string;
-    durationMs: number;
-    sampleRate: number;
-    channels: number;
-  };
-  let recording = false;
-  let recordingError = "";
-  let recordingSeconds = 0;
-  let recordingBusy = false;
-  let recordingTimer: ReturnType<typeof setInterval> | null = null;
-  let mediaRecorder: MediaRecorder | null = null;
-  let recordingChunks: Blob[] = [];
-  let recordingStream: MediaStream | null = null;
-
-  function isTauriRuntime(): boolean {
-    return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-  }
-
-  function startRecordingTimer(): void {
-    recordingSeconds = 0;
-    recordingTimer = setInterval(() => { recordingSeconds += 1; }, 1000);
-  }
-
-  function stopRecordingTimer(): void {
-    if (recordingTimer) { clearInterval(recordingTimer); recordingTimer = null; }
-  }
-
-  function teardownRecordingStream(): void {
-    recordingStream?.getTracks().forEach((track) => track.stop());
-    recordingStream = null;
-    mediaRecorder = null;
-    recordingChunks = [];
-  }
-
-  function base64ToBytes(value: string): Uint8Array {
-    const binary = atob(value);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes;
-  }
-
-  async function toggleRecording(): Promise<void> {
-    if (recordingBusy) return;
-    if (recording) { void finishRecording(true); return; }
-    if (!projectsStore.selectedSessionId || !modelReady) return;
-    recordingError = "";
-
-    if (isTauriRuntime()) {
-      recordingBusy = true;
-      try {
-        await invoke("start_recording");
-        recording = true;
-        startRecordingTimer();
-      } catch (cause) {
-        recordingError = cause instanceof Error ? cause.message : String(cause);
-      } finally {
-        recordingBusy = false;
-      }
-      return;
-    }
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      recordingError = copy.recordingUnsupported;
-      return;
-    }
-    try {
-      recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (cause) {
-      recordingError = cause instanceof Error ? cause.message : String(cause);
-      return;
-    }
-    recordingChunks = [];
-    try {
-      mediaRecorder = new MediaRecorder(recordingStream);
-    } catch (cause) {
-      recordingError = cause instanceof Error ? cause.message : String(cause);
-      teardownRecordingStream();
-      return;
-    }
-    mediaRecorder.ondataavailable = (event) => {
-      if (event.data.size > 0) recordingChunks.push(event.data);
-    };
-    mediaRecorder.onstop = () => { teardownRecordingStream(); };
-    mediaRecorder.start();
-    recording = true;
-    startRecordingTimer();
-  }
-
-  async function finishRecording(send: boolean): Promise<void> {
-    if (!recording || recordingBusy) return;
-
-    if (isTauriRuntime()) {
-      recordingBusy = true;
-      stopRecordingTimer();
-      try {
-        if (!send) {
-          await invoke("cancel_recording");
-          return;
-        }
-        const result = await invoke<NativeRecordingResult>("stop_recording");
-        const bytes = base64ToBytes(result.audioBase64);
-        if (bytes.length === 0) return;
-        const mimeType = result.mimeType || "audio/wav";
-        const file = new File([bytes.buffer as ArrayBuffer], `recording-${Date.now()}.wav`, { type: mimeType });
-        pendingFiles = [...pendingFiles, file];
-      } catch (cause) {
-        recordingError = cause instanceof Error ? cause.message : String(cause);
-        try { await invoke("cancel_recording"); } catch { /* ignore */ }
-      } finally {
-        recording = false;
-        recordingBusy = false;
-      }
-      return;
-    }
-
-    if (!mediaRecorder) { recording = false; return; }
-    stopRecordingTimer();
-    const recorder = mediaRecorder;
-    const chunks = recordingChunks;
-    const stopped = new Promise<void>((resolve) => {
-      if (recorder.state === "inactive") { resolve(); return; }
-      recorder.onstop = () => { teardownRecordingStream(); resolve(); };
-    });
-    try { recorder.stop(); } catch { /* ignore */ }
-    await stopped;
-    recording = false;
-    if (!send) return;
-    if (chunks.length === 0) return;
-    const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-    const ext = (blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm");
-    const file = new File([blob], `recording-${Date.now()}.${ext}`, { type: blob.type });
-    pendingFiles = [...pendingFiles, file];
-  }
-
   let transcriptObserver: { endpoint: string; projectId: string; sessionId: string; dispose(): void } | undefined;
   $: observeSelectedTranscript(view.endpoint, view.selectedProjectId, view.selectedSessionId);
 
@@ -1161,13 +999,6 @@
     // The project runtime store is a module singleton: do NOT dispose it here,
     // or a background project turn would be aborted on pane/project switch. It
     // is torn down only by the host (ChatView) on disconnect / teardown.
-    stopRecordingTimer();
-    if (recording && isTauriRuntime()) {
-      void invoke("cancel_recording").catch(() => { /* ignore */ });
-    }
-    teardownRecordingStream();
-    for (const url of pendingAudioTracked.values()) URL.revokeObjectURL(url);
-    pendingAudioTracked.clear();
     for (const url of messageMediaUrls.values()) URL.revokeObjectURL(url);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   });
@@ -1269,12 +1100,8 @@
     thinkingLevelLabel={thinkingLabel}
     {changingModel}
     error={turnError || projectsStore.error}
-    {recordingError}
     {queuedMessages}
     {pendingFiles}
-    {pendingAudioUrls}
-    {recording}
-    {recordingSeconds}
     fileToolDisabled={!projectsStore.selectedSessionId || sending || !modelReady}
     recordingToolDisabled={!projectsStore.selectedSessionId || sending || !modelReady}
     inferAttachmentKind={inferAttachmentKind}
@@ -1283,13 +1110,10 @@
     onStop={stopRun}
     onKeydown={handleComposerKeydown}
     onAddFiles={addPastedFiles}
-    onToggleRecording={toggleRecording}
-    onFinishRecording={(send) => void finishRecording(send)}
     onRemoveQueued={removeQueued}
     onSteerQueued={(index) => void steerQueued(index)}
     onRemoveFile={removePendingFile}
     onDismissError={() => { projectsStore.error = ""; projectChatStore.clearActiveError(); }}
-    onDismissRecordingError={() => (recordingError = "")}
     onOpenSettings={() => undefined}
     onChangeModel={changeModel}
     onChangeThinking={changeThinking}

@@ -26,9 +26,12 @@ import {
     buildFeishuMemoryReviewCard,
     buildFeishuMemoryReviewProcessingCard,
     buildFeishuMemoryReviewResultCard,
+    addFeishuReaction,
     deleteFeishuMessage,
     editFeishuCard,
     editFeishuText,
+    FEISHU_STATUS_EMOJI,
+    removeFeishuReaction,
     sendFeishuCard,
     sendFeishuFile,
     sendFeishuText
@@ -36,9 +39,9 @@ import {
 import { isFeishuGroupMessageTriggered, parseFeishuThreadScopeId, toFeishuInboundEvent } from "$lib/server/channels/feishu/message-intake.js";
 import { FeishuThreadRegistry } from "$lib/server/channels/feishu/threadRegistry.js";
 import { BaseChannelRuntime } from "$lib/server/channels/shared/baseRuntime.js";
-import { isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
+import { isEntryStop, isSuperMomoEnabled } from "$lib/server/superMomo/config.js";
 import { getSuperMomoService } from "$lib/server/superMomo/service.js";
-import type { ChannelDeliveryAdapter } from "$lib/server/superMomo/channelAdapter.js";
+import { sourcePlatformMessageId, type ChannelDeliveryAdapter } from "$lib/server/superMomo/channelAdapter.js";
 import type { SuperMomoAttachmentRef } from "$lib/shared/superMomo.js";
 import { rebuildImageContentsFromAttachments } from "$lib/server/channels/shared/attachmentImageContents.js";
 import { FeishuCardActionCoordinator, normalizeFeishuWsCardActionEvent } from "$lib/server/channels/feishu/cardAction.js";
@@ -48,8 +51,11 @@ import {
 } from "$lib/server/channels/feishu/interaction.js";
 import { FeishuStreamingSession } from "$lib/server/channels/feishu/streamingSession.js";
 import { InboundTaskCoordinator } from "$lib/server/channels/shared/inboundCoordinator.js";
-import { SqliteOutbox, type OutboxEnqueueOptions } from "$lib/server/channels/shared/outbox.js";
+import { SqliteOutbox, type OutboxDeliveryMeta, type OutboxEnqueueOptions, type OutboxTelemetryEvent } from "$lib/server/channels/shared/outbox.js";
+import { classifyFeishuOutboxError } from "./outboxErrors.js";
 import type { MemoryCandidateReview, MemoryReviewAction, MemoryReviewItem } from "$lib/server/memory/review.js";
+
+const FEISHU_OUTBOX_SLOW_QUEUE_MS = 2000;
 
 export interface FeishuConfig {
     appId: string;
@@ -152,6 +158,7 @@ export class FeishuManager extends BaseChannelRuntime {
     private readonly menuCloseTokens = new Map<string, { actorId: string; chatId: string; scopeId: string; expiresAt: number }>();
     private readonly inFlightCallbackMessageIds = new Set<string>();
     private readonly pendingDismissTimers = new Set<ReturnType<typeof setTimeout>>();
+    private readonly momoWorkReactions = new Map<string, { messageId: string; reactionId: string | null }>();
 
     private client: lark.Client | undefined;
     private wsClient: lark.WSClient | undefined;
@@ -285,13 +292,16 @@ export class FeishuManager extends BaseChannelRuntime {
             channel: "feishu",
             instanceId: this.instanceId,
             dbFile: options?.outboxDbFile,
+            classifyError: (error) => classifyFeishuOutboxError(error),
             deliver: async (payload) => {
-                const result = await sendFeishuText(this.client, payload.chatId, payload.text);
+                if (!this.client) throw new Error("Feishu client is not running.");
+                const result = await sendFeishuText(this.client, payload.chatId, payload.text, { propagateErrors: true });
                 if (!result) {
                     throw new Error("Feishu text delivery failed.");
                 }
                 return { messageId: result?.message_id ?? null };
-            }
+            },
+            onTelemetry: (event) => this.logOutboxTelemetry(event)
         });
     }
 
@@ -807,10 +817,53 @@ export class FeishuManager extends BaseChannelRuntime {
         text: string,
         options?: OutboxEnqueueOptions
     ): Promise<{ message_id: string } | null> {
+        const sent = await this.sendTextWithMeta(chatId, text, options);
+        return sent?.message_id ? { message_id: sent.message_id } : null;
+    }
+
+    private async sendTextWithMeta(
+        chatId: string,
+        text: string,
+        options?: OutboxEnqueueOptions
+    ): Promise<{ message_id: string; meta: OutboxDeliveryMeta } | null> {
         const normalized = String(text ?? "").trim();
         if (!normalized) return null;
-        const result = await this.outbox.enqueue(chatId, { chatId, text: normalized }, options);
-        return result.messageId ? { message_id: result.messageId } : null;
+        const { result, meta } = await this.outbox.enqueueWithMeta(chatId, { chatId, text: normalized }, options);
+        return result.messageId ? { message_id: result.messageId, meta } : null;
+    }
+
+    private logOutboxTelemetry(event: OutboxTelemetryEvent): void {
+        if (event.type === "retry_scheduled") {
+            momWarn("feishu", "outbox_retry_scheduled", {
+                chatId: event.chatId,
+                deliveryKey: event.deliveryKey,
+                attemptCount: event.attemptCount,
+                delayMs: event.delayMs,
+                pendingCount: event.pendingCount
+            });
+            return;
+        }
+        if (event.type === "terminal_failure") {
+            momWarn("feishu", "outbox_delivery_failed", {
+                chatId: event.chatId,
+                deliveryKey: event.deliveryKey,
+                status: event.status,
+                attemptCount: event.attemptCount,
+                pendingCount: event.pendingCount
+            });
+            return;
+        }
+        if (event.queuedMs >= FEISHU_OUTBOX_SLOW_QUEUE_MS || event.attemptCount > 1) {
+            momWarn("feishu", "outbox_delivery_slow", {
+                chatId: event.chatId,
+                deliveryKey: event.deliveryKey,
+                attemptCount: event.attemptCount,
+                totalMs: event.totalMs,
+                queuedMs: event.queuedMs,
+                sendMs: event.sendMs,
+                pendingCount: event.pendingCount
+            });
+        }
     }
 
     private recordFeishuBotMessage(event: ChannelInboundMessage, messageId: string | null | undefined): void {
@@ -1281,15 +1334,35 @@ export class FeishuManager extends BaseChannelRuntime {
         if (
             event.chatType === "private" &&
             isSuperMomoEnabled(this.getSettings(), "feishu", this.instanceId) &&
-            !event.text.trim().startsWith("/")
+            (!event.text.trim().startsWith("/") || isEntryStop(event.text))
         ) {
             try {
                 const adapter: ChannelDeliveryAdapter = {
                     channel: "feishu",
                     canEdit: true,
+                    showWorking: async (ctx) => {
+                        const sourceId = sourcePlatformMessageId(ctx.sourceMessageId);
+                        if (!sourceId || this.momoWorkReactions.has(ctx.requestId)) return;
+                        const entry = { messageId: sourceId, reactionId: null as string | null };
+                        this.momoWorkReactions.set(ctx.requestId, entry);
+                        entry.reactionId = await addFeishuReaction(this.client, sourceId, FEISHU_STATUS_EMOJI.processing);
+                    },
+                    finishWorking: async (ctx) => {
+                        const entry = this.momoWorkReactions.get(ctx.requestId);
+                        this.momoWorkReactions.delete(ctx.requestId);
+                        if (!entry) return;
+                        if (entry.reactionId) {
+                            await removeFeishuReaction(this.client, entry.messageId, entry.reactionId).catch(() => {});
+                        }
+                        if (ctx.outcome === "success" || ctx.outcome === "error" || ctx.outcome === "aborted") {
+                            await addFeishuReaction(this.client, entry.messageId, FEISHU_STATUS_EMOJI[ctx.outcome]);
+                        }
+                    },
                     sendText: async (input) => {
-                        const sent = await this.sendText(input.chatId, input.text, { deliveryKey: input.idempotencyKey });
-                        return sent?.message_id ? { messageId: sent.message_id } : {};
+                        const sent = await this.sendTextWithMeta(input.chatId, input.text, { deliveryKey: input.idempotencyKey });
+                        return sent?.message_id
+                            ? { messageId: sent.message_id, delivery: sent.meta }
+                            : {};
                     },
                     editText: async (input) => {
                         const edited = await editFeishuText(this.client, input.messageId, input.text);
@@ -1298,6 +1371,7 @@ export class FeishuManager extends BaseChannelRuntime {
                     }
                 };
                 await getSuperMomoService().ingestChannelInbound({
+                    media: { workspaceDir: this.store.getWorkspaceDir(), attachments: event.attachments, imageContents: event.imageContents },
                     scope: {
                         kind: "bot", channel: "feishu", instanceId: this.instanceId,
                         chatId, threadId: typeof message.thread_id === "string" ? message.thread_id : undefined,

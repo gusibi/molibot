@@ -5,6 +5,7 @@
   import Button from "../components/ui/Button.svelte";
   import SelectControl from "../components/ui/SelectControl.svelte";
   import PlanEditor from "./PlanEditor.svelte";
+  import AlertDialog from "../components/ui/AlertDialog.svelte";
   import KanbanBoard from "./KanbanBoard.svelte";
   import KanbanTaskCreate from "./KanbanTaskCreate.svelte";
   import KanbanTaskDetail from "./KanbanTaskDetail.svelte";
@@ -53,6 +54,7 @@
   let kanbanBundle: DesktopKanbanTaskBundle | null = null;
   let kanbanLoading = false, kanbanError = "";
   let busy = false;
+  let pendingDestructive: { kind: "delete" | "cancel"; planId: string; expectedVersion: number } | null = null;
   let mode: "manual" | "accept_edits" = "manual";
   let receiver = "current";
 
@@ -192,8 +194,7 @@
   }
   async function moveItem(item: DesktopKanbanBoardItem, stage: DesktopKanbanStage): Promise<void> {
     if (stage === "cancelled") {
-      if (!window.confirm(copy.planBoardDeleteConfirm)) return;
-      await action({ action: "cancel", planId: item.executionId, expectedVersion: item.version, actionId: crypto.randomUUID() });
+      pendingDestructive = { kind: "cancel", planId: item.executionId, expectedVersion: item.version };
       return;
     }
     if (item.kind !== "kanban") return;
@@ -222,10 +223,25 @@
     if (!version || !selectedId) return;
     await action({ action: "follow_up_complete", planId: selectedId, expectedVersion: version });
   }
-  async function deletePlan() { if (detail && window.confirm(copy.planBoardDeleteConfirm)) await action({ action: "delete", planId: detail.execution.id, expectedVersion: detail.execution.version }); }
+  async function deletePlan(): Promise<void> {
+    if (detail) pendingDestructive = { kind: "delete", planId: detail.execution.id, expectedVersion: detail.execution.version };
+  }
+  async function confirmDestructive(): Promise<void> {
+    const pending = pendingDestructive;
+    if (!pending) return;
+    pendingDestructive = null;
+    await action(pending.kind === "delete"
+      ? { action: "delete", planId: pending.planId, expectedVersion: pending.expectedVersion }
+      : { action: "cancel", planId: pending.planId, expectedVersion: pending.expectedVersion, actionId: crypto.randomUUID() });
+  }
   async function control(kind: "pause" | "cancel") {
     const version = selectedKind === "kanban" ? kanbanBundle?.detail.execution.version : detail?.execution.version;
-    if (version) await action({ action: kind, planId: selectedId, expectedVersion: version, actionId: crypto.randomUUID() });
+    if (!version) return;
+    if (kind === "cancel") {
+      pendingDestructive = { kind: "cancel", planId: selectedId, expectedVersion: version };
+      return;
+    }
+    await action({ action: kind, planId: selectedId, expectedVersion: version, actionId: crypto.randomUUID() });
   }
   async function startKanban() {
     const version = kanbanBundle?.detail.execution.version;
@@ -490,3 +506,21 @@
 
 <KanbanTaskCreate open={createOpen} busy={createBusy} {copy} {projects} initialProjectId={createProjectId} {agents} onCreate={(payload) => void createTask(payload)} onClose={() => createOpen = false} />
 {#if createError}<p class="plans-action-error" role="alert">{createError}</p>{/if}
+
+{#if pendingDestructive}
+  <AlertDialog
+    open={true}
+    busy={busy}
+    contentClass="modal-card"
+    labelledBy="plan-destructive-title"
+    describedBy="plan-destructive-description"
+    onOpenChange={(next) => { if (!next) pendingDestructive = null; }}
+  >
+    <header class="modal-head"><strong id="plan-destructive-title">{pendingDestructive.kind === "delete" ? copy.planBoardDelete : copy.durableCancel}</strong></header>
+    <div class="modal-body"><p id="plan-destructive-description">{pendingDestructive.kind === "delete" ? copy.planBoardDeleteConfirm : copy.durableCancelConfirm}</p></div>
+    <footer class="provider-modal-foot">
+      <button class="secondary-button" type="button" disabled={busy} onclick={() => (pendingDestructive = null)}>{copy.cancel}</button>
+      <button class="primary-button danger-action" type="button" disabled={busy} onclick={() => void confirmDestructive()}>{pendingDestructive.kind === "delete" ? copy.planBoardDelete : copy.durableCancel}</button>
+    </footer>
+  </AlertDialog>
+{/if}

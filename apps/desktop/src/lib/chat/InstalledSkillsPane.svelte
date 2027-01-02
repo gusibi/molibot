@@ -1585,7 +1585,7 @@
                       />
                     </div>
                   {:else}
-                    <span class="installed-skill-state">{skill.id.startsWith("builtin:") ? copy.skillBuiltinRemoved : healthLabel(skill.health)}</span>
+                    <span class="installed-skill-state" data-health={skill.id.startsWith("builtin:") ? "builtin" : skill.health}>{skill.id.startsWith("builtin:") ? copy.skillBuiltinRemoved : healthLabel(skill.health)}</span>
                   {/if}
                 </div>
 

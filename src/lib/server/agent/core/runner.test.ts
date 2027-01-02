@@ -288,14 +288,14 @@ test("shared runner registry exposes the active channel and Bot identity", async
     channel: "web",
     botId: "runtime",
     chatId: "chat-registry",
-    sessionId: "session-registry"
+    sessionId: "session-registry", runId: "run-registry"
   };
   try {
     assert.deepEqual(snapshotAllRuntimeRuns().find((item) => item.chatId === "chat-registry"), {
       channel: "web",
       botId: "runtime",
       chatId: "chat-registry",
-      sessionId: "session-registry"
+      sessionId: "session-registry", runId: "run-registry"
     });
   } finally {
     (runner as any).running = false;
@@ -1412,6 +1412,7 @@ test("runner never reuses a previous turn's assistant message when the current a
   );
 
   let promptCalls = 0;
+  let continuations = 0;
   (runner as any).agent = {
     ...nativeTestLifecycle,
     state: {
@@ -1426,7 +1427,11 @@ test("runner never reuses a previous turn's assistant message when the current a
     subscribe: () => () => {},
     abort: () => {},
     followUp: () => {},
-    prompt: async () => { promptCalls += 1; }
+    prompt: async () => { promptCalls += 1; },
+    continue: async (options: unknown) => {
+      assert.deepEqual(options, { finalReplyOnly: true });
+      continuations++;
+    }
   };
 
   const replacements: string[] = [];
@@ -1435,7 +1440,8 @@ test("runner never reuses a previous turn's assistant message when the current a
   const result = await runner.run(context);
 
   assert.equal(result.stopReason, "error");
-  assert.equal(promptCalls > 1, true);
+  assert.equal(promptCalls, 1);
+  assert.ok(continuations > 0);
   assert.equal(replacements.includes("answer from the previous turn"), false);
 });
 
@@ -2127,12 +2133,12 @@ test("runner emits run.started once and run.finished only on turn completion acr
     prompt: async () => {
       attemptCount++;
       emitAgentEvent({ type: "agent_start" });
-      if (attemptCount === 1) {
-        // Attempt 1 fails and ends
-        emitAgentEvent({ type: "agent_end" });
-        return;
-      }
-      // Attempt 2 succeeds
+      emitAgentEvent({ type: "agent_end" });
+    },
+    continue: async (options: unknown) => {
+      assert.deepEqual(options, { finalReplyOnly: true });
+      attemptCount++;
+      emitAgentEvent({ type: "agent_start" });
       const assistantMessage = {
         role: "assistant",
         stopReason: "stop",
@@ -2553,6 +2559,80 @@ for (const succeeds of [true, false]) test(`App Runner ${succeeds ? "recovers pa
       assert.ok(events.some(event => event.type === "model_retry" && event.phase === "recovered"));
     }
   } finally { t.mock.restoreAll(); await (runner as any)?.agent.close(); rmSync(workspaceDir, { recursive: true, force: true }); }
+});
+
+for (const outcome of ["recovers", "exhausts retries", "blocks a tool called during retry"] as const) test(`Runner ${outcome} after a post-tool empty reply without replaying the write`, { timeout: 10000 }, async (t) => {
+  const { getPiModels } = await import("$lib/server/providers/piRuntime.js");
+  const workspaceDir = mkdtempSync(join(tmpdir(), "molibot-empty-reply-"));
+  const chatId = "empty-reply";
+  const channel = outcome === "recovers" ? "web" : "weixin";
+  const events: Array<{ stage: string; payload: any }> = [];
+  let runner: MomRunner | undefined;
+  try {
+    runner = await createRunnerForHookTest({ chatId, channel, workspaceDir, hookManager: createRunnerHookManager(events) });
+    const settings = { ...createRunnerTestSettings(), permissionMode: "auto" as const };
+    (runner as any).getSettings = () => settings;
+    const path = join(workspaceDir, "saved.txt");
+    const requestText = "Save the configuration and report the result.";
+    const final = "The configuration was saved.";
+    const call = { type: "toolCall" as const, id: "save-once", name: "write",
+      arguments: { path, content: "configured", label: "Save configuration" } };
+    const requests: Array<{ messages: string; tools: string[] }> = [];
+    const recovers = outcome !== "exhausts retries";
+    const finalRequest = outcome === "recovers" ? 3 : 4;
+    const models = getPiModels();
+    const getModel = models.getModel.bind(models);
+    t.mock.method(models, "getModel", (provider: string, id: string) => provider === "runner-test"
+      ? { ...(runner as any).agent.state.model, id }
+      : getModel(provider, id));
+    t.mock.method(models, "streamSimple", (model: any, context: Parameters<typeof models.streamSimple>[1]) => {
+      requests.push({ messages: JSON.stringify(context.messages), tools: getCurrentTools(context.messages).map(tool => tool.name) });
+      const index = requests.length;
+      const attemptsWriteAgain = index === 3 && outcome === "blocks a tool called during retry";
+      const stopReason = index === 1 || attemptsWriteAgain ? "toolUse" : "stop";
+      const content = index === 1 ? [call] : attemptsWriteAgain
+        ? [{ ...call, id: "unexpected-write", arguments: { ...call.arguments, content: "overwritten" } }]
+        : recovers && index === finalRequest
+        ? [{ type: "text", text: final }]
+        : index === 2 ? [{ type: "thinking", thinking: "Reasoning without an answer" }] : [];
+      const message = {
+        role: "assistant", api: model.api, provider: model.provider, model: model.id,
+        stopReason, timestamp: Date.now(), content,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
+      };
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "done", reason: stopReason, message } as any);
+      stream.end();
+      return stream;
+    });
+    const replies: string[] = [];
+    const context = createRunnerContext(requestText);
+    context.channel = channel;
+    if (channel === "web") context.retryPolicy = "app";
+    context.replaceMessage = async (text: string) => { replies.push(text); };
+    const result = await runner.run(context);
+
+    assert.equal(requests.length, finalRequest, "each retry sends a fresh model request");
+    assert.ok(requests[0].tools.includes("write"), "the original request can use tools");
+    for (const retry of requests.slice(2)) {
+      assert.deepEqual(retry.tools, [], "the retry can only produce a final reply");
+      assert.match(retry.messages, /"role":"toolResult".*"toolCallId":"save-once"/);
+      assert.doesNotMatch(retry.messages, /Reasoning without an answer/);
+    }
+    assert.equal(events.filter(event => event.stage === "tool.call.before" && event.payload.toolName === "write").length, 1);
+    assert.equal(readFileSync(path, "utf8"), "configured");
+    const saved = (runner as any).store.loadContext(chatId, (runner as any).sessionId);
+    assert.equal(saved.filter((message: any) => message.role === "toolResult" && message.toolCallId === "save-once").length, 1);
+    assert.equal(saved.filter((message: any) => message.role === "user").length, 1);
+    assert.doesNotMatch(JSON.stringify(saved), /The previous response contained no visible reply text/);
+    assert.equal(result.stopReason, recovers ? "stop" : "error", result.errorMessage);
+    if (recovers) assert.deepEqual(replies, [final]);
+    else assert.equal(result.errorMessage, "Model returned an empty response.");
+  } finally {
+    t.mock.restoreAll();
+    await (runner as any)?.agent.close();
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
 });
 
 test("WeChat Runner retries a post-tool connection timeout from the same results", { timeout: 10000 }, async (t) => {

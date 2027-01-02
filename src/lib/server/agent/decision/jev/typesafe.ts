@@ -1,8 +1,8 @@
-import type { ClassifierModel } from "@earendil-works/pi-ai";
+import type { ClassifierModel, JsonObject } from "@earendil-works/pi-ai";
 import { getPiModels } from "$lib/server/providers/piRegistry.js";
 import { APIConnectionError, APIError, APITimeoutError, APIUserAbortError, TypeSafeClient } from "@typesafe-ai/sdk";
 import type { DecisionContext, DecisionProvider, DecisionProviderResult, DecisionQuestion } from "../contracts.js";
-import { parseChoiceAnswer, resolveTypeSafeBaseUrl } from "./protocol.js";
+import { parseChoiceAnswer, parseDecisionState, resolveTypeSafeBaseUrl } from "./protocol.js";
 import { evaluationCase, parseEvaluationAnswers, type EvaluationCaseId, type EvaluationCaseResult } from "./evaluationCases.js";
 
 import { THINKING_LEVEL_INSTRUCTIONS, THINKING_LEVEL_CRITERIA } from "../rubric.js";
@@ -21,6 +21,10 @@ function createClient(baseUrl: string, apiKey: string, modelId: string, fetchReq
     retry: { maxRetries: 0 },
     fetch: (input, init) => fetchRequest(input, { ...init, redirect: "error" })
   });
+}
+
+function classifierState(state: string): JsonObject {
+  return parseDecisionState(state) ?? { request: state };
 }
 
 export class TypeSafeJevProvider implements DecisionProvider {
@@ -65,7 +69,7 @@ export class TypeSafeJevProvider implements DecisionProvider {
     let httpStatus: number | undefined;
     let networkFailed = false;
     const response = await getPiModels().classify(this.classifier, {
-      state: { request: input.context.state },
+      state: classifierState(input.context.state),
       questions: { [question.id]: { type: "choice", instructions: question.instructions, criteria: question.criteria } }
     }, {
       apiKey: this.apiKey,

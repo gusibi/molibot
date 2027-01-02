@@ -14,7 +14,7 @@ import { capOversizedMessages } from "$lib/server/agent/session/compaction.js";
 import { settleWithCooperativeTimeout } from "$lib/server/agent/core/cooperativeTimeout.js";
 import {
   SOFT_TIMEOUT_RUNTIME_NOTICE,
-  THINKING_ONLY_EMPTY_RETRY_NOTICE,
+  EMPTY_REPLY_RETRY_NOTICE,
   stripTransientRuntimeNoticesFromMessages
 } from "$lib/server/agent/core/runtimeNotices.js";
 
@@ -105,11 +105,11 @@ test("settleWithCooperativeTimeout triggers softTimeout before deadline and sett
   assert.deepEqual(outcome, { status: "settled", value: "wrapped-up" });
 });
 
-test("stripTransientRuntimeNoticesFromMessages removes soft timeout and thinking-only retry notices", () => {
+test("stripTransientRuntimeNoticesFromMessages removes soft timeout and empty reply retry notices", () => {
   const messages = [
     { role: "user", content: [{ type: "text", text: "hello" }], timestamp: 1 },
     { role: "user", content: [{ type: "text", text: SOFT_TIMEOUT_RUNTIME_NOTICE }], timestamp: 2 },
-    { role: "user", content: [{ type: "text", text: THINKING_ONLY_EMPTY_RETRY_NOTICE }], timestamp: 3 }
+    { role: "user", content: [{ type: "text", text: EMPTY_REPLY_RETRY_NOTICE }], timestamp: 3 }
   ] as unknown as AgentMessage[];
 
   const stripped = stripTransientRuntimeNoticesFromMessages(messages);

@@ -37,6 +37,8 @@
   import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
   import {
     actionOpens,
+    attentionDigestItems,
+    attentionDigestSummary,
     crossChannelSessionLabel,
     crossChannelSessions,
     displayTime,
@@ -138,6 +140,7 @@
     "action-required": Handshake,
     "cross-channel": Dialog,
     "follow-up": Bell,
+    "attention-digest": Stopwatch,
   } as const;
 
   const CATEGORY_ICONS = {
@@ -344,7 +347,19 @@
       }
       return;
     }
-    if (executionId(item)) {
+    if (item.type === "follow-up") {
+      const planId = payloadText(item, "planId") || executionId(item);
+      if (planId) {
+        onPlans(planId);
+      } else {
+        onTasks();
+      }
+      return;
+    }
+    if (
+      (item.type === "task-result" || item.type === "task-failed") &&
+      executionId(item)
+    ) {
       toggle(item);
       return;
     }
@@ -593,6 +608,12 @@
                     {payloadText(item, "preview")}
                   </p>
                 {/if}
+              {:else if item.type === "follow-up"}
+                {#if payloadText(item, "summary")}
+                  <p class="notification-preview">
+                    {payloadText(item, "summary")}
+                  </p>
+                {/if}
               {:else if item.type === "memory-review"}
                 {@const summary = memoryReviewSummary(item, zh)}
                 {#if summary}
@@ -646,6 +667,21 @@
                       >{crossChannelSessionLabel(session, { zh, multiChannel, showCount: true })}</Button>
                     {/each}
                   </div>
+                {/if}
+              {:else if item.type === "attention-digest"}
+                {@const digest = attentionDigestItems(item)}
+                <p class="notification-preview">{attentionDigestSummary(item, zh)}</p>
+                {#if digest.length}
+                  <ul class="notification-digest-list">
+                    {#each digest.slice(0, 6) as entry (entry.sourceKey)}
+                      <li class="notification-digest-item" data-severity={entry.severity}>
+                        <span class="notification-digest-title">{entry.title}</span>
+                        {#if entry.summary && entry.summary !== entry.title}
+                          <span class="notification-digest-summary">{entry.summary}</span>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
                 {/if}
               {:else if item.type === "task-failed" && failureText(item)}
                 <p class="notification-error">{failureText(item)}</p>

@@ -13,6 +13,7 @@
   import StopCircle from "reicon-svelte/icons/StopCircle";
   import TriangleWarning from "reicon-svelte/icons/TriangleWarning";
   import Button from "../components/ui/Button.svelte";
+  import Dialog from "../components/ui/Dialog.svelte";
   import ChatMarkdown from "../chat/ChatMarkdown.svelte";
   import ProcessTimeline from "../chat/ProcessTimeline.svelte";
   import type { DesktopConversationActivity, DesktopKanbanTaskBundle } from "@molibot/desktop-contract";
@@ -47,6 +48,9 @@
   let answerText = $state("");
   let conditionsEditing = $state(false);
   let conditionsDraft = $state("");
+  let budgetOpen = $state(false);
+  let budgetInput = $state("500000");
+  let budgetError = $state("");
 
   const status = $derived(bundle?.detail.execution.status ?? "");
   const active = $derived(["queued", "running", "verifying", "waiting_for_user", "waiting_for_approval"].includes(status));
@@ -116,11 +120,20 @@
     answerText = "";
     onAnswer(text);
   }
-  function addBudget(): void {
-    const raw = window.prompt(copy.kanbanAddBudgetPrompt, "500000");
-    if (!raw) return;
+  function openBudgetDialog(): void {
+    budgetInput = "500000";
+    budgetError = "";
+    budgetOpen = true;
+  }
+  function submitBudget(): void {
+    const raw = budgetInput.trim();
     const tokens = Number(raw);
-    if (Number.isFinite(tokens) && tokens > 0) onAddBudget(Math.round(tokens));
+    if (!raw || !Number.isFinite(tokens) || tokens <= 0 || !Number.isInteger(tokens)) {
+      budgetError = copy.kanbanAddBudgetInvalid;
+      return;
+    }
+    budgetOpen = false;
+    onAddBudget(tokens);
   }
   function memberName(agentId: string): string {
     return bundle?.task.members.find(member => member.agentId === agentId)?.name ?? agentId;
@@ -190,7 +203,7 @@
       {/if}
       {#if canStart}<Button variant="primary" class="plans-icon-action" title={copy.kanbanStartTask} disabled={busy} onclick={onStart}><Play size={16} aria-hidden="true" /></Button>{/if}
       {#if openDecision}<Button variant="primary" class="plans-icon-action" title={copy.planBoardMarkComplete} disabled={busy} onclick={onComplete}><Check size={16} aria-hidden="true" /></Button>{/if}
-      <Button variant="icon" title={copy.kanbanAddBudget} disabled={busy} onclick={addBudget}><Coins size={16} aria-hidden="true" /></Button>
+      <Button variant="icon" title={copy.kanbanAddBudget} disabled={busy} onclick={openBudgetDialog}><Coins size={16} aria-hidden="true" /></Button>
     </div>
   </div>
 
@@ -396,3 +409,35 @@
     </section>
   </div>
 {/if}
+
+{#if budgetOpen}
+  <Dialog
+    open={true}
+    busy={busy}
+    contentClass="modal-card"
+    labelledBy="kanban-budget-title"
+    describedBy="kanban-budget-hint"
+    onOpenChange={(next) => { if (!next) budgetOpen = false; }}
+  >
+    <form onsubmit={(event) => { event.preventDefault(); submitBudget(); }}>
+      <header class="modal-head"><strong id="kanban-budget-title">{copy.kanbanAddBudget}</strong></header>
+      <div class="modal-body">
+        <label class="kanban-budget-field" for="kanban-budget-input">
+          <span id="kanban-budget-hint">{copy.kanbanAddBudgetPrompt}</span>
+          <input id="kanban-budget-input" type="text" inputmode="numeric" bind:value={budgetInput} autocomplete="off" />
+        </label>
+        {#if budgetError}<p class="plans-error-alert" role="alert">{budgetError}</p>{/if}
+      </div>
+      <footer class="provider-modal-foot">
+        <button class="secondary-button" type="button" disabled={busy} onclick={() => (budgetOpen = false)}>{copy.cancel}</button>
+        <button class="primary-button" type="submit" disabled={busy}>{copy.kanbanAddBudget}</button>
+      </footer>
+    </form>
+  </Dialog>
+{/if}
+
+<style>
+  .kanban-budget-field { display: grid; gap: 8px; font-size: var(--fs-label); color: var(--label-secondary); }
+  .kanban-budget-field input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--separator); border-radius: var(--rounded-sm); background: var(--card-bg); color: var(--label-primary); font: inherit; }
+  .kanban-budget-field input:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+</style>

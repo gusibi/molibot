@@ -1,9 +1,9 @@
 /* Functional workspaces share geometry; themes retain ownership of materials. */
 :root { --fs-workspace-meta: 12px; --fs-workspace-heading: 20px; }
-.workspace-header-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.workspace-header-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .workspace-header-tools .secondary-button { gap: 6px; }
-.workspace-search { display: flex; align-items: center; }
-.workspace-search-field { display: flex; align-items: center; gap: 6px; width: clamp(150px, 24vw, 280px); height: var(--control-h-button); padding-left: 8px; border: 1px solid var(--control-border); border-radius: var(--rounded-sm); background: var(--control-bg); color: var(--label-secondary); }
+.workspace-search { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; }
+.workspace-search-field { display: flex; align-items: center; gap: 6px; width: clamp(150px, 24vw, 280px); max-width: 100%; height: var(--control-h-button); padding-left: 8px; border: 1px solid var(--control-border); border-radius: var(--rounded-sm); background: var(--control-bg); color: var(--label-secondary); }
 .workspace-search-field:focus-within { border-color: var(--accent); }
 .workspace-search-field input { flex: 1; min-width: 0; border: 0; padding: 0; outline: 0; background: transparent; color: var(--label-primary); font: inherit; }
 .workspace-search-field .icon-button { flex: none; }
@@ -21,7 +21,10 @@
 .miniapps-launchpad-toolbar .workspace-filter-count { margin-left: 0; }
 .miniapps-launchpad-toolbar > .icon-button { margin-left: auto; }
 .automation-workspace > .workspace-description, .skills-shell > .workspace-description { flex: none; width: 100%; padding: 12px 20px 0; color: var(--label-tertiary); font-size: var(--fs-workspace-meta); line-height: 1.5; }
-.automation-workspace > .workspace-filterbar, .skills-shell > .workspace-filterbar { flex-wrap: nowrap; min-height: 52px; padding: 10px 20px; }
+.automation-workspace > .workspace-filterbar, .skills-shell > .workspace-filterbar { flex-wrap: nowrap; min-height: 52px; padding: 10px 20px; min-width: 0; max-width: 100%; box-sizing: border-box; }
+/* The right utility rail eats part of the filterbar's outer padding in the
+   native WebView, so the trailing sort control needs explicit breathing room. */
+.skills-shell > .workspace-filterbar { padding-right: 44px; }
 .automation-workspace .workspace-task-filters, .skills-shell .workspace-skill-filters { flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace-task-filters .segmented-item, .workspace-skill-filters .segmented-item { flex: none; }
 .automation-filter-trailing { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: 0 1 auto; min-width: 0; }
@@ -262,7 +265,9 @@
 .installed-skill-card:hover .installed-skill-try-btn,
 .installed-skill-card:focus-within .installed-skill-try-btn { opacity: 1; }
 
-.installed-skill-state { display: inline-flex; flex: none; align-items: center; color: var(--online); font-size: var(--fs-workspace-meta); }
+.installed-skill-state { display: inline-flex; flex: none; align-items: center; color: var(--label-secondary); font-size: var(--fs-workspace-meta); }
+.installed-skill-state[data-health="missing"], .installed-skill-state[data-health="broken"] { color: var(--danger); }
+.installed-skill-state[data-health="invalid"] { color: var(--warning-text, var(--warning)); }
 .installed-skill-meta-pill.warning { background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning-text, var(--warning)); }
 .installed-skill-meta-pill svg { display: block; }
 
@@ -300,12 +305,15 @@
 
 @media (prefers-reduced-motion: reduce) {
   .installed-skill-card, .installed-skill-try-btn { transition: none; transform: none; }
+  .skills-detail { transition: none; translate: 0 0; }
 }
-:root[data-performance="low"] :is(.installed-skill-card, .installed-skill-try-btn) { transition: none; transform: none; }
+:root[data-performance="low"] :is(.installed-skill-card, .installed-skill-try-btn, .skills-detail) { transition: none; transform: none; }
+:root[data-performance="low"] .skills-detail { translate: 0 0; }
 
 /* Detail pane: facts and metadata in the reading column, the Skill directory in
    the right column (the three zones: list · content · files). */
-.skills-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; animation: skills-detail-in var(--duration-normal) var(--ease-standard) both; }
+.skills-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; opacity: 1; translate: 0 0; transition: opacity var(--duration-fast) var(--ease-standard), translate var(--duration-normal) var(--ease-spring); }
+@starting-style { .skills-detail { opacity: 0; translate: 12px 0; } }
 .skills-detail-head { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: 20px 20px 14px; border-bottom: 1px solid var(--separator); }
 .skills-detail-title { flex: 1; min-width: 0; }
 .skills-detail-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -383,7 +391,6 @@
 .skills-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skills-file-size { flex: none; margin-left: auto; color: var(--label-tertiary); font-variant-numeric: tabular-nums; }
 .skills-file-row.active .skills-file-size { color: color-mix(in srgb, var(--on-selection) 72%, transparent); }
-@keyframes skills-detail-in { from { opacity: 0; translate: 12px 0; } to { opacity: 1; translate: 0 0; } }
 
 @container (max-width: 760px) {
   .skills-workspace.detail-open { grid-template-columns: minmax(0, 1fr); }
@@ -400,9 +407,9 @@
    quiet metadata, never another card hierarchy. */
 
 
-.skills-filter-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
-.skills-source-filter { flex: 0 0 184px; min-width: 136px; }
-.skills-sort-filter { flex: 0 0 124px; min-width: 104px; }
+.skills-filter-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.skills-source-filter { flex: 0 1 184px; min-width: 0; }
+.skills-sort-filter { flex: 0 1 124px; min-width: 0; }
 .skills-source-filter .select-control { width: 100%; justify-items: stretch; }
 .skills-source-filter .select-control-trigger { width: 100%; }
 .skills-group-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 0 2px; color: var(--label-secondary); font-size: var(--fs-workspace-meta); font-weight: 600; }
@@ -698,9 +705,10 @@
 .consolidate-feedback-row[data-tone="error"] > svg { color: var(--danger); }
 .consolidate-feedback-row[data-tone="warning"] > svg { color: var(--warning-text, var(--label-secondary)); }
 .consolidate-feedback-row .text-button { margin-top: 8px; }
-.consolidate-state-enter { animation: consolidate-state-in var(--duration-fast) var(--ease-standard) both; }
+.consolidate-state-enter, .consolidate-success { opacity: 1; transition: opacity var(--duration-fast) var(--ease-standard); }
+@starting-style { .consolidate-state-enter, .consolidate-success { opacity: 0; } }
 .consolidate-checking { animation: activity-spin 1s linear infinite; }
-.consolidate-success { display: grid; flex: 1; align-content: center; justify-items: center; gap: 14px; padding: 24px 4px; text-align: center; animation: consolidate-state-in var(--duration-fast) var(--ease-standard) both; }
+.consolidate-success { display: grid; flex: 1; align-content: center; justify-items: center; gap: 14px; padding: 24px 4px; text-align: center; }
 .consolidate-success-mark { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--rounded-md); background: var(--fill); color: var(--online); }
 .consolidate-success > strong { font-size: 20px; font-weight: 600; letter-spacing: -.025em; }
 .consolidate-success p { margin: 0; max-width: 38ch; color: var(--label-secondary); font-size: var(--fs-workspace-meta); line-height: 1.65; }
@@ -708,7 +716,6 @@
 .consolidate-foot { min-height: 68px; padding: 14px 24px; }
 .consolidate-foot > .primary-button { min-width: 180px; }
 .consolidate-foot-note { display: flex; align-items: center; gap: 6px; margin-right: auto; color: var(--label-secondary); font-size: var(--fs-meta); }
-@keyframes consolidate-state-in { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 540px) {
   .skill-consolidate-dialog { width: calc(100vw - 24px); height: min(760px, calc(100dvh - 32px)); }
   .consolidate-head { padding: 20px 20px 16px; }
@@ -719,11 +726,11 @@
   .consolidate-foot-note { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .consolidate-selection, .consolidate-preview { transition: none; }
-  .consolidate-state-enter, .consolidate-success, .consolidate-checking { animation: none; }
+  .consolidate-selection, .consolidate-preview, .consolidate-state-enter, .consolidate-success { transition: none; }
+  .consolidate-checking { animation: none; }
 }
-:root[data-performance="low"] :is(.consolidate-selection, .consolidate-preview) { transition: none; }
-:root[data-performance="low"] :is(.consolidate-state-enter, .consolidate-success, .consolidate-checking) { animation: none; }
+:root[data-performance="low"] :is(.consolidate-selection, .consolidate-preview, .consolidate-state-enter, .consolidate-success) { transition: none; }
+:root[data-performance="low"] .consolidate-checking { animation: none; }
 
 @media (max-width: 360px) { .consolidate-foot > .primary-button { min-width: 160px; } }
 
@@ -1745,29 +1752,56 @@
   container-type: inline-size;
 }
 
-/* Intro: one quiet line, then shared segmented navigation. */
-.super-momo-intro {
+/* The MOMO card has no identity row: a narrow drag band and one quiet icon
+   occupy the top-right, leaving the whole surface to the conversation. The
+   oversized avatar floats out of the compact header instead of growing it. */
+.super-momo-actions {
+  position: relative;
+  z-index: 10;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  justify-content: flex-end;
   flex: none;
-  padding: 16px 24px;
-  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
+  box-sizing: border-box;
+  /* Match the chat session head and the right-side drawer head so the
+     conversation and the inspector start at the same vertical offset. */
+  height: var(--session-head-h);
+  padding: 0 14px;
+  border-bottom: 1px solid var(--separator);
 }
 
-.super-momo-intro p {
-  flex: 1;
-  margin: 0;
-  min-width: 0;
-  color: var(--label-secondary);
-  font-size: var(--fs-label);
-  line-height: var(--lh-label);
+.super-momo-actions::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--header-bg) var(--session-head-glass-opacity), transparent);
+  backdrop-filter: var(--session-head-glass-filter);
+  -webkit-backdrop-filter: var(--session-head-glass-filter);
+  transform: translateZ(0);
+  pointer-events: none;
+}
+
+.super-momo-actions > .window-drag-mask {
+  height: 100%;
+}
+
+.super-momo-actions-avatar {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 31;
+  transform: translateX(-50%);
+}
+
+.super-momo-actions > :global(button) {
+  position: relative;
+  z-index: 31;
 }
 
 .super-momo-notice {
-  margin: 16px 24px 0;
-  padding: 12px 16px;
+  margin: 0 0 16px;
+  padding: 10px 12px;
   border-left: 2px solid var(--accent);
   border-radius: var(--rounded-sm);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
@@ -1777,21 +1811,13 @@
   overflow-wrap: anywhere;
 }
 
-/* Dialog: the conversation feed owns the stage; the rail is a quiet margin. */
-.super-momo-dialog {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 288px;
-  flex: 1;
-  min-height: 0;
-  animation: super-momo-enter var(--duration-normal) var(--ease-standard);
-}
-
+/* Conversation owns the full width of the card, centered on the shared measure. */
 .super-momo-main {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 
 .super-momo-stream {
@@ -1799,9 +1825,134 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 24px clamp(20px, 5%, 56px) 40px;
+  overflow-anchor: none;
+  /* The compact header no longer clears the floating 96px avatar, so the
+     stream keeps the same content start offset by adding the difference here. */
+  padding: 48px clamp(20px, 5%, 56px) 32px;
   display: flex;
   flex-direction: column;
+}
+
+/* A channel scope bar already clears the avatar overhang; the default top
+   padding exists only when the stream starts directly under the header. */
+.super-momo-scope-bar + .super-momo-stream {
+  padding-top: 12px;
+}
+
+.super-momo-message.super-momo-staged-summary[data-role="assistant"] {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 0 var(--rounded-sm) var(--rounded-sm) 0;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.super-momo-staged-label {
+  margin: 0;
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  line-height: var(--lh-meta);
+}
+
+.super-momo-jump-wrap {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: min(calc(100% - 24px), var(--message-content-width));
+  margin: 0 auto 6px;
+}
+
+.super-momo-jump-hint {
+  max-width: 100%;
+  padding: 4px 12px;
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: 999px;
+  background: var(--surface-secondary);
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.super-momo-jump-hint:hover {
+  background: var(--fill-hover);
+  color: var(--label-primary);
+}
+
+.super-momo-current-tasks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  width: min(calc(100% - 24px), var(--message-content-width));
+  margin: 0 auto 6px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--separator);
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+}
+
+.super-momo-current-state {
+  color: var(--label-primary);
+}
+
+.super-momo-current-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.super-momo-current-tasks {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.super-momo-current-activity {
+  color: var(--label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.super-momo-current-slow,
+.super-momo-live-slow {
+  color: var(--warning-text, var(--warning));
+}
+
+.super-momo-other-task-live {
+  color: var(--label-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.super-momo-other-task {
+  max-width: 32ch;
+  padding: 4px;
+}
+
+.super-momo-other-task p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.super-momo-correction-text {
+  display: inline-block;
+  max-width: min(14rem, 48vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .super-momo-feed {
@@ -1812,9 +1963,39 @@
   flex-direction: column;
 }
 
-/* Centered states (loading, error, welcome). */
-.super-momo-state,
-.super-momo-welcome {
+/* New feed entries and state swaps materialize with the shared state motion
+   language; polled updates keep their nodes (keyed by id) so they never replay. */
+.super-momo-entry,
+.super-momo-message,
+.super-momo-prompt,
+.super-momo-state {
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    translate var(--duration-fast) var(--ease-spring);
+}
+
+@starting-style {
+  .super-momo-entry,
+  .super-momo-message,
+  .super-momo-prompt,
+  .super-momo-state {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+.super-momo-status,
+.super-momo-status i {
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background var(--duration-fast) var(--ease-standard),
+    scale var(--duration-fast) var(--ease-spring);
+}
+
+/* Center loading and error messages. */
+.super-momo-state {
   width: 100%;
   max-width: 440px;
   margin: auto;
@@ -1839,8 +2020,7 @@
   color: var(--danger);
 }
 
-.super-momo-state h2,
-.super-momo-welcome h2 {
+.super-momo-state h2 {
   margin: 0;
   color: var(--label-primary);
   font-size: var(--fs-section);
@@ -1849,8 +2029,7 @@
   letter-spacing: -0.01em;
 }
 
-.super-momo-state-copy,
-.super-momo-welcome p {
+.super-momo-state-copy {
   margin: 0;
   color: var(--label-secondary);
   font-size: var(--fs-body);
@@ -1859,58 +2038,167 @@
   overflow-wrap: anywhere;
 }
 
-.super-momo-welcome {
-  gap: 10px;
-  padding-bottom: 48px;
-}
-
-.super-momo-welcome-mark {
+.super-momo-greeting {
+  align-self: flex-start;
   display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  margin-bottom: 8px;
-  border-radius: var(--rounded-full);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  gap: 10px;
+  max-width: min(100%, 52ch);
+  overflow-wrap: anywhere;
 }
 
-.super-momo-welcome-mark svg {
-  display: block;
+.super-momo-greeting p {
+  margin: 0;
 }
 
-/* Request feed: hairline-divided editorial entries, not a wall of cards. */
+.super-momo-system-message {
+  align-self: flex-start;
+  margin: 8px 0 0;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  overflow-wrap: anywhere;
+}
+
+/* Request feed: chat turns with the user on the right and replies on the left. */
 .super-momo-entry {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 24px 0;
-  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
+  padding: 24px 0 0;
 }
 
 .super-momo-entry:first-child {
   padding-top: 0;
-  border-top: 0;
 }
 
-.super-momo-entry-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px 16px;
-  flex-wrap: wrap;
+.super-momo-entry .super-momo-entry {
+  margin-inline-start: 16px;
+  padding: 16px 0 0;
 }
 
-.super-momo-entry-meta {
+.super-momo-request-state,
+.super-momo-reply-footer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 12px;
-  min-width: 0;
   color: var(--label-tertiary);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
-  font-variant-numeric: tabular-nums;
+}
+
+.super-momo-reply-footer {
+  min-height: 28px;
+}
+
+.super-momo-user-turn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  justify-items: end;
+  row-gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.super-momo-user-turn:has(.super-momo-user-avatar) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+
+.super-momo-user-bubble {
+  grid-column: 1;
+  grid-row: 1;
+  max-width: 88%;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--rounded-md);
+  background: var(--accent);
+  box-shadow: var(--soft-shadow);
+  color: var(--on-accent);
+}
+
+.super-momo-user-bubble .super-momo-request-text {
+  color: inherit;
+}
+
+.super-momo-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.super-momo-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.super-momo-attachment span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.super-momo-user-avatar {
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--separator);
+  border-radius: var(--rounded-full);
+  background: var(--card-bg);
+  box-shadow: var(--soft-shadow);
+  color: var(--label-secondary);
+}
+
+.super-momo-user-avatar img {
+  display: block;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.super-momo-user-turn .super-momo-request-state {
+  grid-column: 1;
+  justify-content: flex-end;
+  max-width: 88%;
+}
+
+.super-momo-reply-source {
+  max-width: 32ch;
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--label-secondary);
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .super-momo-reply-more .overflow-menu > summary {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .super-momo-reply:hover > .super-momo-reply-footer .overflow-menu > summary,
+  .super-momo-reply-more:focus-within .overflow-menu > summary,
+  .super-momo-reply-more .overflow-menu[open] > summary {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .super-momo-status {
@@ -1937,19 +2225,6 @@
 .super-momo-status[data-status="failed"] { color: var(--danger); }
 .super-momo-status[data-status="cancelled"] { color: var(--label-tertiary); }
 
-.super-momo-entry-route,
-.super-momo-entry-action {
-  color: var(--label-secondary);
-}
-
-.super-momo-entry-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-wrap: wrap;
-  margin: -4px -4px -4px 0;
-}
-
 .super-momo-entry-body {
   display: flex;
   flex-direction: column;
@@ -1964,6 +2239,29 @@
   line-height: var(--lh-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.super-momo-live-step {
+  color: var(--label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.super-momo-live-slow {
+  flex-basis: 100%;
+}
+
+.super-momo-source {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 8px;
+  padding: 1px 8px;
+  border-radius: var(--rounded-full);
+  background: var(--fill);
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  white-space: nowrap;
+  vertical-align: 1px;
 }
 
 .super-momo-reason {
@@ -1994,19 +2292,6 @@
   overflow-wrap: anywhere;
 }
 
-.super-momo-streaming {
-  margin: 0;
-  padding: 16px;
-  border-radius: var(--rounded-sm);
-  background: color-mix(in srgb, var(--fill) 60%, transparent);
-  color: var(--label-primary);
-  font-family: var(--font-ui);
-  font-size: var(--fs-body);
-  line-height: var(--lh-body);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .super-momo-supplement {
   margin: 0;
   display: flex;
@@ -2024,6 +2309,16 @@
   font-weight: 600;
 }
 
+.super-momo-user-bubble .super-momo-supplement {
+  color: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
+.super-momo-user-bubble .super-momo-supplement strong {
+  color: color-mix(in srgb, currentColor 68%, transparent);
+}
+
 .super-momo-message {
   padding: 12px 16px;
   border-radius: var(--rounded-sm);
@@ -2033,10 +2328,18 @@
   line-height: var(--lh-body);
 }
 
-.super-momo-message p {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.super-momo-message[data-role="assistant"] {
+  padding: 10px 14px;
+  border: 1px solid var(--gray-alpha-200);
+  border-radius: var(--rounded-md);
+  background: color-mix(in srgb, var(--gray-200) 86%, var(--card-bg));
+  box-shadow: var(--soft-shadow);
+  color: var(--label-primary);
+}
+
+.super-momo-message .super-momo-message-body {
+  min-width: 0;
+  color: inherit;
 }
 
 .super-momo-message[data-role="notice"] {
@@ -2045,6 +2348,12 @@
   padding: 0;
   font-size: var(--fs-label);
   line-height: var(--lh-label);
+}
+
+.super-momo-message[data-role="notice"] .super-momo-message-body {
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  color: inherit;
 }
 
 .super-momo-message[data-role="clarification"] {
@@ -2095,6 +2404,18 @@
   gap: 8px;
 }
 
+.super-momo-busy {
+  align-self: center;
+  color: var(--label-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.super-momo-options > .super-momo-error-text {
+  margin: 0;
+  align-self: center;
+}
+
 .super-momo-more {
   display: flex;
   justify-content: center;
@@ -2119,48 +2440,103 @@
   white-space: nowrap;
 }
 
-.super-momo-new-session {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: var(--rounded-sm);
-  color: var(--label-secondary);
-  font-size: var(--fs-label);
-  line-height: var(--lh-label);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--duration-fast) var(--ease-standard);
-}
-
-.super-momo-new-session:hover {
-  background: var(--fill);
-}
-
-.super-momo-new-session:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.super-momo-new-session input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-/* Rail: quiet metadata column with hairlines and generous vertical rhythm. */
-.super-momo-rail {
+/* Right utility rail drawer: all secondary MOMO surfaces live here, never in
+   the conversation column. */
+.super-momo-drawer {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--content-bg);
+  container-type: inline-size;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--duration-normal) var(--ease-standard),
+    translate var(--duration-normal) var(--ease-standard);
+}
+
+@starting-style {
+  .super-momo-drawer {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+.super-momo-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 8px;
+  height: var(--session-head-h);
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
+}
+
+.super-momo-drawer-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--label-primary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: 600;
+}
+
+.super-momo-drawer-body {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 24px;
-  border-left: 0;
+  overscroll-behavior: contain;
+  padding: 18px 16px 32px;
+}
+
+/* The settings tab owns its own scrolling panel and pinned save bar, so the
+   drawer body only provides the available height instead of padding/scroll. */
+.super-momo-drawer[data-panel="settings"] .super-momo-drawer-body {
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+.super-momo-settings-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.super-momo-settings-shell .settings-tabs {
+  flex: none;
+  width: auto;
+  margin: 12px 16px 0;
+}
+
+.super-momo-settings-shell > div {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Inactive tab panels carry the `hidden` attribute; never give them layout,
+   or both panels flex-split the drawer body into two halves. */
+.super-momo-settings-shell [role="tabpanel"]:not([hidden]) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.super-momo-drawer-status {
+  display: flex;
+  flex-direction: column;
 }
 
 .super-momo-rail-section {
-  padding: 20px 0;
+  padding: 18px 0;
   border-top: 1px solid color-mix(in srgb, var(--separator) 45%, transparent);
 }
 
@@ -2169,21 +2545,12 @@
   border-top: 0;
 }
 
-.super-momo-rail-section h2 {
+.super-momo-rail-section h3 {
   margin: 0 0 8px;
   color: var(--label-tertiary);
   font-size: var(--fs-label);
   line-height: var(--lh-label);
   font-weight: 600;
-}
-
-.super-momo-rail-value {
-  margin: 0;
-  color: var(--label-primary);
-  font-size: var(--fs-title);
-  line-height: var(--lh-title);
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 .super-momo-rail-metric {
@@ -2243,22 +2610,19 @@
 .super-momo-session-list li[data-status="waiting_approval"] span,
 .super-momo-session-list li[data-status="needs_verification"] span { color: var(--warning-text, var(--warning)); }
 
-/* Secondary panels: one centered measure, no nested boxes. */
-.super-momo-panel {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 32px 24px 48px;
+/* Secondary panels fill the drawer without nested cards. */
+.super-momo-panel,
+.super-momo-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
 .super-momo-panel-inner {
-  width: min(100%, 880px);
-  margin: 0 auto;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  animation: super-momo-enter var(--duration-normal) var(--ease-standard);
+  gap: 20px;
 }
 
 .super-momo-panel-title {
@@ -2291,8 +2655,8 @@
 /* Search: a restrained toolbar and a typographic result list. */
 .super-momo-search-form {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
 }
 
@@ -2300,7 +2664,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 240px;
+  flex: none;
   min-width: 0;
   height: var(--control-h-button);
   padding: 0 12px;
@@ -2331,6 +2695,43 @@
 
 .super-momo-search-field input::placeholder {
   color: var(--label-tertiary);
+}
+
+.super-momo-search-progress {
+  flex: none;
+  color: var(--label-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.super-momo-search-filters summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  cursor: pointer;
+  list-style-position: inside;
+  overflow-wrap: anywhere;
+}
+
+.super-momo-search-filters summary:hover {
+  color: var(--label-primary);
+}
+
+.super-momo-search-filters summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--rounded-sm);
+}
+
+.super-momo-search-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  padding-top: 8px;
 }
 
 .super-momo-search-form .select-control {
@@ -2417,6 +2818,12 @@
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   overflow-wrap: anywhere;
+}
+
+.super-momo-hit-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-inline-start: -4px;
 }
 
 .super-momo-hit-kind {
@@ -2630,22 +3037,54 @@
   padding-bottom: 0;
 }
 
-@keyframes super-momo-enter {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+.super-momo-restore,
+.super-momo-danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
-:root[data-performance="low"] .super-momo-dialog,
-:root[data-performance="low"] .super-momo-panel-inner {
-  animation: none;
+.super-momo-restore h4 {
+  margin: 0;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  font-weight: 600;
+}
+
+.super-momo-restore .select-control {
+  width: 100%;
+}
+
+.super-momo-confirm-hint {
+  margin: 0;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  overflow-wrap: anywhere;
+}
+
+.super-momo-danger-zone .super-momo-options {
+  margin-inline-start: 0;
+}
+
+.super-momo-data-group .super-momo-notice {
+  margin: 0;
+  color: var(--label-secondary);
+  font-size: var(--fs-label);
+  line-height: var(--lh-label);
+  overflow-wrap: anywhere;
+}
+
+:root[data-performance="low"] .super-momo-drawer {
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .super-momo-dialog,
-  .super-momo-panel-inner {
-    animation: none;
+  .super-momo-drawer {
+    transition: none;
   }
-  .super-momo-new-session,
   .super-momo-search-field,
   .super-momo-profile-card textarea,
   .super-momo-profile-card input,
@@ -2655,38 +3094,6 @@
 }
 
 @container (max-width: 780px) {
-  .super-momo-dialog {
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-  }
-  .super-momo-main {
-    flex: none;
-    min-height: auto;
-    border-right: 0;
-  }
-  .super-momo-stream {
-    flex: none;
-    overflow-y: visible;
-    padding: 20px clamp(20px, 5%, 56px) 24px;
-  }
-  .super-momo-rail {
-    flex: none;
-    border-top: 1px solid color-mix(in srgb, var(--separator) 45%, transparent);
-    overflow: visible;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 0 24px;
-    padding: 0 20px 24px;
-  }
-  .super-momo-rail-section {
-    padding-top: 16px;
-  }
-  .super-momo-intro {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 16px 20px;
-  }
   .super-momo-memory-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2697,66 +3104,10 @@
 }
 
 @container (max-width: 520px) {
-  .super-momo-entry-head {
-    flex-direction: column;
-  }
-  .super-momo-entry-actions {
-    margin: 0 0 0 -8px;
-  }
-  .super-momo-panel {
-    padding: 24px 20px 40px;
-  }
   .super-momo-search-form .select-control {
     flex: 1 1 120px;
   }
-  .super-momo-search-form > .primary-button {
-    flex: 1 1 100%;
+  .super-momo-search-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.super-momo-staged-summary {
-  display: grid;
-  gap: 6px;
-  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
-}
-
-.super-momo-staged-label {
-  margin: 0;
-  color: var(--label-secondary);
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  line-height: var(--lh-meta);
-}
-
-.super-momo-jump-wrap {
-  display: flex;
-  flex: none;
-  justify-content: center;
-  width: min(calc(100% - 24px), var(--message-content-width));
-  margin: 0 auto 6px;
-}
-
-.super-momo-jump-hint {
-  max-width: 100%;
-  padding: 4px 12px;
-  overflow: hidden;
-  border: 1px solid var(--separator);
-  border-radius: 999px;
-  background: var(--surface-secondary);
-  color: var(--label-secondary);
-  font: inherit;
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
-}
-
-.super-momo-jump-hint:hover {
-  background: var(--fill-hover);
-  color: var(--label-primary);
 }

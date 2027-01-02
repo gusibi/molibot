@@ -21,7 +21,8 @@ export type HomeNotificationType =
   | "action-required"
   | "plan-completed"
   | "cross-channel"
-  | "follow-up";
+  | "follow-up"
+  | "attention-digest";
 
 export type HomeNotificationStatus = "unread" | "read" | "resolved";
 export type HomeNotificationStatusFilter = "all" | "unread" | "read";

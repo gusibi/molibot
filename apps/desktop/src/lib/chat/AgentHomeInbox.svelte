@@ -80,6 +80,7 @@
     ) => void;
     onOpen?: (input: {
       sessionId?: string;
+      projectId?: string;
       channel?: string;
       title?: string;
       agentId?: string;
@@ -249,6 +250,7 @@
     const target = endpoint;
     const opened = await onOpen?.({
       sessionId,
+      projectId: payloadText(item, "projectId") || undefined,
       channel: payloadText(item, "channel") || undefined,
       title: notificationTitle(item, zh),
       agentId: item.botId || undefined,

@@ -4,14 +4,21 @@
 @import "./styles/settings-custom.css";
 @import "./styles/markdown.css";
 
+@theme {
+  --default-transition-duration: var(--duration-fast);
+  --default-transition-timing-function: var(--ease-standard);
+}
+
 @layer base {
   :root {
     --duration-instant: 100ms;
+    --duration-exit: 130ms;
     --duration-fast: 160ms;
     --duration-normal: 240ms;
     --duration-panel: 300ms;
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-    --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+    --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   body {

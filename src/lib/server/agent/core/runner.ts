@@ -10,7 +10,7 @@ import { currentPiInvocation, nativeNestedToolCallId } from "$lib/server/agent/d
 import { PiRunSession } from "./piRunSession.js";
 import { ensureServiceOwnership, verifyServiceOwnership } from "$lib/server/app/serviceOwnership.js";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { createInitialSystemMessage, getCurrentSystemPrompt, getCurrentTools, normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { RUNTIME_THINKING_LEVELS, type RuntimeSettings } from "$lib/server/settings/index.js";
 import type { MemoryGateway } from "$lib/server/memory/gateway.js";
@@ -76,7 +76,7 @@ import { invokeAppModelWithRetry } from "./appModelRetry.js";
 import { appModelErrorSummary } from "$lib/shared/appModelError.js";
 import { formatSubagentProgressLabel } from "$lib/server/agent/subagentProgress.js";
 import type { MomContext, RunResult, RunnerLike, ChannelInboundMessage } from "$lib/server/agent/core/types.js";
-import { resolvePlannedBashDisplayName, resolveToolDisplayName } from "$lib/server/agent/tools/toolDisplay.js";
+import { bashProgressHint, resolvePlannedBashDisplayName, resolveToolDisplayName } from "$lib/server/agent/tools/toolDisplay.js";
 import type { AiUsageTracker } from "$lib/server/usage/tracker.js";
 import type { ModelErrorTracker } from "$lib/server/usage/modelErrorTracker.js";
 import { getModelThinkingLevels, resolveModelThinkingLevel } from "$lib/server/providers/modelThinking.js";
@@ -95,7 +95,6 @@ import {
   buildRepeatedToolFailureNotice,
   POST_TOOL_OVERFLOW_CONTINUATION_NOTICE,
   SUBAGENT_DELEGATION_RUNTIME_NOTICE,
-  THINKING_ONLY_EMPTY_RETRY_NOTICE,
   stripTransientRuntimeNoticesFromMessages,
   TOOL_BUDGET_RUNTIME_NOTICE,
   TOOL_FAILURE_BUDGET_RUNTIME_NOTICE
@@ -337,6 +336,7 @@ export class MomRunner implements RunnerLike {
         effectiveThinkingLevel: RuntimeSettings["defaultThinkingLevel"];
         thinkingStrategy?: "fixed" | "auto";
         adaptiveFallbackReason?: string;
+        earlyReplyPending?: boolean;
       }
     | undefined;
 
@@ -488,7 +488,7 @@ export class MomRunner implements RunnerLike {
       // Reloaded session contexts omit the leading prompt. Restore it before
       // every request, together with tools loaded during this run.
       prepareRequest: async (request) => {
-        const tools = this.agent.state.tools;
+        const tools = request.context.tools;
         const initial = createInitialSystemMessage(this.renderedSystemPrompt, tools);
         const messages = request.context.messages;
         return {
@@ -653,7 +653,20 @@ export class MomRunner implements RunnerLike {
           selectedModel as Model<any>,
           contextWithoutOrphanTools,
         );
-        const payloadBudgetResult = enforceContextPayloadByteBudget(textOnlyPatchedContext);
+        // Only patch the next existing parent request. A steer can interrupt
+        // parallel tools or create another turn, and must not be used here.
+        const last = textOnlyPatchedContext.messages.at(-1);
+        const hint = origin === "parent" && this.activePayloadContext?.earlyReplyPending
+          && last?.role === "toolResult" && !last.isError;
+        const payloadBudgetResult = enforceContextPayloadByteBudget(hint ? {
+          ...textOnlyPatchedContext,
+          messages: [...textOnlyPatchedContext.messages, {
+            role: "user" as const,
+            content: "[runtime notice] Use the results already available. If they support a useful finding, state it briefly now before any further tool calls. If evidence is insufficient, continue without filler. Respect the requested output format. [/runtime notice]",
+            timestamp: Date.now()
+          }]
+        } : textOnlyPatchedContext);
+        if (hint && this.activePayloadContext) this.activePayloadContext.earlyReplyPending = false;
         if (payloadBudgetResult.strippedImageMessages > 0) {
           momWarn("runner", "context_payload_images_stripped", {
             runId: this.activeHookContext?.runId,
@@ -870,21 +883,33 @@ export class MomRunner implements RunnerLike {
     this.agent.abort();
   }
 
-  steer(text: string): boolean {
-    return this.enqueueLiveMessage("steer", text);
+  steer(text: string, options?: { images?: ImageContent[]; attachmentPaths?: string[] }): boolean {
+    return this.enqueueLiveMessage("steer", text, options);
   }
 
-  followUp(text: string): boolean {
-    return this.enqueueLiveMessage("follow_up", text);
+  followUp(text: string, options?: { images?: ImageContent[]; attachmentPaths?: string[] }): boolean {
+    return this.enqueueLiveMessage("follow_up", text, options);
   }
 
-  private enqueueLiveMessage(mode: "steer" | "follow_up", text: string): boolean {
+  private enqueueLiveMessage(
+    mode: "steer" | "follow_up",
+    text: string,
+    options?: { images?: ImageContent[]; attachmentPaths?: string[] }
+  ): boolean {
     const normalized = text.trim();
     if (!normalized || !this.running) return false;
 
+    const attachmentPaths = (options?.attachmentPaths ?? []).filter(Boolean);
+    const textBody = attachmentPaths.length
+      ? `${normalized}\n\nAttachments:\n${attachmentPaths.map((item) => `- ${item}`).join("\n")}`
+      : normalized;
+    const content: UserMessage["content"] = [{ type: "text", text: textBody }];
+    for (const image of options?.images ?? []) {
+      if (image?.data && image?.mimeType) content.push({ type: "image", data: image.data, mimeType: image.mimeType });
+    }
     const message: AgentMessage = {
       role: "user",
-      content: [{ type: "text", text: normalized }],
+      content,
       timestamp: Date.now()
     };
 
@@ -899,7 +924,9 @@ export class MomRunner implements RunnerLike {
       chatId: this.chatId,
       sessionId: this.sessionId,
       mode,
-      textLength: normalized.length
+      textLength: normalized.length,
+      imageCount: options?.images?.length ?? 0,
+      attachmentCount: attachmentPaths.length
     });
     return true;
   }
@@ -1457,12 +1484,16 @@ export class MomRunner implements RunnerLike {
     if (turnCapabilities.memoryEligible && correctionMemoryIds.length > 0) {
       await this.memory.disputeFromImmediateCorrection(memoryScope, correctionMemoryIds);
     }
+    const memoryStartedAt = Date.now();
     const memorySnapshot = await this.turnOrchestratorFactory().prepareTurnMemory(
       memoryScope,
       enrichedText,
       this.memory,
-      { sessionId: executionScopeSessionId }
+      { sessionId: executionScopeSessionId, embeddingTimeoutMs: ctx.preferEarlyReply ? 800 : undefined }
     );
+    if (ctx.preferEarlyReply) {
+      momLog("runner", "turn_memory_ready", { runId, latency: Date.now() - memoryStartedAt });
+    }
     // Prompt discovery and tool registration must share the loaded cold-start catalog.
     await getPiExtensionHost().load().catch(() => undefined);
     let piInvocation: ReturnType<typeof resolvePiExtensionInvocation> = null;
@@ -1480,7 +1511,8 @@ export class MomRunner implements RunnerLike {
     const miniApps = promptMiniApps();
     const piExtensions = getPiExtensionHost().getNativeExtensions(settings, this.store.getBotId());
     const discoverableSkillNames = modelDiscoverableSkills(skills).map((skill) => skill.name);
-    const nextPromptKey = buildPromptRefreshKey(settings, this.channel, this.store.getBotProfileDir(), {
+    const replyChannel = ctx.replyChannel ?? this.channel;
+    const nextPromptKey = buildPromptRefreshKey(settings, replyChannel, this.store.getBotProfileDir(), {
       discoverableSkillNames,
       miniApps
     });
@@ -1501,7 +1533,7 @@ export class MomRunner implements RunnerLike {
         this.sessionId,
         SYSTEM_PROMPT_MEMORY_PLACEHOLDER,
         {
-          channel: this.channel as "telegram" | "feishu" | "qq" | "weixin" | "web",
+          channel: replyChannel as "telegram" | "feishu" | "qq" | "weixin" | "web",
           timezone: settings.timezone,
           settings,
           agentId: this.runtimeIdentity?.agentId,
@@ -1527,7 +1559,7 @@ export class MomRunner implements RunnerLike {
           const filePath = writeProjectSystemPromptPreview({
             targetDir: dirname(this.store.getWorkspaceDir()),
             runtimeWorkspaceDir: this.store.getWorkspaceDir(),
-            channel: this.channel as "telegram" | "feishu" | "qq" | "weixin" | "web",
+            channel: replyChannel as "telegram" | "feishu" | "qq" | "weixin" | "web",
             chatId: this.chatId,
             sessionId: this.sessionId,
             settings,
@@ -1851,6 +1883,7 @@ export class MomRunner implements RunnerLike {
       approvalWaitTimeoutMs: ctx.approvalWaitTimeoutMs,
       awaitToolQuiescence: ctx.awaitToolQuiescence,
       channel: ctx.channel,
+      renderUiEnabled: (ctx.replyChannel ?? ctx.channel) === "web",
       cwd: this.currentWorkingDir(),
       workspaceDir: this.store.getWorkspaceDir(),
       chatId: this.chatId,
@@ -2073,6 +2106,7 @@ export class MomRunner implements RunnerLike {
             });
           }
           const filteredDelta = citationFilter.push(assistantEvent.delta);
+          if (filteredDelta.trim() && this.activePayloadContext) this.activePayloadContext.earlyReplyPending = false;
           if (!filteredDelta) return;
           assistantEvent = { ...assistantEvent, delta: filteredDelta };
         }
@@ -2145,6 +2179,7 @@ export class MomRunner implements RunnerLike {
           summary: label
         });
         const fileTarget = resolveToolFileTarget(event.toolName, event.args);
+        const progressHint = !computerUse && event.toolName === "bash" ? bashProgressHint(args.command) : "";
         if (ctx.onRunnerEvent) {
           enqueue(() => ctx.onRunnerEvent!({
             type: "tool_execution_start",
@@ -2152,6 +2187,7 @@ export class MomRunner implements RunnerLike {
             toolName: event.toolName,
             displayName,
             label,
+            ...(progressHint ? { progressHint } : {}),
             paths: fileTarget?.paths,
             mutates: fileTarget?.mutates,
             computerUse: computerUse ? computerUseActivityInfo(computerUse) : undefined,
@@ -2638,6 +2674,8 @@ export class MomRunner implements RunnerLike {
             ? persistedInputText
             : undefined,
         runtimeInstructions: [
+          ...(ctx.preferEarlyReply ? ["Reply naturally in the user’s language. For every task, including research and technical answers, answer directly without a fixed opening label or a formulaic closing summary. Do not add a verdict heading even if a profile asks for the answer first. On follow-ups, carry forward relevant details already established and answer what changed without restarting the explanation. Follow explicit formatting requests. For long tasks, give a concrete partial answer as soon as the evidence supports it, even if more tools are needed. For long actions, use a short public tool label describing what you are checking, without arguments, secrets or private details. Continue all necessary work and verification after any update. Never reveal hidden reasoning. Never speculate or claim unfinished work is complete. Respect strict output formats."] : []),
+          ...(ctx.replyChannel ? [`The user is reading this in ${ctx.replyChannel}. Deliver a self-contained text reply without render_ui or desktop-only cards. Use short paragraphs, especially in WeChat.`] : []),
           ...(projectFileReferenceInstruction ? [projectFileReferenceInstruction] : []),
           ...imageReadInstructions,
           ...miniAppRuntimeInstructions,
@@ -2825,6 +2863,8 @@ export class MomRunner implements RunnerLike {
       let successfulCandidateIndex = -1;
       let usedFallbackModel = false;
       let runAborted = false;
+      let retryingEmptyReply = false;
+      let toolsExecutedBeforeEmptyRetry = false;
       const pendingModelErrorEvents: Array<{
         selection: ResolvedModelSelection;
         failure: ModelAttemptFailure;
@@ -2949,6 +2989,7 @@ export class MomRunner implements RunnerLike {
         }) });
         this.agent.state.thinkingLevel = effectiveThinkingLevel;
         this.activePayloadContext = {
+          earlyReplyPending: ctx.preferEarlyReply,
           provider: selectedModel.provider,
           model: selectedModel.id,
           api: selectedModel.api,
@@ -3125,13 +3166,15 @@ export class MomRunner implements RunnerLike {
               timestamp: Date.now()
             } as AgentMessage;
             const promptBeforePreflight = activeUserMessage;
-            let preflight = assessModelContextPreflight({
+            // The final-reply request checks its actual context before sending.
+            // Keep completed tool results out of the prompt preflight compaction.
+            let preflight = retryingEmptyReply ? undefined : assessModelContextPreflight({
               systemPrompt: this.renderedSystemPrompt,
-              messages: [...(this.agent.state.messages as AgentMessage[]), prospectiveMessage],
+              messages: [...this.agent.state.messages, prospectiveMessage],
               tools: this.agent.state.tools,
               contextWindow
             });
-            if (!preflight.fits) {
+            if (preflight && !preflight.fits) {
               const totalMessageBudget = contextMessageBudget(contextWindow, preflight.fixedTokens);
               const promptTokens = estimateContextTokens([prospectiveMessage]);
               const summaryReserve = Math.min(2_000, Math.floor(totalMessageBudget / 4));
@@ -3217,7 +3260,9 @@ export class MomRunner implements RunnerLike {
             };
             this.activeModelCallContext = undefined;
 
-            if (continueAfterPostToolOverflow) {
+            if (retryingEmptyReply) {
+              await this.agent.continue({ finalReplyOnly: true });
+            } else if (continueAfterPostToolOverflow) {
               continueAfterPostToolOverflow = false;
               this.agent.steer({ role: "user", content: [{ type: "text", text: POST_TOOL_OVERFLOW_CONTINUATION_NOTICE }], timestamp: Date.now() });
               await this.agent.continue();
@@ -3437,7 +3482,7 @@ export class MomRunner implements RunnerLike {
             }
 
             // A failed request after tool effects must not launch an automatic new model attempt.
-            const attemptExecutedTools = attemptMessages.some(
+            const attemptExecutedTools: boolean = toolsExecutedBeforeEmptyRetry || attemptMessages.some(
               (item) => (item as { role?: string }).role === "toolResult"
             );
             let decision = resolvePromptAttemptDecision({
@@ -3462,7 +3507,7 @@ export class MomRunner implements RunnerLike {
             // not replay the original prompt. Remove only the failed terminal
             // assistant, make the retained tool results the new checkpoint,
             // force one compaction, then continue from that transcript.
-            if (!overflowRetryUsed && attemptExecutedTools) {
+            if (!retryingEmptyReply && !overflowRetryUsed && attemptExecutedTools) {
               const reportedOverflow =
                 (decision.kind === "retryable_error" || decision.kind === "terminal_error") &&
                 isContextOverflowError(decision.message);
@@ -3499,7 +3544,7 @@ export class MomRunner implements RunnerLike {
             // context that every following attempt inherits, so they get the same
             // compact-and-retry as the thrown case. Attempts that already ran
             // tools are excluded: retrying re-executes them.
-            if (!overflowRetryUsed && !attemptExecutedTools) {
+            if (!retryingEmptyReply && !overflowRetryUsed && !attemptExecutedTools) {
               const reportedOverflow =
                 (decision.kind === "retryable_error" || decision.kind === "terminal_error") &&
                 isContextOverflowError(decision.message);
@@ -3766,22 +3811,16 @@ export class MomRunner implements RunnerLike {
               });
               break;
             }
-            if (decision.kind === "retry_empty" && !attemptExecutedTools) {
-              const lastContent = (lastAssistant as { content?: unknown } | undefined)?.content;
-              const hadThinkingOnly = Array.isArray(lastContent) && lastContent.some(
-                (part) => Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "thinking")
-              );
-              if (hadThinkingOnly && !activeUserMessage.includes(THINKING_ONLY_EMPTY_RETRY_NOTICE)) {
-                activeUserMessage = `${userMessage}\n\n${THINKING_ONLY_EMPTY_RETRY_NOTICE}`;
-                currentModelPromptMessage = activeUserMessage;
-              }
+            if (decision.kind === "retry_empty") {
+              retryingEmptyReply = true;
+              toolsExecutedBeforeEmptyRetry = attemptExecutedTools;
             }
             attemptCount += 1;
           }
         } catch (error) {
           if (this.activePiExtensionFailure) throw error;
           const message = error instanceof Error ? error.message : String(error);
-          if (!overflowRetryUsed && isContextOverflowError(message)) {
+          if (!retryingEmptyReply && !overflowRetryUsed && isContextOverflowError(message)) {
             if (await compactForOverflow("thrown_error", message)) continue;
           }
           sharedModelHealthCircuit.recordFailure(selectedModel.provider, healthIdentity, message);

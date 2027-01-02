@@ -61,7 +61,7 @@
     onOpenAllJobs?: () => void;
     onClose: () => void;
     motionClosing?: boolean;
-    onMotionEnd?: (event: AnimationEvent) => void;
+    onMotionEnd?: (event: TransitionEvent) => void;
   } = $props();
 
   let expandedIds = $state<Record<string, boolean>>({});
@@ -109,7 +109,7 @@
   class="session-activity-inspector"
   class:motion-closing={motionClosing}
   aria-label={copy.activitySummaryLabel}
-  onanimationend={onMotionEnd}
+  ontransitionend={onMotionEnd}
 >
   <header class="activity-inspector-head">
     <div class="activity-inspector-tabs" role="tablist" aria-label={copy.activitySummaryLabel}>

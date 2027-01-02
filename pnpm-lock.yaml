@@ -462,6 +462,12 @@ importers:
       '@fontsource/geist-sans':
         specifier: ^5.2.5
         version: 5.2.5
+      '@meowsora/bloub-core':
+        specifier: 3.0.0
+        version: 3.0.0
+      '@meowsora/bloub-svelte':
+        specifier: 3.0.0
+        version: 3.0.0(svelte@5.56.4)
       '@silurus/ooxml':
         specifier: 0.76.2
         version: 0.76.2
@@ -1302,6 +1308,14 @@ packages:
 
   '@lit/reactive-element@2.1.2':
     resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
+
+  '@meowsora/bloub-core@3.0.0':
+    resolution: {integrity: sha512-TP3iEYQo9RI2lr8fhr98MeTf8/esjrrDtJeECtku4eJugrACChkrPBpryKbyCe85Y1r8r1CnwbeYorDwhNPm+g==}
+
+  '@meowsora/bloub-svelte@3.0.0':
+    resolution: {integrity: sha512-X51RpMHBUKqmSAF/UwecLuv4QsWjh02MJj9zp53GMZ/wFH8iuvpYZxxRvA/CGRtaxxh4hOEzCzzXmSeqdRQXCA==}
+    peerDependencies:
+      svelte: ^5.56.4
 
   '@mermaid-js/parser@1.2.0':
     resolution: {integrity: sha512-oYPyv8A4As1yH5Bx+04iQEQxXuIQDe0GKCNSRgao6z8AM9jixXIfP0vsppRLvGf+nKIOb9/LdpWA4YuJiVvESA==}
@@ -6179,6 +6193,13 @@ snapshots:
   '@lit/reactive-element@2.1.2':
     dependencies:
       '@lit-labs/ssr-dom-shim': 1.6.0
+
+  '@meowsora/bloub-core@3.0.0': {}
+
+  '@meowsora/bloub-svelte@3.0.0(svelte@5.56.4)':
+    dependencies:
+      '@meowsora/bloub-core': 3.0.0
+      svelte: 5.56.4
 
   '@mermaid-js/parser@1.2.0':
     dependencies:

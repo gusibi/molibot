@@ -21,6 +21,7 @@
   import {
     loadDesktopAdaptiveThinkingSettings,
     loadDesktopModels,
+    revealDesktopDecisionModelSecret,
     saveDesktopAdaptiveThinkingSettings,
     testDesktopDecisionModelCase,
     type DecisionTestMode,
@@ -41,6 +42,10 @@
   let apiKeys = $state<Record<string, string>>({});
   let clearApiKeys = $state<string[]>([]);
   let showApiKeys = $state<Record<string, boolean>>({});
+  let savedSecrets = $state<Record<string, string>>({});
+  let savedSecretLoads: Record<string, Promise<string>> = {};
+  let revealPending: Record<string, boolean> = {};
+  let secretGeneration = 0;
   let addOpen = $state(false);
   let openModelId = $state("");
   let removing = $state<DesktopDecisionModelSettings | null>(null);
@@ -67,6 +72,22 @@
     { value: "siliconflow" as const, label: session.text.decisionModelsSiliconFlow, hint: session.text.decisionModelsSiliconFlowHint },
     { value: "custom-jev" as const, label: session.text.decisionModelsCustomJev, hint: session.text.decisionModelsCustomJevHint }
   ]).filter((option) => option.value !== "cloudflare" || !edit?.decisionModels.some((model) => model.provider === option.value)));
+  const decisionModelSelectOptions = $derived.by(() => {
+    const options = (edit?.decisionModels ?? []).map((model) => {
+      const status = model.enabled === false
+        ? ` · ${session.text.decisionModelsDisabled}`
+        : !modelIsReady(model) ? ` · ${session.text.decisionModelsNeedsSetup}` : "";
+      return {
+        value: model.id,
+        label: `${displayName(model)}${status}`,
+        disabled: model.enabled === false || !modelIsReady(model)
+      };
+    });
+    if (!options.some((option) => option.value === edit?.selectedDecisionModelId)) {
+      return [{ value: "", label: session.text.decisionModelsNoSelection, disabled: true }, ...options];
+    }
+    return options;
+  });
 
   function providerLabel(provider: DecisionModelProvider): string {
     if (provider === "jev") return session.text.decisionModelsJev;
@@ -86,6 +107,109 @@
     if (model.provider === "custom-jev") return model.id;
     if (model.provider === "llm") return "llm";
     return "jev";
+  }
+
+  const SAVED_SECRET_MASK = "••••••••••••••••";
+
+  function savedSecretAvailable(model: DesktopDecisionModelSettings): boolean {
+    if (model.provider === "llm" || clearApiKeys.includes(model.id)) return false;
+    return model.provider === "cloudflare" ? model.hasApiToken : model.hasApiKey;
+  }
+
+  function apiKeyValue(id: string): string {
+    return apiKeys[id] ?? savedSecrets[id] ?? "";
+  }
+
+  function canRevealApiKey(model: DesktopDecisionModelSettings): boolean {
+    return Boolean(apiKeyValue(model.id) || savedSecretAvailable(model));
+  }
+
+  function resetSecretReveal(): void {
+    secretGeneration += 1;
+    showApiKeys = {};
+    savedSecrets = {};
+    savedSecretLoads = {};
+    revealPending = {};
+  }
+
+  function forgetSecret(id: string): void {
+    const without = <T>(record: Record<string, T>): Record<string, T> => {
+      if (!(id in record)) return record;
+      const next = { ...record };
+      delete next[id];
+      return next;
+    };
+    showApiKeys = without(showApiKeys);
+    savedSecrets = without(savedSecrets);
+    savedSecretLoads = without(savedSecretLoads);
+    revealPending = without(revealPending);
+  }
+
+  async function ensureSavedSecret(model: DesktopDecisionModelSettings): Promise<string> {
+    const id = model.id;
+    const cached = savedSecrets[id];
+    if (cached !== undefined) return cached;
+    const inFlight = savedSecretLoads[id];
+    if (inFlight) return inFlight;
+    if (!savedSecretAvailable(model) || !session.endpoint || !session.serviceReady) return "";
+    const endpoint = session.endpoint;
+    const generation = secretGeneration;
+    const load = revealDesktopDecisionModelSecret(endpoint, id)
+      .then((secret) => {
+        const modelExists = Boolean(edit?.decisionModels.some((item) => item.id === id));
+        if (generation === secretGeneration && endpoint === session.endpoint && secret && modelExists && !clearApiKeys.includes(id)) {
+          savedSecrets = { ...savedSecrets, [id]: secret };
+        }
+        return secret;
+      })
+      .catch(() => "");
+    savedSecretLoads = { ...savedSecretLoads, [id]: load };
+    const cleanup = (): void => {
+      if (savedSecretLoads[id] === load) {
+        const next = { ...savedSecretLoads };
+        delete next[id];
+        savedSecretLoads = next;
+      }
+    };
+    void load.then(cleanup, cleanup);
+    return load;
+  }
+
+  function setOpenModel(id: string): void {
+    openModelId = id;
+    if (!id) return;
+    const model = edit?.decisionModels.find((item) => item.id === id);
+    if (model) void ensureSavedSecret(model);
+  }
+
+  async function toggleReveal(model: DesktopDecisionModelSettings): Promise<void> {
+    const id = model.id;
+    if (showApiKeys[id]) {
+      showApiKeys = { ...showApiKeys, [id]: false };
+      return;
+    }
+    if (apiKeys[id] || savedSecrets[id]) {
+      showApiKeys = { ...showApiKeys, [id]: true };
+      return;
+    }
+    if (!savedSecretAvailable(model) || revealPending[id]) return;
+    revealPending = { ...revealPending, [id]: true };
+    const generation = secretGeneration;
+    try {
+      const secret = await ensureSavedSecret(model);
+      if (generation !== secretGeneration) return;
+      if (!secret) {
+        failure = session.text.decisionModelsApiKeyRevealFailed;
+        return;
+      }
+      showApiKeys = { ...showApiKeys, [id]: true };
+    } finally {
+      if (generation === secretGeneration) {
+        const next = { ...revealPending };
+        delete next[id];
+        revealPending = next;
+      }
+    }
   }
 
   function testModeLabel(mode: DecisionTestMode): string {
@@ -176,7 +300,7 @@
         openModelId = "";
         apiKeys = {};
         clearApiKeys = [];
-        showApiKeys = {};
+        resetSecretReveal();
         addOpen = false;
         message = "";
         testResults = {};
@@ -194,7 +318,7 @@
     openModelId = "";
     apiKeys = {};
     clearApiKeys = [];
-    showApiKeys = {};
+    resetSecretReveal();
     addOpen = false;
     message = "";
     failure = "";
@@ -217,11 +341,12 @@
 
   function selectDecisionModel(id: string): void {
     updateEdit({ selectedDecisionModelId: id });
-    openModelId = id;
+    setOpenModel(id);
   }
 
   function updateApiKey(id: string, value: string): void {
     apiKeys = { ...apiKeys, [id]: value };
+    if (!value && showApiKeys[id]) showApiKeys = { ...showApiKeys, [id]: false };
     testResults = { ...testResults, [id]: {} };
     testFailures = { ...testFailures, [id]: {} };
   }
@@ -243,7 +368,7 @@
       decisionModels: [...edit.decisionModels, model],
       selectedDecisionModelId: edit.selectedDecisionModelId || model.id
     });
-    openModelId = model.id;
+    setOpenModel(model.id);
     addOpen = false;
   }
 
@@ -258,6 +383,7 @@
       delete next[id];
       apiKeys = next;
     }
+    forgetSecret(id);
     clearApiKeys = clearApiKeys.filter((item) => item !== id);
     if (openModelId === id) openModelId = decisionModels[0]?.id ?? "";
     testResults = { ...testResults, [id]: {} };
@@ -267,6 +393,7 @@
   }
 
   function toggleClearApiKey(id: string, checked: boolean): void {
+    if (checked) forgetSecret(id);
     clearApiKeys = checked
       ? [...new Set([...clearApiKeys, id])]
       : clearApiKeys.filter((item) => item !== id);
@@ -349,7 +476,9 @@
       saved = copyConfig(result);
       apiKeys = {};
       clearApiKeys = [];
-      showApiKeys = {};
+      resetSecretReveal();
+      const openModel = edit.decisionModels.find((model) => model.id === openModelId);
+      if (openModel) void ensureSavedSecret(openModel);
       message = session.text.decisionModelsSaved;
       notifySettingsChanged();
     } catch (cause) {
@@ -414,6 +543,22 @@
         <span class="decision-count">{String(edit.decisionModels.length).padStart(2, "0")}</span>
       </svelte:fragment>
 
+      <div class="decision-default">
+        <div class="decision-default-copy">
+          <strong>{session.text.decisionModelsSelect}</strong>
+          <p>{session.text.decisionModelsSelectHint}</p>
+        </div>
+        <div class="decision-default-select">
+          <SelectControl
+            value={edit.selectedDecisionModelId}
+            ariaLabel={session.text.decisionModelsSelect}
+            options={decisionModelSelectOptions}
+            disabled={!decisionModelSelectOptions.some((option) => !option.disabled)}
+            onChange={(id) => updateEdit({ selectedDecisionModelId: id })}
+          />
+        </div>
+      </div>
+
       <div class="decision-models">
         {#each edit.decisionModels as model (model.id)}
           {@const isActive = model.id === edit.selectedDecisionModelId}
@@ -422,7 +567,7 @@
           <article class="decision-model" class:is-active={isActive} class:is-disabled={model.enabled === false} class:is-open={open}>
             {#if isActive}<span class="decision-model-rail" aria-hidden="true"></span>{/if}
             <header class="decision-model-head">
-              <button class="decision-model-trigger" type="button" aria-expanded={open} onclick={() => (openModelId = open ? "" : model.id)}>
+              <button class="decision-model-trigger" type="button" aria-expanded={open} onclick={() => setOpenModel(open ? "" : model.id)}>
                 <ProviderAvatar id={providerId(model)} name={displayName(model)} size="sm" />
                 <span class="decision-model-identity">
                   <span class="decision-model-name">
@@ -440,7 +585,7 @@
                     {session.text.decisionModelsUseForAuto}
                   </button>
                 {/if}
-                <SettingsSwitch checked={model.enabled !== false} ariaLabel={`${displayName(model)} · ${session.text.decisionModelsModelEnabled}`} onCheckedChange={(checked) => { updateModel(model.id, { enabled: checked }); if (checked) openModelId = model.id; }} />
+                <SettingsSwitch checked={model.enabled !== false} ariaLabel={`${displayName(model)} · ${session.text.decisionModelsModelEnabled}`} onCheckedChange={(checked) => { updateModel(model.id, { enabled: checked }); if (checked) setOpenModel(model.id); }} />
               </div>
             </header>
 
@@ -463,11 +608,12 @@
                     </SettingsField>
                     <SettingsField label={session.text.decisionModelsApiKey}>
                       <SecretInput
-                        value={apiKeys[model.id] ?? ""}
-                        placeholder={model.hasApiKey ? session.text.channelSecretConfigured : ""}
+                        value={apiKeyValue(model.id)}
+                        placeholder={savedSecretAvailable(model) ? SAVED_SECRET_MASK : ""}
                         revealed={Boolean(showApiKeys[model.id])}
+                        revealable={canRevealApiKey(model)}
                         onInput={(value) => updateApiKey(model.id, value)}
-                        onToggleReveal={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}
+                        onToggleReveal={() => void toggleReveal(model)}
                       />
                       <small>{session.text.decisionModelsApiKeyHint}</small>
                       {#if model.hasApiKey}
@@ -481,11 +627,12 @@
                     </SettingsField>
                     <SettingsField label={session.text.decisionModelsApiToken}>
                       <SecretInput
-                        value={apiKeys[model.id] ?? ""}
-                        placeholder={model.hasApiToken ? session.text.channelSecretConfigured : ""}
+                        value={apiKeyValue(model.id)}
+                        placeholder={savedSecretAvailable(model) ? SAVED_SECRET_MASK : ""}
                         revealed={Boolean(showApiKeys[model.id])}
+                        revealable={canRevealApiKey(model)}
                         onInput={(value) => updateApiKey(model.id, value)}
-                        onToggleReveal={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}
+                        onToggleReveal={() => void toggleReveal(model)}
                       />
                       <small>{session.text.decisionModelsApiTokenHint}</small>
                       {#if model.hasApiToken}
@@ -508,11 +655,12 @@
                     </SettingsField>
                     <SettingsField label={model.provider === "custom-jev" ? session.text.decisionModelsApiKey : session.text.decisionModelsSiliconFlowApiKey} wide>
                       <SecretInput
-                        value={apiKeys[model.id] ?? ""}
-                        placeholder={model.hasApiKey ? session.text.channelSecretConfigured : ""}
+                        value={apiKeyValue(model.id)}
+                        placeholder={savedSecretAvailable(model) ? SAVED_SECRET_MASK : ""}
                         revealed={Boolean(showApiKeys[model.id])}
+                        revealable={canRevealApiKey(model)}
                         onInput={(value) => updateApiKey(model.id, value)}
-                        onToggleReveal={() => (showApiKeys = { ...showApiKeys, [model.id]: !showApiKeys[model.id] })}
+                        onToggleReveal={() => void toggleReveal(model)}
                       />
                       <small>{model.provider === "custom-jev" ? session.text.decisionModelsApiKeyHint : session.text.decisionModelsSiliconFlowApiKeyHint}</small>
                       {#if model.hasApiKey}
@@ -734,6 +882,12 @@
   .decision-overview.is-off .decision-facts { opacity: .78; }
 
   .decision-count { color: var(--label-tertiary); font-family: var(--font-mono); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+  .decision-default { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 16px; border-bottom: 1px solid var(--hairline); }
+  .decision-default-copy { display: grid; gap: 2px; }
+  .decision-default-copy strong { color: var(--label-primary); font-size: var(--fs-label); font-weight: 550; line-height: 18px; }
+  .decision-default-copy p { margin: 0; color: var(--label-secondary); font-size: var(--fs-meta); line-height: 1.45; }
+  .decision-default-select { flex: 0 1 280px; min-width: 180px; }
+  .decision-default-select :global(.select-control), .decision-default-select :global(.select-control .select-control-trigger) { width: 100%; max-width: 100%; }
 
   .decision-models { display: grid; }
   .decision-model { position: relative; }
@@ -824,6 +978,8 @@
     .decision-overview { flex-direction: column; gap: 14px; }
     .decision-overview-control { align-self: flex-start; }
     .decision-facts { gap: 5px 16px; }
+    .decision-default { align-items: flex-start; flex-direction: column; }
+    .decision-default-select { width: 100%; flex-basis: auto; }
     .decision-model-head { align-items: flex-start; flex-wrap: wrap; }
     .decision-model-actions { width: 100%; padding-left: 37px; justify-content: flex-end; }
     .decision-model-body { padding-left: 16px; }

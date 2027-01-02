@@ -31,6 +31,7 @@
   } from "../stores/miniapps.svelte";
   import type {
     DesktopMiniAppBuiltinItem,
+    DesktopMiniAppInstallRequest,
     DesktopMiniAppItem,
     DesktopMiniAppSource
   } from "@molibot/desktop-contract";
@@ -92,34 +93,38 @@
    * one is handing it the owner's privileges. That is stated before the install,
    * not after — and for a remote source it must be accepted explicitly.
    */
-  function confirmInstall(description: string): boolean {
-    return window.confirm(`${session.text.miniAppInstallTrustWarning}\n\n${description}`);
+  function stageInstall(request: DesktopMiniAppInstallRequest, label: string): void {
+    pendingInstall = { request, label };
+  }
+
+  async function confirmInstall(): Promise<void> {
+    const target = pendingInstall;
+    pendingInstall = null;
+    if (!target) return;
+    const installed = await installMiniApp(target.request);
+    if (installed && target.request.source === "github") {
+      githubRepo = "";
+      githubRef = "";
+    }
   }
 
   async function installFromDirectory(): Promise<void> {
     const picked = await invoke<string | null>("pick_project_directory").catch(() => null);
     if (!picked) return;
-    if (!confirmInstall(picked)) return;
-    await installMiniApp({ source: "directory", path: picked });
+    stageInstall({ source: "directory", path: picked }, picked);
   }
 
   async function installFromZip(): Promise<void> {
     const picked = await invoke<string | null>("pick_miniapp_archive").catch(() => null);
     if (!picked) return;
-    if (!confirmInstall(picked)) return;
-    await installMiniApp({ source: "zip", path: picked });
+    stageInstall({ source: "zip", path: picked }, picked);
   }
 
-  async function installFromGithub(): Promise<void> {
+  function installFromGithub(): void {
     const repo = githubRepo.trim();
     if (!repo) return;
     const ref = githubRef.trim();
-    if (!confirmInstall(`${repo}${ref ? ` @ ${ref}` : ""}`)) return;
-    const installed = await installMiniApp({ source: "github", repo, ...(ref ? { ref } : {}) });
-    if (installed) {
-      githubRepo = "";
-      githubRef = "";
-    }
+    stageInstall({ source: "github", repo, ...(ref ? { ref } : {}) }, `${repo}${ref ? ` @ ${ref}` : ""}`);
   }
 
   function confirmUninstall(app: { id: string; name: string }, deleteData: boolean): void {
@@ -156,6 +161,7 @@
   let searchQuery = $state("");
   let installDialogOpen = $state(false);
   let pendingUninstall = $state<{ app: { id: string; name: string }; deleteData: boolean } | null>(null);
+  let pendingInstall = $state<{ request: DesktopMiniAppInstallRequest; label: string } | null>(null);
 
   const normalizedQuery = $derived(searchQuery.trim().toLowerCase());
   const filteredApps = $derived(
@@ -474,6 +480,29 @@
   </Dialog>
 {/if}
 
+{#if pendingInstall}
+  <AlertDialog
+    open={Boolean(pendingInstall)}
+    busy={miniAppsStore.installing}
+    contentClass="miniapp-confirm-dialog"
+    labelledBy="miniapp-install-title"
+    describedBy="miniapp-install-desc"
+    onOpenChange={(open) => { if (!open) pendingInstall = null; }}
+  >
+    <header class="modal-head">
+      <div>
+        <strong id="miniapp-install-title">{session.text.miniAppInstallTitle}</strong>
+        <p id="miniapp-install-desc">{session.text.miniAppInstallTrustWarning}</p>
+      </div>
+    </header>
+    <p class="miniapp-install-target">{pendingInstall.label}</p>
+    <footer class="entity-editor-foot">
+      <button class="secondary-button" type="button" disabled={miniAppsStore.installing} onclick={() => (pendingInstall = null)}>{session.text.cancel}</button>
+      <button class="primary-button" type="button" disabled={miniAppsStore.installing} onclick={() => void confirmInstall()}>{miniAppsStore.installing ? session.text.miniAppInstalling : session.text.miniAppInstallAction}</button>
+    </footer>
+  </AlertDialog>
+{/if}
+
 {#if pendingUninstall}
   <AlertDialog
     open={Boolean(pendingUninstall)}
@@ -507,3 +536,14 @@
   </AlertDialog>
 {/if}
 
+
+<style>
+  .miniapp-install-target {
+    margin: 0;
+    padding: 0 20px 4px;
+    color: var(--label-secondary);
+    font-size: var(--fs-meta);
+    line-height: var(--lh-meta);
+    overflow-wrap: anywhere;
+  }
+</style>

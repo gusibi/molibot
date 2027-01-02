@@ -563,13 +563,14 @@ export class TurnOrchestrator {
     scope: MemoryScope,
     queryText: string,
     memoryGateway: MemoryGateway,
-    options?: { sessionId?: string }
+    options?: { sessionId?: string; embeddingTimeoutMs?: number }
   ): Promise<any> {
     await memoryGateway.syncExternalMemories();
     const snapshot = await memoryGateway.createPromptSnapshot(
       scope,
       queryText,
-      12
+      12,
+      options?.embeddingTimeoutMs
     );
     if (options?.sessionId && scope.botId) {
       snapshot.profile = await memoryGateway.createProfileTurnSnapshot(options.sessionId, {

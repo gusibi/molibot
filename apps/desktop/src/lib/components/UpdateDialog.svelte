@@ -107,7 +107,7 @@
           <div class="update-progress-bar-bg">
             <div
               class="update-progress-bar-fill"
-              style={`width: ${updaterStore.downloadProgress}%`}
+              style={`--bar-frac:${Math.min(100, Math.max(0, updaterStore.downloadProgress)) / 100}`}
             ></div>
           </div>
           <div class="update-progress-meta">
@@ -362,10 +362,13 @@
   }
 
   .update-progress-bar-fill {
+    width: 100%;
     height: 100%;
     background: var(--accent);
     border-radius: var(--rounded-full);
-    transition: width 200ms ease-out;
+    transform: scaleX(var(--bar-frac, 0));
+    transform-origin: left center;
+    transition: transform var(--duration-normal) var(--ease-standard);
   }
 
   .update-progress-meta {

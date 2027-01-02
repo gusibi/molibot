@@ -14,13 +14,13 @@ export const computerUseStore = $state({
   checkingUpdates: false,
   endpoint: "",
   /** Independent per-provider busy state so installing/upgrading one engine never blocks the other. */
-  busyByProvider: { lcu: "", "dsh-cua": "" } as Record<ComputerUseProviderId, DesktopComputerUseAction | "">,
+  busyByProvider: { lcu: "", "dsh-cua": "", "cua-driver": "" } as Record<ComputerUseProviderId, DesktopComputerUseAction | "">,
   openingPermission: "" as ComputerUsePermissionId | "",
   actionMessage: "",
   globalError: "",
-  errorByProvider: { lcu: "", "dsh-cua": "" } as Record<ComputerUseProviderId, string>,
-  agentPromptByProvider: { lcu: "", "dsh-cua": "" } as Record<ComputerUseProviderId, string>,
-  doctorOutputByProvider: { lcu: "", "dsh-cua": "" } as Record<ComputerUseProviderId, string>
+  errorByProvider: { lcu: "", "dsh-cua": "", "cua-driver": "" } as Record<ComputerUseProviderId, string>,
+  agentPromptByProvider: { lcu: "", "dsh-cua": "", "cua-driver": "" } as Record<ComputerUseProviderId, string>,
+  doctorOutputByProvider: { lcu: "", "dsh-cua": "", "cua-driver": "" } as Record<ComputerUseProviderId, string>
 });
 
 let loadGeneration = 0;
@@ -33,9 +33,9 @@ export async function loadComputerUse(endpoint: string, options: { checkUpdates?
     computerUseStore.summary = null;
     computerUseStore.actionMessage = "";
     computerUseStore.globalError = "";
-    computerUseStore.errorByProvider = { lcu: "", "dsh-cua": "" };
-    computerUseStore.agentPromptByProvider = { lcu: "", "dsh-cua": "" };
-    computerUseStore.doctorOutputByProvider = { lcu: "", "dsh-cua": "" };
+    computerUseStore.errorByProvider = { lcu: "", "dsh-cua": "", "cua-driver": "" };
+    computerUseStore.agentPromptByProvider = { lcu: "", "dsh-cua": "", "cua-driver": "" };
+    computerUseStore.doctorOutputByProvider = { lcu: "", "dsh-cua": "", "cua-driver": "" };
   }
   if (options.checkUpdates) {
     computerUseStore.checkingUpdates = true;

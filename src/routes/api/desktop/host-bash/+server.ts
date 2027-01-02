@@ -15,7 +15,7 @@ import { sanitizeWebProfileId, toWebExternalUserId } from "$lib/server/web/ident
 import { resolveRunnerChatId } from "$lib/server/web/runtimeContext";
 import { buildHostBashApprovalPrompt, type HostBashApprovalMode, type HostBashApprovalStatus } from "$lib/server/hostBash/index";
 import { getApprovalBroker } from "$lib/server/approval/approvalBroker";
-import { listDesktopBrokerApprovals, resolveDesktopBrokerApproval } from "$lib/server/app/desktopApprovals";
+import { listDesktopBrokerApprovals, resolveDesktopBrokerApproval, resolveDesktopRecoveryReview } from "$lib/server/app/desktopApprovals";
 import { resumeSuspendedBrokerApproval } from "$lib/server/channels/shared/brokerApprovalResume";
 import { getRuntimeContextForConversation } from "$lib/server/web/runtimeContext";
 import { _handleWebHostToolsCommand } from "../../chat/+server";
@@ -129,6 +129,19 @@ export const POST: RequestHandler = async ({ request }) => {
       }
     }
     const record = runtime.hostBashStore.listPending().find((item) => item.id === requestId);
+    // A recovery review raised by the runtime is a Broker approval with no
+    // Session waiter: resolving it fires the global approval listener, which
+    // continues or abandons the parked run.
+    const recovery = resolveDesktopRecoveryReview(getApprovalBroker(), { requestId, decision });
+    if (recovery) {
+      return json({
+        ok: true,
+        response: recovery.status === "approved"
+          ? `Approved recovery review ${requestId}.`
+          : `Rejected recovery review ${requestId}.`,
+        approval: recovery
+      }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (!record) {
       return json({
         ok: true,

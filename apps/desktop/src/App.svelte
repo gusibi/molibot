@@ -43,6 +43,7 @@
   import DataHubSection from "./lib/settings/DataHubSection.svelte";
   import ObservabilityHubSection from "./lib/settings/ObservabilityHubSection.svelte";
   import SystemHubSection from "./lib/settings/SystemHubSection.svelte";
+  import MomoAvatarSection from "./lib/settings/MomoAvatarSection.svelte";
   import SuperMomoLiveReplySection from "./lib/settings/SuperMomoLiveReplySection.svelte";
   import {
     DEVELOPER_SETTINGS_SECTIONS,
@@ -1115,8 +1116,8 @@
     closeSettings();
   }
 
-  function finishSettingsClose(event: AnimationEvent): void {
-    if (!settingsClosing || event.target !== event.currentTarget || event.animationName !== "motion-settings-shell-out") return;
+  function finishSettingsClose(event: TransitionEvent): void {
+    if (!settingsClosing || event.target !== event.currentTarget || event.propertyName !== "opacity") return;
     settingsOpen = false;
     settingsClosing = false;
   }
@@ -1233,6 +1234,7 @@
   <p class="sr-only" role="status" aria-live="polite">{feedbackAnnouncement}</p>
 {/if}
 
+<div class="desktop-shell">
 <div class="chat-host" class:is-hidden={settingsOpen}>
   <ChatView bind:this={chatView}
     copy={text}
@@ -1284,10 +1286,11 @@
     </button>
   </aside>
 {/if}
+</div>
 
 {#if settingsOpen}
   <div class="settings-overlay" class:closing={settingsClosing} role="dialog" aria-modal="true" aria-label={text.settings}>
-  <main class="settings-layout" class:agent-editor={activeSection === "agents" && Boolean(agentsStore.agentEdit)} class:closing={settingsClosing} onanimationend={finishSettingsClose}>
+  <main class="settings-layout" class:agent-editor={activeSection === "agents" && Boolean(agentsStore.agentEdit)} class:closing={settingsClosing} ontransitionend={finishSettingsClose}>
     <WindowDragMask />
     <aside class="settings-sidebar" data-theme-region="sidebar">
       <div class="settings-titlebar-space" data-tauri-drag-region aria-hidden="true"></div>
@@ -1591,6 +1594,7 @@
             </div>
           </div>
         </SettingGroup>
+        <MomoAvatarSection copy={text} />
       {:else if activeSection === "providers"}
         <ProvidersSection />
       {:else if activeSection === "models"}

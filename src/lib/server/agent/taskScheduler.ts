@@ -23,7 +23,7 @@ import { isValidPluginId, pluginPackageDir } from "$lib/server/plugins/contract/
 
 export interface InternalTaskExecutionResult {
   notificationText?: string;
-  kind?: "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry" | "github-issues-poll" | "plugin-trigger";
+  kind?: "memory-reflection" | "memory-maintenance" | "daily-materials" | "durable-execution" | "session-auto-archive" | "session-trash-expiry" | "github-issues-poll" | "attention-sources-poll" | "plugin-trigger";
   completedTargets?: number;
   totalConversations?: number;
   scannedConversations?: number;
@@ -444,6 +444,47 @@ export function syncOwnerGithubIssuesPollEvent(settings?: RuntimeSettings): stri
   return ensureOwnerGithubIssuesPollEvent(ownerEventsDir, settings);
 }
 
+export function ensureOwnerAttentionSourcesPollEvent(eventsDir: string, settings?: RuntimeSettings): string | null {
+  const filePath = join(eventsDir, "attention-sources-poll.json");
+  const sources = settings?.attentionDigest?.sources;
+  const githubEnabled = sources?.githubActions?.enabled === true && sources.githubActions.repos.length > 0;
+  const mailEnabled = sources?.enterpriseMail?.enabled === true;
+  if (settings?.attentionDigest?.enabled !== true || (!githubEnabled && !mailEnabled)) {
+    return disableManagedEvent(filePath);
+  }
+  const minutes = Math.min(
+    sources.githubActions.pollIntervalMinutes,
+    sources.enterpriseMail.pollIntervalMinutes
+  );
+  const event: MomEvent = {
+    type: "periodic",
+    enabled: true,
+    taskId: "attention-sources-poll-owner",
+    managed: { by: "molibot", scope: "owner", kind: "attention-sources-poll", ownerId: SYSTEM_TASK_OWNER_ID },
+    chatId: "internal-attention-sources-poll",
+    text: "Poll attention sources (GitHub Actions, enterprise mail)",
+    schedule: buildCronFromPollMinutes(minutes),
+    timezone: settings?.timezone ?? "UTC",
+    execution: "internal",
+    internal: { kind: "attention-sources-poll" }
+  };
+  if (existsSync(filePath)) {
+    try {
+      const current = JSON.parse(readFileSync(filePath, "utf8")) as MomEvent;
+      if (managedEventMatches(current, event)) return filePath;
+      event.status = current.status;
+    } catch { /* replace malformed managed event */ }
+  }
+  writeFileSync(filePath, `${JSON.stringify(event, null, 2)}\n`, "utf8");
+  return filePath;
+}
+
+export function syncOwnerAttentionSourcesPollEvent(settings?: RuntimeSettings): string | null {
+  const ownerEventsDir = join(resolve(config.dataDir), SYSTEM_TASK_BOTS_DIR, SYSTEM_TASK_OWNER_ID, "events");
+  mkdirSync(ownerEventsDir, { recursive: true });
+  return ensureOwnerAttentionSourcesPollEvent(ownerEventsDir, settings);
+}
+
 const PLUGIN_TRIGGER_EVENT_PREFIX = "plugin-trigger-";
 const PLUGIN_TRIGGER_EVENT_SUFFIX = ".json";
 
@@ -567,6 +608,7 @@ export class TaskScheduler {
     ensureOwnerSessionAutoArchiveEvent(ownerEventsDir, settings);
     ensureOwnerSessionTrashExpiryEvent(ownerEventsDir, settings);
     ensureOwnerGithubIssuesPollEvent(ownerEventsDir, settings);
+    ensureOwnerAttentionSourcesPollEvent(ownerEventsDir, settings);
     ensureAllOwnerPluginTriggerEvents(ownerEventsDir, settings);
     const ownerWatcher = new EventsWatcher(
       ownerEventsDir,

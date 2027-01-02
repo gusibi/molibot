@@ -27,7 +27,8 @@
   - Usage 与 Trace 默认展示“今天”（今天/昨天按配置时区展示小时桶，更长窗口展示零填充日桶）；MCP 调用独立于普通工具调用统计；Agent 性能摘要展示运行完成率（代表执行状态而非语义质量）、已知模型美元成本与缓存命中率（未知价格保持显式未知）。图表搭配语义色、数字与纹理（缓存读取与未完成请求使用纹理区分），零分母显示无数据。
 - **主工作区与右侧 Inspector**：
   - 主工作区（自动任务、技能、计划、小程序、Agent）共用居中容器 `--workspace-col: min(1200px, calc(100% - 48px))` 与 `stable both-edges` 滚动槽位。
-  - **右侧 Inspector 槽位**：聊天同时最多打开一个右侧 Inspector（文件 Inspector 与小程序 Inspector 共用同一网格轨道、宽度存储與拖拽手柄，打开其一自动关闭另一个，绝不产生第四列）。Inspector 自身顶栏（含 Files / Mini Apps 切换、搜索与关闭）位于全局 42px 顶栏行的第三列，背景透明。缩放窗口时，聊天列随可用空间伸缩。空间不足时，Inspector 临时收窄，窗口拉宽后恢复设定宽度。
+  - **右侧 Inspector 槽位**：聊天同时最多打开一个右侧 Inspector（文件 Inspector 与小程序 Inspector 共用同一网格轨道、宽度存储與拖拽手柄，打开其一自动关闭另一个，绝不产生第四列）。Inspector 自身顶栏（含 Files / Mini Apps 切换、搜索与关闭）位于全局 42px 顶栏行的第三列，背景透明。缩放窗口时，聊天列随可用空间伸缩。空间不足时，Inspector 临时收窄，窗口拉宽后恢复设定宽度。MOMO 复用同一槽位承载状态、检索、记忆、数据与设置抽屉，右侧竖条分为 MOMO 面板组与工具面板组，图标按下态即当前抽屉；窄窗（`< 600px`）抽屉打开时覆盖在对话卡片之上并临时让出左侧图标栏，避免挤压对话或把右侧竖条推出视口。
+  - **MOMO 极简外壳例外**：进入 MOMO 时左侧主导航默认临时折叠为 48px 图标栏（离开后恢复原折叠状态，不写回本地偏好），不渲染 `ChatSessionHead` 与顶部介绍栏，主窗口只保留对话流与输入区；`.super-momo-actions` 拖拽带与右侧 Inspector 顶栏同为 `--session-head-h`（52px）高度，居中承载动画形象，对话流用顶部留白承接头像下缘，其他入口仍遵循唯一身份栏规则。形象在设置中只选默认（待机）表情，运行态按 `superMomoAvatarPose()` 自动切换 Bloub 行为与表情，状态抽屉不重复展示。
   - **File / Artifact Inspector**：采用 Primer 风格代码库层级（源码树 + 不透明预览/编辑区，使用共享语义 token 与文件语言着色，选中行不把文件图标压灰；变更列表显示 `+added / -deleted` 行数，diff 行号槽随代码同步滚动）。聊天与 Inspector 的代码块共享同一套亮/暗语法高亮 token。
   - **文档与富媒体预览**：
     - **Mermaid 与 D2**：共用紧凑的 Preview / Source 分段切换、源码复制与全屏缩放检视；D2 通过桌面服务端接口渲染为 SVG Data URL，服务不可用时回退展示源码。
@@ -62,7 +63,9 @@
   - **Micro (`100–160ms`)**：悬停/按压反馈（主按钮 `100ms` 按压微缩，开关触觉压缩）、复制变勾、箭头旋转。
   - **State (`160–240ms`)**：消息入场、弹出菜单/Popover/命令面板/轻提示（统一用 `--duration-fast: 160ms` + `--ease-spring`）、折叠内容展开（仅动画展开内容，严禁动画 `height`）、工作区异步加载/错误/就绪局部切换（`160ms` 透明度过渡）。
   - **Panel (`240–300ms`)**：设置页与主工作区内容切换（外壳稳定，内容 `240ms` 透明度 + `6px` 纵向位移）、通用弹窗（`240ms` 弹簧面板 + `160ms` 遮罩）、右侧 Inspector 开合（`300ms` 透明度 + `12px` 横向位移，关闭时先反向退出再释放状态）。
-  - 可变数据列表支持基于 token 的入场/退场与 FLIP 重排，但实时文本筛选必须立即生效。Agent Studio / Agent City 的 Three.js / SVG 场景动画独立于桌面 UI 动效系统。
+  - **可打断的表面生命周期**：菜单、弹窗、Inspector、抽屉与设置外壳统一用 `@starting-style` + 状态类/`data-state` 的 CSS transition 驱动入场与退场（退场 `--duration-exit: 130ms` + `--ease-exit`），不再用带 `both` / `forwards` 填充的一次性关键帧；关闭状态保留节点直到过渡结束，关闭中途再次操作可自然接续。抽屉退场与进入走同一侧滑路径，拖拽期间关闭过渡保持 `transition: none`。
+  - **布局尺寸变化走合成层**：侧栏折叠/展开与窄窗抽屉用 View Transitions API（`view-transition-name: desktop-sidebar` / `desktop-workspace`，禁用 root 快照）补间几何；不支持或降级时瞬时切换。进度条/滑杆用 `transform: scaleX` 或 `translate` + 容器查询单位，不逐帧改 `width` / `left`；Computer Use HUD 归位用 Web Animations API 的 `translate` 并可在新一轮拖拽时从当前视觉位置取消接续。
+  - 可变数据列表支持基于 token 的入场/退场与 FLIP 重排（`listMotion.ts` 从 `--duration-*` / `--ease-*` 读取时长与贝塞尔曲线，JS 与 CSS 同源），但实时文本筛选必须立即生效。Agent Studio / Agent City 的 Three.js / SVG 场景动画独立于桌面 UI 动效系统。
 - **时间线弹簧跟随 (`stickToBottom.ts`)**：
   - 时间线底部跟随是唯一由 JS 驱动的动效：在 `scrollTop` 上运行可打断的 rAF 半隐式物理弹簧（与帧率无关，随流式内容增长逐帧重设目标，禁用无法重设目标且与触控板冲突的 CSS `scroll-behavior: smooth`）。
   - 用户首次向上滚轮或触摸立即取消弹簧并交还滚动控制权；滚回底部附近重新激活跟随；切换会话直接落到底部，不播滚动动画。
@@ -71,4 +74,4 @@
   - 当流式回复结束并被持久化消息行替换时，回合结束刷新在同一渲染批次（flush）移除流式节点并重绑持久化行 key，利用 `sending` 下降沿抑制该帧入场淡入，使交接在视觉上完全静止（发送时的乐观用户气泡与首个流式行仍保留入场淡入）。
 - **运行态光环 (`BeamRing`) 与无障碍定格**：
   - 回合运行期间，底部「回到底部」胶囊与输入区停止按钮外缘佩戴 `BeamRing`（掩码在宿主外缘 2px 的主题强调色锥形渐变环，每 `2.8s` 旋转一周，无需 `overflow: hidden` 裁切）。
-  - 在 `prefers-reduced-motion: reduce` 与 `data-performance="low"` 下，所有面板/弹簧过渡降级为瞬时切换；侧栏 `RunningOrb`、Thinking Loader 光线与文字扫光、Tool Call Card 旋转状态环与 `BeamRing` 停止旋转并定格在静态代表帧，保留状态可见性。
+  - 在 `prefers-reduced-motion: reduce` 与 `data-performance="low"` 下，所有面板/弹簧过渡与 View Transitions 降级为瞬时切换（全局 reduced-motion 规则同时将动画/过渡时长压到 `0.01ms`）；侧栏 `RunningOrb`、Thinking Loader 光线与文字扫光、Tool Call Card 旋转状态环与 `BeamRing` 停止旋转并定格在静态代表帧，保留状态可见性。

@@ -577,6 +577,8 @@ export interface DesktopHandoverPending {
   createdAt: string;
   agentId: string;
   sessionId?: string;
+  /** Set when the source Session lives under a Project; the desktop opens it there. */
+  projectId?: string;
   channel?: string;
   runId?: string;
   /** Approval id shared with the source Session (PA-HD9). */
@@ -673,7 +675,8 @@ export type DesktopHomeNotificationType =
   | "action-required"
   | "plan-completed"
   | "cross-channel"
-  | "follow-up";
+  | "follow-up"
+  | "attention-digest";
 
 export interface DesktopHomeNotification {
   id: string;
@@ -2489,6 +2492,18 @@ export interface DesktopOpenConnectorTokenResponse {
   error?: string;
 }
 
+/** Explicit reveal only; Adaptive Thinking projections never include credentials. */
+export interface DesktopDecisionModelSecretRequest {
+  action: "reveal-secret";
+  id: string;
+}
+
+export interface DesktopDecisionModelSecretResponse {
+  ok: boolean;
+  secret?: string;
+  error?: string;
+}
+
 export interface DesktopOpenConnectorSaveRequest {
   enabled: boolean;
   baseUrl: string;
@@ -4147,6 +4162,10 @@ export interface DesktopConversationItem {
   readOnly: boolean;
   /** Set for kanban task conversations so lists can render a task tag. */
   taskSession?: boolean;
+  /** True for Agent sessions created by the SuperMomo entry; lists mark their origin. */
+  superMomo?: boolean;
+  /** SuperMomo scope origin: "desktop" (App) or the bot channel id. */
+  superMomoSource?: string;
   latestMessagePreview?: string;
   parentSessionId?: string;
 }
@@ -4180,6 +4199,9 @@ export interface DesktopConversationSearchItem {
   latestMessagePreview?: string;
   botId?: string;
   projectId?: string;
+  /** Mirrors DesktopConversationItem: Agent sessions created by SuperMomo. */
+  superMomo?: boolean;
+  superMomoSource?: string;
 }
 
 export interface DesktopConversationSearchGroup {
@@ -4281,7 +4303,7 @@ export type DesktopSystemUpdate = {
   [K in keyof DesktopSystemConfig]?: DesktopSystemConfig[K] extends object ? Partial<DesktopSystemConfig[K]> : DesktopSystemConfig[K];
 };
 
-export type ComputerUseProviderId = "lcu" | "dsh-cua";
+export type ComputerUseProviderId = "lcu" | "dsh-cua" | "cua-driver";
 export type ComputerUseConsentMode = "allow" | "elicit";
 export type ComputerUsePermissionId = "accessibility" | "screen-recording";
 

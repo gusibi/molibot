@@ -10,6 +10,7 @@
   import PlansWorkspace from "../plans/PlansWorkspace.svelte";
   import BackgroundJobsWorkspace from "./BackgroundJobsWorkspace.svelte";
   import SuperMomoWorkspace from "../superMomo/SuperMomoWorkspace.svelte";
+  import type { SuperMomoViewState } from "../superMomo/viewState.svelte";
   import type { ChatWorkspacePane } from "./workspace";
 
   export let agents: DesktopAgentItem[] = [];
@@ -38,6 +39,7 @@
   export let onOpenMemberSession: (input: { sessionId: string; agentId: string; title: string }) => void = () => {};
   export let onOpenBackgroundJobSession: (job: DesktopBackgroundJobItem) => void = () => {};
   export let onOpenSuperMomoSession: (input: { conversationId: string; agentId?: string; projectId?: string }) => void = () => {};
+  export let superMomoView: SuperMomoViewState;
 
   interface AgentStudioProps {
     agents: DesktopAgentItem[];
@@ -87,7 +89,9 @@
     {:else if pane === "automations"}
       <TasksSection presentation="workspace" onUnreadChange={onAutomationUnreadChange} />
     {:else if pane === "superMomo"}
-      <SuperMomoWorkspace {copy} endpoint={serviceEndpoint ?? ""} {serviceReady} {formatTime} onOpenSession={onOpenSuperMomoSession} />
+      {#key superMomoView}
+        <SuperMomoWorkspace {copy} endpoint={serviceEndpoint ?? ""} {serviceReady} {formatTime} onOpenSession={onOpenSuperMomoSession} {activities} view={superMomoView} />
+      {/key}
     {:else if pane === "backgroundJobs"}
       <BackgroundJobsWorkspace {copy} endpoint={serviceEndpoint ?? ""} agentId={focusedAgentId} {formatTime} onOpenSession={onOpenBackgroundJobSession} />
     {:else if pane === "skills"}

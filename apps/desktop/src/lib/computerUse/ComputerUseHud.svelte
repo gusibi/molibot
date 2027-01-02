@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import Desktop from "reicon-svelte/icons/Desktop";
   import { desktopComputerUseScreenshotUrl, isTauriRuntime, loadDesktopComputerUseActivity } from "../api";
@@ -81,7 +81,6 @@
 
   let disposed = false;
   let pollTimer: number | undefined;
-  let snapTimer: number | undefined;
   let pollInFlight = false;
   let frontmostInFlight = false;
   let pollFailures = 0;
@@ -90,6 +89,19 @@
   let dragStartPointer = { x: 0, y: 0 };
   let dragStartOrigin = { left: 0, top: 0 };
   let dragBounds = { width: 0, height: 0 };
+  let snapAnimation: Animation | null = null;
+
+  function cancelSnapAnimation(): void {
+    if (!snapAnimation) return;
+    snapAnimation.cancel();
+    snapAnimation = null;
+    snapping = false;
+  }
+
+  function motionReduced(): boolean {
+    return document.documentElement.dataset.performance === "low"
+      || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
 
   function actionLabel(action: ComputerUseAction | undefined): string {
     if (action === "reset") return copy.computerUseActionReset;
@@ -108,13 +120,6 @@
       : `${minutes}:${String(seconds).padStart(2, "0")}`;
   }
 
-  function clearSnapTimer(): void {
-    if (snapTimer !== undefined) {
-      window.clearTimeout(snapTimer);
-      snapTimer = undefined;
-    }
-  }
-
   function persistCorner(next: HudCorner): void {
     corner = next;
     try {
@@ -127,9 +132,11 @@
   function onHeadPointerDown(event: PointerEvent): void {
     if (event.button !== 0 || !layerEl || !cardEl) return;
     event.preventDefault();
-    clearSnapTimer();
     const layerRect = layerEl.getBoundingClientRect();
+    // Measure before cancelling any in-flight snap so the drag starts from the
+    // card's current visual position, not its logical target corner.
     const cardRect = cardEl.getBoundingClientRect();
+    cancelSnapAnimation();
     dragBounds = { width: layerRect.width, height: layerRect.height };
     dragCard = { width: cardRect.width, height: cardRect.height };
     dragStartPointer = { x: event.clientX, y: event.clientY };
@@ -167,16 +174,34 @@
     const current = dragPos ?? dragStartOrigin;
     const targetCorner = nearestHudCorner(current.left, current.top, dragBounds, dragCard);
     const targetPos = cornerPosition(targetCorner, dragBounds, dragCard);
+    const dx = current.left - targetPos.left;
+    const dy = current.top - targetPos.top;
     previewCorner = null;
     persistCorner(targetCorner);
+    cancelSnapAnimation();
     snapping = true;
     dragPos = targetPos;
-    clearSnapTimer();
-    snapTimer = window.setTimeout(() => {
+    if (motionReduced() || !cardEl || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) {
       snapping = false;
       dragPos = null;
-      snapTimer = undefined;
-    }, SNAP_DURATION_MS);
+      return;
+    }
+    const easing = getComputedStyle(cardEl).getPropertyValue("--ease-spring").trim()
+      || "cubic-bezier(0.32, 0.72, 0, 1)";
+    void tick().then(() => {
+      if (!cardEl || !snapping) return;
+      const animation = cardEl.animate(
+        [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }],
+        { duration: SNAP_DURATION_MS, easing }
+      );
+      snapAnimation = animation;
+      animation.finished.then(() => {
+        if (snapAnimation !== animation) return;
+        snapAnimation = null;
+        snapping = false;
+        dragPos = null;
+      }).catch(() => {});
+    });
   }
 
   async function refreshFrontmost(): Promise<void> {
@@ -197,10 +222,10 @@
     failedScreenshotUrl = "";
     dragging = false;
     snapping = false;
+    cancelSnapAnimation();
     dragPos = null;
     previewCorner = null;
     dragPointerId = null;
-    clearSnapTimer();
   }
 
   function scheduleNextPoll(): void {
@@ -272,7 +297,7 @@
       disposed = true;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-      clearSnapTimer();
+      cancelSnapAnimation();
     };
   });
 </script>

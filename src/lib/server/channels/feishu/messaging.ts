@@ -40,6 +40,8 @@ interface PermissionCardOptions {
 export interface FeishuReplyOptions {
   replyToMessageId?: string | null;
   replyInThread?: boolean;
+  /** Re-throw transport errors (with `uncertain` when a chunk was already sent) for outbox classification. */
+  propagateErrors?: boolean;
 }
 
 function normalizeText(text: string): string {
@@ -496,9 +498,8 @@ export async function sendFeishuText(
   options: FeishuReplyOptions = {}
 ): Promise<{ message_id: string } | null> {
   if (!client || !text.trim()) return null;
+  let firstMessage: { message_id: string } | null = null;
   try {
-    let firstMessage: { message_id: string } | null = null;
-
     for (const chunk of chunkMarkdown(text, FEISHU_POST_MARKDOWN_LIMIT)) {
       const chunkOptions = firstMessage?.message_id && options.replyToMessageId
         ? { replyToMessageId: firstMessage.message_id, replyInThread: options.replyInThread }
@@ -510,6 +511,12 @@ export async function sendFeishuText(
     return firstMessage;
   } catch (error) {
     momWarn("feishu", "send_message_failed", { error: String(error) });
+    if (options.propagateErrors) {
+      if (firstMessage?.message_id && error && typeof error === "object") {
+        (error as { uncertain?: boolean }).uncertain = true;
+      }
+      throw error;
+    }
     return null;
   }
 }

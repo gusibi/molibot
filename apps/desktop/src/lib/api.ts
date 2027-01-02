@@ -1,5 +1,6 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { sanitizeMiniAppResultCard } from "@molibot/shared/miniappCard";
+import type { AttentionDigestConfig } from "@molibot/shared/attentionDigest";
 import { parseMiniAppDeepLink } from "@molibot/shared/miniappDeepLink";
 import { sanitizeA2uiSurface } from "@molibot/shared/a2ui/sanitize";
 import { sanitizeComputerUseActivityInfo, type ComputerUseLiveActivity, type DesktopComputerUseActivityResponse } from "@molibot/shared/computerUse";
@@ -15,7 +16,10 @@ import type {
   SuperMomoSearchResult,
   SuperMomoStateView,
   SuperMomoConfigView,
-  SuperMomoLiveReplyConfig
+  SuperMomoLiveReplyConfig,
+  SuperMomoAgentRoutingProfile,
+  SuperMomoAppRoutingConfig,
+  SuperMomoConversationSummary
 } from "@molibot/shared/superMomo";
 import type {
   DesktopAgentsResponse,
@@ -35,6 +39,7 @@ import type {
   DesktopOpenConnectorSummary,
   DesktopOpenConnectorSaveRequest,
   DesktopOpenConnectorTokenResponse,
+  DesktopDecisionModelSecretResponse,
   DesktopOwnerProfileResponse,
   DesktopChannelsResponse,
   DesktopChannelsSummary,
@@ -721,6 +726,17 @@ export async function saveDesktopAdaptiveThinkingSettings(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...config, decisionModels, apiKeys, clearApiKeys })
   });
+}
+
+/** Explicitly reveals one saved decision-model credential; projections stay redacted. */
+export async function revealDesktopDecisionModelSecret(endpoint: string, id: string): Promise<string> {
+  const payload = await requestJson<DesktopDecisionModelSecretResponse>(endpoint, "/api/settings/adaptive-thinking", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "reveal-secret", id })
+  });
+  if (!payload.secret) throw new Error(payload.error || "Failed to reveal decision model secret");
+  return payload.secret;
 }
 
 export type DecisionTestMode = "noul" | "choice" | "score";
@@ -5162,9 +5178,20 @@ export interface SuperMomoStateResponse {
   config: SuperMomoConfigView;
 }
 
-export async function loadSuperMomoState(endpoint: string, signal?: AbortSignal): Promise<SuperMomoStateResponse> {
-  const payload = await requestJson<{ ok: true } & SuperMomoStateResponse>(endpoint, "/api/super-momo?view=state", { signal });
+export async function loadSuperMomoState(endpoint: string, options: { scopeKey?: string } = {}, signal?: AbortSignal): Promise<SuperMomoStateResponse> {
+  const params = new URLSearchParams({ view: "state" });
+  if (options.scopeKey) params.set("scopeKey", options.scopeKey);
+  const payload = await requestJson<{ ok: true } & SuperMomoStateResponse>(endpoint, `/api/super-momo?${params.toString()}`, { signal });
   return { state: payload.state, config: payload.config };
+}
+
+export async function loadSuperMomoConversations(endpoint: string, signal?: AbortSignal): Promise<SuperMomoConversationSummary[]> {
+  const payload = await requestJson<{ ok: true; conversations: SuperMomoConversationSummary[] }>(
+    endpoint,
+    "/api/super-momo?view=conversations",
+    { signal }
+  );
+  return payload.conversations;
 }
 
 export interface DesktopSuperMomoLiveReplyOption {
@@ -5202,18 +5229,96 @@ export async function saveSuperMomoLiveReplySettings(
   return { config: payload.config, options: payload.options };
 }
 
+export async function loadAttentionDigestSettings(endpoint: string): Promise<AttentionDigestConfig> {
+  const payload = await requestJson<{ ok: true; config: AttentionDigestConfig }>(
+    endpoint,
+    "/api/settings/attention-digest"
+  );
+  return payload.config;
+}
+
+export async function saveAttentionDigestSettings(
+  endpoint: string,
+  config: AttentionDigestConfig
+): Promise<AttentionDigestConfig> {
+  const payload = await requestJson<{ ok: true; config: AttentionDigestConfig }>(
+    endpoint,
+    "/api/settings/attention-digest",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config)
+    }
+  );
+  return payload.config;
+}
+
 export async function loadSuperMomoConfig(endpoint: string, signal?: AbortSignal): Promise<SuperMomoConfigView> {
   return (await requestJson<{ ok: true; config: SuperMomoConfigView }>(endpoint, "/api/super-momo?view=config", { signal })).config;
 }
 
-export async function loadSuperMomoHistory(endpoint: string, options: { cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<SuperMomoPage> {
+export async function loadSuperMomoAgentRoutingProfile(
+  endpoint: string,
+  agentId: string,
+  refresh = false,
+  signal?: AbortSignal
+): Promise<SuperMomoAgentRoutingProfile> {
+  const payload = await requestJson<{ ok: true; profile: SuperMomoAgentRoutingProfile }>(endpoint, "/api/super-momo", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "app_routing_profile", agentId, refresh }),
+    signal
+  });
+  return payload.profile;
+}
+
+export async function loadSuperMomoProjectRoutingProfile(
+  endpoint: string,
+  projectId: string,
+  refresh = false
+): Promise<SuperMomoAgentRoutingProfile> {
+  const payload = await requestJson<{ ok: true; profile: SuperMomoAgentRoutingProfile }>(endpoint, "/api/super-momo", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "project_routing_profile", projectId, refresh })
+  });
+  return payload.profile;
+}
+
+export async function saveSuperMomoAppRouting(
+  endpoint: string,
+  agentIds: string[],
+  signal?: AbortSignal
+): Promise<SuperMomoAppRoutingConfig> {
+  const payload = await requestJson<{ ok: true; routing: SuperMomoAppRoutingConfig }>(endpoint, "/api/super-momo", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "app_routing_save", agentIds }),
+    signal
+  });
+  return payload.routing;
+}
+
+export async function loadSuperMomoHistory(endpoint: string, options: { cursor?: string; limit?: number; watch?: string[]; scopeKey?: string } = {}, signal?: AbortSignal): Promise<SuperMomoPage> {
   const params = new URLSearchParams({ view: "history", limit: String(options.limit ?? 50) });
   if (options.cursor) params.set("cursor", options.cursor);
+  if (options.scopeKey) params.set("scopeKey", options.scopeKey);
+  for (const id of options.watch ?? []) params.append("watch", id);
   return requestJson<{ ok: true } & SuperMomoPage>(endpoint, `/api/super-momo?${params.toString()}`, { signal });
 }
 
-export async function loadSuperMomoEvents(endpoint: string, afterSeq = 0, signal?: AbortSignal): Promise<SuperMomoEvent[]> {
+export async function waitForSuperMomoChange(endpoint: string, cursor: number, signal: AbortSignal, scopeKey = "") {
+  type Preview = Pick<SuperMomoRequest, "id" | "streamingText" | "liveSummary">;
+  const params = new URLSearchParams({ view: "changes", cursor: String(cursor) });
+  if (scopeKey) params.set("scopeKey", scopeKey);
+  return requestJson<{ update: { cursor: number; previews: Preview[] } | null }>(
+    endpoint, `/api/super-momo?${params.toString()}`, { signal }
+  );
+}
+
+export async function loadSuperMomoEvents(endpoint: string, afterSeq = 0, signal?: AbortSignal, scopeKey = ""): Promise<SuperMomoEvent[]> {
   const params = new URLSearchParams({ view: "events", afterSeq: String(Math.max(0, afterSeq)) });
+  if (scopeKey) params.set("scopeKey", scopeKey);
   return (await requestJson<{ ok: true; events: SuperMomoEvent[] }>(endpoint, `/api/super-momo?${params.toString()}`, { signal })).events;
 }
 
@@ -5232,6 +5337,8 @@ export async function exportSuperMomoScope(endpoint: string, signal?: AbortSigna
 export interface SuperMomoSubmitWireRequest extends Omit<SuperMomoRequestInput, "scope" | "source"> {
   timezone?: string;
   clientRequestId?: string;
+  /** Desktop attachments travel multipart; the server stages and records their refs. */
+  files?: File[];
 }
 
 export interface SuperMomoSubmitResponse {
@@ -5244,10 +5351,21 @@ export interface SuperMomoSubmitResponse {
 }
 
 export async function submitSuperMomo(endpoint: string, input: SuperMomoSubmitWireRequest, signal?: AbortSignal): Promise<SuperMomoSubmitResponse> {
+  const { files, ...payload } = input;
+  if (files?.length) {
+    const form = new FormData();
+    form.set("payload", JSON.stringify({ action: "submit", ...payload, source: "desktop" }));
+    for (const file of files) form.append("files", file);
+    return requestJson<SuperMomoSubmitResponse>(endpoint, "/api/super-momo", {
+      method: "POST",
+      body: form,
+      signal
+    });
+  }
   return requestJson<SuperMomoSubmitResponse>(endpoint, "/api/super-momo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "submit", ...input, source: "desktop" }),
+    body: JSON.stringify({ action: "submit", ...payload, source: "desktop" }),
     signal
   });
 }
@@ -5326,4 +5444,8 @@ export async function restoreSuperMomo(endpoint: string, file: string): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "restore", file })
   })).backup;
+}
+
+export async function loadSuperMomoBackups(endpoint: string, signal?: AbortSignal): Promise<import("@molibot/shared/superMomo").SuperMomoBackupInfo[]> {
+  return (await requestJson<{ ok: true; backups: import("@molibot/shared/superMomo").SuperMomoBackupInfo[] }>(endpoint, "/api/super-momo?view=backups", { signal })).backups;
 }

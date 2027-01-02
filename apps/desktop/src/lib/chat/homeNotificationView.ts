@@ -98,7 +98,38 @@ export function crossChannelSessionLabel(
   return withChannel;
 }
 
+export interface AttentionDigestItem {
+  source: string;
+  sourceKey: string;
+  title: string;
+  summary: string;
+  severity: "info" | "warn" | "error";
+  at: string;
+  refId?: string;
+  sessionId?: string;
+  projectId?: string;
+  taskId?: string;
+}
+
+export function attentionDigestItems(item: DesktopHomeNotification): AttentionDigestItem[] {
+  const raw = item.payload.items;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((entry): entry is AttentionDigestItem => Boolean(entry) && typeof entry === "object" && typeof entry.title === "string");
+}
+
+export function attentionDigestSummary(item: DesktopHomeNotification, zh: boolean): string {
+  const count = numberField(item.payload.count) ?? attentionDigestItems(item).length;
+  if (count <= 0) return "";
+  return zh ? `${count} 项需要留意` : `${count} item(s) to review`;
+}
+
 export function notificationTitle(item: DesktopHomeNotification, zh: boolean): string {
+  if (item.type === "attention-digest") {
+    const date = payloadText(item, "localDate");
+    return date
+      ? (zh ? `${date} 关注摘要` : `Attention digest · ${date}`)
+      : (zh ? "今日关注摘要" : "Attention digest");
+  }
   const text = item.payload.text;
   if (typeof text === "string" && text.trim()) return text.trim();
   if (item.type === "session-completed") {
@@ -114,6 +145,10 @@ export function notificationTitle(item: DesktopHomeNotification, zh: boolean): s
   if (item.type === "plan-completed") {
     const title = payloadText(item, "title");
     return title || (zh ? "计划已完成" : "Plan completed");
+  }
+  if (item.type === "follow-up") {
+    const title = payloadText(item, "title");
+    return title || (zh ? "跟进检查" : "Follow-up check");
   }
   if (item.type === "cross-channel") {
     const count = numberField(item.payload.count) ?? 0;
@@ -133,6 +168,7 @@ export function notificationTypeLabel(type: DesktopHomeNotificationType, zh: boo
     case "action-required": return zh ? "待处理" : "Action";
     case "cross-channel": return zh ? "渠道回复" : "Channels";
     case "follow-up": return zh ? "跟进" : "Follow-up";
+    case "attention-digest": return zh ? "关注摘要" : "Digest";
   }
 }
 
@@ -159,6 +195,8 @@ export function openActionLabel(item: DesktopHomeNotification, zh: boolean): str
       return zh ? "打开自动任务" : "Open automations";
     case "follow-up":
       return zh ? "查看任务" : "View task";
+    case "attention-digest":
+      return zh ? "打开自动任务" : "Open automations";
   }
 }
 
@@ -235,6 +273,7 @@ export function resolveActionOpenTarget(
   if (live) {
     return {
       sessionId: live.sessionId,
+      projectId: live.projectId,
       channel: live.channel,
       title: live.title,
       agentId: live.agentId,
@@ -243,12 +282,14 @@ export function resolveActionOpenTarget(
     };
   }
   const sessionId = payloadText(item, "sessionId");
+  const projectId = payloadText(item, "projectId");
   const channel = payloadText(item, "channel");
   const title = payloadText(item, "title");
   const planId = payloadText(item, "planId");
   const execId = payloadText(item, "executionId");
   return {
     ...(sessionId ? { sessionId } : {}),
+    ...(projectId ? { projectId } : {}),
     ...(channel ? { channel } : {}),
     ...(title ? { title } : {}),
     ...(item.botId ? { agentId: item.botId } : {}),
@@ -282,7 +323,7 @@ export function matchesNotificationCategory(
     case "memory":
       return item.type === "memory-review";
     case "task":
-      return item.type === "task-result" || item.type === "task-failed" || item.type === "materials";
+      return item.type === "task-result" || item.type === "task-failed" || item.type === "materials" || item.type === "attention-digest";
     case "action":
       return item.type === "action-required";
     case "channel":

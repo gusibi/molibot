@@ -42,6 +42,9 @@ test("the latest project selection owns the session list without selecting a tra
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input);
+    if (url.endsWith("/api/settings/projects")) {
+      return jsonResponse({ ok: true, projects: [{ id: "a", name: "A" }, { id: "b", name: "B" }] });
+    }
     if (url.endsWith("/projects/a/sessions")) return aSessions.promise;
     if (url.endsWith("/projects/b/sessions")) return bSessions.promise;
     if (url.endsWith("/projects/b/sessions/b-1")) return bTranscript.promise;
@@ -235,6 +238,38 @@ test("an overlapping Project transcript hydration does not duplicate the live as
   }
 });
 
+
+test("a selected project resolves its catalog entry without the sidebar tree mounting", async () => {
+  const { projectsStore, selectProject } = await import("./projects.svelte.js");
+  const endpoint = "http://catalogless.test";
+  Object.assign(projectsStore, {
+    endpoint,
+    projects: [],
+    selectedProjectId: "",
+    selectedSessionId: "",
+    messages: [],
+    error: ""
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/api/settings/projects")) {
+      return jsonResponse({ ok: true, projects: [{ id: "notice-project", name: "Notice project" }] });
+    }
+    if (url.endsWith("/projects/notice-project/sessions")) {
+      return jsonResponse({ ok: true, sessions: [{ conversationId: "s-1", title: "T", updatedAt: "2027-01-01T00:00:00.000Z", origin: "kanban" }] });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  try {
+    assert.equal(await selectProject("notice-project"), true);
+    assert.deepEqual(projectsStore.projects.map((project) => project.id), ["notice-project"]);
+    assert.deepEqual(projectsStore.sessions.map((session) => session.conversationId), ["s-1"]);
+    assert.equal(await selectProject("deleted-project"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("project lists retain refreshed titles across project selection and failed revalidation", async () => {
   (globalThis as any).$state = <T>(value: T): T => value;

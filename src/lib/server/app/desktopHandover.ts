@@ -601,6 +601,13 @@ export function readDesktopHandover(deps: HandoverReadDeps): DesktopHandover {
 function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPending[] {
   const pending: DesktopHandoverPending[] = [];
   const coveredSessions = new Set<string>();
+  // A Project Session is not in any ordinary conversation list, so the home
+  // card must carry the Project id or its "open" action cannot find it.
+  const projectIdOf = (sessionId?: string): { projectId?: string } => {
+    if (!sessionId) return {};
+    const projectId = deps.sessions.getConversationProjectId(sessionId);
+    return projectId ? { projectId } : {};
+  };
 
   const resolves = deps.sessionResolves ?? (() => true);
   for (const record of deps.hostBashStore.listPending()) {
@@ -619,6 +626,7 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
       createdAt: isoOf(record.requestedAt, new Date().toISOString()),
       agentId: record.owner?.kind === "agent" ? record.owner.id : agentIdForSession(record.sessionId) ?? "",
       ...(record.sessionId ? { sessionId: record.sessionId } : {}),
+      ...projectIdOf(record.sessionId),
       ...(record.channel ? { channel: record.channel } : {}),
       requestId: record.id,
       ...(record.reason ? { scope: record.reason } : {}),
@@ -626,8 +634,12 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
     });
   }
 
-  // Broker approvals are executable from their source Session, not from the
-  // home: the operator endpoint only knows Host Bash and Durable records.
+  // Broker approvals normally resolve from their source Session, not from the
+  // home: the operator endpoint only knew Host Bash and Durable records. A
+  // recovery review is parked by the runtime itself and resumes through its
+  // global approval listener, so the home can offer the decision in place
+  // even when the owning Session (e.g. a Project automation Session) cannot
+  // be opened from a list.
   for (const request of deps.brokerPending()) {
     if (request.capability?.startsWith("bash:")) continue;
     if (request.sessionId && !resolves(request.sessionId)) continue;
@@ -640,9 +652,10 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
       createdAt: isoOf(request.createdAt, new Date().toISOString()),
       agentId: request.requestedBy?.agentId || agentIdForSession(request.sessionId) || "",
       ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+      ...projectIdOf(request.sessionId),
       requestId: request.id,
       ...(request.reason ? { scope: request.reason } : {}),
-      actionable: false
+      actionable: request.capability === "recovery_review"
     });
   }
 
@@ -673,6 +686,7 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
         createdAt: isoOf(approval.requestedAt, new Date().toISOString()),
         agentId,
         ...(sessionId ? { sessionId } : {}),
+        ...projectIdOf(sessionId),
         ...(channel ? { channel } : {}),
         requestId: approval.requestId,
         approvalId: approval.id,
@@ -691,6 +705,7 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
         createdAt: isoOf(decision.createdAt, new Date().toISOString()),
         agentId,
         ...(sessionId ? { sessionId } : {}),
+        ...projectIdOf(sessionId),
         ...(channel ? { channel } : {}),
         executionId: detail.execution.id,
         decisionId: decision.id,
@@ -711,6 +726,7 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
           createdAt: isoOf(detail.execution.createdAt, new Date().toISOString()),
           agentId,
           ...(sessionId ? { sessionId } : {}),
+          ...projectIdOf(sessionId),
           ...(channel ? { channel } : {}),
           planId: detail.execution.id,
           executionId: detail.execution.id,
@@ -729,6 +745,7 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
           createdAt: isoOf(detail.execution.updatedAt, new Date().toISOString()),
           agentId,
           ...(sessionId ? { sessionId } : {}),
+          ...projectIdOf(sessionId),
           ...(channel ? { channel } : {}),
           executionId: detail.execution.id,
           goal: detail.execution.goal,
@@ -757,6 +774,7 @@ function collectPending(deps: HandoverReadDeps, now: Date): DesktopHandoverPendi
       createdAt: isoOf(run.startedAt, now.toISOString()),
       agentId: agentIdForSession(run.sessionId) ?? "",
       sessionId: run.sessionId,
+      ...projectIdOf(run.sessionId),
       runId: run.runId,
       waitKind: run.waitingApproval ? "approval" : "recovery",
       actionable: false

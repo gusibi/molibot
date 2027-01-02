@@ -59,6 +59,18 @@ export function readAdaptiveThinkingConfig(runtime: SettingsAccessor): AdaptiveT
   return project(runtime.getSettings().adaptiveThinking);
 }
 
+/** Explicit reveal only: returns one saved credential for the requested decision model. */
+export function revealDecisionModelSecret(runtime: SettingsAccessor, id: unknown): string {
+  const modelId = typeof id === "string" ? id.trim() : "";
+  if (!modelId) throw new Error("Decision model id is required.");
+  const model = runtime.getSettings().adaptiveThinking.decisionModels.find((item) => item.id === modelId);
+  if (!model) throw new Error("Unknown decision model.");
+  if (model.provider === "llm") throw new Error("This decision model has no saved secret.");
+  const secret = model.provider === "cloudflare" ? model.apiToken : model.apiKey;
+  if (!secret) throw new Error("No saved secret for this decision model.");
+  return secret;
+}
+
 export async function readAvailableDecisionModelIds(runtime: SettingsAccessor): Promise<string[]> {
   return listAvailableDecisionModelIds(runtime.getSettings());
 }

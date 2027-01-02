@@ -697,6 +697,7 @@ export class SkillManager {
     const usageIndex = this.usageIndex();
 
     const managed = this.collectManaged();
+    this.pruneVanishedInstallations(managed);
     const readership = this.readership();
     const disabled = new Set(this.options.getDisabledPaths());
     const records = new Map(this.store.listInstallations().map((record) => [record.entryPath, record]));
@@ -823,8 +824,9 @@ export class SkillManager {
       });
     }
 
-    // Records whose files vanished stay visible when Molibot owns them: the
-    // difference between "installed" and "present" must never be guessed.
+    // Receipts that survived pruning are the ones we could not confirm as
+    // deleted (unreadable root or permission error); keep them visible rather
+    // than guessing that the Skill is gone.
     for (const record of this.store.listInstallations()) {
       if (managed.some((item) => item.entry.filePath === record.entryPath)) continue;
       if (!record.managed) continue;
@@ -1074,6 +1076,49 @@ export class SkillManager {
     };
     this.store.upsertInstallation(upgraded);
     return upgraded;
+  }
+
+  /**
+   * Reconcile install receipts against the filesystem on every overview. A
+   * receipt whose entry is positively absent (ENOENT/ENOTDIR) under a readable
+   * root is stale bookkeeping, not an installed Skill, and must not become a
+   * permanent "file missing" card. Unreadable or truncated roots and permission
+   * errors are never treated as deletion: losing provenance because a volume
+   * momentarily disappeared is worse than showing one unavailable card.
+   */
+  private pruneVanishedInstallations(managed: readonly ManagedEntry[]): void {
+    const livePaths = new Set(managed.map((item) => item.entry.filePath));
+    const roots = this.managedRoots();
+    const readable = new Map<string, boolean>();
+    for (const root of roots) {
+      const bucket = this.scan(root.root);
+      readable.set(root.root, !bucket.truncated && !bucket.diagnostics.some((diagnostic) =>
+        diagnostic.code === "root_unreadable" || diagnostic.code === "directory_unreadable"
+      ));
+    }
+    for (const record of this.store.listInstallations()) {
+      if (!record.managed || livePaths.has(record.entryPath)) continue;
+      const root = roots.find((candidate) => candidate.scope === record.scope && candidate.ownerId === record.ownerId)
+        ?? roots.find((candidate) => record.entryDir.startsWith(`${candidate.root}/`));
+      if (root && !readable.get(root.root)) continue;
+      if (!this.isPositivelyAbsent(record.entryDir)) continue;
+      this.store.deleteInstallation(record.id);
+      for (const distribution of this.store.listDistributions(record.id)) {
+        if (distribution.status === "active") {
+          this.store.upsertDistribution({ ...distribution, status: "removed", updatedAt: this.iso() });
+        }
+      }
+    }
+  }
+
+  private isPositivelyAbsent(path: string): boolean {
+    try {
+      lstatSync(path);
+      return false;
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      return code === "ENOENT" || code === "ENOTDIR";
+    }
   }
 
   private adopt(item: ManagedEntry): SkillInstallationRecord {

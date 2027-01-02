@@ -112,7 +112,7 @@ export class MemoryGateway {
       return;
     }
     const endpoint = embeddingEndpoint(target);
-    backend.configureEmbedder(async (text) => {
+    backend.configureEmbedder(async (text, signal) => {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         [SESSION_AFFINITY_HEADER]: "molibot-memory-embedding"
@@ -122,7 +122,7 @@ export class MemoryGateway {
         method: "POST",
         headers,
         body: JSON.stringify({ model, input: text }),
-        signal: AbortSignal.timeout(15_000)
+        signal: signal ?? AbortSignal.timeout(15_000)
       });
       if (!response.ok) throw new Error(`Embedding request failed with status ${response.status}.`);
       const payload = await response.json() as { data?: Array<{ embedding?: number[] }> };
@@ -761,6 +761,11 @@ export class MemoryGateway {
     input: Omit<MemoryProfileScope, "authorizedNamespaces">,
     options?: { forceRefreshSummary?: boolean }
   ): Promise<MemoryProfileResult> {
+    const profile = await this.buildProfileRecords(input);
+    return this.withSynthesizedSummary(profile, options?.forceRefreshSummary);
+  }
+
+  private async buildProfileRecords(input: Omit<MemoryProfileScope, "authorizedNamespaces">): Promise<MemoryProfileResult> {
     const authorized = this.authorizedAgentScope({ ...input, shareOwner: input.includeOwner });
     const derived = deriveMemoryAccessScope(authorized ?? { ...input, shareOwner: false });
     if (!authorized) derived.authorizedNamespaces = [];
@@ -778,8 +783,7 @@ export class MemoryGateway {
       const governed = items.map((record) => this.withGovernanceState(record));
       return { items: governed, scannedCount: governed.length, truncated: governed.length >= limit };
     });
-    const profile = await builder.build(scope);
-    return this.withSynthesizedSummary(profile, options?.forceRefreshSummary);
+    return builder.build(scope);
   }
 
   // LLM synthesis runs at most once per profile fingerprint: cache hits reuse
@@ -820,7 +824,8 @@ export class MemoryGateway {
   }
 
   async createProfileTurnSnapshot(sessionId: string, input: Omit<MemoryProfileScope, "authorizedNamespaces">, tokenBudget = 500): Promise<MemoryProfileTurnSnapshot> {
-    const profile = await this.buildProfile(input);
+    // Turn injection consumes the records, never the model-written overview.
+    const profile = await this.buildProfileRecords(input);
     const candidates = [...profile.stablePreferences, ...profile.profileFacts, ...profile.topicPages];
     const items: MemoryInjectionItem[] = [];
     let usedTokens = 0;
@@ -952,7 +957,7 @@ export class MemoryGateway {
     return snapshot.promptText;
   }
 
-  async createPromptSnapshot(scope: MemoryScope, query: string, limit = 5): Promise<MemoryPromptSnapshot> {
+  async createPromptSnapshot(scope: MemoryScope, query: string, limit = 5, embeddingTimeoutMs?: number): Promise<MemoryPromptSnapshot> {
     if (!this.isEnabled()) {
       return {
         createdAt: new Date().toISOString(),
@@ -965,7 +970,7 @@ export class MemoryGateway {
         selected: []
       };
     }
-    const rows = dedupeMemoryRows(await this.search(scope, { query, limit: Math.max(limit * 4, 20), mode: "hybrid" }))
+    const rows = dedupeMemoryRows(await this.search(scope, { query, limit: Math.max(limit * 4, 20), mode: "hybrid", embeddingTimeoutMs }))
       .filter((row) => row.state === "active" && !row.hasConflict && row.allowInjection !== false && !row.privacySuppressed);
     if (rows.length === 0) {
       return {

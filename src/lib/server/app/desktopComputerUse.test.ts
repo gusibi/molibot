@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +10,12 @@ import {
   DSH_HELPER_APP_NAME,
   buildDesktopComputerUseSummary,
   configureProviderMcp,
+  cuaDriverTargetSupported,
+  fetchLatestCuaDriverVersion,
+  installCuaDriverRuntime,
   isNewerVersion,
   managedDshPaths,
+  parseCuaDriverVersionOutput,
   parseLcuVersionOutput,
   redactCommandPath,
   removeComputerUseMcpServer,
@@ -279,6 +284,166 @@ test("revealDshHelperApp locates the bundled macOS helper and reveals it in Find
     assert.equal(resolveDshHelperApp(env), helperApp);
     await revealDshHelperApp(env);
     assert.deepEqual(calls, [{ file: "open", args: ["-R", helperApp] }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Cua Driver detection, latest release filtering, and exclusive MCP activation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "molibot-cua-test-"));
+  try {
+    const homeDir = join(root, "home");
+    const dataDir = join(root, "data");
+    const releaseDir = join(homeDir, ".cua-driver", "packages", "releases", "0.91.1-x86_64-unknown-linux-gnu");
+    mkdirSync(releaseDir, { recursive: true });
+    writeFileSync(join(releaseDir, "cua-driver"), "#!/bin/sh\n");
+    const currentDir = join(homeDir, ".cua-driver", "packages", "current");
+    mkdirSync(currentDir, { recursive: true });
+    symlinkSync(join("..", "releases", "0.91.1-x86_64-unknown-linux-gnu", "cua-driver"), join(currentDir, "cua-driver"));
+    mkdirSync(join(homeDir, ".local", "bin"), { recursive: true });
+    const cuaBin = join(homeDir, ".local", "bin", "cua-driver");
+    symlinkSync(join("..", "..", ".cua-driver", "packages", "current", "cua-driver"), cuaBin);
+
+    let execCalled = false;
+    const env: ComputerUseEnv = {
+      platform: "linux",
+      arch: "x64",
+      homeDir,
+      dataDir,
+      pathEnv: "",
+      exec: async () => {
+        execCalled = true;
+        return { stdout: "", stderr: "", exitCode: 1 };
+      },
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/releases?per_page=100&page=1")) {
+          return new Response(
+            JSON.stringify([
+              { tag_name: "nightly-cua-driver-rs-v0.92.0-nightly.20270101.1" },
+              { tag_name: "cua-driver-rs-v0.28.3" },
+              { tag_name: "cua-driver-rs-v0.91.1" },
+              { tag_name: "cua-driver-rs-v0.90.0" }
+            ]),
+            { status: 200 }
+          );
+        }
+        return new Response("[]", { status: 200 });
+      }) as typeof fetch
+    };
+
+    assert.equal(parseCuaDriverVersionOutput("cua-driver 0.91.1"), "0.91.1");
+    assert.equal(cuaDriverTargetSupported("darwin", "arm64"), true);
+    assert.equal(cuaDriverTargetSupported("aix", "mips"), false);
+    assert.equal(await fetchLatestCuaDriverVersion(env), "0.91.1");
+
+    const initial = baseSettings();
+    const afterLcu = upsertComputerUseMcpServer(initial, {
+      providerId: "lcu",
+      command: "/opt/lcu/bin/lcu",
+      args: ["mcp"],
+      timeoutMs: 180_000,
+      enabled: true
+    });
+    const afterDsh = upsertComputerUseMcpServer({ ...initial, mcpServers: afterLcu }, {
+      providerId: "dsh-cua",
+      command: "/data/dsh",
+      args: ["--profile", "cua-mcp"],
+      timeoutMs: 600_000,
+      enabled: true
+    });
+    const configured = await configureProviderMcp({ ...initial, mcpServers: afterDsh }, "cua-driver", env, { enabled: true });
+    assert.equal(configured.find((s) => s.id === COMPUTER_USE_MCP_IDS["cua-driver"])?.enabled, true);
+    assert.equal(configured.find((s) => s.id === COMPUTER_USE_MCP_IDS.lcu)?.enabled, false);
+    assert.equal(configured.find((s) => s.id === COMPUTER_USE_MCP_IDS["dsh-cua"])?.enabled, false);
+    assert.equal(configured.find((s) => s.id === "user-custom")?.enabled, true);
+    const cuaServer = configured.find((s) => s.id === COMPUTER_USE_MCP_IDS["cua-driver"])!;
+    assert.equal(cuaServer.name, "Cua Driver");
+    assert.equal(cuaServer.stdio.command, cuaBin);
+    assert.deepEqual(cuaServer.stdio.args, ["mcp"]);
+
+    const summary = await buildDesktopComputerUseSummary(
+      { ...initial, mcpServers: configured },
+      [{ serverId: COMPUTER_USE_MCP_IDS["cua-driver"], state: "connected", toolCount: 3 }],
+      env,
+      { checkUpdates: true }
+    );
+    const cua = summary.providers.find((p) => p.id === "cua-driver")!;
+    assert.equal(cua.installed, true);
+    assert.equal(cua.installedVersion, "0.91.1");
+    assert.equal(cua.latestVersion, "0.91.1");
+    assert.equal(cua.updateAvailable, false);
+    assert.equal(cua.mcpConfigured, true);
+    assert.equal(cua.mcpEnabled, true);
+    assert.equal(cua.connectionState, "connected");
+    assert.equal(cua.toolCount, 3);
+    assert.equal(cua.commandDisplay.startsWith("~"), true);
+    assert.equal(cua.commandDisplay.includes(root), false);
+    assert.equal(execCalled, false);
+
+    const toggled = toggleComputerUseMcpServer({ ...initial, mcpServers: configured }, "lcu", true);
+    assert.equal(toggled.find((s) => s.id === COMPUTER_USE_MCP_IDS.lcu)?.enabled, true);
+    assert.equal(toggled.find((s) => s.id === COMPUTER_USE_MCP_IDS["cua-driver"])?.enabled, false);
+    assert.equal(toggled.find((s) => s.id === COMPUTER_USE_MCP_IDS["dsh-cua"])?.enabled, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("installCuaDriverRuntime verifies the release installer and runs it non-interactively", async () => {
+  const root = mkdtempSync(join(tmpdir(), "molibot-cua-install-test-"));
+  try {
+    const homeDir = join(root, "home");
+    const dataDir = join(root, "data");
+    mkdirSync(homeDir, { recursive: true });
+    const installerContent = "#!/usr/bin/env bash\necho installer\n";
+    const installerHash = createHash("sha256").update(installerContent).digest("hex");
+    const calls: Array<{ file: string; args: string[]; env: NodeJS.ProcessEnv }> = [];
+    const env: ComputerUseEnv = {
+      platform: "linux",
+      arch: "x64",
+      homeDir,
+      dataDir,
+      pathEnv: "",
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/releases?per_page=100&page=1")) {
+          return new Response(JSON.stringify([{ tag_name: "cua-driver-rs-v0.91.1" }]), { status: 200 });
+        }
+        if (url.endsWith("/SHA256SUMS")) {
+          return new Response(`${installerHash}  _install-rust.sh\n`, { status: 200 });
+        }
+        if (url.endsWith("/_install-rust.sh")) {
+          return new Response(installerContent, { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+      exec: async (file, args, options) => {
+        calls.push({ file, args, env: options?.env ?? {} });
+        if (args[0] === "--version") {
+          return { stdout: "cua-driver 0.91.1\n", stderr: "", exitCode: 0 };
+        }
+        mkdirSync(join(homeDir, ".local", "bin"), { recursive: true });
+        writeFileSync(join(homeDir, ".local", "bin", "cua-driver"), "#!/bin/sh\n");
+        return { stdout: "installed", stderr: "", exitCode: 0 };
+      }
+    };
+
+    const installed = await installCuaDriverRuntime(env);
+    assert.equal(installed.version, "0.91.1");
+    assert.equal(installed.binPath, join(homeDir, ".local", "bin", "cua-driver"));
+    const installCall = calls.find((call) => call.file === "bash");
+    assert.ok(installCall);
+    assert.ok(installCall.args[0].endsWith("_install-rust.sh"));
+    assert.deepEqual(installCall.args.slice(1), [
+      "--no-connect",
+      "--no-skills",
+      "--no-permissions",
+      "--no-test",
+      "--no-modify-path"
+    ]);
+    assert.equal(installCall.env.CUA_DRIVER_RS_VERSION, "0.91.1");
+    assert.equal(installCall.env.HOME, homeDir);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

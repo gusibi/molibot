@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -20,13 +20,22 @@ const execFileAsync = promisify(execFile);
 
 export const COMPUTER_USE_MCP_IDS: Record<ComputerUseProviderId, string> = {
   lcu: "computer-use-lcu",
-  "dsh-cua": "computer-use-dsh"
+  "dsh-cua": "computer-use-dsh",
+  "cua-driver": "computer-use-cua"
 };
 
 export const LCU_DOCS_URL = "https://github.com/amontlabs/lcu";
 export const LCU_CHATGPT_DOWNLOAD_URL = "https://chatgpt.com/download/";
 export const DSH_CUA_DOCS_URL = "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/computer-use";
 export const DSH_HELPER_APP_NAME = "DSH Computer Use.app";
+export const CUA_DRIVER_DOCS_URL = "https://github.com/trycua/cua";
+export const CUA_DRIVER_QUICKSTART_URL = "https://cua.ai/docs/cua-driver/quickstart";
+export const CUA_HELPER_APP_NAME = "CuaDriver.app";
+
+const CUA_DRIVER_RELEASE_REPO = "trycua/cua";
+const CUA_DRIVER_RELEASE_TAG_PREFIX = "cua-driver-rs-v";
+// Mirrors .github/release-state/cua-driver-rs-withdrawn-versions in trycua/cua.
+const CUA_DRIVER_WITHDRAWN_VERSIONS = new Set(["0.28.3"]);
 
 const MACOS_PERMISSION_URLS: Record<ComputerUsePermissionId, string> = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -229,6 +238,140 @@ function resolveInstalledDsh(env: ComputerUseEnv): { binPath: string; source: "m
   return { binPath: "", source: "none" };
 }
 
+export function cuaDriverTargetSupported(platform: NodeJS.Platform, arch: string): boolean {
+  if (platform === "darwin") return arch === "arm64" || arch === "x64";
+  if (platform === "linux") return arch === "arm64" || arch === "x64";
+  if (platform === "win32") return arch === "arm64" || arch === "x64";
+  return false;
+}
+
+export function defaultCuaDriverBinPath(env: ComputerUseEnv): string {
+  if (env.platform === "darwin") {
+    return join("/Applications", CUA_HELPER_APP_NAME, "Contents", "MacOS", "cua-driver");
+  }
+  if (env.platform === "win32") {
+    return join(env.homeDir, "AppData", "Local", "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe");
+  }
+  return join(env.homeDir, ".local", "bin", "cua-driver");
+}
+
+export function resolveCuaHelperApp(env: ComputerUseEnv): string {
+  if (env.platform !== "darwin") return "";
+  const candidate = join("/Applications", CUA_HELPER_APP_NAME);
+  return existsSync(join(candidate, "Contents", "Info.plist")) ? candidate : "";
+}
+
+function resolveInstalledCua(env: ComputerUseEnv): { binPath: string; source: "system" | "none" } {
+  const visibleBin = env.platform === "win32" ? "cua-driver.exe" : "cua-driver";
+  const candidates: string[] = [];
+  if (env.platform === "darwin") {
+    candidates.push(join("/Applications", CUA_HELPER_APP_NAME, "Contents", "MacOS", "cua-driver"));
+  }
+  candidates.push(join(env.homeDir, ".local", "bin", visibleBin));
+  if (env.platform === "win32") {
+    candidates.push(join(env.homeDir, "AppData", "Local", "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe"));
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return { binPath: candidate, source: "system" };
+  }
+  const onPath = findExecutableOnPath("cua-driver", env.pathEnv, env.platform);
+  if (onPath) return { binPath: onPath, source: "system" };
+  return { binPath: "", source: "none" };
+}
+
+export function parseCuaDriverVersionOutput(output: string): string {
+  const match = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(output);
+  return match?.[1] ?? "";
+}
+
+function readCuaDriverVersionFast(binPath: string): string {
+  try {
+    const resolved = realpathSync(binPath);
+    const appMatch = /^(.*\.app)\/Contents\/MacOS\/cua-driver$/.exec(resolved);
+    if (appMatch?.[1]) {
+      const plistPath = join(appMatch[1], "Contents", "Info.plist");
+      if (existsSync(plistPath)) {
+        const plist = readFileSync(plistPath, "utf8");
+        const match = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist);
+        const version = match?.[1]?.trim().replace(/^v/i, "");
+        if (version) return version;
+      }
+    }
+    const releaseMatch = /\/releases\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)-[^/]+\/cua-driver(?:\.exe)?$/.exec(resolved);
+    if (releaseMatch?.[1]) return releaseMatch[1];
+  } catch {
+    // Fall back to CLI invocation.
+  }
+  return "";
+}
+
+async function detectCuaDriverVersion(env: ComputerUseEnv, binPath: string): Promise<string> {
+  if (!binPath) return "";
+  const fast = readCuaDriverVersionFast(binPath);
+  if (fast) return fast;
+  const result = await runExec(env, binPath, ["--version"], { timeoutMs: 8_000 });
+  return parseCuaDriverVersionOutput(`${result.stdout}\n${result.stderr}`);
+}
+
+export async function fetchLatestCuaDriverVersion(env: ComputerUseEnv): Promise<string> {
+  const fetcher = env.fetchImpl ?? fetch;
+  let best = "";
+  for (let page = 1; page <= 5; page += 1) {
+    let response: Response;
+    try {
+      response = await fetcher(
+        `https://api.github.com/repos/${CUA_DRIVER_RELEASE_REPO}/releases?per_page=100&page=${page}`,
+        { headers: { Accept: "application/vnd.github+json", "User-Agent": "Molibot-ComputerUse" } }
+      );
+    } catch {
+      break;
+    }
+    if (!response.ok) break;
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      break;
+    }
+    if (!Array.isArray(payload)) break;
+    let sawCandidate = false;
+    for (const entry of payload) {
+      const tag = (entry as { tag_name?: unknown } | null)?.tag_name;
+      if (typeof tag !== "string") continue;
+      const match = /^cua-driver-rs-v(\d+\.\d+\.\d+)$/.exec(tag);
+      if (!match?.[1] || CUA_DRIVER_WITHDRAWN_VERSIONS.has(match[1])) continue;
+      sawCandidate = true;
+      if (!best || isNewerVersion(best, match[1])) best = match[1];
+    }
+    if (sawCandidate) break;
+    if (payload.length < 100) break;
+  }
+  return best;
+}
+
+function cuaDriverPrerequisites(env: ComputerUseEnv): ComputerUsePrerequisite[] {
+  if (env.platform === "win32") {
+    const powershell = findExecutableOnPath("powershell", env.pathEnv, env.platform);
+    return [
+      {
+        id: "powershell",
+        label: "PowerShell",
+        ok: Boolean(powershell),
+        detail: powershell ? "PowerShell available" : "PowerShell not found on PATH"
+      }
+    ];
+  }
+  return ["curl", "tar"].map((tool) => {
+    const found = findExecutableOnPath(tool, env.pathEnv, env.platform);
+    return {
+      id: tool,
+      label: tool,
+      ok: Boolean(found),
+      detail: found ? `${tool} available` : `${tool} not found on PATH`
+    };
+  });
+}
+
 function readLcuVersionFast(binPath: string): string {
   // Standard layout: <root>/current/bin/lcu where `current` symlinks to
   // `releases/<version>-<hash>`. Reading the symlink avoids spawning `lcu --version`
@@ -384,9 +527,18 @@ export function upsertComputerUseMcpServer(
   }
 ): McpServerConfig[] {
   const targetId = COMPUTER_USE_MCP_IDS[input.providerId];
-  const siblingId = COMPUTER_USE_MCP_IDS[input.providerId === "lcu" ? "dsh-cua" : "lcu"];
+  const siblingIds = new Set<string>(
+    Object.entries(COMPUTER_USE_MCP_IDS)
+      .filter(([providerId]) => providerId !== input.providerId)
+      .map(([, serverId]) => serverId)
+  );
   const servers = Array.isArray(settings.mcpServers) ? [...settings.mcpServers] : [];
-  const name = input.providerId === "lcu" ? "LCU Computer Use" : "DeepSeek Harness CUA";
+  const name =
+    input.providerId === "lcu"
+      ? "LCU Computer Use"
+      : input.providerId === "dsh-cua"
+        ? "DeepSeek Harness CUA"
+        : "Cua Driver";
 
   const existing = servers.find((server) => server.id === targetId);
   const nextServer: McpServerConfig = {
@@ -415,7 +567,7 @@ export function upsertComputerUseMcpServer(
       replaced = true;
       return nextServer;
     }
-    if (input.enabled && server.id === siblingId && server.enabled !== false) {
+    if (input.enabled && siblingIds.has(server.id) && server.enabled !== false) {
       return { ...server, enabled: false };
     }
     return server;
@@ -430,14 +582,18 @@ export function toggleComputerUseMcpServer(
   enabled: boolean
 ): McpServerConfig[] {
   const targetId = COMPUTER_USE_MCP_IDS[providerId];
-  const siblingId = COMPUTER_USE_MCP_IDS[providerId === "lcu" ? "dsh-cua" : "lcu"];
+  const siblingIds = new Set<string>(
+    Object.entries(COMPUTER_USE_MCP_IDS)
+      .filter(([entryProviderId]) => entryProviderId !== providerId)
+      .map(([, serverId]) => serverId)
+  );
   const servers = Array.isArray(settings.mcpServers) ? settings.mcpServers : [];
   if (!servers.some((server) => server.id === targetId)) {
     throw new Error(`Computer Use MCP server is not configured: ${targetId}`);
   }
   return servers.map((server) => {
     if (server.id === targetId) return { ...server, enabled };
-    if (enabled && server.id === siblingId && server.enabled !== false) {
+    if (enabled && siblingIds.has(server.id) && server.enabled !== false) {
       return { ...server, enabled: false };
     }
     return server;
@@ -488,12 +644,15 @@ export async function buildDesktopComputerUseSummary(
 
   const lcuFound = resolveInstalledLcu(env);
   const dshFound = resolveInstalledDsh(env);
+  const cuaFound = resolveInstalledCua(env);
 
-  const [lcuVersion, dshVersion, latestLcu, latestDsh] = await Promise.all([
+  const [lcuVersion, dshVersion, cuaVersion, latestLcu, latestDsh, latestCua] = await Promise.all([
     detectLcuVersion(env, lcuFound.binPath),
     detectDshVersion(env, dshFound.binPath, dshFound.packageJsonPath),
+    detectCuaDriverVersion(env, cuaFound.binPath),
     options.checkUpdates ? fetchLatestLcuVersion(env) : Promise.resolve(""),
-    options.checkUpdates ? fetchLatestDshVersion(env) : Promise.resolve("")
+    options.checkUpdates ? fetchLatestDshVersion(env) : Promise.resolve(""),
+    options.checkUpdates ? fetchLatestCuaDriverVersion(env) : Promise.resolve("")
   ]);
 
   const lcuServer = servers.find((item) => item.id === COMPUTER_USE_MCP_IDS.lcu);
@@ -506,6 +665,11 @@ export async function buildDesktopComputerUseSummary(
   const dshHelperApp = resolveDshHelperApp(env);
   const dshConsent: ComputerUseConsentMode =
     dshServer?.stdio?.env?.DSH_CUA_CONSENT === "elicit" ? "elicit" : "allow";
+
+  const cuaServer = servers.find((item) => item.id === COMPUTER_USE_MCP_IDS["cua-driver"]);
+  const cuaStatus = statusById.get(COMPUTER_USE_MCP_IDS["cua-driver"]);
+  const cuaSupported = cuaDriverTargetSupported(env.platform, env.arch);
+  const cuaHelperApp = resolveCuaHelperApp(env);
 
   const providers: ComputerUseProviderView[] = [
     {
@@ -556,6 +720,31 @@ export async function buildDesktopComputerUseSummary(
       unsupportedReason: dshSupported
         ? undefined
         : "DeepSeek Harness native CUA currently supports macOS and Windows."
+    },
+    {
+      id: "cua-driver",
+      name: "Cua Driver",
+      tagline: "Open-source native desktop and browser automation from trycua/cua over MCP, designed to drive apps without stealing focus.",
+      docsUrl: CUA_DRIVER_DOCS_URL,
+      mcpServerId: COMPUTER_USE_MCP_IDS["cua-driver"],
+      installed: Boolean(cuaFound.binPath),
+      installSource: cuaFound.source,
+      installedVersion: cuaVersion,
+      latestVersion: latestCua,
+      updateAvailable: Boolean(cuaVersion && latestCua && isNewerVersion(cuaVersion, latestCua)),
+      commandDisplay: redactCommandPath(cuaFound.binPath, env.homeDir, env.dataDir),
+      mcpConfigured: Boolean(cuaServer),
+      mcpEnabled: Boolean(cuaServer && cuaServer.enabled !== false),
+      connectionState: !cuaServer || cuaServer.enabled === false ? "disabled" : cuaStatus?.state ?? "disconnected",
+      toolCount: cuaStatus?.toolCount ?? 0,
+      lastError: cuaStatus?.lastError ?? "",
+      helperAppName: env.platform === "darwin" ? CUA_HELPER_APP_NAME : undefined,
+      helperAppAvailable: Boolean(cuaHelperApp),
+      prerequisites: cuaDriverPrerequisites(env),
+      supportedOnPlatform: cuaSupported,
+      unsupportedReason: cuaSupported
+        ? undefined
+        : "Cua Driver supports macOS, Windows, and Linux on arm64/x64."
     }
   ];
 
@@ -697,6 +886,102 @@ export async function installDshRuntime(env: ComputerUseEnv): Promise<{ binPath:
   return { binPath: managed.binPath, homeDir: managed.homeDir, version };
 }
 
+function parseSha256Sums(text: string): Map<string, string> {
+  const entries = new Map<string, string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^`+|`+$/g, "");
+    if (!line) continue;
+    const match = /^([0-9a-fA-F]{64})\s+\*?(\S+)$/.exec(line);
+    if (!match?.[1] || !match[2]) continue;
+    entries.set(match[2].replace(/^\.\//, ""), match[1].toLowerCase());
+  }
+  return entries;
+}
+
+export async function installCuaDriverRuntime(env: ComputerUseEnv): Promise<{ binPath: string; version: string }> {
+  if (!cuaDriverTargetSupported(env.platform, env.arch)) {
+    throw new Error(`Unsupported platform for Cua Driver: ${env.platform}/${env.arch}`);
+  }
+  const version = await fetchLatestCuaDriverVersion(env);
+  if (!version) {
+    throw new Error("Could not resolve the latest Cua Driver release from GitHub. Check network/proxy settings.");
+  }
+
+  const tag = `${CUA_DRIVER_RELEASE_TAG_PREFIX}${version}`;
+  const baseUrl = `https://github.com/${CUA_DRIVER_RELEASE_REPO}/releases/download/${tag}`;
+  const installerName = env.platform === "win32" ? "install.ps1" : "_install-rust.sh";
+  const fetcher = env.fetchImpl ?? fetch;
+
+  const workDir = mkdtempSync(join(tmpdir(), "molibot-cua-install-"));
+  try {
+    const [sumsRes, installerRes] = await Promise.all([
+      fetcher(`${baseUrl}/SHA256SUMS`),
+      fetcher(`${baseUrl}/${installerName}`)
+    ]);
+    if (!sumsRes.ok) {
+      throw new Error(`Failed to download Cua Driver checksums (${sumsRes.status}).`);
+    }
+    if (!installerRes.ok) {
+      throw new Error(`Failed to download Cua Driver installer (${installerRes.status}).`);
+    }
+    const sumsText = await sumsRes.text();
+    const installerBytes = Buffer.from(await installerRes.arrayBuffer());
+    const expectedHash = parseSha256Sums(sumsText).get(installerName) ?? "";
+    const actualHash = createHash("sha256").update(installerBytes).digest("hex").toLowerCase();
+    if (!expectedHash || expectedHash !== actualHash) {
+      throw new Error("Cua Driver installer SHA-256 checksum verification failed.");
+    }
+    const installerPath = join(workDir, installerName);
+    writeFileSync(installerPath, installerBytes);
+
+    const installerEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: env.homeDir,
+      USERPROFILE: env.homeDir,
+      CUA_DRIVER_RS_VERSION: version
+    };
+    const result =
+      env.platform === "win32"
+        ? await runExec(
+            env,
+            "powershell",
+            [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              installerPath,
+              "-Release",
+              version,
+              "-NoConnect",
+              "-NoSkills",
+              "-NoTest",
+              "-NoPathUpdate",
+              "-NoAutoStart"
+            ],
+            { timeoutMs: 300_000, env: installerEnv }
+          )
+        : await runExec(
+            env,
+            "bash",
+            [installerPath, "--no-connect", "--no-skills", "--no-permissions", "--no-test", "--no-modify-path"],
+            { timeoutMs: 300_000, env: installerEnv }
+          );
+    if (result.exitCode !== 0) {
+      throw new Error(`Cua Driver installer failed: ${(result.stderr || result.stdout).trim().slice(0, 600)}`);
+    }
+
+    const resolved = resolveInstalledCua(env);
+    if (!resolved.binPath) {
+      throw new Error("Cua Driver installation finished, but the cua-driver binary was not found.");
+    }
+    const installedVersion = await detectCuaDriverVersion(env, resolved.binPath);
+    return { binPath: resolved.binPath, version: installedVersion || version };
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 export async function configureProviderMcp(
   settings: RuntimeSettings,
   providerId: ComputerUseProviderId,
@@ -713,6 +998,20 @@ export async function configureProviderMcp(
       command: found.binPath,
       args: ["mcp"],
       timeoutMs: 180_000,
+      enabled: options.enabled !== false
+    });
+  }
+
+  if (providerId === "cua-driver") {
+    const foundCua = resolveInstalledCua(env);
+    if (!foundCua.binPath) {
+      throw new Error("Cua Driver is not installed yet. Install Cua Driver first.");
+    }
+    return upsertComputerUseMcpServer(settings, {
+      providerId: "cua-driver",
+      command: foundCua.binPath,
+      args: ["mcp"],
+      timeoutMs: 600_000,
       enabled: options.enabled !== false
     });
   }
@@ -752,6 +1051,19 @@ export async function runLcuDoctor(env: ComputerUseEnv): Promise<{ ok: boolean; 
   };
 }
 
+export async function runCuaDriverDoctor(env: ComputerUseEnv): Promise<{ ok: boolean; output: string }> {
+  const found = resolveInstalledCua(env);
+  if (!found.binPath) {
+    throw new Error("Cua Driver is not installed yet.");
+  }
+  const result = await runExec(env, found.binPath, ["doctor"], { timeoutMs: 30_000 });
+  const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n").trim();
+  return {
+    ok: result.exitCode === 0,
+    output: output || (result.exitCode === 0 ? "Cua Driver doctor passed." : `Cua Driver doctor exited with code ${result.exitCode}.`)
+  };
+}
+
 export async function openSystemPermission(env: ComputerUseEnv, permission: ComputerUsePermissionId): Promise<void> {
   if (env.platform !== "darwin") {
     throw new Error("Opening system privacy settings directly is only supported on macOS.");
@@ -778,6 +1090,20 @@ export async function revealDshHelperApp(env: ComputerUseEnv): Promise<void> {
   }
 }
 
+export async function revealCuaHelperApp(env: ComputerUseEnv): Promise<void> {
+  if (env.platform !== "darwin") {
+    throw new Error("Revealing the Cua Driver helper is only supported on macOS.");
+  }
+  const helperApp = resolveCuaHelperApp(env);
+  if (!helperApp) {
+    throw new Error(`${CUA_HELPER_APP_NAME} was not found. Install Cua Driver first.`);
+  }
+  const result = await runExec(env, "open", ["-R", helperApp], { timeoutMs: 10_000 });
+  if (result.exitCode !== 0) {
+    throw new Error(`Could not reveal ${CUA_HELPER_APP_NAME} in Finder: ${result.stderr.trim() || "unknown error"}`);
+  }
+}
+
 export function buildComputerUseAgentPrompt(
   providerId: ComputerUseProviderId,
   error: string,
@@ -791,6 +1117,15 @@ export function buildComputerUseAgentPrompt(
       error ? `刚才在设置页一键安装/配置时遇到错误：${error}` : "",
       `参考官方安装文档：https://raw.githubusercontent.com/amontlabs/lcu/main/docs/INSTALLATION.md`,
       `请检查前置条件（如 ChatGPT.app 与 macOS 权限），协助安装 LCU，并确认 \`~/.local/share/lcu/current/bin/lcu doctor\` 正常。`
+    ].filter(Boolean).join("\n");
+  }
+  if (providerId === "cua-driver") {
+    return [
+      `请帮我排查并完成 Cua Driver (trycua/cua) 的安装与 Molibot MCP 配置。`,
+      `当前环境：${platform}/${arch}。`,
+      error ? `刚才在设置页一键安装/配置时遇到错误：${error}` : "",
+      `参考文档：${CUA_DRIVER_QUICKSTART_URL}`,
+      `请检查 Cua Driver 是否已安装、\`cua-driver doctor\` 输出，以及 macOS 辅助功能/屏幕录制权限是否授予 CuaDriver.app，确保 \`cua-driver mcp\` 能正常启动。`
     ].filter(Boolean).join("\n");
   }
   return [

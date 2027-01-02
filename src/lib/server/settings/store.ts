@@ -1,4 +1,4 @@
-import { migrateLegacyEmbeddingModels, sanitizeAgents, sanitizeChannelSuperMomoSettings, sanitizeSuperMomoLiveReplySettings } from "./sanitize.js";
+import { migrateLegacyEmbeddingModels, sanitizeAgents, sanitizeAttentionDigestSettings, sanitizeChannelSuperMomoSettings, sanitizeSuperMomoLiveReplySettings } from "./sanitize.js";
 import { normalizeProviderConfigRows, selectDefaultCustomProvider } from "./providerIdentity.js";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -113,6 +113,7 @@ interface RawSettings {
   };
   systemPrompt?: string;
   superMomoLiveReply?: unknown;
+  attentionDigest?: unknown;
   locale?: string;
   serverPort?: number | string;
   maxOutputTokens?: number | string;
@@ -1219,6 +1220,7 @@ function sanitize(raw: RawSettings): RuntimeSettings {
     browserAutomation,
     sessionAutoArchive,
     superMomoLiveReply: sanitizeSuperMomoLiveReplySettings(raw.superMomoLiveReply),
+    attentionDigest: sanitizeAttentionDigestSettings(raw.attentionDigest),
     display
   });
 }
@@ -2082,6 +2084,22 @@ export class SettingsStore {
       superMomoLiveReply: {
         enabled: settings.superMomoLiveReply.enabled,
         modelKey: settings.superMomoLiveReply.modelKey
+      },
+      attentionDigest: {
+        enabled: settings.attentionDigest.enabled,
+        includeTaskResults: settings.attentionDigest.includeTaskResults,
+        quietHoursStart: settings.attentionDigest.quietHoursStart,
+        quietHoursEnd: settings.attentionDigest.quietHoursEnd,
+        maxConditionalPerDay: settings.attentionDigest.maxConditionalPerDay,
+        sourceCooldownHours: settings.attentionDigest.sourceCooldownHours,
+        sources: {
+          githubActions: { ...settings.attentionDigest.sources.githubActions, repos: [...settings.attentionDigest.sources.githubActions.repos] },
+          enterpriseMail: {
+            ...settings.attentionDigest.sources.enterpriseMail,
+            importantSenders: [...settings.attentionDigest.sources.enterpriseMail.importantSenders],
+            keywords: [...settings.attentionDigest.sources.enterpriseMail.keywords]
+          }
+        }
       }
     };
   }

@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { classifyFilePreview, isTextPreviewKind } from "@molibot/shared/filePreview";
   import AudioPlayer from "../components/AudioPlayer.svelte";
   import type { Translation } from "../i18n";
   import { formatSize } from "../projects/fileIcons";
   import ComposerAttachmentPreview from "./ComposerAttachmentPreview.svelte";
   import LocalImagePreview from "./LocalImagePreview.svelte";
-  import { textFromPastedAttachment } from "./composerAttachments";
+  import { inferAttachmentKind, textFromPastedAttachment } from "./composerAttachments";
 
   export let files: File[] = [];
-  export let audioUrls = new Map<File, string>();
   export let copy: Translation;
   export let showDetails = false;
   export let requestBodyLimitBytes: number | null | undefined = undefined;
@@ -20,6 +19,28 @@
 
   let preview: { file: File; kind: "text" | "image"; trigger: HTMLButtonElement } | null = null;
   $: if (preview && !files.includes(preview.file)) preview = null;
+  const audioTracked = new Map<File, string>();
+  let audioUrls = new Map<File, string>();
+  $: audioUrls = computeAudioUrls(files);
+  function computeAudioUrls(files: File[]): Map<File, string> {
+    const present = new Set(files);
+    for (const [file, url] of audioTracked) {
+      if (!present.has(file)) {
+        URL.revokeObjectURL(url);
+        audioTracked.delete(file);
+      }
+    }
+    for (const file of files) {
+      if (!audioTracked.has(file) && inferAttachmentKind(file) === "audio") {
+        audioTracked.set(file, URL.createObjectURL(file));
+      }
+    }
+    return new Map(audioTracked);
+  }
+  onDestroy(() => {
+    for (const url of audioTracked.values()) URL.revokeObjectURL(url);
+    audioTracked.clear();
+  });
   $: totalSize = files.reduce((total, file) => total + file.size, 0);
   $: exceedsRequestLimit = typeof requestBodyLimitBytes === "number" && totalSize >= requestBodyLimitBytes;
   $: limitLabel = typeof requestBodyLimitBytes === "number"

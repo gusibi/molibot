@@ -11,12 +11,15 @@ import {
   buildDesktopComputerUseSummary,
   configureProviderMcp,
   defaultComputerUseEnv,
+  installCuaDriverRuntime,
   installDshRuntime,
   installLcuRuntime,
   openSystemPermission,
   refreshManagedLcuExtension,
   removeComputerUseMcpServer,
+  revealCuaHelperApp,
   revealDshHelperApp,
+  runCuaDriverDoctor,
   runLcuDoctor,
   toggleComputerUseMcpServer,
   updateDshConsentMode
@@ -28,7 +31,7 @@ import type {
 } from "$lib/shared/desktop";
 
 function parseProviderId(raw: unknown): ComputerUseProviderId {
-  if (raw === "lcu" || raw === "dsh-cua") return raw;
+  if (raw === "lcu" || raw === "dsh-cua" || raw === "cua-driver") return raw;
   throw new Error("Unsupported Computer Use provider.");
 }
 
@@ -69,7 +72,7 @@ export const POST: RequestHandler = async ({ request }) => {
   try {
     const body = (await request.json()) as DesktopComputerUseActionRequest;
     const action = body.action;
-    if (body.providerId === "lcu" || body.providerId === "dsh-cua") {
+    if (body.providerId === "lcu" || body.providerId === "dsh-cua" || body.providerId === "cua-driver") {
       requestedProvider = body.providerId;
     }
 
@@ -90,10 +93,13 @@ export const POST: RequestHandler = async ({ request }) => {
     const providerId = parseProviderId(body.providerId);
 
     if (action === "reveal-helper") {
-      if (providerId !== "dsh-cua") {
-        throw new Error("Only DeepSeek Harness CUA provides a macOS helper app.");
+      if (providerId === "dsh-cua") {
+        await revealDshHelperApp(env);
+      } else if (providerId === "cua-driver") {
+        await revealCuaHelperApp(env);
+      } else {
+        throw new Error("This Computer Use engine does not provide a macOS helper app.");
       }
-      await revealDshHelperApp(env);
       const summary = await liveSummary(runtime);
       return json({ ok: true, summary } satisfies DesktopComputerUseResponse);
     }
@@ -114,6 +120,18 @@ export const POST: RequestHandler = async ({ request }) => {
           ok: true,
           summary,
           message: `LCU ${installed.version} installed and MCP configured.${extensionNote}`
+        } satisfies DesktopComputerUseResponse);
+      }
+
+      if (providerId === "cua-driver") {
+        const installed = await installCuaDriverRuntime(env);
+        const nextServers = await configureProviderMcp(runtime.getSettings(), "cua-driver", env, { enabled: true });
+        replaceMcpServers(runtime, nextServers);
+        const summary = await liveSummary(runtime, { reconcile: true, connectEnabled: true, checkUpdates: true });
+        return json({
+          ok: true,
+          summary,
+          message: `Cua Driver ${installed.version} installed and MCP configured.`
         } satisfies DesktopComputerUseResponse);
       }
 
@@ -215,6 +233,18 @@ export const POST: RequestHandler = async ({ request }) => {
           agentPrompt: result.ok
             ? undefined
             : buildComputerUseAgentPrompt("lcu", result.output, env.platform, env.arch)
+        } satisfies DesktopComputerUseResponse);
+      }
+      if (providerId === "cua-driver") {
+        const result = await runCuaDriverDoctor(env);
+        const summary = await liveSummary(runtime);
+        return json({
+          ok: true,
+          summary,
+          doctorOutput: result.output,
+          agentPrompt: result.ok
+            ? undefined
+            : buildComputerUseAgentPrompt("cua-driver", result.output, env.platform, env.arch)
         } satisfies DesktopComputerUseResponse);
       }
       // For DeepSeek Harness CUA, reconnect MCP as the live health check.

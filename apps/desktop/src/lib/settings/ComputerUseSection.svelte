@@ -85,6 +85,28 @@
         consentMode: "allow",
         prerequisites: [],
         supportedOnPlatform: true
+      },
+      {
+        id: "cua-driver",
+        name: "Cua Driver",
+        tagline: "Open-source native desktop and browser automation from trycua/cua over MCP, designed to drive apps without stealing focus.",
+        docsUrl: "https://github.com/trycua/cua",
+        mcpServerId: "computer-use-cua",
+        installed: false,
+        installSource: "none",
+        installedVersion: "",
+        latestVersion: "",
+        updateAvailable: false,
+        commandDisplay: "",
+        mcpConfigured: false,
+        mcpEnabled: false,
+        connectionState: "disconnected",
+        toolCount: 0,
+        lastError: "",
+        helperAppName: "CuaDriver.app",
+        helperAppAvailable: false,
+        prerequisites: [],
+        supportedOnPlatform: true
       }
     ]
   };
@@ -101,6 +123,13 @@
     summary.permissions.supported && Boolean(dshProvider?.installed)
   );
   const dshHelperName = $derived(dshProvider?.helperAppName || "DSH Computer Use.app");
+  const cuaProvider = $derived(
+    summary.providers.find((provider) => provider.id === "cua-driver") ?? null
+  );
+  const cuaHelperGuideVisible = $derived(
+    summary.permissions.supported && Boolean(cuaProvider?.installed)
+  );
+  const cuaHelperName = $derived(cuaProvider?.helperAppName || "CuaDriver.app");
 
   function providerBusy(id: ComputerUseProviderView["id"], action?: string): boolean {
     const current = computerUseStore.busyByProvider[id];
@@ -525,6 +554,37 @@
               <li>{session.text.computerUseDshHelperStepLocate.replace("{app}", dshHelperName)}</li>
               <li>{session.text.computerUseDshHelperStepGrant.replace("{app}", dshHelperName)}</li>
               <li>{session.text.computerUseDshHelperStepRestart}</li>
+            </ol>
+          </div>
+        {/if}
+        {#if cuaHelperGuideVisible}
+          <div class="cu-helper-guide" data-provider="cua-driver">
+            <div class="cu-helper-guide-head">
+              <div class="cu-helper-guide-copy">
+                <span class="cu-helper-guide-icon" aria-hidden="true">
+                  <Desktop size={16} />
+                </span>
+                <div>
+                  <strong>{session.text.computerUseCuaHelperTitle}</strong>
+                  <p>{session.text.computerUseCuaHelperHint.replace("{app}", cuaHelperName)}</p>
+                </div>
+              </div>
+              {#if cuaProvider?.helperAppAvailable}
+                <button
+                  class="secondary-button cu-helper-reveal"
+                  type="button"
+                  disabled={providerBusy("cua-driver")}
+                  onclick={() => void executeComputerUseAction("reveal-helper", { providerId: "cua-driver" })}
+                >
+                  <FolderOpen size={14} aria-hidden="true" />
+                  <span>{session.text.computerUseRevealHelper}</span>
+                </button>
+              {/if}
+            </div>
+            <ol class="cu-helper-steps">
+              <li>{session.text.computerUseCuaHelperStepLocate.replace("{app}", cuaHelperName)}</li>
+              <li>{session.text.computerUseCuaHelperStepGrant.replace("{app}", cuaHelperName)}</li>
+              <li>{session.text.computerUseCuaHelperStepRestart}</li>
             </ol>
           </div>
         {/if}

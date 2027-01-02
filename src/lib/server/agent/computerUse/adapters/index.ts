@@ -1,5 +1,6 @@
 import { dshComputerUseAdapter } from "./dsh.js";
 import { lcuComputerUseAdapter } from "./lcu.js";
+import { cuaDriverComputerUseAdapter } from "./cua.js";
 import type { ComputerUseEngineAdapter } from "../types.js";
 
 /**
@@ -11,5 +12,6 @@ import type { ComputerUseEngineAdapter } from "../types.js";
  */
 export const computerUseAdapters: readonly ComputerUseEngineAdapter[] = [
   lcuComputerUseAdapter,
-  dshComputerUseAdapter
+  dshComputerUseAdapter,
+  cuaDriverComputerUseAdapter
 ];

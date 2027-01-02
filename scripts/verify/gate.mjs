@@ -33,6 +33,18 @@ const steps = [
     args: ["--import", "./scripts/register-loader.js", "--import", "tsx", "--test", ...SMOKE_SUITES]
   },
   {
+    id: "super-momo-regression",
+    description: "SuperMomo incident regression set",
+    command: process.execPath,
+    args: ["tests/regression/run-super-momo-regression.mjs"]
+  },
+  {
+    id: "super-momo-route-cases",
+    description: "SuperMomo routing conversation case table",
+    command: process.execPath,
+    args: ["--import", "./scripts/register-loader.js", "--import", "tsx", "--test", "src/lib/server/superMomo/routeCases.test.ts"]
+  },
+  {
     id: "build-identity",
     description: "Build identity scripts, /health route, Desktop stale check",
     command: PACKAGE_MANAGER,

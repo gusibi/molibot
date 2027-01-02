@@ -66,6 +66,8 @@
       revealInFinder?: string;
       loading?: string;
       taskTag?: string;
+      superMomoTag?: string;
+      superMomoSourceLabels?: Record<string, string>;
     };
     formatTime: (iso: string) => string;
     onToggle: () => void;
@@ -148,7 +150,9 @@
                   deletePrompt: labels.deletePrompt,
                   cancel: labels.cancel,
                   forkedConversation: labels.forkedConversation,
-                  taskTag: labels.taskTag
+                  taskTag: labels.taskTag,
+                  superMomoTag: labels.superMomoTag,
+                  superMomoSourceLabels: labels.superMomoSourceLabels
                 }}
                 onSelect={() => onSelect(item)}
                 onRename={(title) => onRenameItem(item, title)}

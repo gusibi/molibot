@@ -46,12 +46,12 @@ test("Project sidebar renders refreshed titles and preserves rows during revalid
     assert.doesNotMatch(draw(), /data-color="running"/);
     projectsStore.selectedProjectId = "other";
     assert.match(draw(), /Updated title/);
-    let finish;
-    globalThis.fetch = () => new Promise((resolve) => { finish = resolve; });
+    let finishes = [];
+    globalThis.fetch = () => new Promise((resolve) => { finishes.push(resolve); });
     const selection = selectProject("project");
     await Promise.resolve();
     assert.match(draw(), /Updated title/);
-    finish(Response.json({ ok: false, error: "offline" }, { status: 503 }));
+    for (const finish of finishes) finish(Response.json({ ok: false, error: "offline" }, { status: 503 }));
     await selection;
     assert.match(draw(), /Updated title/);
   } finally {

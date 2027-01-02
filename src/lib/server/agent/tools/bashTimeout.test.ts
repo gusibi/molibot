@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPiPreparationEffects, PiPreparationRecoveryError } from "$lib/server/agent/durable/piPreparationEffects.js";
 import { execCommand, ToolExecutionTimeoutError } from "$lib/server/agent/tools/helpers.js";
-import { getBashToolDefinition } from "$lib/server/agent/tools/bash.js";
+import {
+  DEFAULT_BASH_TIMEOUT_SECONDS,
+  LONG_COMMAND_BASH_TIMEOUT_SECONDS,
+  defaultBashTimeoutSeconds,
+  effectiveBashTimeoutSeconds,
+  getBashToolDefinition,
+  isLongRunningBashCommand
+} from "$lib/server/agent/tools/bash.js";
 import type { ToolExecutionContext } from "$lib/server/agent/tools/toolTypes.js";
 
 function memoHarness() {
@@ -257,4 +264,65 @@ test("a bash command timeout through the real shell helper reports details", asy
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("bash bounds foreground commands by default and documents network request bounds", async () => {
+  const def = getBashToolDefinition({ cwd: process.cwd(), executionTarget: "sandbox" });
+  assert.equal(DEFAULT_BASH_TIMEOUT_SECONDS, 120);
+  assert.equal(LONG_COMMAND_BASH_TIMEOUT_SECONDS, 600);
+  assert.match(def.description, /--connect-timeout/);
+  assert.match(def.description, /--max-time/);
+  let capturedTimeoutMs: number | undefined;
+  const result = await def.handler({ label: "bash", command: "echo ok" }, bashContext({
+    shell: {
+      run: async () => ({ exitCode: 0, stdout: "ok", stderr: "" }),
+      prepare: async (_command: string, opts?: { timeoutMs?: number }) => {
+        capturedTimeoutMs = opts?.timeoutMs;
+        return {
+          execute: async () => ({ exitCode: 0, stdout: "ok", stderr: "", sandboxApplied: true })
+        };
+      }
+    }
+  }));
+  assert.equal(result.ok, true);
+  assert.equal(capturedTimeoutMs, DEFAULT_BASH_TIMEOUT_SECONDS * 1000);
+});
+
+test("downloads, installs and builds get a longer default timeout while explicit timeout wins", async () => {
+  for (const command of [
+    "curl -L -o archive.zip https://example.com/archive.zip",
+    "wget https://example.com/archive.zip",
+    "pnpm install",
+    "npm ci",
+    "pip install requests",
+    "git clone https://example.com/repo.git",
+    "make -j4",
+    "pnpm build"
+  ]) {
+    assert.equal(isLongRunningBashCommand(command), true, command);
+    assert.equal(defaultBashTimeoutSeconds(command), LONG_COMMAND_BASH_TIMEOUT_SECONDS, command);
+    assert.equal(effectiveBashTimeoutSeconds(undefined, command), LONG_COMMAND_BASH_TIMEOUT_SECONDS, command);
+  }
+  assert.equal(isLongRunningBashCommand("echo ok"), false);
+  assert.equal(defaultBashTimeoutSeconds("ls -la"), DEFAULT_BASH_TIMEOUT_SECONDS);
+  assert.equal(effectiveBashTimeoutSeconds(15, "curl -L https://example.com/file"), 15);
+
+  const def = getBashToolDefinition({ cwd: process.cwd(), executionTarget: "sandbox" });
+  let capturedTimeoutMs: number | undefined;
+  const result = await def.handler(
+    { label: "bash", command: "curl -L -o file.bin https://example.com/file.bin" },
+    bashContext({
+      shell: {
+        run: async () => ({ exitCode: 0, stdout: "ok", stderr: "" }),
+        prepare: async (_command: string, opts?: { timeoutMs?: number }) => {
+          capturedTimeoutMs = opts?.timeoutMs;
+          return {
+            execute: async () => ({ exitCode: 0, stdout: "ok", stderr: "", sandboxApplied: true })
+          };
+        }
+      }
+    })
+  );
+  assert.equal(result.ok, true);
+  assert.equal(capturedTimeoutMs, LONG_COMMAND_BASH_TIMEOUT_SECONDS * 1000);
 });

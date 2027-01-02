@@ -1433,6 +1433,68 @@ export function sanitizeSuperMomoLiveReplySettings(
   };
 }
 
+export function sanitizeAttentionDigestSettings(
+  input: unknown,
+  fallback?: RuntimeSettings["attentionDigest"]
+): RuntimeSettings["attentionDigest"] {
+  const base = fallback ?? defaultRuntimeSettings.attentionDigest;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ...base };
+  const raw = input as Record<string, unknown>;
+  const hour = (value: unknown, current: number): number => {
+    if (value === undefined) return current;
+    const num = Number(value);
+    return Number.isFinite(num) ? Math.max(0, Math.min(23, Math.round(num))) : current;
+  };
+  const bounded = (value: unknown, current: number, min: number, max: number): number => {
+    if (value === undefined) return current;
+    const num = Number(value);
+    return Number.isFinite(num) ? Math.max(min, Math.min(max, Math.round(num))) : current;
+  };
+  const sourcesRaw = raw.sources && typeof raw.sources === "object" && !Array.isArray(raw.sources)
+    ? raw.sources as Record<string, unknown>
+    : {};
+  const ghRaw = sourcesRaw.githubActions && typeof sourcesRaw.githubActions === "object" && !Array.isArray(sourcesRaw.githubActions)
+    ? sourcesRaw.githubActions as Record<string, unknown>
+    : {};
+  const mailRaw = sourcesRaw.enterpriseMail && typeof sourcesRaw.enterpriseMail === "object" && !Array.isArray(sourcesRaw.enterpriseMail)
+    ? sourcesRaw.enterpriseMail as Record<string, unknown>
+    : {};
+  const strings = (value: unknown, fallback: readonly string[], max = 50): string[] =>
+    Array.isArray(value)
+      ? Array.from(new Set(value.map(item => String(item ?? "").trim()).filter(Boolean))).slice(0, max)
+      : [...fallback];
+  return {
+    enabled: raw.enabled === undefined ? base.enabled : raw.enabled === true,
+    includeTaskResults: raw.includeTaskResults === undefined ? base.includeTaskResults : raw.includeTaskResults === true,
+    quietHoursStart: hour(raw.quietHoursStart, base.quietHoursStart),
+    quietHoursEnd: hour(raw.quietHoursEnd, base.quietHoursEnd),
+    maxConditionalPerDay: bounded(raw.maxConditionalPerDay, base.maxConditionalPerDay, 1, 10),
+    sourceCooldownHours: bounded(raw.sourceCooldownHours, base.sourceCooldownHours, 0, 168),
+    sources: {
+      githubActions: {
+        enabled: ghRaw.enabled === undefined ? base.sources.githubActions.enabled : ghRaw.enabled === true,
+        repos: strings(ghRaw.repos, base.sources.githubActions.repos, 20)
+          .filter(repo => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)),
+        pollIntervalMinutes: bounded(ghRaw.pollIntervalMinutes, base.sources.githubActions.pollIntervalMinutes, 5, 1440),
+        onlyFailures: ghRaw.onlyFailures === undefined ? base.sources.githubActions.onlyFailures : ghRaw.onlyFailures === true
+      },
+      enterpriseMail: {
+        enabled: mailRaw.enabled === undefined ? base.sources.enterpriseMail.enabled : mailRaw.enabled === true,
+        projectName: (() => {
+          if (mailRaw.projectName === undefined) return base.sources.enterpriseMail.projectName;
+          const rawName = String(mailRaw.projectName ?? "").trim();
+          if (!rawName || /[\\/]|\.\./.test(rawName)) return base.sources.enterpriseMail.projectName;
+          return rawName.slice(0, 80);
+        })(),
+        pollIntervalMinutes: bounded(mailRaw.pollIntervalMinutes, base.sources.enterpriseMail.pollIntervalMinutes, 5, 1440),
+        importantSenders: strings(mailRaw.importantSenders, base.sources.enterpriseMail.importantSenders, 50),
+        keywords: strings(mailRaw.keywords, base.sources.enterpriseMail.keywords, 50),
+        maxItemsPerPoll: bounded(mailRaw.maxItemsPerPoll, base.sources.enterpriseMail.maxItemsPerPoll, 1, 50)
+      }
+    }
+  };
+}
+
 export function sanitizeChannelSuperMomoSettings(
   input: unknown
 ): ChannelInstanceSettings["superMomo"] {
@@ -2057,6 +2119,10 @@ export function sanitizeSettings(input: { [K in keyof RuntimeSettings]?: unknown
   next.superMomoLiveReply = sanitizeSuperMomoLiveReplySettings(
     next.superMomoLiveReply ?? current.superMomoLiveReply,
     current.superMomoLiveReply ?? defaultRuntimeSettings.superMomoLiveReply
+  );
+  next.attentionDigest = sanitizeAttentionDigestSettings(
+    next.attentionDigest ?? current.attentionDigest,
+    current.attentionDigest ?? defaultRuntimeSettings.attentionDigest
   );
 
   return next;
